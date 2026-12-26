@@ -232,6 +232,16 @@ test "Chrome orders fetches and loads apart, and encodings follow the version" {
     assert names(sent("chrome_154", plain, "GET", "", false, Config {})) == "user-agent accept accept-encoding accept-language cookie"
 }
 
+test "a stream a script reads is offered what Chrome offers, gzip alone without a profile" {
+    for dest in [net.Dest.Fetch, net.Dest.Xhr] {
+        let req = Request { url: "https://a.test/s", dest, mode: .Cors, stream: true }
+        assert header_all(sent("chrome_154", req, "GET", "", true, Config {}), "accept-encoding") == "gzip, deflate, br, zstd"
+        assert header_all(sent("", req, "GET", "", true, Config {}), "accept-encoding") == "gzip"
+        let plain = Request { url: "http://a.test/s", dest, mode: .Cors, stream: true }
+        assert header_all(sent("chrome_154", plain, "GET", "", false, Config {}), "accept-encoding") == "gzip, deflate"
+    }
+}
+
 test "the caller's User-Agent and client hints win and keep Chrome's places" {
     let config = Config { user_agent: "Mine", headers: [
         Header { name: "Sec-CH-UA", value: "\"Own\";v=\"1\"" }

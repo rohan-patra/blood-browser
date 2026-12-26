@@ -1,5 +1,5 @@
-/// `Content-Encoding`: gzip as the bytes arrive, everything else when the body is complete
-/// (Blood's zlib, Brotli and Zstandard decoders take whole streams).
+/// `Content-Encoding`: gzip as the bytes arrive, everything else when the body is complete.
+/// A stream a script reads gets the others as they arrive too: see `Decoding.incremental`.
 namespace net
 
 @derive(Copy, Eq, Show)
@@ -13,6 +13,15 @@ pub enum DecodeError { Corrupt, TooLarge }
 pub struct Decoding {
     pub codings: Vec<Coding>
     priv gzip: Vec<std.compress.gzip.Decoder>
+    priv zstd: Vec<std.compress.zstd.Decoder> = []
+    /// `deflate` as it arrives: the first bytes, held until they show whether zlib wraps them.
+    priv unwrap: bool = false
+    priv head: Vec<u8> = []
+    priv zstd_fed: bool = false
+    /// Brotli as it arrives: how much is decoded and passed on, and what that has cost.
+    priv flushes: bool = false
+    priv given: u64 = 0
+    priv spent: u64 = 0
     /// Undecoded bytes waiting for the end.
     priv held: Vec<u8>
     priv limit: u64
@@ -39,12 +48,44 @@ pub fn Decoding.from_header(value: str, limit: u64) -> Option<Decoding> {
 }
 
 /// Whether decoded bytes come out before the end.
-pub fn Decoding.streams(d: Decoding) -> bool { !d.gzip.is_empty() }
+pub fn Decoding.streams(d: Decoding) -> bool { !d.gzip.is_empty() || !d.zstd.is_empty() || d.flushes }
+
+/// Give out decoded bytes as they arrive, for a body in one coding that a script reads as it
+/// comes. Brotli takes whole streams only, so it is tried only on an `open_ended` answer (one
+/// that names no length), which is where a server flushes.
+pub fn Decoding.incremental(mut d: Decoding, open_ended: bool) {
+    if d.codings.len() != 1 { return }
+    match d.codings[0] {
+        .Gzip => {}
+        .Deflate => {
+            d.gzip.push(std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: d.limit }))
+            d.unwrap = true
+        }
+        .Zstd => d.zstd.push(std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: d.limit }))
+        .Brotli => d.flushes = open_ended
+    }
+}
 
 pub fn Decoding.feed(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails { DecodeError } {
+    if d.unwrap {
+        d.head.push_bytes(bytes)
+        if d.head.len() < 2 { return }
+        d.unwrap = false
+        let head = std.mem.take(mut d.head)
+        let zlib = head[0] & 0x0f == 8 && head[1] & 0x20 == 0 && (head[0].to_u32() * 256 + head[1].to_u32()) % 31 == 0
+        // The gzip decoder reads bare DEFLATE behind a header of its own kind.
+        d.feed(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff", mut out)?
+        d.feed(head[if zlib { 2u64 } else { 0u64 }..head.len()], mut out)?
+        return
+    }
+    if !d.zstd.is_empty() {
+        d.feed_zstd(bytes, mut out)?
+        return
+    }
     if d.gzip.is_empty() {
         if d.held.len() + bytes.len() > d.limit { fail DecodeError.TooLarge }
         d.held.push_bytes(bytes)
+        if d.flushes { d.try_flush(mut out)? }
         return
     }
     // A server may append junk to a finished gzip stream. Browsers ignore it.
@@ -59,8 +100,63 @@ pub fn Decoding.feed(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails { Dec
     }
 }
 
+priv fn Decoding.feed_zstd(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails { DecodeError } {
+    let at = 0u64
+    while at < bytes.len() {
+        d.zstd_fed = true
+        let step = try d.zstd[0].push_bounded(bytes[at..bytes.len()], 0, mut out)
+        match step {
+            .Ok((used, made)) => {
+                if used == 0 && made == 0 { break }
+                at += used
+            }
+            .Err(std.compress.zstd.Error.OutputTooLarge) => fail DecodeError.TooLarge
+            .Err(_) => fail DecodeError.Corrupt
+        }
+    }
+}
+
+/// What probing for flushes may cost, over 256 times what has arrived.
+const FLUSH_BUDGET: u64 = 67_108_864
+
+/// A Brotli stream that was flushed stands on a byte boundary, and ending it there decodes all
+/// that was sent. Two different endings must agree, or the cut was in the middle of something.
+priv fn Decoding.try_flush(mut d: Decoding, mut out: Vec<u8>) fails { DecodeError } {
+    if d.spent > FLUSH_BUDGET + 256 * d.held.len() { return }
+    d.spent += d.held.len() + std.num.max(d.given, 4 * d.held.len())
+    let a = d.held.clone()
+    a.push(0x03)
+    let first = match try brotli.decompress(a, d.limit) {
+        .Ok(v) => v
+        .Err(brotli.Error.OutputTooLarge) => fail DecodeError.TooLarge
+        .Err(_) => return
+    }
+    if first.len() <= d.given { return }
+    let b = d.held.clone()
+    b.push(0x06)
+    b.push(0x03)
+    let .Ok(second) = try brotli.decompress(b, d.limit) else { return }
+    if first != second { return }
+    out.push_bytes(first[d.given..first.len()])
+    d.given = first.len()
+}
+
 /// The body is complete (or `cut`, when what can be decoded is wanted anyway).
 pub fn Decoding.finish(mut d: Decoding, mut out: Vec<u8>) fails { DecodeError } {
+    // A `deflate` body of one byte: left to the whole-stream decoder, to refuse.
+    if d.unwrap {
+        d.gzip.clear()
+        d.held = std.mem.take(mut d.head)
+    }
+    if !d.zstd.is_empty() {
+        let z = d.zstd.pop() ?? return
+        if !d.zstd_fed { return }
+        try { let _ = z.finish(mut out)? } catch {
+            std.compress.zstd.Error.OutputTooLarge => fail DecodeError.TooLarge
+            _ => fail DecodeError.Corrupt
+        }
+        return
+    }
     if !d.gzip.is_empty() {
         // A stream cut short, or one without its trailer, still showed what it had.
         if d.gzip[0].is_finished() { return }
@@ -78,6 +174,11 @@ pub fn Decoding.finish(mut d: Decoding, mut out: Vec<u8>) fails { DecodeError } 
     while i > 0 {
         i -= 1
         cur = decode_whole(d.codings[i], cur, d.limit)?
+    }
+    if d.given > 0 {
+        if cur.len() < d.given { fail DecodeError.Corrupt }
+        out.push_bytes(cur[d.given..cur.len()])
+        return
     }
     if out.is_empty() { out = move cur } else { out.push_bytes(cur) }
 }

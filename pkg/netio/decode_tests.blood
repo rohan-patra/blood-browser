@@ -68,3 +68,62 @@ test "a zlib checksum failure is not a request for raw DEFLATE" {
     bad[last] ^= 1
     assert (try run_decoding("deflate", bad, 1024, 3)) is .Err(.Corrupt)
 }
+
+/// What has come out after each part of a body read as it arrives, then after its end.
+priv fn run_live(header: str, parts: [[u8]], limit: u64, open_ended: bool) -> Vec<str> fails { DecodeError } {
+    let .Some(d) = Decoding.from_header(header, limit) else { return [] }
+    d.incremental(open_ended)
+    let seen: Vec<str> = []
+    let out: Vec<u8> = []
+    for p in parts {
+        d.feed(p, mut out)?
+        seen.push(net.own(out.to_str() ?? "?"))
+    }
+    d.finish(mut out)?
+    seen.push(net.own(out.to_str() ?? "?"))
+    seen
+}
+
+test "a stream a script reads is decoded as it is flushed, in Brotli and Zstandard" {
+    // Node's zlib streams, flushed after "one " and after "two ".
+    let br: [[u8]] = [b"\x8b\x01\x80one ", b"\x18\x00\x08two ", b"\x20\x00\x08three\x03"]
+    let zstd: [[u8]] = [b"\x28\xb5\x2f\xfd\x00\x58\x20\x00\x00one ", b"\x20\x00\x00two ", b"\x29\x00\x00three"]
+    assert std.text.join(run_live("zstd", zstd, 1000, true)?, "|") == "one |one two |one two three|one two three"
+    // The last block of a Brotli stream is given out when the answer ends, which it does there.
+    assert std.text.join(run_live("br", br, 1000, true)?, "|") == "one |one two |one two |one two three"
+    // Brotli with a length named is left for the end.
+    assert std.text.join(run_live("br", br, 1000, false)?, "|") == "|||one two three"
+    // Compressed blocks, cut anywhere: nothing comes out that was not sent.
+    let packed: [u8] = b"\x0b\x23\x00\xf8\x8d\xd4\x51\xcd\xe7\xd1\xa0\x4e\xd6\x95\xf4\xb9\x9e\x31\x02\x9b\x20\x60\x4a\x13\xab\xc2\x84\x36\xe6\x1a\x79\x3e\x2a\x76\x51\xe4\x3c\x82\x99\x01\x30\x02\x80\x5f\x52\x01\x24\x26\x35\x21\xc6\x99\x0a\xe0\x80\xf0\x0b\x33\x00\x30\x02\x80\x5f\x4a\x41\xa6\x24\x39\x26\xac\xf8\x32\x00\x03"
+    let line = "alpha beta gamma delta alpha beta gamma delta alpha beta gamma delta\n"
+    let text = "${line}0\n${line}1\n${line}2\n"
+    for step in [1u64, 7u64] {
+        let bytes: Vec<[u8]> = []
+        let at = 0u64
+        while at < packed.len() { bytes.push(packed[at..std.num.min(at + step, packed.len())].clone()); at += step }
+        let seen = run_live("br", bytes, 1000, true)?
+        for s in seen { assert text.starts_with(s) }
+        assert seen[seen.len() - 1] == text
+        // A part that ends where the server flushed gives out all before it.
+        if step == 1 { assert seen.any({ v => !v.is_empty() && v.len() < text.len() }) }
+    }
+}
+
+test "deflate comes out as it arrives, with zlib's wrapper or without" {
+    let text: Vec<u8> = []
+    for i in 0..3000u64 { text.push_bytes(std.bytes.of_str("line $i of the stream\n").view_of()) }
+    for packed in [std.compress.deflate.deflate_zlib(text), std.compress.deflate.deflate(text)] {
+        let half = packed.len() / 2
+        let seen = run_live("deflate", [packed[0..half].clone(), packed[half..packed.len()].clone()], 1_000_000, true)?
+        assert seen[0].len() > 0 && std.bytes.of_str(seen[2]) == text
+    }
+}
+
+test "a flushed stream keeps to the size limit" {
+    let big: Vec<u8> = []
+    for _ in 0..100_000 { big.push(0) }
+    let z = std.compress.zstd.compress(big)
+    assert (try run_live("zstd", [z], 1000, true)) is .Err(.TooLarge)
+    let d = std.compress.deflate.deflate(big)
+    assert (try run_live("deflate", [d], 1000, true)) is .Err(.TooLarge)
+}
