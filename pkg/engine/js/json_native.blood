@@ -134,7 +134,7 @@ priv fn json_revive(mut rt: Runtime, obj: Value, key: Key, reviver: Value, b: [u
 }
 
 priv struct JsonWriter {
-    out: std.bytes.Bytes, gap: Vec<u8>, path: Vec<Value>
+    out: std.bytes.Bytes, gap: Vec<u8>, path: Vec<Value>, at: Vec<Key>
     replacer: Value, filter: bool, names: Vec<Key>
 }
 
@@ -167,7 +167,7 @@ priv fn json_stringify(mut rt: Runtime, v: Value, replacer: Value, space: Value)
         let prefix = rt.substring(pad, 0, std.num.min(rt.str_len(pad), 10))
         gap = rt.to_wtf8(prefix)
     }
-    let w = JsonWriter { out: std.bytes.Bytes.new(), gap, path: [], replacer: if callable { replacer } else { UNDEFINED }, filter, names }
+    let w = JsonWriter { out: std.bytes.Bytes.new(), gap, path: [], at: [], replacer: if callable { replacer } else { UNDEFINED }, filter, names }
     let root = rt.new_object()
     let empty = rt.key("")
     rt.define(root, empty, v)
@@ -225,18 +225,51 @@ priv fn json_write(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key) -> bo
         if v.as_num().is_finite() { w.out.push_str(js.num.to_text(v.as_num())) } else { w.out.push_str("null") }
     } else if v.is_null() { w.out.push_str("null") }
     else if v.is_bool() { w.out.push_str(if v == TRUE { "true" } else { "false" }) }
-    else if v.is_bigint() { fail rt.type_error("Cannot serialize BigInt") }
+    else if v.is_bigint() { fail rt.type_error("Do not know how to serialize a BigInt") }
     else if rt.is_state(v, RAW_JSON) {
         let raw = rt.to_wtf8(rt.hidden(v, 1))
         w.out.push_bytes(raw)
     } else if !v.is_object() || rt.is_callable(v) { return false }
-    else { json_container(mut rt, mut w, v)? }
+    else { json_container(mut rt, mut w, v, k)? }
     if w.out.len() > std.num.min(MAX_STRING.to_u64(), rt.heap_limit) { fail rt.range_error("JSON output too long") }
     true
 }
 
-priv fn json_container(mut rt: Runtime, mut w: JsonWriter, v: Value) fails { Throw } {
-    if w.path.contains(v) { fail rt.type_error("Converting circular structure to JSON") }
+/// V8's account of the loop: where it starts, the steps into it and the key that closes it.
+priv fn json_circle(mut rt: Runtime, w: view JsonWriter, v: Value, last: Key) -> Throw {
+    let start = 0
+    while start < w.path.len() && w.path[start] != v { start += 1 }
+    let from = rt.shown(v)
+    let text = "Converting circular structure to JSON\n    --> starting at object with constructor ${circle_name(from)}"
+    let steps = w.path.len() - start - 1
+    for i in 0..steps {
+        if steps > 3 && i >= 2 && i + 1 < steps {
+            if i == 2 { text.push("\n    |     ...") }
+            continue
+        }
+        let child = w.path[start + i + 1]
+        let step = circle_step(mut rt, w.path[start + i], w.at[start + i + 1])
+        let shown = rt.shown(child)
+        text.push("\n    |     $step -> object with constructor ${circle_name(shown)}")
+    }
+    let step = circle_step(mut rt, w.path[w.path.len() - 1], last)
+    text.push("\n    --- $step closes the circle")
+    rt.type_error(text)
+}
+
+priv fn circle_step(mut rt: Runtime, holder: Value, k: Key) -> str {
+    let name = rt.key_text(k)
+    if rt.class_of(holder) == CLASS_ARRAY { "index $name" } else { "property '$name'" }
+}
+
+priv fn circle_name(shown: view str) -> str {
+    if shown == "[object Array]" { return "'Array'" }
+    if shown.starts_with("#<") { return "'${base.own(shown[2..shown.len() - 1])}'" }
+    "'Function'"
+}
+
+priv fn json_container(mut rt: Runtime, mut w: JsonWriter, v: Value, at: Key) fails { Throw } {
+    if w.path.contains(v) { fail json_circle(mut rt, w, v, at) }
     if rt.nesting >= MAX_DATA_NESTING { fail rt.range_error("Maximum call stack size exceeded") }
     rt.nesting += 1
     defer { rt.nesting -= 1 }
@@ -244,6 +277,7 @@ priv fn json_container(mut rt: Runtime, mut w: JsonWriter, v: Value) fails { Thr
     let keys: Vec<Key> = if array || w.filter { [] } else { enumerable_names(mut rt, v)? }
     let count = if array { rt.length_of(v)? } else if w.filter { w.names.len() } else { keys.len() }
     w.path.push(v)
+    w.at.push(at)
     w.out.push_byte(if array { '[' } else { '{' })
     let any = false
     for i in 0..count {
@@ -266,6 +300,7 @@ priv fn json_container(mut rt: Runtime, mut w: JsonWriter, v: Value) fails { Thr
         if w.out.len() > rt.heap_limit { fail rt.range_error("JSON output too long") }
     }
     w.path.truncate(w.path.len() - 1)
+    w.at.truncate(w.path.len())
     if any { json_indent(mut w) }
     w.out.push_byte(if array { ']' } else { '}' })
 }

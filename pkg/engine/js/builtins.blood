@@ -89,7 +89,10 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     if id == 2 { return object_string(mut rt, this)? }
     if id == 10 { return Value.bool(rt.same_value(x, y)) }
     if id == 14 {
-        if !x.is_object() && !x.is_null() { fail rt.type_error("Invalid prototype") }
+        if !x.is_object() && !x.is_null() {
+                let s = rt.shown(x)
+                fail rt.type_error("Object prototype may only be an Object or null: $s")
+            }
         let o = rt.new_object_with(x, CLASS_OBJECT, 0)
         if !y.is_undefined() { define_properties(mut rt, o, y)? }
         return o
@@ -99,7 +102,10 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
         let result = rt.new_object()
         while rt.step(entries)? is .Some(pair) {
             try {
-                if !pair.is_object() { fail rt.type_error("Expected entry object") }
+                if !pair.is_object() {
+                let s = rt.shown(pair)
+                fail rt.type_error("Iterator value $s is not an entry object")
+            }
                 let name = rt.get(pair, Key.index(0))?
                 let value = rt.get(pair, Key.index(1))?
                 let key = rt.to_key(name)?
@@ -115,17 +121,21 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
         let .Some(d) = rt.get_own(o.ix(), k)? else { return FALSE }
         return Value.bool(id == 3 || d.flags & ENUMERABLE != 0)
     }
-    if (id == 15 || id == 16) && !x.is_object() { fail rt.type_error("Expected object") }
+    if (id == 15 || id == 16) && !x.is_object() {
+        let m = rt.method_name(a)
+        fail rt.type_error("Object.$m called on non-object")
+    }
     let o = rt.to_object(if id < 10 { this } else { x })?
     match id {
         1 => o
         5 => {
             let p = x
-            while p.is_object() {
+            for _ in 0..100_000 {
+                if !p.is_object() { return FALSE }
                 p = rt.proto_of(p.ix())?
                 if p == o { return TRUE }
             }
-            FALSE
+            fail rt.range_error("Maximum call stack size exceeded")
         }
         6 => rt.invoke(this, js.sym.TO_STRING, [])?
         7 | 12 => rt.proto_of(o.ix())?
@@ -133,10 +143,11 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
             let proto = if id == 8 { x } else { y }
             if !proto.is_null() && !proto.is_object() {
                 if id == 8 { return UNDEFINED }
-                fail rt.type_error("Invalid prototype")
+                let s = rt.shown(proto)
+                fail rt.type_error("Object prototype may only be an Object or null: $s")
             }
             let obj = if id == 8 { this } else { x }
-            if obj.is_object() && !rt.set_proto_of(obj.ix(), proto)? { fail rt.type_error("Cannot change prototype") }
+            if obj.is_object() && !rt.set_proto_of(obj.ix(), proto)? { fail rt.proto_refused(obj) }
             if id == 8 { UNDEFINED } else { x }
         }
         11 | 17 => {
@@ -150,7 +161,7 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
             let key = rt.to_key(y)?
             let arg = rt.arg(a, 2)
             let d = rt.to_descriptor(arg)?
-            if !rt.define_own(o.ix(), key, d)? { fail rt.type_error("Cannot redefine property") }
+            if !rt.define_own(o.ix(), key, d)? { fail rt.define_failed(o, key) }
             o
         }
         16 => { define_properties(mut rt, o, y)?; o }
@@ -227,14 +238,21 @@ pub fn Runtime.from_descriptor(mut rt: Runtime, d: Desc) -> Value {
 }
 
 pub fn Runtime.to_descriptor(mut rt: Runtime, o: Value) -> Desc fails { Throw } {
-    if !o.is_object() { fail rt.type_error("Property description must be an object") }
+    if !o.is_object() {
+        let s = rt.shown(o)
+        fail rt.type_error("Property description must be an object: $s")
+    }
     let d = Desc { value: UNDEFINED, get: UNDEFINED, set: UNDEFINED, flags: 0 }
     for k in [js.sym.ENUMERABLE, js.sym.CONFIGURABLE, js.sym.VALUE, js.sym.WRITABLE, js.sym.GET, js.sym.SET] {
         if !rt.has(o, k)? { continue }
         let v = rt.get(o, k)?
         if k == js.sym.VALUE { d.flags |= HAS_VALUE; d.value = v }
         else if k == js.sym.GET || k == js.sym.SET {
-            if !v.is_undefined() && !rt.is_callable(v) { fail rt.type_error("Invalid getter or setter") }
+            if !v.is_undefined() && !rt.is_callable(v) {
+                let which = if k == js.sym.GET { "Getter" } else { "Setter" }
+                let s = rt.shown(v)
+                fail rt.type_error("$which must be a function: $s")
+            }
             if k == js.sym.GET { d.flags |= HAS_GET; d.get = v } else { d.flags |= HAS_SET; d.set = v }
         } else {
             let flag = if k == js.sym.WRITABLE { WRITABLE } else if k == js.sym.ENUMERABLE { ENUMERABLE } else { CONFIGURABLE }
@@ -242,7 +260,10 @@ pub fn Runtime.to_descriptor(mut rt: Runtime, o: Value) -> Desc fails { Throw } 
             if rt.truthy(v) { d.flags |= flag }
         }
     }
-    if d.is_data() && d.is_accessor() { fail rt.type_error("Mixed descriptor") }
+    if d.is_data() && d.is_accessor() {
+        let s = rt.shown(o)
+        fail rt.type_error("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, $s")
+    }
     d
 }
 
@@ -256,7 +277,7 @@ priv fn define_properties(mut rt: Runtime, o: Value, properties: Value) fails { 
         }
     }
     for pair in entries {
-        if !rt.define_own(o.ix(), pair.0, pair.1)? { fail rt.type_error("Cannot define property") }
+        if !rt.define_own(o.ix(), pair.0, pair.1)? { fail rt.define_failed(o, pair.0) }
     }
 }
 
@@ -268,7 +289,9 @@ priv fn integrity(mut rt: Runtime, id: u32, o: Value) -> Value fails { Throw } {
         if id == 29 { return Value.bool(extensible) }
         if extensible { return FALSE }
     } else {
-        if !rt.prevent_extensions(o.ix())? { fail rt.type_error("Cannot prevent extensions") }
+        if !rt.prevent_extensions(o.ix())? {
+            fail rt.type_error(if rt.class_of(o) == CLASS_PROXY { "'preventExtensions' on proxy: trap returned falsish" } else { "Cannot prevent extensions" })
+        }
         if id == 26 { return o }
     }
     let freeze = id == 28 || id == 31
@@ -287,7 +310,7 @@ priv fn integrity(mut rt: Runtime, id: u32, o: Value) -> Value fails { Throw } {
 }
 
 /// What `Function.prototype.toString` says of `f`, whatever the page has put there.
-priv fn function_text(mut rt: Runtime, f: Value) -> Value {
+pub fn function_text(mut rt: Runtime, f: Value) -> Value {
     if rt.class_of(f) == CLASS_FUNCTION {
         let info = rt.funcs[rt.hidden(f, 0).ix()]
         return class_source(mut rt, info)
@@ -302,7 +325,7 @@ priv fn function_text(mut rt: Runtime, f: Value) -> Value {
 }
 
 priv fn function_builtin(mut rt: Runtime, id: u32, a: Args, this: Value, x: Value, y: Value) -> Value fails { Throw } {
-    if id >= 33 && id <= 36 && !rt.is_callable(this) { fail rt.type_error("Not callable") }
+    if id >= 33 && id <= 36 && !rt.is_callable(this) { fail not_called(mut rt, id, this) }
     match id {
         32 => dynamic_function(mut rt, P_FUNCTION, a)?
         33 => {
@@ -311,7 +334,7 @@ priv fn function_builtin(mut rt: Runtime, id: u32, a: Args, this: Value, x: Valu
         }
         34 => {
             if y.is_nullish() { return rt.call_open(this, x, [])? }
-            if !y.is_object() { fail rt.type_error("Invalid arguments list") }
+            if !y.is_object() { fail rt.type_error("CreateListFromArrayLike called on non-object") }
             // Getters of a list that isn't an array make values nobody else holds until the call.
             rt.no_gc += 1
             let list = try elements(mut rt, y)
@@ -341,7 +364,7 @@ priv fn function_builtin(mut rt: Runtime, id: u32, a: Args, this: Value, x: Valu
         }
         36 => function_text(mut rt, this)
         37 => ordinary_instance(mut rt, this, x)?
-        38 => { fail rt.type_error("Restricted function property") }
+        38 => { fail rt.type_error("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them") }
         40 => {
             let value = Value.bool(rt.truthy(x))
             if rt.new_target.is_undefined() { return value }
@@ -352,11 +375,14 @@ priv fn function_builtin(mut rt: Runtime, id: u32, a: Args, this: Value, x: Valu
         }
         41 | 42 => {
             let v = if rt.class_of(this) == CLASS_BOOLEAN { rt.hidden(this, 0) } else { this }
-            if !v.is_bool() { fail rt.type_error("Not a Boolean") }
+            if !v.is_bool() {
+        let m = rt.method_name(a)
+        fail rt.type_error("Boolean.prototype.$m requires that 'this' be a Boolean")
+    }
             if id == 41 { v } else { rt.to_string(v)? }
         }
         43 => {
-            if !this.is_object() { fail rt.type_error("Invalid Error receiver") }
+            if !this.is_object() { fail rt.incompatible("Error.prototype.toString", this) }
             let name = rt.get(this, js.sym.NAME)?
             let left = if name.is_undefined() { rt.str("Error") } else { rt.to_string(name)? }
             let message = rt.get(this, js.sym.MESSAGE)?
@@ -376,4 +402,14 @@ priv fn function_builtin(mut rt: Runtime, id: u32, a: Args, this: Value, x: Valu
             evaluate_string(mut rt, s, env, rt.global(), js.parse.Options {})?
         }
     }
+}
+
+/// `Function.prototype`'s methods on something that can't be called.
+priv fn not_called(mut rt: Runtime, id: u32, this: Value) -> Throw {
+    if id == 35 { return rt.type_error("Bind must be called on a function") }
+    if id == 36 { return rt.type_error("Function.prototype.toString requires that 'this' be a Function") }
+    let name = if id == 33 { "call" } else { "apply" }
+    let s = rt.shown(this)
+    let kind = if this.is_nullish() { "undefined" } else if this.is_number() { "a number" } else if this.is_string() { "a string" } else if this.is_bool() { "a boolean" } else { "an object" }
+    rt.type_error("Function.prototype.$name was called on $s, which is $kind and not a function")
 }

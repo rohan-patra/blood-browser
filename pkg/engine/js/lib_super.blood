@@ -39,7 +39,7 @@ priv fn bind_super_this(mut rt: Runtime, frame: Frame, obj: Value) fails { Throw
     let info = rt.funcs[frame.func]
     let arrow = rt.units[info.unit].tree.funcs[info.index].kind is .Arrow
     let current = if at == 0 { rt.stack[frame.base + 2] } else { rt.val(at) }
-    if !current.is_empty() { fail rt.reference_error("Duplicate super call") }
+    if !current.is_empty() { fail rt.reference_error("Super constructor may only be called once") }
     // The following write_ref initializes the captured slot before fields run.
     if !arrow { rt.stack[frame.base + 2] = obj }
 }

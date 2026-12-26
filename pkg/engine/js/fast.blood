@@ -128,7 +128,7 @@ priv fn accessor_hit(mut rt: Runtime, site: u32, o: Value, x: Value, get: bool, 
     let pair = rt.heap[if rt.sites[site].slot == OWN_ACCESS { own_address(rt, o.ix(), at) } else { at }].to_u32()
     let f = Value { bits: rt.heap[pair + (if get { 1 } else { 2 })] }
     if f.is_undefined() {
-        if !get && strict { let name = rt.key_text(rt.sites[site].key); fail rt.type_error("Cannot assign to read only property '$name' of object") }
+        if !get && strict { fail rt.write_refused(o, rt.sites[site].key) }
         return UNDEFINED
     }
     call_accessor(mut rt, f, o, x, get)?

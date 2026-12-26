@@ -59,7 +59,7 @@ priv fn helper_arg(mut rt: Runtime, id: u32, x: Value) -> Value fails { Throw } 
         if n != n || count < 0.0 || (n != js.num.INF && count > 9007199254740991.0) { fail rt.range_error("Invalid iterator limit") }
         return Value.num(count)
     }
-    if id != 9 && !rt.is_callable(x) { fail rt.type_error("Callback is not callable") }
+    if id != 9 && !rt.is_callable(x) { fail rt.not_function(x) }
     x
 }
 
@@ -67,7 +67,7 @@ priv fn iterator_helper(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
     let this = rt.this(a)
     let x = rt.arg(a, 0)
     if id == 0 {
-        if rt.new_target.is_undefined() || rt.new_target == rt.callee(a) { fail rt.type_error("Iterator is abstract") }
+        if rt.new_target.is_undefined() || rt.new_target == rt.callee(a) { fail rt.type_error(if rt.new_target.is_undefined() { "Constructor Iterator requires 'new'" } else { "Abstract class Iterator not directly constructable" }) }
         let p = rt.proto_from_new_target(P_ITERATOR)?
         return rt.new_object_with(p, CLASS_OBJECT, 0)
     }

@@ -171,10 +171,10 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
     }
     let this = rt.stack[args + 1]
     let kind = info.kind
-    if (kind is .ClassConstructor | .DerivedConstructor) && !target.is_object() { fail rt.type_error("Class constructor requires new") }
+    if (kind is .ClassConstructor | .DerivedConstructor) && !target.is_object() { fail rt.class_called(rt.stack[args]) }
     if kind is .DerivedConstructor { this = EMPTY }
     else if target.is_object() {
-        if !info.ctor { fail rt.type_error("Not a constructor") }
+        if !info.ctor { fail rt.type_error("${callee_text(mut rt, true)} is not a constructor") }
         let p = rt.get(target, js.sym.PROTOTYPE)?
         if !p.is_object() { p = default_prototype(mut rt, target, P_OBJECT)? }
         this = rt.new_object_with(p, CLASS_OBJECT, 0)
@@ -459,7 +459,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let v = Value { bits: rt.heap[env_slot(rt, scope_out(rt, rt.stack[base + 1], b), c)] }
                 if v.is_empty() {
                     rt.frames[fi].pc = pc
-                    fail rt.reference_error("Cannot access before initialization")
+                    fail rt.not_initialized()
                 }
                 rt.stack[dst] = v
             }
@@ -467,7 +467,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let at = env_slot(rt, scope_out(rt, rt.stack[base + 1], b >> 1), c)
                 if b & 1 == 0 && (Value { bits: rt.heap[at] }).is_empty() {
                     rt.frames[fi].pc = pc
-                    fail rt.reference_error("Cannot access before initialization")
+                    fail rt.not_initialized()
                 }
                 rt.heap[at] = rt.stack[dst].bits
             }
@@ -488,7 +488,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             LEAVE => { rt.stack[dst] = Value { bits: rt.heap[rt.stack[dst].ix() + 2] } }
             CLEAR => { for i in 0u32..b { rt.stack[dst + i] = if c == 0 { UNDEFINED } else { EMPTY } } }
             COERCIBLE => {
-                if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail rt.type_error("Cannot destructure null or undefined") }
+                if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail destructured(mut rt, frame, rt.stack[dst], b, c) }
             }
             RARE => {
                 rt.frames[fi].pc = pc
@@ -780,6 +780,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     base = frame.base
                     pc = frame.pc
                 } else if kind == CLASS_NATIVE {
+                    if op == NEW && !rt.is_constructor(f) { fail rt.type_error("${callee_text(mut rt, true)} is not a constructor") }
                     if op != NEW {
                         let q = quick_number(rt, f)
                         if q != 0 {
@@ -859,14 +860,14 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     defer { rt.realm = saved }
                     let info = rt.funcs[frame.func]
                     if !v.is_undefined() && rt.units[info.unit].tree.funcs[info.index].kind is .DerivedConstructor {
-                        fail rt.type_error("Derived constructor returned a primitive")
+                        fail rt.type_error("Derived constructors may only return object or undefined")
                     }
                     v = rt.stack[base + 2]
                     if v.is_empty() {
                         let slot = shared_this_slot(mut rt, frame)
                         if slot != 0 { v = rt.val(slot) }
                     }
-                    if v.is_empty() { fail rt.reference_error("super() has not been called") }
+                    if v.is_empty() { fail rt.reference_error("Must call super constructor in derived class before accessing 'this' or returning from derived constructor") }
                 }
                 if frame.flags & FRAME_RESUMED != 0 && rt.hidden(frame.new_target, G_ASYNC).is_undefined() {
                     let g = frame.new_target
@@ -1009,6 +1010,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         OBJECT => { out = rt.new_object() }
         SPREAD => {
             let v = rt.stack[base + b]
+            iterable_syntax(mut rt, v)?
             let it = rt.iterate(v)?
             while rt.step(it)? is .Some(item) { rt.array_push(x, item) }
             return
@@ -1077,7 +1079,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             } else {
                 let o = rt.to_object(obj)?
                 let ok = rt.delete(o, k)?
-                if !ok && info.strict { fail rt.type_error("Cannot delete property") }
+                if !ok && info.strict { fail rt.delete_refused(o, k) }
                 out = Value.bool(ok)
             }
         }
@@ -1136,12 +1138,12 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             return
         }
         CHECK => {
-            if x.is_empty() { fail rt.reference_error("Cannot access before initialization") }
+            if x.is_empty() { fail rt.not_initialized() }
             return
         }
         CONST_ERR => {
             if c == 1 && !info.strict { return }
-            fail rt.type_error("Assignment to constant variable")
+            fail rt.type_error("Assignment to constant variable.")
         }
         RESOLVE => {
             let key = rt.unit_key(unit, b)
@@ -1167,7 +1169,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
                     if !lexical && obj != global && !rt.has(obj, key)? {
                         if info.strict { fail rt.reference_error("Binding has been deleted") }
                     } else { out = rt.get(obj, key)? }
-                    if out.is_empty() { fail rt.reference_error("Cannot access before initialization") }
+                    if out.is_empty() { fail rt.not_initialized() }
                 }
             } else if op == DEL_NAME {
                 if lexical {
@@ -1177,9 +1179,9 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             } else {
                 if lexical {
                     if rt.get_own(obj.ix(), key)? is .Some(d) {
-                        if !init && d.value.is_empty() { fail rt.reference_error("Cannot access before initialization") }
+                        if !init && d.value.is_empty() { fail rt.not_initialized() }
                         if !init && !info.strict && d.flags & 7 == ENUMERABLE { return }
-                        if !init && d.flags & WRITABLE == 0 { fail rt.type_error("Assignment to constant variable") }
+                        if !init && d.flags & WRITABLE == 0 { fail rt.type_error("Assignment to constant variable.") }
                         rt.define_flags(obj, key, x, d.flags & 7)
                     }
                 } else {
@@ -1260,6 +1262,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         }
         ITER => {
             let src = rt.stack[base + b]
+            iterable_syntax(mut rt, src)?
             let it = rt.iterate(src)?
             out = rt.new_state_object(NULL, 0, [it.object, it.next, FALSE])
         }
@@ -1392,4 +1395,32 @@ priv fn enumerate(mut rt: Runtime, src: Value) -> Value fails { Throw } {
         o = rt.proto_of(o.ix())?
     }
     result
+}
+
+/// `for of`, spread and array patterns word a primitive without its type.
+priv fn iterable_syntax(mut rt: Runtime, v: Value) fails { Throw } {
+    if v.is_object() || v.is_string() { return }
+    let s = rt.shown(v)
+    fail rt.type_error("$s is not iterable")
+}
+
+/// `const {a} = null`, and `null.a += 1`. `b` is the pattern's first name (plus one) or, with `c`, the
+/// register holding the key that was about to be read.
+priv fn destructured(mut rt: Runtime, frame: Frame, v: Value, b: u32, c: u32) -> Throw {
+    let what = if v.is_null() { "null" } else { "undefined" }
+    if c != 0 {
+        let k = rt.shown(rt.stack[frame.base + b])
+        return rt.type_error("Cannot read properties of $what (reading '$k')")
+    }
+    if b == 0 { return rt.type_error("Cannot destructure '$what' as it is $what.") }
+    let name = base.own(std.text.from_utf8_slice(rt.units[rt.funcs[frame.func].unit].tree.str(b - 1)) ?? "")
+    rt.type_error("Cannot destructure property '$name' of '$what' as it is $what.")
+}
+
+pub fn Runtime.class_called(mut rt: Runtime, f: Value) -> Throw {
+    rt.unlazy(f.ix())
+    let name = stack_data(mut rt, f, js.sym.NAME)
+    if !name.is_string() || rt.str_len(name) == 0 { return rt.type_error("Class constructors cannot be invoked without 'new'") }
+    let s = rt.to_utf8(name)
+    rt.type_error("Class constructor $s cannot be invoked without 'new'")
 }

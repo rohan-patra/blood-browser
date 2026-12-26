@@ -581,8 +581,7 @@ pub fn Runtime.proto_of_primitive(rt: Runtime, v: Value) -> Value {
 /// `v[key] = x` in strict code: throws a TypeError when it doesn't work.
 pub fn Runtime.set(mut rt: Runtime, v: Value, key: Key, x: Value) fails { Throw } {
     if !rt.try_set(v, key, x)? {
-        let name = rt.key_text(key)
-        fail rt.type_error("Cannot assign to read only property '$name' of object")
+        fail rt.write_refused(v, key)
     }
 }
 
@@ -619,10 +618,7 @@ pub fn Runtime.delete(mut rt: Runtime, o: Value, key: Key) -> bool fails { Throw
 pub fn Runtime.get_method(mut rt: Runtime, v: Value, key: Key) -> Value fails { Throw } {
     let f = rt.get(v, key)?
     if f.is_nullish() { return UNDEFINED }
-    if !rt.is_callable(f) {
-        let t = rt.key_text(key)
-        fail rt.type_error("$t is not a function")
-    }
+    if !rt.is_callable(f) { fail rt.not_function(f) }
     f
 }
 

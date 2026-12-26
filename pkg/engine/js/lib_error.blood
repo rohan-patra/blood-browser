@@ -77,7 +77,7 @@ priv fn error_builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw 
 
 /// Never execute user code from the error path, even if an Error
 /// prototype has a getter or a revoked proxy in its prototype chain.
-priv fn stack_data(mut rt: Runtime, o: Value, k: Key) -> Value {
+pub fn stack_data(mut rt: Runtime, o: Value, k: Key) -> Value {
     let obj = o
     for _ in 0..32 {
         if !obj.is_object() || rt.class_of(obj) == CLASS_PROXY { break }
@@ -135,7 +135,7 @@ priv fn value_text(mut rt: Runtime, v: Value) -> str {
 
 /// The function or class of the call that is running, as its source has it: `a.b` in `a.b()`. What isn't
 /// a name is "(intermediate value)".
-priv fn callee_text(mut rt: Runtime, made: bool) -> str {
+pub fn callee_text(mut rt: Runtime, made: bool) -> str {
     let none = "(intermediate value)"
     if rt.frames.is_empty() { return none }
     let frame = rt.frames[rt.frames.len() - 1]
@@ -404,4 +404,108 @@ priv fn stack_text(mut rt: Runtime, e: Value, skip: Value) -> Value {
         left -= 1
     }
     rt.str(text)
+}
+
+/// A value as V8 writes it into a message, without running any of the page's code.
+pub fn Runtime.shown(mut rt: Runtime, v: Value) -> str {
+    if !v.is_object() { return value_text(mut rt, v) }
+    if rt.class_of(v) == CLASS_ARRAY { return "[object Array]" }
+    if rt.class_of(v) != CLASS_PROXY && rt.is_callable(v) {
+        let text = function_text(mut rt, v)
+        return rt.to_utf8(text)
+    }
+    let name = constructor_name(mut rt, v)
+    "#<$name>"
+}
+
+/// The same with the type in front, as V8 names the argument a built-in turned down.
+pub fn Runtime.typed_value(mut rt: Runtime, v: Value) -> str {
+    if v.is_undefined() { return "undefined" }
+    if v.is_null() { return "object null" }
+    if v.is_string() { let s = rt.to_utf8(v); return "string \"$s\"" }
+    if v.is_bool() { let s = value_text(mut rt, v); return "boolean $s" }
+    if v.is_number() { let s = value_text(mut rt, v); return "number $s" }
+    if v.is_symbol() { return "symbol" }
+    if v.is_bigint() { return "bigint" }
+    if rt.is_callable(v) { "function" } else { "object" }
+}
+
+priv fn constructor_name(mut rt: Runtime, v: Value) -> str {
+    let o = v
+    for _i in 0..64 {
+        if !o.is_object() || rt.class_of(o) == CLASS_PROXY { break }
+        let c = stack_data(mut rt, o, js.sym.CONSTRUCTOR)
+        if c.is_object() {
+            let n = stack_data(mut rt, c, js.sym.NAME)
+            if n.is_string() && rt.str_len(n) != 0 { return rt.to_utf8(n) }
+        }
+        o = rt.proto_of(o.ix()) catch { Throw { .. } => break }
+    }
+    "Object"
+}
+
+/// The name of the built-in that is running, for "X.prototype.name called on ...".
+pub fn Runtime.method_name(mut rt: Runtime, a: Args) -> str {
+    let f = rt.callee(a)
+    if rt.class_of(f) != CLASS_NATIVE { return "" }
+    rt.to_utf8(rt.hidden(f, 1))
+}
+
+pub fn Runtime.not_function(mut rt: Runtime, v: Value) -> Throw {
+    let t = rt.typed_value(v)
+    rt.type_error("$t is not a function")
+}
+
+/// What a built-in says of an argument it can't iterate.
+pub fn Runtime.not_iterable(mut rt: Runtime, v: Value) -> Throw {
+    let t = rt.typed_value(v)
+    rt.type_error("$t is not iterable (cannot read property Symbol(Symbol.iterator))")
+}
+
+pub fn Runtime.incompatible(mut rt: Runtime, method: str, v: Value) -> Throw {
+    let t = rt.shown(v)
+    rt.type_error("Method $method called on incompatible receiver $t")
+}
+
+/// DefineProperty said no.
+pub fn Runtime.define_failed(mut rt: Runtime, o: Value, key: Key) -> Throw {
+    let name = rt.key_text(key)
+    if rt.class_of(o) == CLASS_PROXY { return rt.type_error("'defineProperty' on proxy: trap returned falsish for property '$name'") }
+    let fresh = (try rt.get_own(o.ix(), key)) is .Ok(.None)
+    if fresh && (try rt.is_extensible(o.ix())) is .Ok(false) { return rt.type_error("Cannot define property $name, object is not extensible") }
+    rt.type_error("Cannot redefine property: $name")
+}
+
+/// SetPrototypeOf said no.
+pub fn Runtime.proto_refused(mut rt: Runtime, o: Value) -> Throw {
+    if rt.class_of(o) == CLASS_PROXY { return rt.type_error("'setPrototypeOf' on proxy: trap returned falsish") }
+    if (try rt.is_extensible(o.ix())) is .Ok(false) {
+        let t = rt.shown(o)
+        return rt.type_error("$t is not extensible")
+    }
+    rt.type_error("Cyclic __proto__ value")
+}
+
+/// A strict write that didn't take.
+pub fn Runtime.write_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
+    let name = rt.key_text(key)
+    let t = rt.shown(o)
+    if o.is_object() && rt.class_of(o) != CLASS_PROXY && (try rt.get_own(o.ix(), key)) is .Ok(.None) &&
+        (try rt.is_extensible(o.ix())) is .Ok(false) {
+        return rt.type_error("Cannot add property $name, object is not extensible")
+    }
+    rt.type_error("Cannot assign to read only property '$name' of object '$t'")
+}
+
+pub fn Runtime.delete_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
+    let name = rt.key_text(key)
+    let t = rt.shown(o)
+    rt.type_error("Cannot delete property '$name' of $t")
+}
+
+/// A binding read before its declaration ran. The name is the source's at the running instruction.
+pub fn Runtime.not_initialized(mut rt: Runtime) -> Throw {
+    let name = callee_text(mut rt, false)
+    if name.starts_with("(") { return rt.reference_error("Cannot access before initialization") }
+    rt.reference_error("Cannot access '$name' before initialization")
 }

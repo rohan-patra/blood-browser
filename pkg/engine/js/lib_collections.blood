@@ -72,7 +72,10 @@ priv fn add_collection_item(mut rt: Runtime, o: Value, adder: Value, item: Value
     if set {
         let _ = rt.call(adder, o, [item])?
     } else {
-        if !item.is_object() { fail rt.type_error("Map iterator value is not an entry object") }
+        if !item.is_object() {
+            let s = rt.shown(item)
+            fail rt.type_error("Iterator value $s is not an entry object")
+        }
         let k = rt.get(item, Key.index(0))?
         let v = rt.get(item, Key.index(1))?
         let _ = rt.call(adder, o, [k, v])?
@@ -128,7 +131,10 @@ priv fn collection_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
     let y = rt.arg(a, 1)
     if id >= 64 { return weak_call(mut rt, op, set, this, x, y)? }
     if op == 0 {
-        if rt.new_target.is_undefined() { fail rt.type_error("Collection requires new") }
+        if rt.new_target.is_undefined() {
+            let m = rt.method_name(a)
+            fail rt.type_error("Constructor $m requires 'new'")
+        }
         let proto = rt.proto_from_new_target(P_MAP + id / 32)?
         let o = ordered_new(mut rt, proto, class)
         return fill_collection(mut rt, o, x, set)?
@@ -136,7 +142,11 @@ priv fn collection_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
     if op == 22 || op == 23 { return group_items(mut rt, x, y, op == 22)? }
     if op == 7 { return this }
     if op == 14 { return collection_next(mut rt, this, kind)? }
-    if rt.class_of(this) != class { fail rt.type_error("Incompatible collection receiver") }
+    if rt.class_of(this) != class {
+        let m = rt.method_name(a)
+        let kind = if class == CLASS_MAP { "Map" } else { "Set" }
+        fail rt.incompatible("$kind.prototype.$m", this)
+    }
     if op == 8 {
         let old = rt.hidden(this, 0).ix()
         if old != 0 { rt.retire(old, old + 1 + rt.list_cap(old)) }
@@ -145,7 +155,7 @@ priv fn collection_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
     }
     if op == 9 { return Value.uint(ordered_size(rt, this).to_u64()) }
     if op == 10 {
-        if !rt.is_callable(x) { fail rt.type_error("Callback is not callable") }
+        if !rt.is_callable(x) { fail rt.not_function(x) }
         let cursor = OrderedCursor {}
         loop {
             let at = ordered_next(rt, this, mut cursor)
@@ -159,7 +169,7 @@ priv fn collection_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
         let ip = rt.proto(if set { P_SET_ITERATOR } else { P_MAP_ITERATOR })
         return rt.new_state_object(ip, kind, [this, Value.raw(0), Value.raw(0), Value.raw(op.to_u64())])
     }
-    if op == 6 && !rt.is_callable(y) { fail rt.type_error("Callback is not callable") }
+    if op == 6 && !rt.is_callable(y) { fail rt.not_function(y) }
     let k = collection_key(x)
     let p = ordered_find(mut rt, this, k)
     if op <= 2 {

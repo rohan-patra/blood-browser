@@ -62,7 +62,14 @@ priv fn array_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     }
     if id == 3 { return lib_array_from(mut rt, this, x, y, z)? }
     if id == 19 || id == 33 {
-        if !x.is_undefined() && !rt.is_callable(x) { fail rt.type_error("Invalid compare function") }
+        if !x.is_undefined() && !rt.is_callable(x) {
+            let s = rt.shown(x)
+            fail rt.type_error("The comparison function must be either a function or undefined: $s")
+        }
+    }
+    if this.is_nullish() {
+        let m = rt.method_name(a)
+        fail rt.type_error("Array.prototype.$m called on null or undefined")
     }
     let o = rt.to_object(this)?
     if id == 5 {
@@ -243,7 +250,7 @@ priv fn array_slice(mut rt: Runtime, o: Value, lo: u64, hi: u64) -> Value fails 
 
 priv fn array_callback(mut rt: Runtime, o: Value, n: u64, id: u32, a: Args) -> Value fails { Throw } {
     let f = rt.arg(a, 0)
-    if !rt.is_callable(f) { fail rt.type_error("Invalid callback") }
+    if !rt.is_callable(f) { fail rt.not_function(f) }
     let receiver = rt.arg(a, 1)
     let reduce = id == 27 || id == 28
     let acc = if a.argc >= 2 { receiver } else { EMPTY }
@@ -307,7 +314,7 @@ priv fn array_callback(mut rt: Runtime, o: Value, n: u64, id: u32, a: Args) -> V
 }
 
 priv fn delete_required(mut rt: Runtime, o: Value, k: Key) fails { Throw } {
-    if !rt.delete(o, k)? { fail rt.type_error("Cannot delete array element") }
+    if !rt.delete(o, k)? { fail rt.delete_refused(o, k) }
 }
 
 priv fn maybe_element(mut rt: Runtime, o: Value, k: Key) -> Value fails { Throw } {

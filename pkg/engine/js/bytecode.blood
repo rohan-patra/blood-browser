@@ -748,6 +748,17 @@ priv fn write_place(mut b: Builder, u: Unit, p: Place, src: u32, init: bool) {
     else { b.emit(p.op + 1, src, p.base, p.key) }
 }
 
+/// One more than the string id of a pattern's first property name; 0 if it isn't written as a name.
+priv fn first_name(u: Unit, list: u32) -> u32 {
+    for x in u.tree.list(list) {
+        let item = u.tree.nodes[x]
+        if item.op is .PatRest { return 0 }
+        let key = u.tree.nodes[item.a]
+        return if key.op is .Str { key.a + 1 } else { 0 }
+    }
+    0
+}
+
 priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool) {
     if !b.error.is_empty() { return }
     let n = u.tree.nodes[id]
@@ -762,7 +773,7 @@ priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool) {
             pattern(mut b, u, n.a, value, init)
         }
         .PatObject => {
-            b.emit(COERCIBLE, value, 0, 0)
+            b.emit(COERCIBLE, value, first_name(u, n.a), 0)
             let used = b.reg()
             b.emit(ARRAY, used, 0, 0)
             for x in u.tree.list(n.a) {
@@ -1034,7 +1045,7 @@ priv fn assignment(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         return
     }
     if p.op == INDEX || p.op == SUPER_GET {
-        b.emit(COERCIBLE, p.base, 0, 0)
+        b.emit(COERCIBLE, p.base, if p.op == INDEX { p.key } else { 0 }, if p.op == INDEX { 1 } else { 0 })
         b.emit(TO_KEY, p.key, p.key, 0)
     }
     read_place(mut b, u, p, dst)

@@ -199,7 +199,11 @@ priv fn promise_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
     let this = rt.this(a)
     match id {
         0 => {
-            if rt.new_target.is_undefined() || !rt.is_callable(arg) { fail rt.type_error("Invalid Promise constructor call") }
+            if rt.new_target.is_undefined() { fail rt.type_error("Promise constructor cannot be invoked without 'new'") }
+            if !rt.is_callable(arg) {
+                let s = rt.shown(arg)
+                fail rt.type_error("Promise resolver $s is not a function")
+            }
             let proto = rt.proto_from_new_target(P_PROMISE)?
             let p = rt.new_promise()
             if proto != rt.proto(P_PROMISE) { rt.change_proto(p.ix(), proto.ix()) }
@@ -217,7 +221,7 @@ priv fn promise_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
             UNDEFINED
         }
         3 => {
-            if rt.class_of(this) != CLASS_PROMISE { fail rt.type_error("Invalid Promise receiver") }
+            if rt.class_of(this) != CLASS_PROMISE { fail rt.incompatible("Promise.prototype.then", this) }
             let ctor = promise_species(mut rt, this)?
             let err = rt.arg(a, 1)
             if ctor == rt.proto(F_PROMISE) { return rt.then(this, arg, err) }
