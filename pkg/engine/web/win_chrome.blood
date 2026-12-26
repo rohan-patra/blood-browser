@@ -23,8 +23,15 @@ fn install_chrome(mut rt: js.Runtime) {
     chrome_method(mut rt, chrome, m, "loadTimes", CHROME_LOAD_TIMES)
     chrome_method(mut rt, chrome, m, "csi", CHROME_CSI)
     win_put(mut rt, chrome, "app", app)
-    let key = rt.key("chrome")
     let g = rt.global()
+    // Chrome lists these two right before `chrome`.
+    for name in ["Temporal", "WebAssembly"] {
+        let key = rt.key(name)
+        let .Ok(.Some(d)) = try rt.get_own(g.ix(), key) else { continue }
+        let .Ok(_) = try rt.delete_own(g.ix(), key) else { continue }
+        let _ = rt.ordinary_define(g.ix(), key, d)
+    }
+    let key = rt.key("chrome")
     rt.define_flags(g, key, chrome, js.ENUMERABLE | js.WRITABLE)
 }
 
