@@ -746,6 +746,24 @@ test "a page's source is placed by the skips and image height, as in Chrome" {
     assert canvas_gives(mut rt, "var r = [up(c, [[3316, 1], [3315, 2]]), up(d, [], 1), up(c, [[3315, 1]], 1), up(c, [[32877, 1], [3314, 3], [3316, 2]], 1), up(c, [[37440, 1], [3316, 2]], 1), up(c, [[32878, 3]], 1)]; g.pixelStorei(3315, 1); g.copyTexImage2D(3553, 0, 32856, 0, 0, 2, 2, 0); r.push(g.getError()); g.bindBuffer(35052, g.createBuffer()); r.push(up(c, [])); r.join(' ')", "0:31.32.41.42 0:10.11.20.21/30.31.40.41 1282:0.0.0.0/0.0.0.0 0:12.13.22.23/32.33.42.43 0:42.43.32.33/22.23.12.13 1282:0.0.0.0/0.0.0.0 0 1282:0.0.0.0")? == true
 }
 
+test "with a profile only a read that is done keeps the shown picture for drawImage" {
+    let p = budget_page()?
+    defer p.close()
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(SHOWN)?
+    let _ = p.evaluate("""
+        const px = new Uint8Array(4), after = async read => { const g = canvas(document).getContext('webgl2'); red(g); let got = seen(g); await frames(); read(g); return got + seen(g) };
+        (async () => {
+            const got = [];
+            for (const read of [g => g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px), g => g.readPixels(0, 0, 1, 1, 1, g.UNSIGNED_BYTE, px), g => g.readPixels(0, 0, -1, 1, g.RGBA, g.UNSIGNED_BYTE, px),
+                    g => { g.bindTexture(g.TEXTURE_2D, g.createTexture()); g.copyTexImage2D(g.TEXTURE_2D, 0, g.RGBA, 0, 0, 1, 1, 0) }, g => g.copyTexImage2D(g.TEXTURE_2D, 0, g.RGBA, 0, 0, 1, 1, 0)]) got.push(await after(read));
+            window.done = got.join(' ');
+        })()
+        """)?
+    p.wait(.Function("window.done"), 5000)?
+    assert p.evaluate("done")? == "\"RR R- R- RR R-\""
+}
+
 priv const SHOWN: str = """
 function red(g) { g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT) }
 function read(g) { const p = new (g.canvas.ownerDocument || document).defaultView.Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, p); return p[0] ? 'R' : p[3] ? 'B' : '-' }

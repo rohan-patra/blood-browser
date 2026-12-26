@@ -31,6 +31,7 @@ pub const FRAMEBUFFER: u32 = 7
 pub const RENDERBUFFER: u32 = 8
 
 priv fn error(mut g: Context, code: u32) -> Reply {
+    g.refused = true
     if g.error == 0 { g.error = code }
     // Chrome keeps one flag for each kind of error.
     else if g.settings.chrome && code != g.error && !g.later.contains(code) { g.later.push(code) }

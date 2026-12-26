@@ -24,6 +24,8 @@ pub struct Context {
     error: u32 = 0
     /// The other kinds of error not yet read, in the order they came. Only with a Chrome profile.
     later: Vec<u32> = []
+    /// Set by any error: what tells a `copyTex*` that was refused from one that was done.
+    pub refused: bool = false
     indices32: bool = false
     state: State = State {}
     target: Target = Target {}

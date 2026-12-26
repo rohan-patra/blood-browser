@@ -191,6 +191,7 @@ priv fn gl_context(mut rt: js.Runtime, backing: js.Value, owner: js.Value, attrs
 /// Gives also whether the call changed the canvas.
 priv fn gl_apply(mut c: Drawing, name: str, args: webgl.Args, deadline: u64) -> (webgl.Reply, bool) {
     c.gl[0].state.deadline_ns = deadline
+    c.gl[0].state.refused = false
     let result = webgl.execute(mut c.gl[0].state,name,args)
     let drew = c.gl[0].state.dirty()
     if drew {
@@ -202,7 +203,7 @@ priv fn gl_apply(mut c: Drawing, name: str, args: webgl.Args, deadline: u64) -> 
         c.gl[0].copied = false
         c.gl[0].kept = false
     }
-    if name == "readPixels" || name.starts_with("copyTex") { c.gl[0].kept = c.gl[0].emptied && c.gl[0].copied }
+    if (name == "readPixels" || name.starts_with("copyTex")) && !c.gl[0].state.refused { c.gl[0].kept = c.gl[0].emptied && c.gl[0].copied }
     (move result, drew)
 }
 priv fn gl_run(mut rt: js.Runtime, r: Ref, name: str, args: webgl.Args) -> webgl.Reply {
