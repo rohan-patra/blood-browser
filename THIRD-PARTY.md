@@ -22,6 +22,7 @@ The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. 
 | Audio processing after Chromium's source | `pkg/webaudio` | BSD 3-Clause and BSD 2-Clause, copyright The Chromium Authors, Google Inc. and Intel Inc. ([sources, notices and texts](pkg/webaudio/LICENSE-chromium)) |
 | The FFT of rustfft's AVX planner, which Chrome runs | `pkg/webaudio/fft.blood` | MIT or Apache-2.0, taken under MIT, copyright 2015 The RustFFT Developers ([text](#rustfft)) |
 | `log10f` after Newlib's `ef_log10.c` (Sun's fdlibm, converted to float by Ian Lance Taylor) and `logf` after Arm's optimized-routines (commit 6798b50) | `pkg/webaudio/math.blood` | [Sun's notice](#newlib-log10f); MIT, copyright 2017-2019 Arm Limited ([text](#arm-optimized-routines)) |
+| The angles of `arc()` and `ellipse()` after Blink's `canvas_path.cc` | `pkg/engine/web/canvas_path.blood` | BSD 2-Clause, copyright Apple Inc. and others ([notices and text](#blink-canvas-paths)) |
 | Gradient dither and angle, blend modes and the text contrast table after Skia | `pkg/raster/shade.blood`, `pkg/raster/blit.blood`, `pkg/paint/text.blood` | BSD 3-Clause, copyright Google Inc. ([text](#skia)) |
 | Interface definitions of the web standards, from web-platform-tests | `tools/idl/*.idl` except `webaudio.idl`, and the bindings generated from them | BSD 3-Clause, copyright web-platform-tests contributors; W3C and WHATWG specification terms |
 | Web Audio interface definitions, from Chromium's IDL | `tools/idl/webaudio.idl` and the bindings generated from it | BSD 3-Clause and BSD 2-Clause, copyright Google Inc., Apple Inc. and The Chromium Authors ([files, notices and texts](pkg/webaudio/LICENSE-chromium)) |
@@ -195,6 +196,42 @@ at commit 9eb1a31a98493915dc324021054e5817cbef2444, whose header says:
 
 The LISTEN database was measured by IRCAM (Institut de Recherche et Coordination
 Acoustique/Musique) with AKG: http://recherche.ircam.fr/equipes/salles/listen/.
+
+## Blink canvas paths
+
+`cv_sweep` in `pkg/engine/web/canvas_path.blood` follows `CanonicalizeAngle` and `AdjustEndAngle` of
+`third_party/blink/renderer/modules/canvas/canvas2d/canvas_path.cc` in Chromium.
+
+Copyright (C) 2004-2012 Apple Inc. All rights reserved.
+Copyright (C) 2008, 2010 Nokia Corporation and/or its subsidiary(-ies)
+Copyright (C) 2007 Alp Toker <alp@atoker.com>
+Copyright (C) 2008 Eric Seidel <eric@webkit.org>
+Copyright (C) 2008 Dirk Schulze <krit@webkit.org>
+Copyright (C) 2010 Torch Mobile (Beijing) Co. Ltd. All rights reserved.
+Copyright (C) 2012, 2013 Intel Corporation. All rights reserved.
+Copyright (C) 2012, 2013 Adobe Systems Incorporated. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDER "AS IS" AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Skia
 
