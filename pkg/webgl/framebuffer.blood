@@ -53,16 +53,17 @@ priv struct Frames {
 priv fn rb_size(r: Renderbuffer) -> u64 {
     r.target.color.len()+4*(r.target.fp.len()+r.target.depth.len())+r.target.stencil.len()
 }
-/// `both`, WebGL1's depth-stencil point, is last: whoever draws looks at the first eight.
-priv fn attachments_of(f: Frame) -> [Attachment;9] {
-    [f.color,f.depth,f.stencil,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4],f.both]
+/// Without `both`, WebGL1's depth-stencil point: whoever draws has `framed` it first.
+priv fn attachments_of(f: Frame) -> [Attachment;8] {
+    [f.color,f.depth,f.stencil,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4]]
 }
 /// Whether any framebuffer has this image attached.
 priv fn held_by_framebuffer(g: Context, kind: u32, id: u32) -> bool {
     for i in 1..g.frames.fb.len() {
         let attached = attachments_of(g.frames.fb[i])
         for j in 0u32..9 {
-            if attached[j].kind == kind && attached[j].id == id { return true }
+            let a = if j == 8 { g.frames.fb[i].both } else { attached[j] }
+            if a.kind == kind && a.id == id { return true }
         }
     }
     false
@@ -89,7 +90,7 @@ priv fn detach_deleted(mut g: Context, kind: u32, id: u32) -> bool {
 priv fn release_unheld(mut g: Context, had: Frame) {
     let attached = attachments_of(had)
     for j in 0u32..9 {
-        let a = attached[j]
+        let a = if j == 8 { had.both } else { attached[j] }
         if a.id == 0 { continue }
         if a.kind == TEXTURE && a.id < g.tex.textures.len() && g.tex.textures[a.id].deleted &&
             !held_by_framebuffer(g,a.kind,a.id) {

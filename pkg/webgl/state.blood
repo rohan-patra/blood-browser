@@ -189,12 +189,12 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x9243 => .Int(37444)
         0x0cf5 => .Int(g.tex.unpack.to_i32())
         0x0d05 => .Int(g.tex.pack.to_i32())
-        0x8b9b | 0x8b9a if g.settings.chrome && read_format(g).store == 4 => {
-            let pair = integer_read(read_format(g))
+        0x8b9b | 0x8b9a => {
+            let format = read_format(g)
+            let pair = if g.settings.chrome && format.store == 4 { integer_read(format) }
+                else { (if g.target.format.store == 4 { 36249u32 } else { 6408 },5121u32) }
             .Int((if k == 0x8b9b { pair.0 } else { pair.1 }).to_i32())
         }
-        0x8b9b => .Int(if g.target.format.store == 4 { 36249 } else { 6408 })
-        0x8b9a => .Int(5121)
         0x84e0 => .Int(33984+g.tex.active.to_i32())
         _ => { let _ = error(mut g,1280); .Null }
     }
