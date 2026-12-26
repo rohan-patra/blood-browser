@@ -52,7 +52,7 @@ try {
   // The tabs are there already, so a client can't have the browser be another one.
   const other = await open(lines[2] + '/session');
   await assert.rejects(other.send('session.new', { capabilities: { alwaysMatch: { 'blood:profile': 'chrome_120' } } }), /session not created.*--profile/);
-  assert.equal((await other.send('session.new', { capabilities: { alwaysMatch: { 'blood:profile': 'none' } } })).capabilities.browserVersion, '151.0.0.0');
+  assert.equal((await other.send('session.new', { capabilities: { firstMatch: [{ 'blood:profile': 'chrome_120' }, { 'blood:profile': 'none' }] } })).capabilities.browserVersion, '151.0.0.0');
   await other.send('session.end');
 
   // Over DevTools it's the same browser as well.

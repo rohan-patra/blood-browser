@@ -97,6 +97,27 @@ export async function profiles(bin, run, check, base) {
     check('profiles: Blood.setProfile none', !is(said, chrome) && !is(said, older) && JSON.parse(said)[2] === 'undefined', said);
     const refused = await call('Blood.setProfile', { profile: 'netscape' }, s).then(() => '', (e) => e.message);
     check('profiles: Blood.setProfile refuses an unknown name', refused.includes('blood-browser profiles'), refused);
+    // Windows of one process: the first is closed, the second changes, and the third is as the second.
+    const first = await open({});
+    const popup = async (from) => {
+      const before = new Set((await call('Target.getTargets')).targetInfos.map((t) => t.targetId));
+      await call('Runtime.evaluate', { expression: "void window.open('about:blank')", userGesture: true }, from);
+      for (let i = 0; i < 100; i++) {
+        const t = (await call('Target.getTargets')).targetInfos.find((x) => x.type === 'page' && !before.has(x.targetId));
+        if (t) { const { sessionId } = await call('Target.attachToTarget', { targetId: t.targetId, flatten: true }); await call('Page.enable', {}, sessionId); return sessionId; }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error('no popup');
+    };
+    const second = await popup(first);
+    const { targetInfo } = await call('Target.getTargetInfo', {}, first);
+    await call('Target.closeTarget', { targetId: targetInfo.targetId });
+    await call('Blood.setProfile', { profile: 'none' }, second);
+    await visit(second);
+    const third = await popup(second);
+    const shows = (await call('Runtime.evaluate', { expression: 'navigator.userAgent', returnByValue: true }, third)).result.value;
+    const told = (await call('Browser.getVersion', {}, third)).userAgent;
+    check('profiles: a window of a page whose opener is closed', shows === told && told !== older, `${shows} | ${told}`);
     const own = await open({ bloodProfile: 'chrome' });
     said = await visit(own);
     check('profiles: a browser context with its own', is(said, chrome), said);

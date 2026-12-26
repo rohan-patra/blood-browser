@@ -273,6 +273,12 @@ try:
     assert [e['params']['data']['value'] for e in events if e['method'] == 'script.message'] == ['first', 'second'], events
     js('w.close()')
     send('script.removePreloadScript', script=preload)
+    # A script goes with the tab it was for, and removing it then is no error.
+    for _ in range(5):
+        other = send('browsingContext.create', type='tab')['context']
+        gone = send('script.addPreloadScript', functionDeclaration='()=>{}', contexts=[other])['script']
+        send('script.evaluate', expression='void setTimeout(()=>window.close(),0)', target={'context': other}, awaitPromise=False)
+        send('script.removePreloadScript', script=gone)
     # Sizes: of the content, on the wire and decoded, without the head.
     events.clear()
     js("fetch('/sized').then(r=>r.text())")

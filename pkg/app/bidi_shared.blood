@@ -16,10 +16,6 @@ priv fn join_shared(mut f: Front, i: u64, client: i64, caps: std.json.Value) -> 
     let id = uuid()
     if id == "" { fail wd_error("session not created", "Random source unavailable") }
     let (made, proxy) = driver_match(f, caps, Driver { id: id.clone(), contexts: [], config: f.cfg.page.clone(), shared: true, socket: true })?
-    // Its tabs are there already, and are everybody's.
-    if made.config.profile != f.cfg.page.profile {
-        fail wd_error("session not created", "A shared browser keeps the profile it was started with (--profile). browser.createUserContext takes another")
-    }
     let insecure = made.config.insecure
     let result = driver_answer(f, made, id, proxy, "")
     if insecure { for ctx in 0..f.contexts.len() { browser_tls(mut f, ctx, true) } }

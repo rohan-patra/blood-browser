@@ -228,7 +228,8 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
         }
         "profile" => {
             let name = j_str(v, "name")
-            for i in 0..f.targets.len() { if f.targets[i].live && host_of(f, i) == host_of(f, t) { f.targets[i].profile = name.clone() } }
+            // The one whose process it is may be closed: windows yet to open take theirs from it.
+            for i in 0..f.targets.len() { if host_of(f, i) == host_of(f, t) { f.targets[i].profile = name.clone() } }
             show_profile(mut f, ctx, name)
         }
         "cookies" => {

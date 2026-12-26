@@ -149,15 +149,21 @@ priv fn driver_match(f: Front, caps: std.json.Value, move made: Driver) -> (Driv
     if caps.get_view("firstMatch").is_none() { first = std.json.Value.parse("[{}]") ?? .Null }
     if !first.is_array() || first.len() == 0 { fail invalid_arg("firstMatch") }
     let chosen: Option<Driver> = .None
+    let other = false
     let proxy = if j_has(always,"proxy") { j_at(always,"proxy").encode() } else { "{}" }
     for i in 0..first.len() {
         let .Some(x) = first.at_view(i) else { fail invalid_arg("firstMatch") }
         for k in j_keys(x) { if always.get_view(k).is_some() { fail invalid_arg("Duplicate capability: $k") } }
         let candidate = d.clone()
         if wd_caps(mut candidate, x)? && ok && version_fits(candidate) && chosen.is_none() {
+            // The tabs of a shared browser are there already, and are everybody's.
+            if candidate.shared && candidate.config.profile != f.cfg.page.profile { other = true; continue }
             if j_has(x,"proxy") { proxy = j_at(x,"proxy").encode() }
             chosen = .Some(move candidate)
         }
+    }
+    if chosen.is_none() && other {
+        fail wd_error("session not created", "A shared browser keeps the profile it was started with (--profile). browser.createUserContext takes another")
     }
     d = chosen ?? fail wd_error("session not created", "No matching capabilities")
     if d.config.proxy != "" {

@@ -55,7 +55,8 @@ priv fn bidi_preload(mut f: Front, i: u64, d: u64, client: i64, op: str, v: std.
     else { f.drivers[d].preloads.retain { r => r.id != id } }
     if targets.is_empty() { return .Some(if add { ref.clone() } else { "{}" }) }
     let batch = f.sequence + 1
-    let closed = if !everywhere { "" } else if add { ref.clone() } else { "{}" }
+    // What is gone with its tab is removed all the same.
+    let closed = if !add { "{}" } else if everywhere { ref.clone() } else { "" }
     for t in targets {
         driver_send(mut f,d,i,client,t,op,msg)?
         let n = f.calls.len()-1
