@@ -97,8 +97,11 @@ export async function profiles(bin, run, check, base) {
     check('profiles: Blood.setProfile none', !is(said, chrome) && !is(said, older) && JSON.parse(said)[2] === 'undefined', said);
     const refused = await call('Blood.setProfile', { profile: 'netscape' }, s).then(() => '', (e) => e.message);
     check('profiles: Blood.setProfile refuses an unknown name', refused.includes('blood-browser profiles'), refused);
-    said = await visit(await open({ bloodProfile: 'chrome' }));
+    const own = await open({ bloodProfile: 'chrome' });
+    said = await visit(own);
     check('profiles: a browser context with its own', is(said, chrome), said);
+    const inside = await call('Browser.getVersion', {}, own);
+    check('profiles: a page session is told its own version', inside.userAgent === chrome && !inside.product.startsWith('Chrome/120.'), JSON.stringify(inside));
     const got = await call('Blood.getProfiles');
     check('profiles: Blood.getProfiles', got.profiles.length === info.profiles.length, JSON.stringify(got).slice(0, 200));
     ws.close();
@@ -115,7 +118,23 @@ export async function profiles(bin, run, check, base) {
     await post(`/session/${made.sessionId}/url`, { url: `${base}/who` });
     said = await post(`/session/${made.sessionId}/execute/sync`, { script: `return ${SAY}`, args: [] });
     check('profiles: WebDriver page', is(said, older), JSON.stringify(said));
+    said = await post(`/session/${made.sessionId}/goog/cdp/execute`, { cmd: 'Browser.getVersion', params: {} });
+    check('profiles: WebDriver DevTools version', said.product === `Chrome/${made.capabilities.browserVersion}` && said.userAgent === older, JSON.stringify(said));
     await fetch(`${root}/session/${made.sessionId}`, { method: 'DELETE' });
+    // The version asked for is the profile's, wherever in the capabilities either stands.
+    const ask = async (alwaysMatch, first = {}) => {
+      const s = await post('/session', { capabilities: { alwaysMatch, firstMatch: [first] } });
+      if (s.sessionId) await fetch(`${root}/session/${s.sessionId}`, { method: 'DELETE' });
+      return s.capabilities?.browserVersion ?? s.error;
+    };
+    const wants = [
+      await ask({ browserVersion: made.capabilities.browserVersion, 'blood:profile': 'chrome_120' }),
+      await ask({ browserVersion: '120' }, { 'blood:profile': 'chrome_120' }),
+      await ask({ browserVersion: '151', 'blood:profile': 'chrome_120' }),
+      await ask({ browserVersion: '151' }),
+    ];
+    const v = made.capabilities.browserVersion;
+    check('profiles: WebDriver version asked for', JSON.stringify(wants) === JSON.stringify([v, v, 'session not created', '151.0.0.0']), JSON.stringify(wants));
   } catch (e) { check('profiles: WebDriver', false, `${e.message} ${driver.text()}`); }
   driver.stop();
 

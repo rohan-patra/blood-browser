@@ -36,7 +36,7 @@ priv fn wd_caps(mut d: Driver, caps: std.json.Value) -> bool fails { DriverError
         if v.is_null() { continue }
         match k {
             "browserName" => if !(wd_string(caps, k)? is "chrome" | "blood-browser") { ok = false }
-            "browserVersion" => if !wd_string(caps, k)?.starts_with("151") { ok = false }
+            "browserVersion" => d.wanted = wd_string(caps, k)?
             "platformName" => {
                 let platform = lower_ascii(wd_string(caps,k)?)
                 if platform != "any" && platform != driver_platform() { ok = false }
@@ -133,6 +133,11 @@ priv fn driver_new(mut f: Front, caps: std.json.Value, bidi: bool, host: str) ->
     result
 }
 
+/// Whether the browser a session would get is of the major version it asked for.
+priv fn version_fits(d: Driver) -> bool {
+    d.wanted == "" || d.wanted.split(".")[0] == browser_version(d.config.profile).split(".")[0]
+}
+
 /// `d` as the first of the wanted capabilities that fit would have it, and the proxy they name.
 priv fn driver_match(f: Front, caps: std.json.Value, move made: Driver) -> (Driver, str) fails { DriverError } {
     if !caps.is_object() { fail invalid_arg("Expected capabilities") }
@@ -149,7 +154,7 @@ priv fn driver_match(f: Front, caps: std.json.Value, move made: Driver) -> (Driv
         let .Some(x) = first.at_view(i) else { fail invalid_arg("firstMatch") }
         for k in j_keys(x) { if always.get_view(k).is_some() { fail invalid_arg("Duplicate capability: $k") } }
         let candidate = d.clone()
-        if wd_caps(mut candidate, x)? && ok && chosen.is_none() {
+        if wd_caps(mut candidate, x)? && ok && version_fits(candidate) && chosen.is_none() {
             if j_has(x,"proxy") { proxy = j_at(x,"proxy").encode() }
             chosen = .Some(move candidate)
         }

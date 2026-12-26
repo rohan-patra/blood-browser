@@ -2,7 +2,19 @@
 namespace app
 
 /// What we say we are. Puppeteer and Playwright read the version for features they may use.
-priv fn cdp_product(f: Front) -> str { "Chrome/${browser_version(f.cfg.page.profile)}" }
+priv fn cdp_product(profile: str) -> str { "Chrome/${browser_version(profile)}" }
+
+/// What `Browser.getVersion` says: a page's session is told what the page shows, the browser's own the default.
+priv fn version_json(f: Front, s: u32) -> str {
+    let profile = f.cfg.page.profile.clone()
+    let agent = f.cfg.page.user_agent.clone()
+    let t = f.sessions[s].target.to_u64()
+    if !(f.sessions[s].kind is .Browser) && t < f.targets.len() {
+        profile = f.targets[t].profile.clone()
+        if sole_driver(f, f.targets[t].ctx) is .Some(d) { agent = f.drivers[d].config.user_agent.clone() }
+    }
+    "{\"protocolVersion\":\"1.3\",\"product\":\"${cdp_product(profile)}\",\"revision\":\"blood-browser $VERSION\",\"userAgent\":${q(wire_agent(profile, agent))},\"jsVersion\":\"0\"}"
+}
 
 priv fn agent_of(f: Front) -> str { wire_agent(f.cfg.page.profile, f.cfg.page.user_agent) }
 
@@ -421,7 +433,7 @@ priv fn front_command(mut f: Front, s: u32, method: str, params: std.json.Value)
     if method.starts_with("Extensions.") { return addon_command(mut f,s,method,params)? }
     match method {
         "Blood.getProfiles" => profiles_json()
-        "Browser.getVersion" => "{\"protocolVersion\":\"1.3\",\"product\":\"${cdp_product(f)}\",\"revision\":\"blood-browser $VERSION\",\"userAgent\":${q(agent_of(f))},\"jsVersion\":\"0\"}"
+        "Browser.getVersion" => version_json(f, s)
         "Browser.close" => "{}"
         "Browser.getWindowForTarget" | "Browser.getWindowBounds" | "Browser.setWindowBounds" | "Browser.setContentsSize"
         | "Page.bringToFront" | "Emulation.getScreenInfos" | "Emulation.addScreen" | "Emulation.removeScreen" =>

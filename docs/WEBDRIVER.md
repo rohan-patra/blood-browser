@@ -48,6 +48,10 @@ can use `--url-base=/wd/hub`; this applies to WebDriver, not CDP. Use
 `blood:profile` in the capabilities (classic or BiDi), or in BiDi's
 `browser.createUserContext`, names a [connection profile](PROFILES.md).
 It wins over the server's `--profile`; `none` asks for our own identity.
+`browserVersion` is matched against that profile's Chrome. A browser that
+BiDi clients share, one started with Chrome's flags, keeps the profile it was
+started with: `session.new` refuses another, and `browser.createUserContext`
+gives a context its own.
 
 ```py
 options.set_capability("blood:profile", "chrome")
