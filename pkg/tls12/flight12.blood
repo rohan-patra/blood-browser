@@ -27,9 +27,8 @@ priv fn on_key12(mut c: Conn, msg: [u8]) fails { Error } {
     let code = get16(mut r, msg)?
     let sig = get_vec(mut r, msg, 2)?
     done(r)?
-    let known = false
-    for g in GROUPS { if g == group { known = true } }
-    if !known { fail broken(AL_ILLEGAL, "The server used a key exchange group nobody offered.") }
+    if !offers_group(c, group) || group == G_HYBRID { fail broken(AL_ILLEGAL, "The server used a key exchange group nobody offered.") }
+    if !offers_signature(c, code) { fail broken(AL_ILLEGAL, "The server signed with an algorithm nobody offered.") }
     let alg = signature12(code) ?? fail broken(AL_ILLEGAL, "The server signed with an algorithm nobody offered.")
     let .Some(key) = c.key else { fail broken(AL_BAD_CERT, "Missing server public key.") }
     let rsa = key is tls.PublicKey.Rsa { .. }
@@ -77,7 +76,7 @@ priv fn seal12(mut c: Conn) fails { Error } {
     tls.rsa_modpow(block, e, n, mut out)
     c.group = 0
     c.share = std.slice.to_vec(out.view_of())
-    c.shared = secret
+    for i in 0u64..48u64 { c.shared[i] = secret[i] }
     c.shared_len = 48
     wipe(mut secret)
     for i in 0..block.len() { block[i] = 0 }
@@ -234,4 +233,15 @@ priv fn on_finished12(mut c: Conn, mut cl: Client, msg: [u8], last: bool, mut wi
     wipe(mut c.secret)
     c.step = .Connected
     c.state = .Open
+}
+
+/// CertificateStatus: a stapled OCSP answer (RFC 6066 8). Profiles ask for one because their browsers do. Nothing here
+/// checks revocation, so it is only read past.
+priv fn on_status12(mut c: Conn, msg: [u8]) fails { Error } {
+    let r = Reader_over(msg, 4)
+    if get8(mut r, msg)? != 1 { fail broken(AL_DECODE, "The server sent a certificate status of an unknown kind.") }
+    let _ = get_vec(mut r, msg, 3)?
+    done(r)?
+    c.stapled = false
+    absorb(mut c.transcript, msg)
 }

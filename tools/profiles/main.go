@@ -4,6 +4,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/bogdanfinn/fhttp/http2"
 	"github.com/bogdanfinn/tls-client/profiles"
+	"github.com/bogdanfinn/tls-client/trust_anchors"
 	tls "github.com/bogdanfinn/utls"
 )
 
@@ -117,7 +120,7 @@ func write(out *strings.Builder, e entry, family string) error {
 	}
 	var exts []string
 	var groups, shares, sigs, compression, aeads, lens []uint16
-	greased := 0
+	greased, anchors := 0, false
 	for _, x := range spec.Extensions {
 		code, body := uint16(0), []byte(nil)
 		switch x := x.(type) {
@@ -165,6 +168,17 @@ func write(out *strings.Builder, e entry, family string) error {
 			}
 			code = uint16(raw[0])<<8 | uint16(raw[1])
 			body = raw[4:]
+			if code == 0xca34 && len(body) > 2 {
+				// Chrome 153 and earlier draw an order per process, as the library does. Keep the
+				// sorted list, or the table would hold one of those orders for everybody.
+				records, err := trust_anchors.Split(hex.EncodeToString(body))
+				if err != nil {
+					return err
+				}
+				sorted := trust_anchors.Sort(records)
+				anchors = !bytes.Equal(sorted, body)
+				body = sorted
+			}
 			switch x := x.(type) {
 			case *tls.SupportedCurvesExtension:
 				for _, g := range x.Curves {
@@ -191,7 +205,7 @@ func write(out *strings.Builder, e entry, family string) error {
 
 	fmt.Fprintf(out, "\npriv fn %s() -> Profile {\n    Profile {\n        name: %q, family: .%s, major: %d, minor: %d\n        hello: Hello {\n", e.name, e.name, family, e.major, e.minor)
 	fmt.Fprintf(out, "            suites: %s\n            groups: %s\n            shares: %s\n            signatures: %s\n", hexes(suites), hexes(groups), hexes(shares), hexes(sigs))
-	fmt.Fprintf(out, "            compression: %s, shuffle: %t, ech_aeads: %s, ech_lens: %s\n            exts: [\n", decimals(compression), shuffle, decimals(aeads), decimals(lens))
+	fmt.Fprintf(out, "            compression: %s, shuffle: %t, shuffle_anchors: %t, ech_aeads: %s, ech_lens: %s\n            exts: [\n", decimals(compression), shuffle, anchors, decimals(aeads), decimals(lens))
 	for _, x := range exts {
 		fmt.Fprintf(out, "                %s\n", x)
 	}

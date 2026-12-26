@@ -115,6 +115,7 @@ pub struct Client {
     priv roots: tls.TrustStore
     priv extra: Vec<Vec<u8>>
     priv tickets: Vec<Ticket>
+    priv look: Option<profile.Hello> = .None
 }
 
 pub fn Client.new(move roots: tls.TrustStore, move options: Options) -> Client {
@@ -137,6 +138,10 @@ pub fn Client.add_intermediate(mut cl: Client, bytes: [u8]) -> bool {
     }
     added
 }
+
+/// Make every connection from here on say the hello of a named browser. A new Client per hello: sessions made under
+/// one must not be offered under another.
+pub fn Client.imitate(mut cl: Client, move hello: profile.Hello) { cl.look = .Some(move hello) }
 
 /// Forget every session, as when a page's profile is cleared.
 pub fn Client.forget_sessions(mut cl: Client) {
@@ -172,7 +177,7 @@ pub struct Conn {
     priv transcript: Transcript
     priv v13: bool
     priv suite: u64
-    /// The group of the key share sent, later the one used.
+    /// The group of the key share sent, later the one used. 0 while a profile's several shares are out.
     priv group: u16
     priv retried: bool
     priv read: Half
@@ -183,7 +188,7 @@ pub struct Conn {
     priv write_secret: [u8; 48]
     priv resumption: [u8; 48]
     /// Our (EC)DHE result in TLS 1.2, between the server's key and our flight.
-    priv shared: [u8; 48]
+    priv shared: [u8; 64]
     priv shared_len: u64
     priv share: Vec<u8>
     priv extended: bool
@@ -197,6 +202,17 @@ pub struct Conn {
     priv not_after: i64
     priv truncated: bool
     priv idle: u32
+    /// The hello to imitate.
+    priv look: Option<profile.Hello>
+    /// The application settings extension the server took up, or 0.
+    priv alps: u16
+    /// A TLS 1.2 server said it would send its certificate's status.
+    priv stapled: bool
+    /// The most content the server takes in one record.
+    priv most: u64
+    /// A delegated credential's key (SubjectPublicKeyInfo) and the one scheme it signs with (RFC 9345).
+    priv delegate: Vec<u8>
+    priv delegate_scheme: u16
 }
 
 /// Start a connection and append its ClientHello to `wire`.
@@ -205,6 +221,7 @@ pub struct Conn {
 /// preference; empty offers none. `seed` must be fresh random bytes, never used twice. `now` is Unix
 /// time in seconds.
 pub fn Conn.new(mut cl: Client, host: str, alpn: [str], seed: [u8; 32], now: i64, mut wire: std.bytes.Bytes) -> Conn {
+    settle_anchors(mut cl, seed)
     let name: Option<tls.ServerName> = try { .Some(tls.ServerName.parse(host)?) } catch { tls.BadServerName { .. } => .None }
     let bad = name is .None
     let offered: Vec<str> = []
@@ -217,10 +234,11 @@ pub fn Conn.new(mut cl: Client, host: str, alpn: [str], seed: [u8; 32], now: i64
         offered, alpn: "", seed,
         client_random: expand(seed, "client random"), server_random: [0; 32], session_id: expand(seed, "session id"),
         inbox: std.bytes.Bytes.new(), hs: std.bytes.Bytes.new(), raw: std.bytes.Bytes.with_capacity(512),
-        transcript: transcript_new(.Sha256), v13: false, suite: 0, group: G_X25519, retried: false,
+        transcript: transcript_new(.Sha256), v13: false, suite: 0, group: if cl.look is .Some(_) { 0 } else { G_X25519 }, retried: false,
         read: half_off(), write: half_off(), secret: [0; 48], read_secret: [0; 48], write_secret: [0; 48],
-        resumption: [0; 48], shared: [0; 48], shared_len: 0, share: [], extended: false, wants_ticket: false,
+        resumption: [0; 48], shared: [0; 64], shared_len: 0, share: [], extended: false, wants_ticket: false,
         asked_cert: false, offer: .None, resumed: false, leaf: [], key: .None, not_after: 0, truncated: false, idle: 0,
+        look: cl.look.clone(), alps: 0, stapled: false, most: MAX_PLAIN, delegate: [], delegate_scheme: 0,
     }
     if now < -9223372036 || now > 9223372036 {
         c.state = .Failed
@@ -235,6 +253,7 @@ pub fn Conn.new(mut cl: Client, host: str, alpn: [str], seed: [u8; 32], now: i64
         return c
     }
     if c.resume { c.offer = take_ticket(mut cl, host, now) }
+    if c.offer is .Some(t) && c.look is .Some(_) && !asked(c, if t.v13 { EXT_PSK_MODES } else { EXT_TICKET }) { c.offer = .None }
     write_hello(mut c, "", mut wire)
     c
 }
@@ -253,15 +272,15 @@ pub fn Conn.receive(mut c: Conn, mut cl: Client, bytes: [u8], mut plain: std.byt
 /// false, appends no application bytes and leaves an error in the connection.
 pub fn Conn.send(mut c: Conn, plain: [u8], mut wire: std.bytes.Bytes) -> bool {
     if !(c.state is .Open) { return false }
-    let count = plain.len / MAX_PLAIN + (if plain.len % MAX_PLAIN == 0 { 0 } else { 1 })
+    let count = plain.len / c.most + (if plain.len % c.most == 0 { 0 } else { 1 })
     if !c.v13 && c.write.seq + count >= RECORD_LIMIT {
         fail_with(mut c, key_limit(), mut wire)
         return false
     }
-    wire.reserve(plain.len + (plain.len / MAX_PLAIN + 1) * 32)
+    wire.reserve(plain.len + (plain.len / c.most + 1) * 32)
     let at: u64 = 0
     while at < plain.len {
-        let n = std.num.min<u64>(plain.len - at, MAX_PLAIN)
+        let n = std.num.min<u64>(plain.len - at, c.most)
         if c.write.seq >= REKEY_AFTER && c.v13 { update_keys(mut c, false, mut wire) }
         half_seal(mut c.write, REC_DATA, plain[at..at + n], mut wire)
         at += n

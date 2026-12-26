@@ -13,7 +13,9 @@ priv const HS_HELLO_DONE: u8 = 14
 priv const HS_CERTIFICATE_VERIFY: u8 = 15
 priv const HS_CLIENT_KEY: u8 = 16
 priv const HS_FINISHED: u8 = 20
+priv const HS_STATUS: u8 = 22
 priv const HS_KEY_UPDATE: u8 = 24
+priv const HS_COMPRESSED_CERTIFICATE: u8 = 25
 priv const HS_MESSAGE_HASH: u8 = 254
 
 priv const REC_CCS: u8 = 20
@@ -41,10 +43,15 @@ priv const AL_UNSUPPORTED_EXT: u8 = 110
 
 priv const EXT_SERVER_NAME: u16 = 0
 priv const EXT_GROUPS: u16 = 10
+priv const EXT_STATUS: u16 = 5
 priv const EXT_POINT_FORMATS: u16 = 11
 priv const EXT_SIGNATURES: u16 = 13
 priv const EXT_ALPN: u16 = 16
+priv const EXT_SCT: u16 = 18
+priv const EXT_PADDING: u16 = 21
 priv const EXT_MASTER_SECRET: u16 = 23
+priv const EXT_RECORD_LIMIT: u16 = 28
+priv const EXT_DELEGATED: u16 = 34
 priv const EXT_TICKET: u16 = 35
 priv const EXT_PRE_SHARED_KEY: u16 = 41
 priv const EXT_VERSIONS: u16 = 43
@@ -52,6 +59,11 @@ priv const EXT_COOKIE: u16 = 44
 priv const EXT_PSK_MODES: u16 = 45
 priv const EXT_KEY_SHARE: u16 = 51
 priv const EXT_RENEGOTIATION: u16 = 0xff01
+/// ALPS, under its old and its new number (draft-vvv-tls-alps).
+priv const EXT_ALPS_OLD: u16 = 0x4469
+priv const EXT_ALPS: u16 = 0x44cd
+priv const EXT_TRUST_ANCHORS: u16 = 0xca34
+priv const EXT_ECH: u16 = 0xfe0d
 
 /// The peer broke a rule: `answer` is the alert it gets.
 @cold
@@ -189,10 +201,12 @@ priv fn suite_name(code: u16) -> str {
 priv const G_X25519: u16 = 0x001d
 priv const G_P256: u16 = 0x0017
 priv const G_P384: u16 = 0x0018
+/// X25519MLKEM768. Only profiles offer it.
+priv const G_HYBRID: u16 = 0x11ec
 priv const GROUPS: [u16; 3] = [0x001d, 0x0017, 0x0018]
 
 priv fn group_name(g: u16) -> str {
-    if g == G_X25519 { "x25519" } else if g == G_P256 { "secp256r1" } else if g == G_P384 { "secp384r1" } else { "" }
+    if g == G_X25519 { "x25519" } else if g == G_P256 { "secp256r1" } else if g == G_P384 { "secp384r1" } else if g == G_HYBRID { "X25519MLKEM768" } else { "" }
 }
 
 /// `signature_algorithms`, most wanted first. The PKCS#1 ones sign TLS 1.2 handshakes and
