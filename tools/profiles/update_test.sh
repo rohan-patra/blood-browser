@@ -182,3 +182,23 @@ sh tools/profiles/generate.sh >"$base/log" 2>&1 || wrong 'generate: failed'
 test "$(cat "$base/repo.table")" = 'old table' || wrong 'generate: wrote over the table in place'
 rm "$base/repo.table"
 echo 'ok   generate: files are renamed into place'
+
+# --keep-edits (./install.sh build): an edit that isn't committed to a file it would change stops it.
+fresh
+git -C third_party/tls-client checkout -q "$new"
+echo '// mine' >>pkg/profile/table.blood
+if sh tools/profiles/generate.sh --keep-edits >"$base/log" 2>&1; then wrong 'generate --keep-edits: wrote over a hand edit'; fi
+grep -q "edits that aren't committed.*pkg/profile/table.blood" "$base/log" || wrong 'generate --keep-edits: no message'
+test "$(cat pkg/profile/table.blood)" = "$(printf 'old table\n// mine')" && test "$(cat docs/PROFILES.md)" = 'old doc' ||
+    wrong 'generate --keep-edits: a file changed'
+echo 'ok   generate --keep-edits: a hand edit stops it'
+# Unedited files are written; files that already are what it gives are left alone.
+git checkout -q -- pkg
+sh tools/profiles/generate.sh --keep-edits >"$base/log" 2>&1 || wrong 'generate --keep-edits: failed on unedited files'
+grep -q "$new" pkg/profile/table.blood || wrong 'generate --keep-edits: the table was not written'
+sh tools/profiles/generate.sh --keep-edits >"$base/log" 2>&1 || wrong 'generate --keep-edits: failed on its own output'
+grep -q Current "$base/log" || wrong 'generate --keep-edits: wrote its own output again'
+echo 'ok   generate --keep-edits: writes unedited files'
+if sh tools/profiles/generate.sh --keep >"$base/log" 2>&1; then wrong 'generate: an unknown option was taken'; fi
+grep -q -- '--keep-edits' "$base/log" || wrong 'generate: an unknown option gave no usage'
+echo 'ok   generate: an unknown option is refused'

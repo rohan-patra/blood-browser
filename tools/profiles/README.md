@@ -47,7 +47,9 @@ tls-client: they are in `pkg/netio/browser.blood`, and need a look when a browse
 
 - `update.sh`: all of the above.
 - `generate.sh`: only writes the table, the list of what's unsupported and `versions.blood`, from the submodule and
-  `chrome-versions.json`. `--check` fails when one is out of date; CI runs that.
+  `chrome-versions.json`. `--check` fails when one is out of date; CI runs that. `./install.sh build` runs it with
+  `--keep-edits`, which stops rather than write over edits that aren't committed to a file it would change;
+  `KEEP_PROFILES=1 ./install.sh build` builds with the files as they are (`tests/buildtime/profiles.sh`).
 - `versions.py`: adds the newest builds in the index to `chrome-versions.json`.
 - `replace.sh`: puts new files in place for the two scripts above.
 - `update_test.sh`: a failed or interrupted update changes nothing. Needs only Git and Python; CI runs it.
