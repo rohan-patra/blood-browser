@@ -124,7 +124,9 @@ priv fn wire_request(rt: js.Runtime, r: Request, move body: Vec<u8>) -> net.Requ
     let byte_fields = rt.host.slots.headers.at[fields.ix].names.clone()
     // netio also uses referrer as the origin for cookies and CORS. Never
     // substitute a script-supplied referrer for the real requesting page.
-    net.Request { url:strip_fragment(r.url), fragment:base.own(r.url[r.url.find("#") ?? r.url.len()..]), method:r.method.clone(), dest:.Fetch, stream:true,
+    let passed: Option<net.Dest> = if r.passed is .Some(p) { .Some(p.0) } else { .None }
+    let hints: Option<net.Hints> = if r.passed is .Some(p) { .Some(p.1.clone()) } else { .None }
+    net.Request { passed, hints, url:strip_fragment(r.url), fragment:base.own(r.url[r.url.find("#") ?? r.url.len()..]), method:r.method.clone(), dest:.Fetch, stream:true,
         referer_source:r.referrer.clone(), referer_policy:base.own(r.policy.text()),
         blob_upload:r.blob_upload, disk_parts:r.disk_parts.clone(), force_preflight:r.streaming, non_replayable:r.streaming,
         mode, credentials, redirect, cache, byte_fields:move byte_fields, headers:move headers, body:move body, referrer:requesting_page(rt.host.doc) }

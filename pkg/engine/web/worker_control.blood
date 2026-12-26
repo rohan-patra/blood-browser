@@ -82,10 +82,16 @@ priv fn retire_worker(mut h: Host, ix: u32) {
 /// thread free to process the corresponding continueRequest command.
 priv const API_WORKER: u32 = 0x574F524B
 
+/// `Sec-Fetch-Dest` of a worker's script and of the modules it imports.
+priv fn worker_fetch_dest(w: WorkerInfo) -> str {
+    if w.service != NO_SLOT { "serviceworker" } else if w.shared { "sharedworker" } else { "worker" }
+}
+
 priv fn fetch_worker(mut h: Host, ix: u32) {
     let w: view WorkerInfo = h.platform.workers[ix]
     let credentials: net.Credentials = if w.module { match w.credentials { .Omit => .Omit, .Include => .Include, _ => .SameOrigin } } else { .SameOrigin }
-    let req = net.Request { url:w.url.clone(), dest:.Worker, mode:.SameOrigin, credentials,
+    let fetch_dest = worker_fetch_dest(w)
+    let req = net.Request { url:w.url.clone(), dest:.Worker, fetch_dest, mode:.SameOrigin, credentials,
         referrer:"${w.origin}/", timeout_ms:5000 }
     let id = h.fetch(move req,API_WORKER,ix)
     h.platform.workers[ix].fetch = .Some(id)

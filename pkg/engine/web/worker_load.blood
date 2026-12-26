@@ -61,8 +61,9 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
         else { .SameOrigin }
     let mode: net.Mode = match kind { .Entry => .SameOrigin, .Classic => .NoCors, _ => .Cors }
     let dest: net.Dest = if kind is .Entry { .Worker } else { .Script }
+    let fetch_dest = if kind is .Entry | .Module { worker_fetch_dest(worker) } else { "" }
     let referrer = if h.doc.url.starts_with("blob:") { "$origin/" } else { h.doc.url.clone() }
-    let id = h.io.start(net.Request { url: move url, dest, mode, credentials, referrer: move referrer,
+    let id = h.io.start(net.Request { url: move url, dest, fetch_dest, mode, credentials, referrer: move referrer,
         referer_policy: "no-referrer", timeout_ms: 5000, hints: .Some(net.Hints { none: true }) })
     let stop = std.num.min(h.deadline, now() + 5000000000)
     inspect_sync(mut h,hook,id.raw,stop)

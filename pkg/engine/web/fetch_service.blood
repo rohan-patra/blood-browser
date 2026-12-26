@@ -186,7 +186,7 @@ priv fn service_ask(mut h: Host, reg:u32) {
     if owner >= h.documents() { return }
     let back = h.at
     h.enter(owner)
-    let req = net.Request {url:h.services.registrations[reg].url.clone(),dest:.Worker,mode:.SameOrigin,credentials:.SameOrigin,redirect:.Error,
+    let req = net.Request {url:h.services.registrations[reg].url.clone(),dest:.Worker,fetch_dest:"serviceworker",mode:.SameOrigin,credentials:.SameOrigin,redirect:.Error,
         cache:.NoCache,referrer:h.doc.url.clone(),headers:[net.Header {name:"service-worker",value:"script"}]}
     let _ = h.fetch(move req,API_SERVICE,reg)
     h.enter(back)

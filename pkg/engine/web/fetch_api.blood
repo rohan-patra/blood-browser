@@ -28,6 +28,8 @@ pub struct Request {
     pub quota: u64 = 0
     pub held_head: Option<net.Head> = .None
     pub held_data: Vec<u8> = []
+    /// A `FetchEvent`'s request under a browser profile: what it was for, and the hints it carried.
+    pub passed: Option<(net.Dest, net.Hints)> = .None
 }
 pub fn Request.trace(r: Request, mut m: Trace) {
     m.value(r.headers)
@@ -105,6 +107,12 @@ priv fn extract_body(mut rt: js.Runtime, body: BodyInit, headers: js.Value) -> j
     wrap_readable_stream(mut rt,s)
 }
 
+priv fn init_empty(i: RequestInit) -> bool {
+    i.method.is_none() && i.headers.is_none() && i.body.is_none() && i.referrer.is_none() && i.referrer_policy.is_none()
+        && i.mode.is_none() && i.credentials.is_none() && i.cache.is_none() && i.redirect.is_none() && i.integrity.is_none()
+        && i.keepalive.is_none() && i.signal.is_none() && i.duplex.is_none() && i.priority.is_none() && i.window == js.UNDEFINED
+}
+
 pub fn Request_new(mut rt: js.Runtime, input: RequestInfo, init: RequestInit) -> Handle fails { js.Throw } {
     let r = match input {
         .Request(h) => rt.host.slots.request.at[h.ix].clone()
@@ -117,6 +125,12 @@ pub fn Request_new(mut rt: js.Runtime, input: RequestInfo, init: RequestInit) ->
     r.cache = init.cache ?? r.cache
     r.redirect = init.redirect ?? r.redirect
     r.keepalive = init.keepalive ?? r.keepalive
+    // With any init of the worker's own, a request it passes on loses the page's hints and referrer.
+    if r.passed is .Some(p) && !init_empty(init) {
+        r.passed = .Some((p.0, net.Hints { none: true }))
+        r.referrer = "about:client"
+        r.policy = .Empty
+    }
     r.policy = init.referrer_policy ?? r.policy
     let parent = init.signal ?? value_handle(rt,r.signal)
     if init.integrity is .Some(s) { r.integrity = s.clone() }

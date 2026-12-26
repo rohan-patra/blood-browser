@@ -107,7 +107,8 @@ pub fn Host.stamp_hints(mut h: Host, mut req: net.Request) {
 priv fn Host.stamp_shown_hints(mut h: Host, mut req: net.Request) {
     if !h.tools.browser { return }
     if h.is_worker(h.at) {
-        req.hints = .Some(net.Hints { none: true })
+        // A request a service worker passes on keeps the hints of the page that made it.
+        if req.passed.is_none() { req.hints = .Some(net.Hints { none: true }) }
         return
     }
     let navigation = req.dest is .Document | .Frame

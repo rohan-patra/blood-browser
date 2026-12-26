@@ -88,6 +88,10 @@ pub struct Request {
     pub cookies: Option<str> = .None
     pub body: Vec<u8> = []
     pub dest: Dest = .Other
+    /// `Sec-Fetch-Dest`, where `dest` doesn't say it: a shared or service worker's script.
+    pub fetch_dest: str = ""
+    /// What this was for before a service worker passed it on. Its headers stay those of that.
+    pub passed: Option<Dest> = .None
     pub mode: Mode = .NoCors
     pub credentials: Credentials = .Include
     pub redirect: Redirect = .Follow
