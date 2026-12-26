@@ -32,18 +32,29 @@ dest=$prefix/bin/blood-browser
 notices=$prefix/share/doc/blood-browser/NOTICES.txt
 work=
 stage=
-trap 'test -z "$work" || rm -rf "$work"; test -z "$stage" || rm -f "$stage"' EXIT
+staged_notices=
+trap 'test -z "$work" || rm -rf "$work"; rm -f ${stage:+"$stage"} ${staged_notices:+"$staged_notices"}' EXIT
 
-place() { # FILE: into the prefix, in one step
-    mkdir -p "$prefix/bin"
-    test ! -d "$dest" || { echo "$dest is a directory" >&2; exit 1; }
-    stage=$(mktemp "$dest.XXXXXXXX")
-    cat "$1" >"$stage"
-    chmod 755 "$stage"
-    "$stage" version >/dev/null || { echo "The program doesn't start on this machine." >&2; exit 1; }
-    mv -f "$stage" "$dest"
+place() { # FILE [NOTICES]: into the prefix. Both are written beside their places first, so a failure replaces nothing.
+    nothing() { echo "$1 Nothing was replaced." >&2; exit 1; }
+    mkdir -p "$prefix/bin" || nothing "Can't make $prefix/bin."
+    test ! -d "$dest" || nothing "$dest is a directory."
+    stage=$(mktemp "$dest.XXXXXXXX") || nothing "Can't write in $prefix/bin."
+    { cat "$1" >"$stage" && chmod 755 "$stage"; } || nothing "Can't write $stage."
+    "$stage" version >/dev/null || nothing "The program doesn't start on this machine."
+    if test -n "${2:-}"; then
+        mkdir -p "$(dirname "$notices")" || nothing "Can't make $(dirname "$notices")."
+        test ! -d "$notices" || nothing "$notices is a directory."
+        staged_notices=$(mktemp "$notices.XXXXXXXX") || nothing "Can't write in $(dirname "$notices")."
+        { cat "$2" >"$staged_notices" && chmod 644 "$staged_notices"; } || nothing "Can't write $staged_notices."
+        # The notices first: if the program can't follow, the one installed before still runs.
+        mv -f "$staged_notices" "$notices" || nothing "Can't replace $notices."
+        staged_notices=
+    fi
+    mv -f "$stage" "$dest" || { echo "Can't replace $dest; the program installed before is still there." >&2; exit 1; }
     stage=
     echo "Installed $("$dest" version): $dest"
+    test -z "${2:-}" || echo "Licences and notices: $notices"
 }
 on_path() { # new terminals find it; this one needs the printed line
     case ":$PATH:" in *":$prefix/bin:"*) return ;; esac
@@ -104,14 +115,7 @@ finished() {
             { echo "$name doesn't match its SHA-256. Nothing was installed." >&2; exit 1; }
     done
     gunzip -c "$work/$asset" >"$work/blood-browser"
-    place "$work/blood-browser"
-    mkdir -p "$(dirname "$notices")"
-    stage=$(mktemp "$notices.XXXXXXXX")
-    cat "$work/NOTICES.txt" >"$stage"
-    chmod 644 "$stage"
-    mv -f "$stage" "$notices"
-    stage=
-    echo "Licences and notices: $notices"
+    place "$work/blood-browser" "$work/NOTICES.txt"
     on_path
     if test "$(uname -s)" = Linux && test -z "$(find /usr/share/fonts /usr/local/share/fonts "${HOME:-/nonexistent}/.fonts" "${HOME:-/nonexistent}/.local/share/fonts" \
         -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) -print 2>/dev/null | head -1)"; then

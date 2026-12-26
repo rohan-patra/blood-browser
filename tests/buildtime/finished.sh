@@ -37,4 +37,26 @@ test ! -e "$PREFIX/bin/blood-browser" && test ! -e "$notices"
 rm "$rel/NOTICES.txt"
 if install "$rel"; then echo 'installed without notices'; exit 1; fi
 test ! -e "$PREFIX/bin/blood-browser" && test ! -e "$notices"
+
+# The notices can't be placed: the installation that was there stays as it was, and still runs.
+test "$(id -u)" != 0 || { echo 'installer notices ok'; exit 0; }
+printf 'The notices\n' >"$rel/NOTICES.txt"
+(cd "$rel" && sha256sum "$asset" NOTICES.txt >SHA256SUMS)
+install "$rel" || { cat "$dir/out"; exit 1; }
+printf '%s\n' '#!/bin/sh' 'echo "blood-browser 0.0.1"' | gzip >"$rel/$asset"
+printf 'Newer notices\n' >"$rel/NOTICES.txt"
+(cd "$rel" && sha256sum "$asset" NOTICES.txt >SHA256SUMS)
+chmod 555 "$(dirname "$notices")"
+if install "$rel"; then chmod 755 "$(dirname "$notices")"; echo 'installed although the notices could not be placed'; exit 1; fi
+chmod 755 "$(dirname "$notices")"
+grep -q 'Nothing was replaced' "$dir/out" || { cat "$dir/out"; exit 1; }
+test "$("$PREFIX/bin/blood-browser" version)" = 'blood-browser 0.0.0' || { echo 'the program was replaced without its notices'; exit 1; }
+test "$(cat "$notices")" = 'The notices'
+test -z "$(find "$PREFIX" -name '*.????????')" || { echo 'staged files were left behind'; find "$PREFIX"; exit 1; }
+# Where the notices go is a file: the same.
+rm -rf "$PREFIX/share"
+echo file >"$PREFIX/share"
+if install "$rel"; then echo 'installed although the notices had nowhere to go'; exit 1; fi
+test "$("$PREFIX/bin/blood-browser" version)" = 'blood-browser 0.0.0'
+test -z "$(find "$PREFIX" -name '*.????????')"
 echo 'installer notices ok'
