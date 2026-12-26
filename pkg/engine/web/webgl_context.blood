@@ -17,6 +17,11 @@ priv struct GLDrawing {
     wrapper: js.Value
     state: webgl.Context
     objects: Map<u64,js.Value> = Map.new()
+    /// Drawn on since a frame was last shown.
+    drawn: bool = false
+    /// The drawing buffer was emptied after its frame was shown: the canvas reads as blank, while `surface`
+    /// keeps what is on the screen.
+    hidden: bool = false
 }
 priv fn trace_gl(g: GLDrawing, mut m: Trace) {
     m.value(g.wrapper)
@@ -175,16 +180,21 @@ priv fn gl_apply(mut c: Drawing, name: str, args: webgl.Args, deadline: u64) -> 
         let state: view webgl.Context = c.gl[0].state
         c.surface.edit_pixels() { mut px => state.present(mut px) }
         c.gl[0].state.presented()
+        c.gl[0].drawn = true
+        c.gl[0].hidden = false
     }
     move result
 }
 priv fn gl_run(mut rt: js.Runtime, r: Ref, name: str, args: webgl.Args) -> webgl.Reply {
     if rt.host.tools.browser && webgl.allocates(name) { cv_share(mut rt,r) }
+    let drawn = gl_of(rt,r).drawn
     let reply = if r.cls == CLS_CANVAS_RENDERING_CONTEXT2_D {
         gl_apply(mut rt.host.slots.canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
     } else {
         gl_apply(mut rt.host.slots.offscreen_canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
     }
+    // A frame has to follow, to empty the drawing buffer.
+    if !drawn && gl_of(rt,r).drawn { rt.host.request_frame(0.0) }
     // A blit or an upload can take seconds, and `poll` reads the clock only every few thousand calls.
     if rt.deadline_ns != 0 && std.perf.now_ns() >= rt.deadline_ns { rt.terminated = true }
     move reply

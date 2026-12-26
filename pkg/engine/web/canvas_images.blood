@@ -30,6 +30,11 @@ priv fn cv_sample(p: Pen) -> raster.Sampling {
 }
 
 priv fn cv_snapshot(c: Drawing) -> ImageBitmap {
+    if !c.gl.is_empty() && c.gl[0].hidden {
+        let blank = raster.Bitmap.new(c.surface.w,c.surface.h)
+        if !c.settings.alpha { for i in 0..blank.px.len()/4 { blank.px[i*4+3] = 255 } }
+        return ImageBitmap { bm: move blank, space:c.settings.color_space }
+    }
     ImageBitmap { bm: c.surface.backing().to_owned(), space:c.settings.color_space, tainted: c.tainted, open_layers: !c.layers.is_empty() }
 }
 
@@ -177,7 +182,10 @@ pub fn OffscreenCanvas_transfer_to_image_bitmap(mut rt: js.Runtime, this: Handle
     let b = cv_snapshot(cv(rt,r))
     if b.open_layers || b.bm.w == 0 || b.bm.h == 0 { fail cv_error(mut rt,"InvalidStateError") }
     edit_cv(mut rt.host.slots,r) { mut c =>
-        if !c.gl.is_empty() { c.gl[0].state.unshown() }
+        if !c.gl.is_empty() {
+            let _ = c.gl[0].state.composited(true)
+            c.gl[0].drawn = false
+        }
         let opaque = !c.settings.alpha
         c.surface.edit_channels { mut px, mut fp =>
             for v in mut px { v = 0 }

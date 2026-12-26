@@ -264,6 +264,18 @@ pub fn Context.presented(mut g: Context) {
 }
 /// The canvas has lost what it was given, so the next draw gives it the whole buffer again.
 pub fn Context.unshown(mut g: Context) { g.target.stale = true }
+/// The frame was shown, so the drawing buffer is empty from here unless it is preserved. One that is handed
+/// over whole is empty either way. Gives whether it was emptied.
+pub fn Context.composited(mut g: Context, handed_over: bool) -> bool {
+    if g.settings.preserve && !handed_over { return false }
+    let skip = g.target.skip
+    g.target.skip = false
+    clear(mut g.target,State {},17664,0)
+    g.target.skip = skip
+    g.target.dirty = false
+    g.target.stale = true
+    true
+}
 pub fn Context.present(g: Context, mut pixels: [u8]) {
     let src: [u8] = if g.target.multi > 1 { g.target.resolved } else { g.target.color }
     if !g.target.dirty || pixels.len() != src.len() { return }

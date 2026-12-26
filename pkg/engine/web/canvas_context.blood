@@ -489,6 +489,25 @@ pub fn CanvasState_reset(mut rt: js.Runtime, this: Ref) {
     }
 }
 
+/// A frame was shown. As Chrome, the WebGL canvases that were on it (in the document, or behind a
+/// placeholder) are empty afterwards unless they preserve their drawing buffer.
+priv fn cv_shown(mut rt: js.Runtime) {
+    let doc = rt.host.at.to_u64()
+    let shown: Vec<Ref> = []
+    for k in rt.host.canvases.nodes.keys_view() {
+        if k >> 32 != doc { continue }
+        if !rt.host.canvases.placeholders.contains(k) && !connected(rt.host.doc,base.NodeId { ix:k.to_u32() }) { continue }
+        if rt.host.canvases.nodes.lookup(k) is .Some(r) { shown.push(r) }
+    }
+    for r in shown {
+        if r.cls == CLS_IMAGE_BITMAP_RENDERING_CONTEXT || cv(rt,r).gl.is_empty() || !gl_of(rt,r).drawn { continue }
+        edit_cv(mut rt.host.slots,r) { mut c =>
+            c.gl[0].drawn = false
+            c.gl[0].hidden = c.gl[0].state.composited(false)
+        }
+    }
+}
+
 priv fn cv_sizes(h: Host, mut out: Map<u32, layout.Replaced>) {
     for k in h.canvases.nodes.keys_view() {
         if k >> 32 != h.at.to_u64() { continue }
