@@ -19,9 +19,8 @@ priv fn blood_command(mut c: Cdp, method: str, v: std.json.Value) -> str fails {
 /// Who the next document is asked for and shown as, when a `Blood.setProfile` waits for it.
 priv fn pending_identity(c: Cdp) -> Option<net.Identity> {
     let .Some(name) = c.next_profile else { return .None }
-    // Ours was filled in for a page without a profile; it is no choice of the user's.
-    let agent = if c.config.user_agent == net.DEFAULT_USER_AGENT { "" } else { c.config.user_agent.clone() }
-    .Some(net.Identity { profile: name.clone(), user_agent: move agent })
+    // "" is none of the user's own: then whatever the profile says.
+    .Some(net.Identity { profile: name.clone(), user_agent: c.config.user_agent.clone() })
 }
 
 /// The old document has gone: from here on the page is `who`. A change asked for since stays waiting.

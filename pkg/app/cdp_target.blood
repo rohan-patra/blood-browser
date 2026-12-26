@@ -4,9 +4,6 @@ namespace app
 /// What we say we are. Puppeteer and Playwright read the version for features they may use.
 pub const CDP_PRODUCT: str = "Chrome/151.0.0.0"
 
-/// The engine's own `User-Agent`: `net.DEFAULT_USER_AGENT`, which this package can name.
-priv const CDP_AGENT: str = net.DEFAULT_USER_AGENT
-
 priv fn agent_of(f: Front) -> str { wire_agent(f.cfg.page.profile, f.cfg.page.user_agent) }
 
 priv fn find_target(f: Front, id: str) -> Option<u32> {
@@ -77,8 +74,6 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
     if !sole { page.browser_insecure = f.contexts[c].browser_insecure }
     if f.contexts[c].proxy != "" { page.proxy = f.contexts[c].proxy.clone(); page.no_proxy = f.contexts[c].no_proxy.clone() }
     if f.contexts[c].profile is .Some(name) { page.profile = name.clone() }
-    // With a profile, none of our own: it would stand before the profile's.
-    if page.user_agent == "" && page.profile == "" { page.user_agent = CDP_AGENT }
     let extra = if f.targets[t].dormant { ",\"blankSince\":${std.perf.now_ns()}" } else { "" }
     if addon.id != "" {
         page.files = false
