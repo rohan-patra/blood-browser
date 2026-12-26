@@ -48,6 +48,7 @@ case ${1:-} in
         echo 'No conflicts'
         exit
     fi
+    echo "Merging $from conflicts in these files:"
     echo "$out" | sed 1d | while read -r f; do
         if test "$f" = "$order"; then echo "  $f (kept from the fork)"
         elif generated "$f"; then echo "  $f (generated, resolved for you)"

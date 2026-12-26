@@ -4,11 +4,14 @@
 !install.sh
 !packaging/docker-entrypoint.sh
 !LICENSE
+!LICENSE-MIT
 !THIRD-PARTY.md
 !UNICODE-LICENSE.txt
 !pkg/fonts/OFL.txt
 !pkg/avif/NOTICE
 !pkg/profile/LICENSE-tls-client
+!pkg/webaudio/LICENSE-chromium
+!pkg/webcrypto/LICENSE
 !packaging/blood-notices.md
 !workspace.blood
 !package.lock

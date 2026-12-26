@@ -1,7 +1,7 @@
 # Blood Browser MCP
 
-For the client registration commands see [Claude Code, Codex and
-Cursor](../apps/web/content/docs/mcp.mdx). The [server guide](../apps/web/content/docs/mcp-server.mdx)
+For registering the server with a client see
+[MCP](../apps/web/content/docs/mcp.mdx). The [server guide](../apps/web/content/docs/mcp-server.mdx)
 shows a JavaScript client reading a heading and saving a PNG, and how
 to authenticate over HTTP. The [tool reference](../apps/web/content/docs/mcp-tools.mdx)
 comes from the live server. All three pages are tested against the browser.

@@ -9,7 +9,11 @@ The table is in the repository, so building needs neither Go nor the submodule.
 ```sh
 tools/profiles/update.sh           # the newest commit, and Chrome's newest build numbers
 tools/profiles/update.sh v1.18.1   # a tag or commit, with the build numbers in the repository
+tools/profiles/update.sh --allow-older v1.17.0   # the same, when it is older than the commit checked out
 ```
+
+It refuses to take tls-client back to an older commit without `--allow-older`, and to start while the submodule
+has changed or untracked files.
 
 It works in a copy of the checkout: there it moves tls-client and the Go modules, writes the tables, lists what is
 new, changed, gone or left out, runs the tests and holds every hello against the one tls-client sends. Only when all
@@ -43,7 +47,9 @@ tls-client: they are in `pkg/netio/browser.blood`, and need a look when a browse
 
 - `update.sh`: all of the above.
 - `generate.sh`: only writes the table, the list of what's unsupported and `versions.blood`, from the submodule and
-  `chrome-versions.json`. `--check` fails when one is out of date; CI runs that.
+  `chrome-versions.json`. `--check` fails when one is out of date; CI runs that. `./install.sh build` runs it with
+  `--keep-edits`, which stops rather than write over edits that aren't committed to a file it would change;
+  `KEEP_PROFILES=1 ./install.sh build` builds with the files as they are (`tests/buildtime/profiles.sh`).
 - `versions.py`: adds the newest builds in the index to `chrome-versions.json`.
 - `replace.sh`: puts new files in place for the two scripts above.
 - `update_test.sh`: a failed or interrupted update changes nothing. Needs only Git and Python; CI runs it.

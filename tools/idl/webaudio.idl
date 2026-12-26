@@ -1,4 +1,5 @@
-// Web Audio, after Chromium's IDL (third_party/blink/renderer/modules/webaudio), with members in the
+// Web Audio, after Chromium's IDL (third_party/blink/renderer/modules/webaudio at tag 159.0.8154.112,
+// whose files and notices pkg/webaudio/LICENSE-chromium lists), with members in the
 // order Chrome's prototypes have them. Media stream and media element sources are left out: there is
 // no MediaStream and no media playback to feed them.
 

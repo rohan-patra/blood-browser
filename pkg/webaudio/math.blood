@@ -1,11 +1,14 @@
 namespace webaudio
 
 // Chrome takes decibels with glibc's `log10f`, and `std.f32.log10` rounds some inputs the
-// other way, which shows in `getFloatFrequencyData`. These are glibc 2.36's `e_log10f.c` and
-// `e_logf.c` with the same operations.
+// other way, which shows in `getFloatFrequencyData`. glibc computes both functions with the
+// code these follow operation by operation, so the results are the same.
 //
-// `logf` and its table are from Arm's optimized-routines, MIT, copyright 2017-2018 Arm
-// Limited. `log10f` is from fdlibm:
+// `logf` and its table are `math/logf.c` and `math/logf_data.c` of Arm's optimized-routines at
+// commit 6798b507248ad22a289d40668848fc49b2ca5c29 (v21.02), MIT, copyright (c) 2017-2019 Arm
+// Limited. The licence text is in THIRD-PARTY.md. `log10f` is `newlib/libm/math/ef_log10.c` of
+// Newlib at commit 81b36b7f0f3a2807a49a3401a318734cb1953a5e, fdlibm's `e_log10.c` converted to
+// float by Ian Lance Taylor, Cygnus Support, ian@cygnus.com:
 //
 // Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
 // Developed at SunPro, a Sun Microsystems, Inc. business.
@@ -45,7 +48,7 @@ priv fn logf(x: f32) -> f32 {
     (y * r2 + (y0 + r)).to_f32()
 }
 
-/// glibc's `log10f`.
+/// Newlib's `log10f`, on the `logf` above.
 pub fn log10f(x: f32) -> f32 {
     let hx = x.to_bits()
     let k: i64 = 0

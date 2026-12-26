@@ -54,46 +54,32 @@ def run(*command):
         return out
 
 
-def codex_tools():
-    # mcp get reads config but never connects. Ask the local app server to
-    # discover the tools, without creating a conversation or using a model.
-    with process(['codex', 'app-server'], pipe=True) as p:
-        def request(method, params, number=None):
-            message = {'method': method, 'params': params}
-            if number:
-                message['id'] = number
-            print(json.dumps(message), file=p.stdin, flush=True)
-            if not number:
-                return
-            for line in p.stdout:
-                response = json.loads(line)
-                if response.get('id') == number:
-                    return response['result']
-            raise RuntimeError('Codex closed before discovery')
-
-        signal.alarm(20)
-        try:
-            request('initialize', {'clientInfo': {'name':'docs', 'title':'docs', 'version':'1'}}, 1)
-            request('initialized', {})
-            result = request('mcpServerStatus/list', {'serverName':'blood-browser','detail':'toolsAndAuthOnly'}, 2)
-            server, = [s for s in result['data'] if s['name'] == 'blood-browser']
-            return sorted(server['tools'])
-        finally:
-            signal.alarm(0)
+def tools(replies):
+    first, listed = [json.loads(line) for line in replies.splitlines()]
+    assert first['result']['serverInfo']['name'] == 'blood-browser'
+    return sorted(tool['name'] for tool in listed['result']['tools'])
 
 
 def clients():
-    claude, remove, codex, undo, cursor, listing = examples('mcp', 'sh sh sh sh python sh')
+    # Codex keeps the command in a home of its own; nothing connects or asks a model. The page's check, and the
+    # command Codex kept, both start the server.
+    register, check = examples('mcp', 'sh sh')
     sh = lambda code: run('/bin/sh', '-ec', code)
-    assert 'Connected' in sh(claude)
-    assert 'Removed' in sh(remove)
-    assert 'tabs,tree' in sh(codex)
-    assert codex_tools() == ['tabs','tree']
-    assert 'Removed' in sh(undo)
-    run('python3', '-c', cursor)
-    tools = sh(listing)
-    assert 'tabs' in tools and 'tree' in tools and 'evaluate' not in tools
-    print('6/6 setup blocks: Claude Code connected; Codex and Cursor discovered tabs and tree')
+    sh(register)
+    out = run('codex', 'mcp', 'get', 'blood-browser', '--json')
+    kept = json.loads(out[out.index('{'):])['transport']
+    assert Path(kept['command']).resolve() == args.bin.resolve(), kept
+    assert kept['args'] == ['mcp', '--profile', 'chrome'], kept
+    assert tools(sh(check)) == ['tabs', 'tree']
+    sent = re.findall(r"^  '(\{.*\})'", check, re.M)
+    assert len(sent) == 3
+    started = subprocess.run([kept['command'], *kept['args'], '--tools', 'tabs,tree'], input='\n'.join(sent) + '\n',
+                             cwd=home, env=env, capture_output=True, text=True, timeout=30)
+    assert started.returncode == 0, started.stderr[:500]
+    assert tools(started.stdout) == ['tabs', 'tree']
+    run('codex', 'mcp', 'remove', 'blood-browser')
+    assert 'blood-browser' not in run('codex', 'mcp', 'list')
+    print('2/2 setup blocks: Codex kept the command, which starts the server with --profile chrome; the check lists tabs and tree')
 
 
 def policy(port, token):
@@ -154,14 +140,13 @@ signal.signal(signal.SIGALRM, abort)
 signal.signal(signal.SIGTERM, abort)
 with tempfile.TemporaryDirectory() as directory:
     home = Path(directory).resolve()
-    for name in ['.codex','.claude','bin']:
+    for name in ['.codex','bin']:
         (home / name).mkdir()
     (home / 'bin/blood-browser').symlink_to(args.bin.resolve(strict=True))
     if not args.clients_only:
         (home / 'node_modules').symlink_to(args.modules.resolve(strict=True))
     env = dict(PATH=str(home/'bin')+':'+os.environ['PATH'], HOME=str(home), CODEX_HOME=str(home/'.codex'),
-               CLAUDE_CONFIG_DIR=str(home/'.claude'), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
-               CURSOR_CONFIG_DIR=str(home/'.cursor'), NODE_PATH=str(home/'node_modules'))
+               NODE_PATH=str(home/'node_modules'))
     if not args.clients_only:
         print(run('node',str(ROOT/'tools/docs/mcp.mjs'),'--bin',str(args.bin.resolve())).strip())
         server()
