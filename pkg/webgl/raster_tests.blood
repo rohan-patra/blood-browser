@@ -302,7 +302,7 @@ test "with a Chrome profile, framebuffers, blits and levels are refused as in Ch
     assert blitted(mut g,0,1) == 1280
     assert blitted(mut g,1,9728) == 1281
     // A resolve keeps the format.
-    let many = framebuffer(mut g)
+    let _ = framebuffer(mut g)
     let _ = call(mut g,"createRenderbuffer",[])
     let rb = g.frames.rb.len().to_u32()-1
     let _ = placed(mut g,"bindRenderbuffer",[36161,0,0],rb)
