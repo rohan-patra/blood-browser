@@ -750,6 +750,18 @@ test "with a profile only a canvas whose frame is shown is emptied" {
         """)?
     p.wait(.Function("window.kept"), 5000)?
     assert p.evaluate("kept")? == "\"R=-- --- R\""
+    // A clear that writes less than everything finds the buffer wiped.
+    let _ = p.evaluate("""
+        const w = canvas(document).getContext('webgl');
+        (async () => {
+            await frames(); red(w); await frames();
+            w.colorMask(false, true, false, false); w.clearColor(1, 1, 1, 1); w.clear(w.COLOR_BUFFER_BIT);
+            const b = new Uint8Array(4); w.readPixels(0, 0, 1, 1, w.RGBA, w.UNSIGNED_BYTE, b); window.wiped = b.join();
+        })();
+        0
+        """)?
+    p.wait(.Function("window.wiped"), 5000)?
+    assert p.evaluate("wiped")? == "\"0,255,0,0\""
     // A hidden page shows none; a transferred canvas is shown whatever its placeholder's style.
     p.host.tools.minimized = true
     let _ = p.evaluate("""

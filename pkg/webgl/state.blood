@@ -410,6 +410,7 @@ priv fn clear_buffer(mut g: Context, name: str, a: Args) -> Reply {
     .Void
 }
 pub fn execute(mut g: Context, name: str, a: Args) -> Reply {
+    if g.target.unemptied { empty_for(mut g,name,a.u[0]) }
     g.tex.until = g.deadline_ns
     g.tex.limit = if g.settings.chrome {
         std.num.min(budget(true),g.room.saturating_sub(g.memory()-g.bytes))

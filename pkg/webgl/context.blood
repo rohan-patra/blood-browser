@@ -152,6 +152,8 @@ priv struct Target {
     depth_bits: u32 = 24
     opaque: bool = false
     dirty: bool = false
+    /// Shown, so empty. The pixels are wiped when a call first needs them.
+    unemptied: bool = false
     // Set until the canvas has been given this buffer once.
     stale: bool = true
     samples: u64 = 0
@@ -268,13 +270,34 @@ pub fn Context.unshown(mut g: Context) { g.target.stale = true }
 /// over whole is empty either way. Gives whether it was emptied.
 pub fn Context.composited(mut g: Context, handed_over: bool) -> bool {
     if g.settings.preserve && !handed_over { return false }
-    let skip = g.target.skip
-    g.target.skip = false
-    clear(mut g.target,State {},17664,0)
-    g.target.skip = skip
+    g.target.unemptied = true
     g.target.dirty = false
     g.target.stale = true
     true
+}
+/// Wipes a shown drawing buffer before a call that reads it or draws to it.
+priv fn empty_for(mut g: Context, name: str, mask: u32) {
+    let read = name == "readPixels" || name.starts_with("copyTex")
+    let draw = name == "clear" || name.starts_with("clearBuffer") || name.starts_with("drawArrays") ||
+        name.starts_with("drawElements") || name == "drawRangeElements"
+    let blit = name == "blitFramebuffer" && (g.frames.read == 0 || g.frames.draw == 0)
+    if !blit && !(read && g.frames.read == 0) && !(draw && g.frames.draw == 0) { return }
+    // What a clear is about to overwrite entirely needs no wiping.
+    let covered: u32 = 0
+    let r = clip_rect(g.target,g.state)
+    if name == "clear" && (mask & ~17664u32) == 0 && r[0] == 0 && r[1] == 0 && r[2].to_u32() == g.target.w &&
+            r[3].to_u32() == g.target.h {
+        if (mask & 16384) != 0 && fills(g.target,g.state) { covered |= 16384 }
+        if g.state.write_z { covered |= mask & 256 }
+        if (g.state.front.write & 255) == 255 { covered |= mask & 1024 }
+    }
+    let skip = g.target.skip
+    g.target.skip = false
+    clear(mut g.target,State {},17664 & ~covered,0)
+    g.target.skip = skip
+    g.target.unemptied = false
+    g.target.dirty = false
+    g.target.stale = true
 }
 pub fn Context.present(g: Context, mut pixels: [u8]) {
     let src: [u8] = if g.target.multi > 1 { g.target.resolved } else { g.target.color }
@@ -316,7 +339,15 @@ priv fn clear(mut t: Target, s: State, mask: u32, until: u64) {
     let far = depth_kept(s.clear_z,t.depth_bits)
     let depth = (mask & 256) != 0 && s.write_z && !t.depth.is_empty()
     let stencil = (mask & 1024) != 0 && !t.stencil.is_empty()
-    if depth || stencil {
+    if depth && !stencil {
+        // Every frame pays for this, so whole rows are copied.
+        let row: Vec<f32> = Vec.filled(((r[2]-r[0]).to_u32()*t.multi).to_u64(),far)
+        for y in r[1].to_u32()..r[3].to_u32() {
+            if late(until) { return }
+            let at = ((y*t.w+r[0].to_u32())*t.multi).to_u64()
+            let _ = std.slice.copy_from(mut t.depth[at..at+row.len()],row)
+        }
+    } else if stencil {
         for y in r[1].to_u32()..r[3].to_u32() {
             if late(until) { return }
             for x in r[0].to_u32()..r[2].to_u32() {
@@ -333,9 +364,7 @@ priv fn clear(mut t: Target, s: State, mask: u32, until: u64) {
     }
     if !color { return }
     let written = writes(t,s)
-    // With every channel written, all the samples are alike: one row is copied to the others.
-    let whole = written && !t.color.is_empty() && (s.rgba[3] || t.opaque) && s.rgba[0] && s.rgba[1] && s.rgba[2] &&
-        (t.opaque || t.format.channels == 4)
+    let whole = fills(t,s)
     if whole {
         let px = clear_bytes(t.format,t.opaque,s)
         fill_rows(mut t.color,r,t.w,t.multi,px,until)
@@ -354,6 +383,11 @@ priv fn clear(mut t: Target, s: State, mask: u32, until: u64) {
             }
         }
     }
+}
+/// With every channel written, all the samples are alike: one row is copied to the others.
+priv fn fills(t: Target, s: State) -> bool {
+    writes(t,s) && !t.color.is_empty() && (s.rgba[3] || t.opaque) && s.rgba[0] && s.rgba[1] && s.rgba[2] &&
+        (t.opaque || t.format.channels == 4)
 }
 priv fn writes(t: Target, s: State) -> bool { !t.skip && (s.rgba[0] || s.rgba[1] || s.rgba[2] || s.rgba[3]) }
 priv fn clear_bytes(format: Format, opaque: bool, s: State) -> [u8;4] {
