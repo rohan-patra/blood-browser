@@ -4,9 +4,9 @@
 namespace web
 
 /// Chrome 159's, by their script names, sorted.
-priv const DESCRIPTORS: [str; 26] = ["additiveSymbols", "ascentOverride", "basePalette", "descentOverride", "fallback",
+priv const DESCRIPTORS: [str; 27] = ["additiveSymbols", "ascentOverride", "basePalette", "descentOverride", "fallback",
     "fontDisplay", "inherits", "initialValue", "lineGapOverride", "navigation", "negative", "overrideColors", "pad",
-    "prefix", "range", "result", "size", "sizeAdjust", "speakAs", "src", "suffix", "symbols", "syntax", "system", "types",
+    "pageOrientation", "prefix", "range", "result", "size", "sizeAdjust", "speakAs", "src", "suffix", "symbols", "syntax", "system", "types",
     "unicodeRange"]
 
 /// The descriptor `name` means, as CSS spells it, under a Chrome profile.
@@ -27,6 +27,7 @@ pub fn chrome_descriptor(rt: js.Runtime, name: str) -> Option<str> {
         "negative" => "negative"
         "overrideColors" | "override-colors" => "override-colors"
         "pad" => "pad"
+        "pageOrientation" | "page-orientation" => "page-orientation"
         "prefix" => "prefix"
         "range" => "range"
         "result" => "result"
@@ -53,52 +54,17 @@ pub fn face_style(rt: js.Runtime, ix: u32) -> bool {
 }
 
 /// Whether the rule of style object `ix` has `name`. An `@font-face` rule has its own descriptors and the
-/// properties; of the other descriptors Chrome takes only `size`, which it has as a property of any rule.
+/// properties; of the other descriptors Chrome takes only `size` and `page-orientation`, which it has as
+/// properties of any other rule.
 priv fn rule_has(rt: js.Runtime, ix: u32, name: str) -> bool {
     if !(rt.host.slots.css_style_declaration.at[ix].of is .Rule(_)) { return false }
     if chrome_descriptor(rt, name) is .None { return true }
-    if !face_style(rt, ix) { return name == "size" }
+    if !face_style(rt, ix) { return css.is_paged(name) }
     match name {
         "ascent-override" | "descent-override" | "font-display" | "line-gap-override" | "size-adjust" | "src" |
         "unicode-range" => true
         _ => false
     }
-}
-
-/// `size` as Chrome takes it: `auto`, one or two lengths, or a paper and which way up, in lower case.
-priv fn page_size(text: str) -> Option<str> {
-    let parts: Vec<str> = []
-    for word in text.split(" ") { if !word.is_empty() { parts.push(lower(word)) } }
-    if parts.len() == 1 && parts[0] == "0" { return .Some("0px") }
-    if text.starts_with("calc(") && text.ends_with(")") { return .Some(base.own(text)) }
-    if parts.len() == 1 {
-        let p: str = parts[0].clone()
-        return if p == "auto" || paper(p) || orientation_word(p) || length(p) { .Some(p) } else { .None }
-    }
-    if parts.len() != 2 { return .None }
-    let a: str = parts[0].clone()
-    let b: str = parts[1].clone()
-    if length(a) && length(b) { return .Some("$a $b") }
-    let (sheet, way) = if paper(a) { (a, b) } else { (b, a) }
-    if !paper(sheet) || !orientation_word(way) { return .None }
-    // Upright is what a paper is unless told otherwise.
-    .Some(if way == "portrait" { sheet } else { "$sheet $way" })
-}
-
-priv fn paper(word: str) -> bool {
-    match word {
-        "a5" | "a4" | "a3" | "b5" | "b4" | "jis-b5" | "jis-b4" | "letter" | "legal" | "ledger" => true
-        _ => false
-    }
-}
-
-priv fn orientation_word(word: str) -> bool { word == "portrait" || word == "landscape" }
-
-priv fn length(word: str) -> bool {
-    for unit in ["px", "cm", "mm", "in", "pt", "pc", "rem", "em", "ex", "ch", "vw", "vh", "q"] {
-        if word.ends_with(unit) { return (std.num.parse_f64(word[0..word.len() - unit.len()]) ?? -1.0) >= 0.0 }
-    }
-    false
 }
 
 pub fn descriptor_get(mut rt: js.Runtime, ix: u32, name: str) -> str {
@@ -112,12 +78,15 @@ pub fn descriptor_get(mut rt: js.Runtime, ix: u32, name: str) -> str {
 
 /// Write one into an `@font-face` rule; anywhere else there is nothing to write.
 pub fn descriptor_set(mut rt: js.Runtime, ix: u32, name: str, value: str) fails { js.Throw } {
+    descriptor_put(mut rt, ix, name, value, false)?
+}
+pub fn descriptor_put(mut rt: js.Runtime, ix: u32, name: str, value: str, important: bool) fails { js.Throw } {
     style_check_writable(mut rt, ix)?
     if !rule_has(rt, ix, name) { return }
     let text = base.own(value.trim())
-    if name == "size" && !text.is_empty() {
-        let .Some(size) = page_size(text) else { return }
-        text = size
+    if css.is_paged(name) && !text.is_empty() {
+        let .Some(kept) = css.paged_value(name, text) else { return }
+        text = kept
     }
     // Only `font-display` has its values checked; what would end the declaration is refused for all.
     if name == "font-display" && !text.is_empty() && !same_ascii(text, "auto") && !same_ascii(text, "block") &&
@@ -130,15 +99,20 @@ pub fn descriptor_set(mut rt: js.Runtime, ix: u32, name: str, value: str) fails 
     for d in items {
         if d.id != 0 || d.name != name { kept.push(d.clone()) } else {
             found = true
-            if !text.is_empty() { kept.push(css.Decl { id: 0, name: base.own(name), v: .Raw(base.own(text)) }) }
+            if !text.is_empty() { kept.push(css.Decl { id: 0, name: base.own(name), v: .Raw(base.own(text)), important }) }
         }
     }
     if !found {
         if text.is_empty() { return }
-        kept.push(css.Decl { id: 0, name: base.own(name), v: .Raw(base.own(text)) })
+        kept.push(css.Decl { id: 0, name: base.own(name), v: .Raw(base.own(text)), important })
     }
     rt.host.slots.css_style_declaration.at[ix].decls.items = move kept
     style_save(mut rt, ix)
+}
+
+/// Chrome knows no `font-width`, which we take for `font-stretch`. To scripts that ask, it isn't there.
+pub fn chrome_unknown(rt: js.Runtime, name: str) -> bool {
+    rt.host.tools.browser && (name == "fontWidth" || same_ascii(name, "font-width"))
 }
 
 /// The names a style object lists under a Chrome profile, in Chrome's order: every property and

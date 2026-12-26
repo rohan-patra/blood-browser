@@ -70,6 +70,9 @@ pub fn chrome_hides_member(h: Host, cls: u16, name: str) -> bool {
 priv fn chrome_only_member(at: str, name: str) -> bool {
     match name {
         "devicePosture" => at == "Navigator"
+        "style" => at == "CSSPageRule"
+        "system" | "symbols" | "additiveSymbols" | "negative" | "prefix" | "suffix" | "range" | "pad" | "speakAs" |
+        "fallback" => at == "CSSCounterStyleRule"
         "ongamepadconnected" | "ongamepaddisconnected" => true
         "onblur" | "onerror" | "onfocus" | "onload" | "onresize" | "onscroll" => at == "HTMLBodyElement" || at == "HTMLFrameSetElement"
         _ => false

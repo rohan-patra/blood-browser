@@ -273,7 +273,7 @@ priv fn read_rules(mut h: Host, id: u32) {
     let slot = h.cssom.sheets[id].slot
     if slot == NO_SLOT { return }
     let text = h.view.sheets[slot].sheet.source.clone()
-    let raw = css.parse_rules(text)
+    let raw = css.parse_rules_for(text, h.tools.browser)
     let ids = keep_rules(mut h, raw, id, NO_SLOT)
     h.cssom.sheets[id].rules = move ids
 }
@@ -434,7 +434,7 @@ pub fn CSSStyleSheet_add_rule(mut rt: js.Runtime, this: Handle, selector: str, s
 pub fn CSSStyleSheet_remove_rule(mut rt: js.Runtime, this: Handle, index: u32) fails { js.Throw } { CSSStyleSheet_delete_rule(mut rt, this, index)? }
 
 priv fn replace_text(mut h: Host, id: u32, text: str) {
-    let raw = css.parse_rules(text)
+    let raw = css.parse_rules_for(text, h.tools.browser)
     // `@import` isn't allowed in a constructed sheet.
     raw.retain { r => r.name != "import" }
     let old = h.cssom.sheets[id].rules.clone()
@@ -495,13 +495,14 @@ pub fn insert_rule(mut rt: js.Runtime, of: RulesOf, text: str, index: u32) -> u3
     if index > list.len() { fail dom_error(mut rt, "IndexSizeError", "The index provided ($index) is larger than the maximum index (${list.len()}).") }
     let parent = if of is .Rule(r) { r } else { NO_SLOT }
     let kind = if parent == NO_SLOT { "" } else { grouping_context(rt.host,parent) }
-    let raw = css.parse_rule(text, kind)
+    let paged = rt.host.tools.browser
+    let raw = css.parse_rule_for(text, kind, paged)
     if raw is .None && (kind == "style" || kind == "scope") {
         if css.parse_rule(text,"") is .Some(rule) && rule.name != "" {
             fail dom_error(mut rt,"HierarchyRequestError","Not permitted inside a style rule")
         }
         // Bare declarations may go into a nested group.
-        let d = css.Decls.parse(text)
+        let d = if paged { css.Decls.parse_paged(text) } else { css.Decls.parse(text) }
         if !d.items.is_empty() { raw = .Some(css.RawRule { name: "&", decls: move d }) }
     }
     let .Some(one) = raw else { fail dom_error(mut rt, "SyntaxError", "Failed to parse the rule '$text'.") }

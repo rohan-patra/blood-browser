@@ -58,6 +58,8 @@ pub struct Src {
     pub quirks: bool = false
     /// Leave out declarations no extractor reads: reader.blood.
     priv reader: bool = false
+    /// Keep `size` and `page-orientation`: paged.blood.
+    priv paged: bool = false
 }
 
 @inline

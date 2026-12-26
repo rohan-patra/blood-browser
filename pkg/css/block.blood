@@ -25,7 +25,8 @@ priv fn parse_decl(s: Src, start: u32, stop: u32) -> Option<Declaration> {
     let custom = name.starts_with("--") && name.len() > 2
     let id = if custom { 0u16 } else { prop_find(name) }
     if id == prop.WEBKIT_WRITING_MODE { id = prop.WRITING_MODE }
-    if !custom && (id == 0 || s.reader && !reader_prop(id)) { return .None }
+    let paged = s.paged && !custom && id == 0 && is_paged(to_lower(name))
+    if !custom && !paged && (id == 0 || s.reader && !reader_prop(id)) { return .None }
     a += 1
     skip_ws(s, mut a, stop)
     if a >= stop || !(s.toks[a].kind is .Colon) { return .None }
@@ -42,6 +43,10 @@ priv fn parse_decl(s: Src, start: u32, stop: u32) -> Option<Declaration> {
     }
     if z == a && !custom { return .None }
     if !custom && has_upper(name) { name = to_lower(name) }
+    if paged {
+        let value = paged_value(name, span_text(s,a,z))?
+        return .Some(Declaration { id, name:move name, value, important })
+    }
     let decl = Declaration { id, name:move name, value:span_text(s,a,z), important }
     for i in a..z {
         if s.toks[i].kind is .BadStr | .BadUrl { return .None }
@@ -65,6 +70,9 @@ priv fn document_declarations(text: str, mode: dom.Quirks, reader: bool) -> Bloc
     let s = tokenize(text)
     s.reader = reader
     s.quirks = mode is .Yes
+    block_of(s)
+}
+priv fn block_of(s: Src) -> Block {
     let b = Block {}
     let i: u32 = 0
     let z = end_of(s)

@@ -152,6 +152,7 @@ pub fn CSSStyleRule_set_selector_text(mut rt: js.Runtime, this: Handle, text: st
     }
 }
 pub fn CSSPageRule_selector_text(rt: js.Runtime, this: Handle) -> str { prelude_of(rt, this) }
+pub fn CSSPageRule_style(mut rt: js.Runtime, this: Handle) -> Handle { let cls = descriptor_class(rt); style_for(mut rt, this, cls) }
 
 pub fn CSSGroupingRule_css_rules(mut rt: js.Runtime, this: Handle) -> Handle {
     let id = rule_id(rt, this)
@@ -295,3 +296,15 @@ pub fn CSSPropertyRule_syntax(rt: js.Runtime, this: Handle) -> str { unquoted(de
 pub fn CSSPropertyRule_inherits(rt: js.Runtime, this: Handle) -> bool { desc_of(rt, this, "inherits") == .Some("true") }
 pub fn CSSPropertyRule_initial_value(rt: js.Runtime, this: Handle) -> Option<str> { desc_of(rt, this, "initial-value") }
 pub fn CSSCounterStyleRule_name(rt: js.Runtime, this: Handle) -> str { prelude_of(rt, this) }
+/// Read-only here: Chrome also takes new values.
+priv fn counter_desc(rt: js.Runtime, this: Handle, name: str) -> str { desc_of(rt, this, name) ?? "" }
+pub fn CSSCounterStyleRule_system(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "system") }
+pub fn CSSCounterStyleRule_symbols(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "symbols") }
+pub fn CSSCounterStyleRule_additive_symbols(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "additive-symbols") }
+pub fn CSSCounterStyleRule_negative(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "negative") }
+pub fn CSSCounterStyleRule_prefix(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "prefix") }
+pub fn CSSCounterStyleRule_suffix(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "suffix") }
+pub fn CSSCounterStyleRule_range(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "range") }
+pub fn CSSCounterStyleRule_pad(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "pad") }
+pub fn CSSCounterStyleRule_speak_as(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "speak-as") }
+pub fn CSSCounterStyleRule_fallback(rt: js.Runtime, this: Handle) -> str { counter_desc(rt, this, "fallback") }
