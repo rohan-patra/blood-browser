@@ -16,12 +16,20 @@ priv struct Frame {
     color: Attachment = Attachment {}
     depth: Attachment = Attachment {}
     stencil: Attachment = Attachment {}
+    /// DEPTH_STENCIL_ATTACHMENT, a point of its own in Chrome's WebGL1. Elsewhere it sets the two above.
+    both: Attachment = Attachment {}
     /// Colour attachments 1 and up.
     more: [Attachment;5] = [Attachment {};5]
     /// Draw buffers that are written: bit `i` for COLOR_ATTACHMENTi.
     draws: u32 = 1
     /// The colour attachment that is read, or NO_READ.
     read: u32 = 0
+}
+/// The frame with a DEPTH_STENCIL attachment where drawing looks for it.
+priv fn framed(f: Frame) -> Frame {
+    let r = f
+    if f.both.id != 0 { r.depth = f.both; r.stencil = f.both }
+    r
 }
 priv const DRAW_BUFFERS: u32 = 6
 priv const NO_READ: u32 = 255
@@ -61,7 +69,9 @@ priv fn rb_storage(mut g: Context, a: Args, multi: bool) -> Reply {
     let n = w.to_u64()*h.to_u64()
     // Sized formats only: SRGB8 isn't drawn on, and SRGB8_ALPHA8 in WebGL 1 is EXT_sRGB's.
     let unfit = format is 6402 | 6403 | 6406 | 6407 | 6408 | 6409 | 6410 | 32993 | 33319 | 35904 | 35905 | 35906 ||
-        (format == 35907 && !g.settings.two && (g.extra & SRGB_UNSIZED) == 0)
+        (format == 35907 && !g.settings.two && (g.extra & SRGB_UNSIZED) == 0) ||
+        // Signed normalised, three-channel integers and floats, and the shared exponent can't be drawn on.
+        format is 36756 | 36757 | 36758 | 36759 | 34837 | 34843 | 35901 | 36239 | 36233 | 36227 | 36221 | 36215 | 36209
     if chrome && unfit { return error(mut g,1280) }
     let kept = if format == 36168 { Format { store:3,channels:0,stencil:true } } else {
         format_of(if format == 34041 { 35056 } else { format },0) ?? return error(mut g,1280)
@@ -90,6 +100,9 @@ priv fn dimensions(g: Context, a: Attachment, plane: u32) -> (u32,u32) {
     if a.kind == TEXTURE && a.id < g.tex.textures.len() {
         let t: view Texture = g.tex.textures[a.id]
         if a.key >= t.levels.len() { return (0,0) }
+        // A level other than the base one needs the whole pyramid.
+        if g.settings.chrome && a.level != t.base_level && (a.level < t.base_level || t.chain != t.whole ||
+            a.level-t.base_level >= t.whole) { return (0,0) }
         let l: view Level = t.levels[a.key]
         let store = l.format.store
         if l.format.compressed != 0 || (g.settings.chrome && l.format.srgb && l.format.channels == 3) { return (0,0) }
@@ -138,31 +151,51 @@ priv fn frame_samples(g: Context, id: u32) -> u32 {
 }
 priv fn status(g: Context, id: u32) -> u32 {
     if id == 0 { return 36053 }
+    let chrome = g.settings.chrome
     let f = g.frames.fb[id]
+    if chrome && !g.settings.two {
+        // WebGL1 takes one of its three depth and stencil points.
+        let points = 0u32
+        for a in [f.depth,f.stencil,f.both] { if a.id != 0 { points += 1 } }
+        if points > 1 { return 36061 }
+        f = framed(f)
+    }
     let attachments = [f.color,f.depth,f.stencil,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4]]
     let w: u32 = 0
     let h: u32 = 0
     let samples: i64 = -1
+    let uneven = false
+    let mixed = false
+    let twice = false
     for j in 0u32..8 {
         let a = attachments[j]
         if a.id == 0 { continue }
         let plane: u32 = if j == 1 || j == 2 { j } else { 0 }
         let size = dimensions(g,a,plane)
         if size.0 == 0 || size.1 == 0 { return 36054 }
-        if w != 0 && (size.0 != w || size.1 != h) { return 36057 }
+        // Chrome reports an incomplete attachment first, then samples, then what it can't do, then sizes.
+        if w != 0 && (size.0 != w || size.1 != h) {
+            if !chrome { return 36057 }
+            uneven = true
+        }
         w = size.0
         h = size.1
         let n = samples_of(g,a).to_i64()
-        if samples >= 0 && n != samples { return 36182 }
+        if samples >= 0 && n != samples {
+            if !chrome { return 36182 }
+            mixed = true
+        }
         samples = n
         if plane != 0 { continue }
         // One image under two colour attachments.
         for i in 0u32..j {
             let b = attachments[i]
-            if i != 1 && i != 2 && b.id == a.id && b.kind == a.kind && b.key == a.key && b.layer == a.layer { return 36061 }
+            if i != 1 && i != 2 && b.id == a.id && b.kind == a.kind && b.key == a.key && b.layer == a.layer { twice = true }
         }
     }
-    if w == 0 { 36055 } else { 36053 }
+    // Depth and stencil have to be one image.
+    let split = chrome && g.settings.two && f.depth.id != 0 && f.stencil.id != 0 && !same_image(f.depth,f.stencil)
+    if w == 0 { 36055 } else if mixed { 36182 } else if split || twice { 36061 } else if uneven { 36057 } else { 36053 }
 }
 /// Takes the colour storage of one attachment, or lends a copy of one layer.
 priv fn take_color(mut g: Context, a: Attachment, w: u32, h: u32) -> (Format, Vec<u8>, Vec<f32>) {
@@ -289,10 +322,49 @@ priv fn color_at(t: Target, x: i32, y: i32) -> [f32;4] {
     }
     c
 }
+/// The format of a colour image and its sized name, 0 for a texture's. The drawing buffer has no attachment.
+priv fn color_format(g: Context, id: u32, a: Attachment) -> Option<(Format,u32)> {
+    if id == 0 {
+        let alpha = g.settings.alpha
+        return .Some((Format { channels:if alpha { 4 } else { 3 } },if alpha { 32856 } else { 32849 }))
+    }
+    if a.kind == TEXTURE && a.id != 0 && a.id < g.tex.textures.len() && a.key < g.tex.textures[a.id].levels.len() {
+        return .Some((g.tex.textures[a.id].levels[a.key].format,0))
+    }
+    if a.kind == RENDERBUFFER && a.id != 0 && a.id < g.frames.rb.len() {
+        return .Some((g.frames.rb[a.id].target.format,g.frames.rb[a.id].format))
+    }
+    .None
+}
+/// Whether Chrome copies colour between these: integers only to their own kind and unfiltered, and a
+/// resolve only between like formats.
+priv fn blit_formats(g: Context, source: Attachment, into: Frame, multi: bool, linear: bool) -> bool {
+    let read = g.frames.read
+    let draw = g.frames.draw
+    if (read == 0 && !g.frames.back_read) || g.frames.fb[read].read == NO_READ && read != 0 { return true }
+    let .Some((from,name)) = color_format(g,read,source) else { return true }
+    for i in 0u32..DRAW_BUFFERS {
+        let written = if draw == 0 { i == 0 && g.frames.back_draw } else { (into.draws & (1 << i)) != 0 }
+        if !written { continue }
+        let .Some((to,other)) = color_format(g,draw,color_of(into,i)) else { continue }
+        if multi {
+            if name != 0 && other != 0 { if name != other { return false } }
+            else if from.store != to.store || from.channels != to.channels || from.srgb != to.srgb || from.kind != to.kind { return false }
+        } else if (from.store == 4) != (to.store == 4) || (from.store == 4 && (from.kind != to.kind || linear)) { return false }
+    }
+    true
+}
 priv fn blit(mut g: Context, a: Args) -> Reply {
     let read = g.frames.read
     let draw = g.frames.draw
     if read == draw { return error(mut g,1282) }
+    let chrome = g.settings.chrome
+    if chrome {
+        let linear = a.u[9] == 9729
+        if !linear && a.u[9] != 9728 { return error(mut g,1280) }
+        if (a.u[8]|17664) != 17664 { return error(mut g,1281) }
+        if linear && (a.u[8] & 1280) != 0 { return error(mut g,1282) }
+    }
     if status(g,read) != 36053 || status(g,draw) != 36053 { return error(mut g,1286) }
     // A multisampled buffer can only be resolved, pixel for pixel, into one that isn't.
     if frame_samples(g,draw) > 0 { return error(mut g,1282) }
@@ -303,6 +375,7 @@ priv fn blit(mut g: Context, a: Args) -> Reply {
     if colors && g.frames.fb[read].read == NO_READ && read != 0 { return error(mut g,1282) }
     let from = read_frame(g.frames.fb[read])
     let into = g.frames.fb[draw]
+    if chrome && colors && !blit_formats(g,from.color,into,multi,a.u[9] == 9729) { return error(mut g,1282) }
     // An image can't be read and written by one blit. Attachments hand their storage to the
     // target they are in, so no image may be in both after this.
     if colors {
@@ -456,7 +529,8 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
             36163 => rb.target.h
             36164 => rb.format
             36011 => rb.samples
-            36176 | 36177 | 36178 | 36179 => if (rb.target.color.is_empty() && rb.target.fp.is_empty()) || a.u[1]-36176 >= rb.target.format.channels { 0 } else {
+            36176 | 36177 | 36178 | 36179 => if (rb.target.color.is_empty() && rb.target.fp.is_empty()) || a.u[1]-36176 >= rb.target.format.channels { 0 }
+            else if g.settings.chrome && packed_bits(rb.format) is .Some(bits) { bits[a.u[1]-36176] } else {
                 match rb.target.format.store { 0 => 8, 2 => 16, _ => 32 }
             }
             36180 => if rb.target.depth.is_empty() { 0 } else { rb.target.depth_bits }
@@ -491,6 +565,7 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     if name == "getFramebufferAttachmentParameter" {
         let f = g.frames.fb[id]
         let b = if which == 36064 { f.color } else if chrome && index != 0xffffffff { color_of(f,index) }
+            else if which == 33306 && chrome && !g.settings.two { f.both }
             else if which == 36128 { f.stencil } else { f.depth }
         return match a.u[2] {
             36048 => .Int(if b.id == 0 { 0 } else if b.kind == TEXTURE { 5890 } else { 36161 })
@@ -513,6 +588,7 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     else if index != 0xffffffff { g.frames.fb[id].more[index-1] = b }
     else if which == 36096 { g.frames.fb[id].depth = b }
     else if which == 36128 { g.frames.fb[id].stencil = b }
+    else if which == 33306 && chrome && !g.settings.two { g.frames.fb[id].both = b }
     else if which == 33306 { g.frames.fb[id].depth = b; g.frames.fb[id].stencil = b }
     else { return error(mut g,1280) }
     .Void

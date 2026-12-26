@@ -309,6 +309,9 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
 priv fn clear_buffer(mut g: Context, name: str, a: Args) -> Reply {
     let k = a.u[0]
     let s = g.state
+    // Depth and stencil have only buffer 0.
+    if g.settings.chrome && a.u[1] != 0 && ((k == 34041 && name == "clearBufferfi") || (k == 6145 && name == "clearBufferfv") ||
+        (k == 6146 && name == "clearBufferiv")) { return error(mut g,1281) }
     if name == "clearBufferfi" {
         if k != 34041 { return error(mut g,1280) }
         s.clear_z = clamp(a.f[2])
@@ -363,7 +366,7 @@ pub fn execute(mut g: Context, name: str, a: Args) -> Reply {
         if status(g,fb) != 36053 { return error(mut g,1286) }
         // Multisampled framebuffers can't be read; they are resolved with a blit first.
         if read && frame_samples(g,fb) > 0 { return error(mut g,1282) }
-        let frame = if read { read_frame(g.frames.fb[fb]) } else { g.frames.fb[fb] }
+        let frame = if read { read_frame(g.frames.fb[fb]) } else { framed(g.frames.fb[fb]) }
         // A copy may write into a texture that is the depth attachment, and only colour is read.
         if read { frame.depth = Attachment {}; frame.stencil = Attachment {} }
         let target = target_in(mut g,frame)

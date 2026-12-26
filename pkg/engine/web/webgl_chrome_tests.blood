@@ -471,3 +471,18 @@ out.push(big.getContext('webgl2'));
 out.join()
 """, "7,1285,0,1285,0,")? == true
 }
+
+test "with a Chrome profile, a list argument must be something that can be iterated" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    assert canvas_gives(mut rt, """
+const g = document.createElement('canvas').getContext('webgl2'), out = [];
+const like = { 0: 0, length: 1 };
+for (const f of [() => g.drawBuffers({ 0: g.BACK, length: 1 }), () => g.clearBufferfv(g.COLOR, 0, like), () => g.vertexAttrib1fv(0, like),
+    () => g.uniform1fv(null, like), () => g.uniform1fv(null, '1'), () => g.invalidateFramebuffer(g.FRAMEBUFFER, like),
+    () => g.drawBuffers(new Set([g.BACK])), () => g.vertexAttrib1fv(0, new Set([1])), () => g.uniform1fv(null, new Float32Array(1))]) {
+    try { f(); out.push(g.getError()); } catch (e) { out.push(e.name); }
+}
+out.join()
+""", "TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,0,0,0")? == true
+}

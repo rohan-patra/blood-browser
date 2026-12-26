@@ -55,11 +55,12 @@ priv fn compressed_call(mut g: Context, name: str, a: Args) -> Reply {
     let slot = tex_slot(target)
     let good = if three { slot == 2 || slot == 3 } else { target == 3553 || (target >= 34069 && target <= 34074) }
     if !good || !g.tex.formats.contains(format) { return error(mut g,1280) }
-    if level > 14 || !fits(target,w,h,d) { return error(mut g,1281) }
+    if level > (if g.tex.plain { 14u32 } else { deepest(target) }) || !fits(target,w,h,d) { return error(mut g,1281) }
     if !sub && (u[if three { 6u32 } else { 5u32 }] != 0 || (slot == 1 && w != h)) { return error(mut g,1281) }
     let i = g.tex.units[g.tex.active][slot]
     // Blocks are two-dimensional.
-    if i == 0 || slot == 2 { return error(mut g,1282) }
+    // And ETC1 has no arrays.
+    if i == 0 || slot == 2 || (format == 36196 && three && !g.tex.plain) { return error(mut g,1282) }
     let key = level_key(target,level)
     let x: u32 = if sub { u[2] } else { 0 }
     let y: u32 = if sub { u[3] } else { 0 }
