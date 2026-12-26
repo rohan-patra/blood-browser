@@ -13,6 +13,12 @@ pub fn outer_window(h: Host) -> base.Size {
     base.Size { w: h.o.width, h: h.o.height + if desktop_chrome(h) { CHROME_BARS } else { 0.0 } }
 }
 
+/// Where the page's viewport is on the screen: below the window's toolbar.
+pub fn Host.screen_origin(h: Host) -> base.Point {
+    let bars = std.num.max(outer_window(h).h - h.o.height, 0.0)
+    base.Point { x: h.tools.window_x.to_f32(), y: h.tools.window_y.to_f32() + bars }
+}
+
 /// The screen: what a driver set, else the smallest common monitor that holds the window.
 pub fn screen_of(h: Host) -> base.Size {
     if h.tools.desktop is .Some(size) { return size }

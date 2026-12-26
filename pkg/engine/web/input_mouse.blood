@@ -13,10 +13,12 @@ pub fn Element_release_pointer_capture(mut rt: js.Runtime, this: base.NodeId, id
     if Element_has_pointer_capture(rt, this, id) { rt.host.events.input.captured = base.NO_NODE }
 }
 
-priv fn mouse_init(rt: js.Runtime, name: str, detail: i32, other: base.NodeId) -> MouseEventInit {
+priv fn mouse_init(mut rt: js.Runtime, name: str, detail: i32, other: base.NodeId) -> MouseEventInit {
     let point = rt.host.events.input.point
     let x = point.x.to_f64()
     let y = point.y.to_f64()
+    let top = rt.host.page_matrix().apply(point.x, point.y)
+    let origin = rt.host.screen_origin()
     let enter = name is "pointerenter" | "pointerleave" | "mouseenter" | "mouseleave"
     let capture = name is "gotpointercapture" | "lostpointercapture"
     let cancelable = !enter && !capture && !(name is "dragend" | "dragleave" | "pointercancel")
@@ -25,7 +27,7 @@ priv fn mouse_init(rt: js.Runtime, name: str, detail: i32, other: base.NodeId) -
     let button: i16 = if name.starts_with("pointer") && name != "pointerup" && name != "pointerdown" { -1 } else if name is "mousemove" | "click" | "dblclick" || enter { 0 } else { rt.host.events.input.button }
     let m = rt.host.events.input.mods
     let held = rt.host.events.input.mask
-    MouseEventInit { base: EventModifierInit { base: move ui, shift_key: m & 1 != 0, ctrl_key: m & 2 != 0, alt_key: m & 4 != 0, meta_key: m & 8 != 0 }, screen_x: x, screen_y: y, client_x: x, client_y: y,
+    MouseEventInit { base: EventModifierInit { base: move ui, shift_key: m & 1 != 0, ctrl_key: m & 2 != 0, alt_key: m & 4 != 0, meta_key: m & 8 != 0 }, screen_x: (top.x + origin.x).to_f64(), screen_y: (top.y + origin.y).to_f64(), client_x: x, client_y: y,
         button, buttons: if held != 0 { held } else if rt.host.events.input.down && rt.host.events.input.button == 0 { 1 } else { 0 }, related_target: node_target(rt.host.doc, other)
         movement_x: if name is "mousemove" | "pointermove" { rt.host.events.input.step.x.to_f64() } else { 0.0 }, movement_y: if name is "mousemove" | "pointermove" { rt.host.events.input.step.y.to_f64() } else { 0.0 } }
 }
@@ -39,7 +41,7 @@ priv fn mouse_notify(mut rt: js.Runtime, node: base.NodeId, name: str, detail: i
         if name.starts_with("pointer") { return !quiet }
         if quiet && name.starts_with("mouse") { return true }
     }
-    let init = mouse_init(rt, name, detail, other)
+    let init = mouse_init(mut rt, name, detail, other)
     let h = if name.contains("pointer") || name == "click" {
         let pressed = name != "pointerup" && (rt.host.events.input.mask != 0 || rt.host.events.input.down) && name != "click"
         let more = PointerEventInit { base: move init, pointer_id: if finger != 0 { finger } else { 1 }, pointer_type: if finger != 0 { "touch" } else { "mouse" }, is_primary: name != "click", pressure: if pressed { 0.5 } else { 0.0 } }
@@ -188,7 +190,7 @@ priv fn input_drag(mut rt: js.Runtime, n: base.NodeId, pt: base.Point, to: base.
 
 priv fn input_wheel(mut rt: js.Runtime, n: base.NodeId, pt: base.Point, delta: base.Point) -> bool {
     rt.host.events.input.point = pt
-    let init = mouse_init(rt, "wheel", 0, base.NO_NODE)
+    let init = mouse_init(mut rt, "wheel", 0, base.NO_NODE)
     let h = WheelEvent_new(mut rt, "wheel", WheelEventInit { base: move init, delta_x: delta.x.to_f64(), delta_y: delta.y.to_f64() })
     let r = node_target(rt.host.doc, n)
     if !dispatch_event(mut rt, r, h, true) { return true }

@@ -6,18 +6,8 @@ priv struct NodeAt { doc: u32, node: base.NodeId }
 
 /// From the viewport of document `doc` to the page's: through its frame's content box, and so on up.
 priv fn doc_matrix(mut p: web.Page, doc: u32) -> base.Affine {
-    let m = base.IDENTITY
-    let d = doc
-    for _i in 0..32 {
-        if d == p.top { break }
-        p.host.enter(d)
-        let up = p.host.view.parent
-        let owner = p.host.view.owner
-        if up == web.NO_SLOT { break }
-        p.host.enter(up)
-        if web.frame_matrix(mut p.host, owner) is .Some(f) { m = f.mul(m) }
-        d = up
-    }
+    p.host.enter(doc)
+    let m = p.host.page_matrix()
     p.host.enter(p.top)
     m
 }

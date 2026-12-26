@@ -176,6 +176,21 @@ pub fn frame_matrix(mut h: Host, n: base.NodeId) -> Option<base.Affine> {
     .Some(box_matrix(h, b, layout.NONE).mul(moved(x.border.l + x.padding.l, x.border.t + x.padding.t)))
 }
 
+/// From the viewport of the current document to the page's: through its frame's content box, and so on up.
+pub fn Host.page_matrix(mut h: Host) -> base.Affine {
+    let back = h.at
+    let m = base.IDENTITY
+    for _i in 0..32 {
+        let up = h.view.parent
+        let owner = h.view.owner
+        if up == NO_SLOT { break }
+        h.enter(up)
+        if frame_matrix(mut h, owner) is .Some(f) { m = f.mul(m) }
+    }
+    h.enter(back)
+    m
+}
+
 /// A point of this document's viewport, in that of the document in frame element `n`. Nothing when it's
 /// outside of it.
 pub fn into_frame(mut h: Host, n: base.NodeId, p: base.Point) -> Option<base.Point> {
