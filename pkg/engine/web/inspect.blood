@@ -336,8 +336,9 @@ priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
     .None
 }
 
-/// Use the time zone `name` from now on, "" for the one it started in. False when there is no such zone. A link's name
-/// stands for its zone, as in Chrome.
+/// Use the time zone `name` from now on, "" for the one it started in. False when there is no such zone. With a Chrome
+/// profile a link's name stands for its zone, as in Chrome; without one `Intl` shows the name given, and the name of any
+/// zone file is taken.
 pub fn Page.set_zone(mut p: Page, name: str) -> bool {
     let name = if name == "" { p.host.tools.home_zone.clone() } else { base.own(name) }
     let zone = js.date.Zone.utc()
@@ -351,8 +352,11 @@ pub fn Page.set_zone(mut p: Page, name: str) -> bool {
             label = "${if m < 0 { "-" } else { "+" }}${far / 600}${far / 60 % 10}:${far % 60 / 10}${far % 10}"
             zone = js.date.Zone.fixed(label, m)
         } else {
-            let id = js.zone_identifier(name) ?? return false
-            label = if id == "GMT" { "+00:00" } else { id.clone() }
+            let known = js.zone_identifier(name)
+            let listed = known.is_some()
+            if p.host.tools.browser && !listed { return false }
+            let id = known.clone() ?? name.clone()
+            if p.host.tools.browser { label = if id == "GMT" { "+00:00" } else { id.clone() } }
             // `Date` tells Greenwich's names from UTC's, `Intl` doesn't.
             let said = if id == "UTC" { base.own(name) } else { id }
             let found = zone_file(mut p, name)
@@ -361,7 +365,7 @@ pub fn Page.set_zone(mut p: Page, name: str) -> bool {
             if found is .Some(bytes) {
                 let .Some(z) = js.date.Zone.parse(said, bytes) else { return false }
                 zone = z.clone()
-            } else { zone = js.builtin_zone(said) }
+            } else if listed { zone = js.builtin_zone(said) } else { return false }
         }
     }
     p.host.tools.zone_name = label

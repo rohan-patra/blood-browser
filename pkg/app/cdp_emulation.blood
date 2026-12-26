@@ -74,8 +74,9 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
         "Emulation.setUserAgentOverride" => return network_command(mut c, mut p, session, method, v)?
         "Emulation.setTimezoneOverride" => {
             let id = j_str(v, "timezoneId")
-            // An offset alone is for BiDi, which sends it here as `GMT+05:30`.
-            if id.starts_with("+") || id.starts_with("-") || id.starts_with("UTC+") || id.starts_with("UTC-") || !set_timezone(mut c, mut p, id) { fail cdp_fail("Invalid timezone id") }
+            // Chrome takes no offset alone: BiDi sends it here as `GMT+05:30`.
+            let own = p.host.tools.browser
+            if own && (id.starts_with("+") || id.starts_with("-") || id.starts_with("UTC+") || id.starts_with("UTC-")) || !set_timezone(mut c, mut p, id) { fail cdp_fail(if own { "Invalid timezone id" } else { "Invalid timezone ID: $id" }) }
         }
         "Emulation.setLocaleOverride" => {
             let id = j_str(v, "locale")

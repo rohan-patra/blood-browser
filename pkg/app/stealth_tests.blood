@@ -236,3 +236,33 @@ test "--lang keeps the tags it names, as Chrome writes them" {
         assert cdp_config(["--lang=$given"], "")?.page.language == taken
     }
 }
+
+/// What each zone a client sets reads as: `Intl`'s name, then `Date`'s hours and offset on 1 July 2026 at noon UTC.
+priv fn zones(move io: net.Handle) -> Vec<str> needs { std.tasks.Tasks } {
+    let (c, p) = window_of_test(move io, CdpPageConfig {})
+    p.host.tools.on = true
+    let out: Vec<str> = []
+    for name in ["", "chrome"] {
+        take_profile(mut c, mut p, net.Identity { profile: base.own(name) })
+        let _ = p.set_content("<p>", "about:blank")
+        for zone in ["US/Eastern", "GMT", "UTC+05:30", "posix/America/New_York", "???"] {
+            try {
+                told(mut c, mut p, "Emulation.setTimezoneOverride", "{\"timezoneId\":\"$zone\"}")?
+                out.push(value_of(mut p, "(() => { let d = new Date('2026-07-01T12:00:00Z'), z; try { z = Intl.DateTimeFormat().resolvedOptions().timeZone } catch (e) { z = e.name }; return [z, d.getHours(), d.getTimezoneOffset()].join(' ') })()"))
+            } catch { CdpError { message, .. } => out.push(base.own(message)) }
+        }
+    }
+    p.close()
+    out
+}
+
+test "a time zone override is Chrome's with a profile, and takes what it did without one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let seen: Vec<str> = net.with_io(net.Config {}, { move io => zones(move io) })
+        assert seen[0] == "US/Eastern 8 240" && seen[1] == "GMT 12 0" && seen[2] == "+05:30 17 -330"
+        // As before, `Intl` throws for a zone file's name that isn't a zone's.
+        assert seen[3] == "RangeError 8 240" && seen[4] == "Invalid timezone ID: ???"
+        assert seen[5] == "America/New_York 8 240" && seen[6] == "+00:00 12 0"
+        for i in 7..10u64 { assert seen[i] == "Invalid timezone id" }
+    }
+}
