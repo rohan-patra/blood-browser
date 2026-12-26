@@ -228,7 +228,7 @@ pub struct View {
     pub hints: DocHints = DocHints {}
 
     /// One while the document is being parsed, else none.
-    pub parser: Vec<html.Parser> = []
+    pub parser: Vec<webhtml.Parser> = []
     /// Nodes below this index have been looked at for things to load.
     pub seen: u32 = 0
     /// Bytes of a document that isn't parsed as it comes: images, text, JSON.

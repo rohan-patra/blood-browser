@@ -1,5 +1,5 @@
 /// Tree construction: end tags.
-namespace html
+namespace webhtml
 
 /// One mode's turn at an end tag. True when another mode has to look at it again.
 priv fn end_step(mut p: Parser, mut doc: dom.Document, t: Tag) -> bool {

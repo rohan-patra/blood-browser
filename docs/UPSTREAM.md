@@ -14,6 +14,17 @@ When it stops at a conflict, resolve the files it names, `git add` them, and run
 `tools/upstream/sync.sh --continue`. Files made by `tools/idl/gen.py` and `tools/profiles/generate.sh` are written
 again from the merged sources, so never resolve those by hand.
 
+The browser parser stays in `pkg/html`, but its package and namespace are
+`webhtml` so it can coexist with Blood's `html` dependency. The sync script
+runs `python3 tools/upstream/rename_html.py` after resolving conflicts to
+rename references brought in by the original project. The encoding and entity
+table generators already emit the `webhtml` namespace.
+
+This fork pins Blood 0.0.23, newer than the original project's 0.0.21. Keep
+`workspace.blood` and the matching installer digest in `install.sh` together
+until the original catches up. If a merge changes dependencies, run
+`blood pkg update` and `blood pkg fetch` with the pinned compiler.
+
 Then check the result:
 
 ```sh

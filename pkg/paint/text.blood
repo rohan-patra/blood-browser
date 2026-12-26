@@ -458,7 +458,7 @@ priv fn paint_words(mut p:Painter,mut db:fonts.FontDb,v:View,f:u32,l:u32,block:u
     let line_id = first_line_style(v.tree,v.css,block,l)
     if line_id < v.css.pool.len() {
         let st = v.css.pool[line_id]
-        if !inline_color(v,fr.box,block) && line_id < v.css.resolved.len() && v.css.resolved[line_id].props.get_view(css.prop.COLOR).is_some() {
+        if !inline_color(v,fr.box,block) && line_id < v.css.resolved.len() && v.css.resolved[line_id].value_view(css.prop.COLOR).is_some() {
             color = v.css.texts[st.text].color
         }
         if st.background.a != 0 { p.c.fill_rect(rect(x,top,fr.w,fr.h),st.background) }

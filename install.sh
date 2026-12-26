@@ -113,7 +113,7 @@ if test "$action" = update-build; then
     exec ./install.sh build --prefix "$prefix"
 fi
 version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
-test "$version" = 0.0.21 || { echo "update the pinned installer digest for Blood $version" >&2; exit 1; }
+test "$version" = 0.0.23 || { echo "update the pinned installer digest for Blood $version" >&2; exit 1; }
 export PATH="$HOME/.blood/bin:$PATH"
 
 # GNU timeout is not installed on stock macOS.
@@ -198,7 +198,7 @@ if ! blood --version 2>/dev/null | grep -Fq "blood $version "; then
         "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
     (
         cd "$work"
-        echo '56f2d69efbca86a911f67daf073b426152a68a7cae29757f5aa83f20b8008a10  install' >digest
+        echo 'efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3  install' >digest
         if command -v sha256sum >/dev/null; then sha256sum -c digest; else shasum -a 256 -c digest; fi
     )
     bounded 600 sh "$work/install" --version "$version"
@@ -208,12 +208,27 @@ bounded 300 blood pkg fetch
 if test "$action" = toolchain; then
     exit 0
 fi
-# The disposable recipe was slower in both four-CPU comparisons.
-# Default to it only on a fresh install with at least eight
-# available Linux CPUs. Respect explicit choices and developer stores.
+warm_blood_store() {
+    cache=$HOME/.cache/blood
+    case ${XDG_CACHE_HOME:-} in /*) cache=$XDG_CACHE_HOME/blood ;; esac
+    case ${BLOOD_CACHE_DIR:-} in /*) cache=$BLOOD_CACHE_DIR ;; esac
+    root=$(pwd -P)
+    # Blood 0.0.23 names its default workspace store by a hash. Use its
+    # checkout marker instead of reproducing the hash or guessing a slot.
+    for ws in "$cache"/v1/ws/*; do
+        store=$ws/f36
+        test -d "$store/k2-objects" && test -f "$store/k2-cache/checkout-root.main" &&
+            test -f "$ws/origin" || continue
+        grep -Fxq -- "$root" "$store/k2-cache/checkout-root.main" 2>/dev/null || continue
+        if grep -Fq '"slot":null' "$ws/origin" 2>/dev/null; then return 0; fi
+    done
+    return 1
+}
+# The disposable recipe helps a fresh Linux build with at least eight CPUs.
+# Let Blood reuse a warmed default store and respect explicit cache choices.
 if test -z "${BLOOD_QUERY_V2_COLD+x}" && test -z "${BLOOD_OBJ_CACHE+x}" &&
-    test ! -d .blood/store-main/k2-objects && test "$os" = Linux &&
-    test "$(nproc 2>/dev/null || echo 1)" -ge 8; then
+    test -z "${BLOOD_DB+x}" && test "$os" = Linux &&
+    test "$(nproc 2>/dev/null || echo 1)" -ge 8 && ! warm_blood_store; then
     export BLOOD_QUERY_V2_COLD=1
 fi
 # The compiler's own peak is about 17 GB, however many threads it has, and the system needs some too. Say so now, not after
