@@ -61,6 +61,12 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         return v
     }
     if id == 1000 { fail rt.type_error("Illegal constructor") }
+    if id >= 1020 && id < 1040 {
+        let info = rt.this(a)
+        let kind: u32 = if id < 1030 { 11 } else { 12 }
+        if rt.class_of(info) != GL_INFO || rt.hidden(info,3).as_int() != kind.to_i32() { fail rt.type_error("Illegal invocation") }
+        return rt.hidden(info,id%10)
+    }
     let receiver = rt.this(a)
     let ctx = if rt.class_of(receiver) == GL_EXTENSION { rt.hidden(receiver,0) } else { receiver }
     if rt.class_of(ctx) != GL_CLASS { fail rt.type_error("Illegal invocation") }
@@ -69,6 +75,12 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     if id == 1001 { return js.Value.uint(gl_of(rt,r).state.width().to_u64()) }
     if id == 1002 { return js.Value.uint(gl_of(rt,r).state.height().to_u64()) }
     if id == 1003 { return rt.hidden(ctx,1) }
+    if id >= 1008 && id <= 1012 {
+        // The drawing buffer is sRGB and RGBA8. Chrome also takes display-p3, which isn't converted here, so it is
+        // ignored like any other value.
+        if id == 1012 { return js.Value.int(32856) }
+        return if id == 1009 || id == 1011 { js.UNDEFINED } else { rt.str("srgb") }
+    }
     let name: view str = if id == 1004 { "loseContext" } else if id == 1005 { "restoreContext" } else { GL_METHOD_NAMES[id] }
     if id < GL_METHOD_VALUES.len() && a.argc < GL_METHOD_VALUES[id] {
         fail rt.type_error("Not enough arguments to WebGL method")
@@ -122,15 +134,14 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             let _ = gl_run(mut rt,r,"invalidEnum",webgl.Args {})
             return js.NULL
         }
-        let proto = gl_prototype(mut rt,12)
-        let obj = rt.new_object_with(proto,js.CLASS_OBJECT,0)
         // Low and medium precision are 16 bits to Chrome's software renderer, though both engines work them out in 32.
         let fp = precision <= 36338
         let high = precision == 36338 || precision == 36341
-        gl_set(mut rt,obj,"rangeMin",js.Value.int(if high { if fp { 127 } else { 31 } } else { 15 }))
-        gl_set(mut rt,obj,"rangeMax",js.Value.int(if high { if fp { 127 } else { 30 } } else if fp { 15 } else { 14 }))
-        gl_set(mut rt,obj,"precision",js.Value.int(if !fp { 0 } else if high { 23 } else { 10 }))
-        return obj
+        return gl_info(mut rt,12,[
+            js.Value.int(if high { if fp { 127 } else { 31 } } else { 15 })
+            js.Value.int(if high { if fp { 127 } else { 30 } } else if fp { 15 } else { 14 })
+            js.Value.int(if !fp { 0 } else if high { 23 } else { 10 })
+        ])
     }
     let args = webgl.Args { count:a.argc }
     let invalid = false
@@ -276,7 +287,7 @@ priv fn gl_loss_event(mut rt: js.Runtime, ctx: js.Value, restore: bool) {
     let owner = unwrap(rt,rt.hidden(ctx,1))
     if r.is_none() || owner.is_none() || cv(rt,r).gl.is_empty() || !gl_of(rt,r).state.lost { return }
     if !restore {
-        let canceled = !fire_event(mut rt,owner,"webglcontextlost",false,true,false)
+        let canceled = !gl_fire(mut rt,owner,"webglcontextlost")
         rt.set_hidden(ctx,3,js.Value.bool(canceled))
         return
     }
@@ -299,5 +310,9 @@ priv fn gl_loss_event(mut rt: js.Runtime, ctx: js.Value, restore: bool) {
             c.surface.fill_rect(base.Rect { x:0.0,y:0.0,w:w.to_f32(),h:h.to_f32() },base.BLACK)
         }
     }
-    let _ = fire_event(mut rt,owner,"webglcontextrestored",false,false,false)
+    let _ = gl_fire(mut rt,owner,"webglcontextrestored")
+}
+priv fn gl_fire(mut rt: js.Runtime, target: Ref, name: str) -> bool {
+    let h = WebGLContextEvent_new(mut rt,name,WebGLContextEventInit { base:EventInit { cancelable:true } })
+    dispatch_event(mut rt,target,h,true)
 }

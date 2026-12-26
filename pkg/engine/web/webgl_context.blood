@@ -5,6 +5,8 @@ namespace web
 priv const GL_CLASS: u8 = 60
 priv const GL_OBJECT: u8 = 61
 priv const GL_EXTENSION: u8 = 62
+/// A `WebGLActiveInfo` or `WebGLShaderPrecisionFormat`: three values and which of the two it is.
+priv const GL_INFO: u8 = 63
 priv const GL_TYPES: [str;17] = [
     "WebGLObject","WebGLBuffer","WebGLShader","WebGLProgram","WebGLUniformLocation",
     "WebGLVertexArrayObject","WebGLTexture","WebGLFramebuffer","WebGLRenderbuffer",
@@ -84,13 +86,18 @@ priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes, antialiased: b
 priv fn gl_names(mut rt: js.Runtime) {
     let m = rt.add_mod(js.NativeMod { f:gl_dispatch })
     rt.host.bindings.singletons.insert(64999,js.Value.int(m.to_i32()))
-    for id in 9u32..11 {
-        let name = GL_TYPES[id]
-        let key = rt.key(name)
-        let get = rt.new_native(m,1100+id,"get $name",0)
-        let set = rt.new_native(m,1200+id,"set $name",1)
+    for id in 0u32..GL_TYPES.len().to_u32() {
+        let key = rt.key(GL_TYPES[id])
+        let get = rt.new_native(m,1100+id,"",0)
+        let set = rt.new_native(m,1200+id,"",1)
         let _ = rt.ordinary_define(rt.global().ix(),key,js.Desc.accessor(get,set,js.CONFIGURABLE))
     }
+}
+/// Whether a native's module and id are those of a lazy global made above.
+priv fn gl_lazy(rt: js.Runtime, module: u64, id: u64) -> bool {
+    if id < 1100 || id >= 1200 { return false }
+    if rt.host.bindings.singletons.lookup(64999) is .Some(m) { return m.ix().to_u64() == module }
+    false
 }
 priv fn gl_module(mut rt: js.Runtime) -> u32 {
     if rt.host.bindings.singletons.lookup(64999) is .Some(m) { return m.ix() }
@@ -109,38 +116,42 @@ priv fn gl_prototype(mut rt: js.Runtime, id: u32) -> js.Value {
     if rt.host.bindings.singletons.lookup(key) is .Some(proto) { return proto }
     let name = GL_TYPES[id]
     let m = gl_module(mut rt)
-    let parent = if id > 0 && id < 9 && id != webgl.LOCATION { gl_prototype(mut rt,0) } else { rt.proto(js.P_OBJECT) }
+    let object = id > 0 && id != webgl.LOCATION && (id < 9 || id >= 13)
+    let parent = if object { gl_prototype(mut rt,0) } else { rt.proto(js.P_OBJECT) }
     let p = rt.new_object_with(parent,js.CLASS_OBJECT,0)
-    rt.set_tag(p,name)
+    let _ = rt.root(p)
+    let constants = GLConstants {}
+    if id == 9 || id == 10 { gl_members(mut rt,m,id == 10,p,mut constants) }
+    else if id == 11 { for i in 0u32..3 { gl_getter(mut rt,m,p,["size","type","name"][i],1020+i,0) } }
+    else if id == 12 { for i in 0u32..3 { gl_getter(mut rt,m,p,["rangeMin","rangeMax","precision"][i],1030+i,0) } }
+    // The constructor comes after the members.
     let ctor = rt.new_ctor(m,1000,name,0,p)
     let _ = rt.root(ctor)
-    if id < 9 || id > 10 { rt.define_global(name,ctor) }
-    else { rt.host.bindings.singletons.insert(65100+id.to_u16(),ctor) }
-    rt.host.bindings.singletons.insert(key,p)
-    if id == 9 || id == 10 {
-        for j in 0..GL_CONSTANT_NAMES.len() {
-            if id == 9 && j >= GL1_CONSTANTS { break }
-            let k = rt.key(GL_CONSTANT_NAMES[j])
-            let v = js.Value.uint(GL_CONSTANT_VALUES[j].to_u64())
-            rt.define_flags(p,k,v,js.ENUMERABLE)
-            rt.define_flags(ctor,k,v,js.ENUMERABLE)
-        }
-        for j in 0..GL_METHOD_NAMES.len() {
-            if id == 9 && j >= GL1_METHODS { break }
-            let f = rt.new_native(m,j.to_u32(),GL_METHOD_NAMES[j],GL_METHOD_VALUES[j])
-            gl_set(mut rt,p,GL_METHOD_NAMES[j],f)
-        }
-        rt.install(p,m,[
-            js.Def { name:"drawingBufferWidth",id:1001,kind:.Getter }
-            js.Def { name:"drawingBufferHeight",id:1002,kind:.Getter }
-            js.Def { name:"canvas",id:1003,kind:.Getter }
-        ])
-        let srgb = rt.str("srgb")
-        gl_set(mut rt,p,"drawingBufferColorSpace",srgb)
-        gl_set(mut rt,p,"unpackColorSpace",srgb)
-        gl_set(mut rt,p,"drawingBufferFormat",js.Value.int(32856))
+    rt.set_tag(p,name)
+    if object {
+        let base = rt.host.bindings.singletons.lookup(65100) ?? js.UNDEFINED
+        rt.change_proto(ctor.ix(),base.ix())
     }
+    for i in 0..constants.names.len() {
+        let k = rt.key(constants.names[i])
+        rt.define_flags(ctor,k,constants.values[i],js.ENUMERABLE)
+    }
+    rt.host.bindings.singletons.insert(65100+id.to_u16(),ctor)
+    rt.host.bindings.singletons.insert(key,p)
     p
+}
+priv fn gl_info(mut rt: js.Runtime, kind: u32, values: [js.Value;3]) -> js.Value {
+    let proto = gl_prototype(mut rt,kind)
+    let obj = rt.new_object_with(proto,GL_INFO,4)
+    for i in 0u32..3 { rt.set_hidden(obj,i,values[i]) }
+    rt.set_hidden(obj,3,js.Value.int(kind.to_i32()))
+    obj
+}
+priv fn gl_getter(mut rt: js.Runtime, m: u32, p: js.Value, name: str, get: u32, set: u32) {
+    let key = rt.key(name)
+    let g = rt.new_native(m,get,"get $name",0)
+    let s = if set == 0 { js.UNDEFINED } else { rt.new_native(m,set,"set $name",1) }
+    let _ = rt.ordinary_define(p.ix(),key,js.Desc.accessor(g,s,js.ENUMERABLE | js.CONFIGURABLE))
 }
 priv fn gl_context(mut rt: js.Runtime, backing: js.Value, owner: js.Value, attrs: webgl.Attributes) -> js.Value {
     let proto = gl_prototype(mut rt,if attrs.two { 10 } else { 9 })
@@ -199,13 +210,8 @@ priv fn gl_result(mut rt: js.Runtime, r: Ref, context: js.Value, a: js.Args, res
         }
         .Bound(kind,id) => return gl_of(rt,r).objects.lookup(gl_key(kind,id)) ?? js.NULL
         .Info(name,kind,count) => {
-            let proto = gl_prototype(mut rt,11)
-            let obj = rt.new_object_with(proto,js.CLASS_OBJECT,0)
             let text = rt.str(name)
-            gl_set(mut rt,obj,"name",text)
-            gl_set(mut rt,obj,"type",js.Value.int(kind.to_i32()))
-            gl_set(mut rt,obj,"size",js.Value.int(count.to_i32()))
-            return obj
+            return gl_info(mut rt,11,[js.Value.int(count.to_i32()),js.Value.int(kind.to_i32()),text])
         }
         .Shaders(vs,fs) => {
             let objects: Vec<js.Value> = []

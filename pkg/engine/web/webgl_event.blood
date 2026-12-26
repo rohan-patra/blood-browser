@@ -1,0 +1,10 @@
+/// `webglcontextlost` and its relations.
+namespace web
+
+pub fn WebGLContextEvent_new(mut rt: js.Runtime, name: str, init: WebGLContextEventInit) -> Handle {
+    let h = new_event(mut rt, CLS_WEB_GL_CONTEXT_EVENT, name, init.base)
+    let o = event_data(mut rt, h)
+    init.fill(mut rt, o)
+    h
+}
+pub fn WebGLContextEvent_status_message(mut rt: js.Runtime, this: Handle) -> js.Value { field_or(mut rt, this, "statusMessage", js.EMPTY_STRING) }

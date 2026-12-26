@@ -55,7 +55,8 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
 pub fn lazy_global(mut rt: js.Runtime, o: u32, key: js.Key, d: js.Desc) -> Option<js.Desc> fails { js.Throw } {
     if o != rt.global().ix() || rt.host.bindings.modules.is_empty() || rt.class_of(d.get) != js.CLASS_NATIVE { return .None }
     let raw = rt.hidden(d.get, 0).bits
-    if raw & 4095 != rt.host.bindings.modules[0].to_u64() || (raw >> 12) & 65535 < 0x4000 { return .None }
+    let id = (raw >> 12) & 65535
+    if (raw & 4095 != rt.host.bindings.modules[0].to_u64() || id < 0x4000) && !gl_lazy(rt, raw & 4095, id) { return .None }
     let _ = rt.call(d.get, js.UNDEFINED, [])?
     rt.get_own(o, key)?
 }

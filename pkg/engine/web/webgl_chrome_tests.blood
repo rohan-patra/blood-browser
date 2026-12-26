@@ -224,3 +224,28 @@ test "WebGL 2 draws to several buffers as Chrome does" {
         out.join(' ')
         """, "0 0 1281 0 255,255,0,255 0,0,0,0 0,255,255,255 1282 1282 1029 1282 1029 0 0 0,0,0,0 1282 0 255,0,255,255 255,255,255,255 128,0,0,255 0 2 0 2")? == true
 }
+
+test "WebGL's names and members are Chrome's" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "String('Object Buffer Shader Program UniformLocation VertexArrayObject Texture Framebuffer Renderbuffer RenderingContext ActiveInfo ShaderPrecisionFormat Query Sampler Sync TransformFeedback ContextEvent'.split(' ').every(n => { const d = Object.getOwnPropertyDescriptor(window, n === 'RenderingContext' ? 'WebGLRenderingContext' : 'WebGL' + n); return typeof d.value === 'function' && d.writable && d.configurable && !d.enumerable }))", "true")? == true
+    assert canvas_gives(mut rt, "['Buffer','Renderbuffer','Query','TransformFeedback','UniformLocation','ActiveInfo'].map(n => Object.getPrototypeOf(window['WebGL' + n]) === WebGLObject).join()", "true,true,true,true,false,false")? == true
+    assert canvas_gives(mut rt, "var a = Object.getOwnPropertyNames(WebGLRenderingContext.prototype), b = Object.getOwnPropertyNames(WebGL2RenderingContext.prototype); [a.length, b.length, a.slice(0, 6).join(' '), a.slice(-4).join(' '), b.slice(-2).join(' ')].join()",
+        "441,790,canvas drawingBufferWidth drawingBufferHeight drawingBufferColorSpace unpackColorSpace DEPTH_BUFFER_BIT,drawingBufferFormat RGB8 RGBA8 constructor,drawingBufferFormat constructor")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl2'), d = Object.getOwnPropertyDescriptor(WebGL2RenderingContext.prototype, 'drawingBufferColorSpace'); g.drawingBufferColorSpace = 'nonsense'; g.unpackColorSpace = 'nonsense'; [Object.keys(g).length, d.enumerable, d.configurable, d.get.name, d.set.name, g.drawingBufferColorSpace, g.unpackColorSpace, g.drawingBufferFormat, g.drawingBufferWidth, g.TIMEOUT_IGNORED, WebGL2RenderingContext.TIMEOUT_IGNORED, WebGLRenderingContext.RGB8].join()",
+        "0,true,true,get drawingBufferColorSpace,set drawingBufferColorSpace,srgb,srgb,32856,300,-1,-1,32849")? == true
+    assert canvas_gives(mut rt, "var f = g.getShaderPrecisionFormat(g.VERTEX_SHADER, g.HIGH_FLOAT); [Object.keys(f).length, f instanceof WebGLShaderPrecisionFormat, f.rangeMin, f.rangeMax, f.precision, Object.getOwnPropertyNames(WebGLShaderPrecisionFormat.prototype).join(' '), Object.getOwnPropertyNames(WebGLActiveInfo.prototype).join(' ')].join()",
+        "0,true,127,127,23,rangeMin rangeMax precision constructor,size type name constructor")? == true
+}
+
+test "context loss is told with WebGLContextEvents" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, "var c = document.createElement('canvas'), g = c.getContext('webgl'), seen = [], lose = g.getExtension('WEBGL_lose_context'); for (const t of ['webglcontextlost', 'webglcontextrestored']) c.addEventListener(t, e => { seen.push(e.type, e instanceof WebGLContextEvent, e.cancelable, e.bubbles, e.isTrusted, JSON.stringify(e.statusMessage)); e.preventDefault() }); lose.loseContext()")?
+    rt.run_jobs()?
+    let _ = win_eval(mut rt, "lose.restoreContext()")?
+    rt.run_jobs()?
+    assert canvas_gives(mut rt, "seen.join()", "webglcontextlost,true,true,false,true,\"\",webglcontextrestored,true,true,false,true,\"\"")? == true
+    assert canvas_gives(mut rt, "var e = new WebGLContextEvent('x', { statusMessage: 'y' }); [e.statusMessage, e instanceof Event, e.cancelable].join()", "y,true,false")? == true
+}
