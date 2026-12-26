@@ -10,7 +10,9 @@ priv fn service_route(mut h:Host, req:net.Request) -> u32 {
        req.dest is .Worker | .WebSocket || req.dest == .Xhr && !req.stream ||
        h.services.fetches.len() >= 512 || h.services.work.len() >= 4000 { return NO_SLOT }
     let nav = req.dest is .Document | .Frame
-    let reg = if nav { scope_match(h,req.url,true) } else { h.services.control.lookup(h.at) ?? NO_SLOT }
+    // A navigation is asked for as whoever its document will be shown to.
+    let profile = if req.who is .Some(w) { w.profile.clone() } else { h.tools.profile.clone() }
+    let reg = if nav { scope_match(h,req.url,true,profile) } else { h.services.control.lookup(h.at) ?? NO_SLOT }
     if reg >= h.services.registrations.len() || h.services.registrations[reg].phase != "activated" { return NO_SLOT }
     let origin = fetch_origin(req.url)
     // It answers for its own pages, and for whatever those ask for, wherever that is.
@@ -43,7 +45,7 @@ pub fn Host.cancel_control_navigation(mut h:Host,id:u64) {
 
 pub fn Host.commit_control_navigation(mut h:Host,id:u64) {
     h.view.client = id
-    let reg = scope_match(h,h.doc.url,true)
+    let reg = scope_match(h,h.doc.url,true,h.tools.profile)
     if reg != NO_SLOT && !h.view.opaque_origin && h.o.scripts { h.services.control.insert(h.at,reg) }
 }
 

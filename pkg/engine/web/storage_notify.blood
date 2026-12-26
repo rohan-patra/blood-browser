@@ -48,9 +48,12 @@ priv fn storage_event(mut rt: js.Runtime) fails { js.Throw } {
 /// Persistence is opt-in by the embedding application, not by a site.
 /// Keep sessionStorage tab-local even for named profiles. Fixed-length file
 /// names contain neither untrusted paths nor the plaintext session identifier.
-priv fn storage_file(session: str, origin: str) -> str {
+priv fn storage_file(session: str, origin: str, profile: str = "") -> str {
     if session.is_empty() { return "" }
-    let encoded = std.json.encode<Vec<str>>([base.own(session), base.own(origin)])
+    let key: Vec<str> = [base.own(session), base.own(origin)]
+    // Without a profile the name is the one it always had.
+    if !profile.is_empty() { key.push(base.own(profile)) }
+    let encoded = std.json.encode<Vec<str>>(key)
     let hash = std.crypto.sha256(encoded)
     "storage-${std.enc.hex_str(hash)}.json"
 }

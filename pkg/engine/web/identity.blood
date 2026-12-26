@@ -6,12 +6,14 @@ namespace web
 pub fn Tools.identify(mut t: Tools, name: str, agent: str) {
     t.agent = base.own(agent)
     t.browser = .None
+    t.profile = ""
     t.vendor = ""
     t.own_platform = ""
     t.own_agent = ""
     t.own_hints = .Null
     if profile.find(name) is .Some(p) {
         t.browser = .Some(p.family)
+        t.profile = base.own(name)
         t.vendor = p.vendor()
         t.own_platform = p.platform()
         t.own_agent = p.user_agent()

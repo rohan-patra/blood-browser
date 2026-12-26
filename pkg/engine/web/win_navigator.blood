@@ -303,7 +303,8 @@ pub fn StorageManager_estimate(mut rt: js.Runtime) -> js.Value {
     let origin = doc_location_origin(rt.host.doc)
     let o = rt.new_object()
     let used: u64 = 0
-    for area in rt.host.platform.areas { if area.origin == origin && !area.session { used = area.data.bytes } }
+    let profile = rt.host.state_profile()
+    for area in rt.host.platform.areas { if area.origin == origin && !area.session && area.profile == profile { used = area.data.bytes } }
     win_put(mut rt, o, "usage", js.Value.uint(used))
     win_put(mut rt, o, "quota", js.Value.uint(STORAGE_BYTES))
     o

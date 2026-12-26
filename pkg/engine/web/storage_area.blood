@@ -8,21 +8,22 @@ priv struct StorageData {
     priv items: Map<str, str> = Map.new()
     priv bytes: u64 = 0
 }
-priv struct StorageArea { origin: str, session: bool, data: StorageData, file: str = "", dirty: bool = false }
+priv struct StorageArea { origin: str, session: bool, data: StorageData, file: str = "", dirty: bool = false, profile: str = "" }
 
 priv fn storage_area(mut rt: js.Runtime, session: bool) -> Handle fails { js.Throw } {
     let origin = WindowOrWorkerGlobalScope_origin(rt)
     if origin == "null" { fail win_error(mut rt, "SecurityError", "Storage unavailable on opaque origin") }
+    let profile = rt.host.state_profile()
     let index = rt.host.platform.areas.len().to_u32()
     for i in 0u32..index {
         let area: view StorageArea = rt.host.platform.areas[i]
-        if area.session == session && area.origin == origin { index = i; break }
+        if area.session == session && area.origin == origin && area.profile == profile { index = i; break }
     }
     if rt.host.platform.realm.stores.lookup(index) is .Some(h) { return h }
     if index == rt.host.platform.areas.len() {
-        let file = if session { "" } else { storage_file(rt.host.platform.session_name, origin) }
+        let file = if session { "" } else { storage_file(rt.host.platform.session_name, origin, profile) }
         let data = storage_load(mut rt.host, file)
-        rt.host.platform.areas.push(StorageArea { origin: move origin, session, file: move file, data: move data })
+        rt.host.platform.areas.push(StorageArea { origin: move origin, session, file: move file, data: move data, profile: move profile })
     }
     let slot = add_storage(mut rt, Storage { area: index })
     let v = wrap_storage(mut rt, slot)
@@ -108,21 +109,22 @@ priv fn storage_dirty(mut h: Host, area: u32) {
 pub fn Host.local_storage(h: Host, origin: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for a in h.platform.areas {
-        if !a.session && a.origin == origin { a.data.items.for_each { k, v => out.push((k.clone(), v.clone())) } }
+        if !a.session && a.origin == origin && a.profile == h.tools.profile { a.data.items.for_each { k, v => out.push((k.clone(), v.clone())) } }
     }
     out
 }
 
-pub fn Host.set_local_storage(mut h: Host, origin: str, items: Vec<(str, str)>) {
+pub fn Host.set_local_storage(mut h: Host, origin: str, items: Vec<(str, str)>, profile: str = "") {
     let data = StorageData {}
     for i in 0..items.len() {
         data.bytes += storage_size(items[i].0) + storage_size(items[i].1)
         data.items.insert(items[i].0.clone(), items[i].1.clone())
     }
     for i in 0..h.platform.areas.len() {
-        if !h.platform.areas[i].session && h.platform.areas[i].origin == origin { h.platform.areas[i].data = move data; return }
+        let a: view StorageArea = h.platform.areas[i]
+        if !a.session && a.origin == origin && a.profile == profile { h.platform.areas[i].data = move data; return }
     }
-    h.platform.areas.push(StorageArea { origin: base.own(origin), session: false, data: move data })
+    h.platform.areas.push(StorageArea { origin: base.own(origin), session: false, data: move data, profile: base.own(profile) })
 }
 
 /// Preserve all unrelated responses in FIFO order, including events for

@@ -6,7 +6,7 @@ namespace web
 pub fn Host.storage_items(h: Host, origin: str, session: bool) -> Vec<(str,str)> {
     let out: Vec<(str,str)> = []
     for a in h.platform.areas {
-        if a.origin == origin && a.session == session {
+        if a.origin == origin && a.session == session && a.profile == h.tools.profile {
             a.data.items.for_each { k,v => out.push((k.clone(),v.clone())) }
             break
         }
@@ -14,7 +14,7 @@ pub fn Host.storage_items(h: Host, origin: str, session: bool) -> Vec<(str,str)>
     out
 }
 pub fn Host.storage_usage(h: Host, origin: str, session: bool) -> u64 {
-    for a in h.platform.areas { if a.origin == origin && a.session == session { return a.data.bytes } }
+    for a in h.platform.areas { if a.origin == origin && a.session == session && a.profile == h.tools.profile { return a.data.bytes } }
     0
 }
 pub fn storage_quota() -> u64 { STORAGE_BYTES }
@@ -23,14 +23,14 @@ pub fn Host.storage_edit(mut h: Host, origin: str, session: bool, key: Option<st
     if origin.is_empty() || origin == "null" { return false }
     let i = h.platform.areas.len().to_u32()
     for j in 0u32..i {
-        if h.platform.areas[j].origin == origin && h.platform.areas[j].session == session { i=j; break }
+        if h.platform.areas[j].origin == origin && h.platform.areas[j].session == session && h.platform.areas[j].profile == h.tools.profile { i=j; break }
     }
     if i == h.platform.areas.len() {
         if value.is_none() { return true }
         if i >= 4096 { return false }
-        let file = if session { "" } else { storage_file(h.platform.session_name,origin) }
+        let file = if session { "" } else { storage_file(h.platform.session_name,origin,h.tools.profile) }
         let data = storage_load(mut h,file)
-        h.platform.areas.push(StorageArea { origin:base.own(origin),session,data:move data,file:move file })
+        h.platform.areas.push(StorageArea { origin:base.own(origin),session,data:move data,file:move file,profile:h.tools.profile.clone() })
     }
     if key is .Some(k) {
         let old = h.platform.areas[i].data.items.lookup(k)
@@ -86,7 +86,7 @@ pub fn Page.storage_registry(mut p: Page, origin: str, caches: bool, remove: Opt
         // Cache handles are ephemeral wrappers. The origin store survives
         // navigation and may also have been opened from a worker.
         for store in mut p.host.services.caches {
-            if !store.live || store.origin != origin { continue }
+            if !store.live || store.origin != origin || store.profile != p.host.tools.profile { continue }
             let name = std.utf16.utf16_to_utf8_lossy(store.name)
             if clear || (remove is .Some(k) && store.name == std.utf16.utf8_to_utf16(k)) { store.live = false }
             names.push(move name)

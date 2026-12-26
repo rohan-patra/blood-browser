@@ -94,6 +94,8 @@ pub linear struct Tools {
     pub client_hints: std.json.Value = .Null
     /// The browser whose names `navigator` gives, none for our own. Set by `identify`.
     pub browser: Option<profile.Family> = .None
+    /// The profile the page is shown as, by name. Each has storage of its own.
+    pub profile: str = ""
     pub vendor: str = ""
     /// The profile's `navigator.platform`. Kept apart from `platform`, which automation overrides.
     pub own_platform: str = ""
