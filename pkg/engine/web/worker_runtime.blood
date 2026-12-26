@@ -258,7 +258,8 @@ priv fn install_worker(mut rt: js.Runtime) {
         let dedicated = rt.key("DedicatedWorkerGlobalScope")
         let _ = try rt.delete(g,dedicated)
     }
-    web.bind.members(mut rt, CLS_WORKER_GLOBAL_SCOPE, g, js.UNDEFINED, true)
+    let scope = chrome_worker_scope(mut rt)
+    web.bind.members(mut rt, CLS_WORKER_GLOBAL_SCOPE, scope, js.UNDEFINED, true)
     web.bind.members(mut rt, cls, g, js.UNDEFINED, true)
     // XMLHttpRequest is available in workers but its document-valued
     // attribute is [Exposed=Window] (member exposure isn't generated).

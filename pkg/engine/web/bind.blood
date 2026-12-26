@@ -24,7 +24,7 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         if flags & mask == 0 || flags & VISIBLE == 0 || insecure && flags & SECURE != 0 { continue }
         let name = IFACES[i].name
         if i == CLS_MODEL_CONTEXT && !rt.host.platform.model_context { continue }
-        if foreign(rt.host, name) { continue }
+        if foreign(rt.host, name) || chrome_hides(rt.host, name) { continue }
         let key = rt.key(name)
         // Without names: there are over a thousand of these on every page, gone at the first use.
         let get = rt.new_native(m, 0x4000 | i.to_u32(), "", 0)
@@ -49,6 +49,7 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         rt.change_proto(g.ix(), p.ix())
         web.bind.members(mut rt, CLS_WINDOW, g, js.UNDEFINED, true)
     }
+    chrome_hide_intrinsics(mut rt)
 }
 
 /// A script looks at the descriptor of a global that hasn't been made yet: it is made now, and seen as the plain
@@ -66,6 +67,13 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     let old = rt.host.bindings.proto[cls]
     if old.is_object() { return old }
     let parent = IFACES[cls].parent
+    // Chrome has no interface between a style object and `CSSStyleDeclaration`.
+    if cls == CLS_CSS_STYLE_PROPERTIES && chromium(rt.host) {
+        let base_proto = prototype(mut rt, parent)
+        rt.host.bindings.proto[cls] = base_proto
+        rt.host.bindings.ctor[cls] = rt.host.bindings.ctor[parent]
+        return base_proto
+    }
     let flags = IFACES[cls].flags
     let base_proto = if parent != 0 { prototype(mut rt, parent) } else { rt.proto(if flags & ERROR_PROTO != 0 { js.P_ERROR } else { js.P_OBJECT }) }
     let p = rt.new_object_with(base_proto, js.CLASS_OBJECT, 0)
@@ -80,6 +88,7 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     rt.host.bindings.ctor[cls] = c
     let _ = rt.root(c)
     web.bind.members(mut rt, cls, p, c, false)
+    chrome_style_float(mut rt, cls, p, c)
     p
 }
 
@@ -212,7 +221,7 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
         if !rt.host.tools.touch && d.name.starts_with("ontouch") { continue }
         // Pages ask `'modelContext' in document` and then use it. It is there only for an embedder that takes the tools.
         if !rt.host.platform.model_context && d.name == "modelContext" { continue }
-        if web.foreign(rt.host, d.name) { continue }
+        if web.foreign(rt.host, d.name) || web.chrome_hides_member(rt.host, cls, d.name) { continue }
         if d.flags & 128 != 0 {
             if insecure.is_none() {
                 insecure = .Some(rt.host.doc.url.starts_with("http:") && !web.WindowOrWorkerGlobalScope_is_secure_context(rt.host.doc))

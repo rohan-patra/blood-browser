@@ -1,0 +1,57 @@
+namespace app
+
+/// What a window, a frame and each kind of worker say about names retail Chrome 159 doesn't have.
+priv const SURFACE_PROBE: str = r##"(async () => {
+    const look = `(() => {
+        const names = ['ShadowRealm', 'SharedArrayBuffer', 'CSSStyleProperties', 'CSSColorValue', 'CSSRGB', 'CSSOKLCH', 'StyleMedia'];
+        const have = names.filter(n => n in globalThis);
+        if (typeof window === 'object') {
+            for (const n of ['orientation', 'onorientationchange', 'TEMPORARY', 'PERSISTENT', 'oncopy', 'oncut', 'onpaste']) if (n in window) have.push(n);
+        } else {
+            for (const n of ['CSS', 'FetchEvent', 'ServiceWorker', 'StylePropertyMapReadOnly']) if (n in globalThis) have.push(n);
+            if ('vendor' in navigator) have.push('vendor');
+            if ('parse' in CSSStyleValue) have.push('parse');
+            if (Object.hasOwn(globalThis, 'setTimeout') || Object.hasOwn(globalThis, 'fetch')) have.push('own');
+        }
+        const d = Object.getOwnPropertyDescriptor(typeof window === 'object' ? window : WorkerGlobalScope.prototype, 'clearTimeout');
+        const wasm = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer.constructor.name;
+        return [have.join(), d.enumerable, d.value.length, wasm];
+    })()`
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    const code = `postMessage(${look})`
+    const worker = await new Promise((done) => {
+        const w = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+        w.onmessage = (e) => done(e.data)
+        w.onerror = (e) => done(String(e.message))
+    })
+    const style = document.body.style
+    const about = [Object.getPrototypeOf(style).constructor.name, getComputedStyle(document.body).constructor.name,
+        Object.hasOwn(CSSStyleDeclaration.prototype, 'cssFloat'), Object.hasOwn(style, 'cssFloat'),
+        Object.prototype.toString.call(window.styleMedia), 'oncopy' in document, 'onorientationchange' in document.body,
+        typeof SVGSVGElement.prototype.onunload, 'onunload' in SVGSVGElement.prototype]
+    style.cssFloat = 'left'
+    about.push(style.float)
+    return { top: eval(look), frame: frame.contentWindow.eval(look), worker, about }
+})()"##
+
+test "with a Chrome profile the names Chrome lacks are absent" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:SURFACE_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        let got = std.text.from_utf8(o.body) ?? ""
+        // As retail Chrome 159 answers the same probe.
+        let scope = r#"["",true,0,"SharedArrayBuffer"]"#
+        let about = r#"["CSSStyleDeclaration","CSSStyleDeclaration",true,false,"[object StyleMedia]",true,false,"undefined",false,"left"]"#
+        assert got == "{\"top\":$scope,\"frame\":$scope,\"worker\":$scope,\"about\":$about}"
+    }
+}
+
+test "without a profile the engine keeps its own names" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:"['ShadowRealm' in window, 'SharedArrayBuffer' in window, 'StyleMedia' in window]",
+            url:"https://surface.test/", html:.Some("<body></body>") })
+        assert o.ok()
+        assert std.text.from_utf8(o.body)? == "[true,true,true]"
+    }
+}
