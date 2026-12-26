@@ -1,0 +1,74 @@
+namespace app
+
+/// Answers until asked to quit: a service worker that passes `/echo` on, a shared worker that answers, and pages.
+priv fn keep_server(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    loop {
+        let conn = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move conn) }
+        let got = std.bytes.Bytes.new()
+        loop {
+            if std.sys.Net.recv_upto(conn, mut got, 4096)? == 0 { break }
+            if std.text.from_utf8_lossy(got).contains("\r\n\r\n") { break }
+        }
+        let head = std.text.from_utf8_lossy(got).lower()
+        if head.starts_with("get /quit") { return }
+        let kind = if head.starts_with("get /sw") || head.starts_with("get /shared") { "text/javascript" }
+            else if head.starts_with("get /echo") { "text/plain" }
+            else { "text/html" }
+        let body = if head.starts_with("get /sw") { "oninstall = () => skipWaiting(); onactivate = e => e.waitUntil(clients.claim()); onfetch = e => { if (e.request.url.includes('/echo')) e.respondWith(fetch(e.request).then(r => r.text()).then(t => new Response('through ' + t))) }" }
+            else if head.starts_with("get /shared") { "onconnect = e => { const p = e.ports[0]; p.onmessage = m => p.postMessage(m.data) }" }
+            else if head.starts_with("get /echo") { "heard" }
+            else { "<!doctype html><body>page</body>" }
+        let reply = "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n$body"
+        std.sys.Net.send(conn, std.bytes.of_str(reply))?
+    }
+}
+
+test "workers that outlive a window stay when it goes to other documents" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { keep_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "navigator.serviceWorker.register('/sw.js'); window.popup = window.open('$site/one'); 0")
+                    drive_page(mut c, mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    use_tab(mut tabs[1], mut p)
+                    drive_page(mut tabs[1], mut p)
+                    let _ = value_of(mut p, "window.said = ''; window.shared = new SharedWorker('/shared'); shared.port.onmessage = e => { said += e.data }; shared.port.postMessage('here'); 0")
+                    drive_page(mut tabs[1], mut p)
+                    out.push(value_of(mut p, "said + '|' + !!navigator.serviceWorker.controller"))
+
+                    // Enough documents for the ones left behind to be given up.
+                    for i in 0..24 {
+                        use_tab(mut tabs[0], mut p)
+                        go_to(mut tabs[0], mut p, "$site/next$i")?
+                    }
+
+                    use_tab(mut tabs[1], mut p)
+                    let _ = value_of(mut p, "said = ''; window.got = ''; shared.port.postMessage('still'); fetch('/echo').then(r => r.text()).then(t => { got = t }); 0")
+                    drive_page(mut tabs[1], mut p)
+                    out.push(value_of(mut p, "said + '|' + got"))
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == ["here|true", "still|through heard"]
+    }
+}

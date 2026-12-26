@@ -330,11 +330,16 @@ priv fn close_window(mut h: Host, doc: u32) {
     if h.tools.on { h.tools.closing = .Some(c) } else { h.note("window.close ignored") }
 }
 
+priv fn runs_worker(h: Host, doc: u32) -> bool { h.platform.workers.any({ w => w.doc == doc && !w.stopped }) }
+
 /// Retire every document of a window. Its heaps stay until the page's `Host` is reset, since another
 /// window may hold objects of theirs.
 priv fn retire_window(mut h: Host, context: u32) {
+    // A worker's document is in no window, though `window_of` counts it as the first one's. One that still runs stays:
+    // the window's own dedicated workers are stopped first.
+    for d in 0..h.documents() { if !frame_view(h, d).retired && h.window_of(d) == context && !runs_worker(h, d) { stop_workers_of(mut h, d) } }
     let docs: Vec<u32> = []
-    for d in 0..h.documents() { if !frame_view(h, d).retired && h.window_of(d) == context { docs.push(d) } }
+    for d in 0..h.documents() { if !frame_view(h, d).retired && h.window_of(d) == context && !runs_worker(h, d) { docs.push(d) } }
     let gone: Vec<u64> = []
     h.loads.for_each { id, l => if docs.contains(l.doc) && !(l.what is .FontFile(_) | .FontIndex) { gone.push(id) } }
     for id in gone {
