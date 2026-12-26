@@ -150,3 +150,51 @@ test "contexts of one rate share an HRTF database, and only so many rates get on
 }); 1")?
     assert p.evaluate("out.join()")? == "\"made,made,made,RangeError,made\""
 }
+
+test "a promise settled inside the call comes before its statechange, in Chrome's order" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.html_api.ever_active = true
+    audio_load(mut p, "var done = 0, all = [];
+(async () => {
+const out = [];
+const tick = () => new Promise(r => setTimeout(r, 30));
+const rt = () => new AudioContext(), off = () => new OfflineAudioContext(1, 4096, 44100);
+const susp = () => { const c = rt(); c.suspend(); return c; };
+async function run(make, act) {
+  const s = [], c = make();
+  await tick();
+  c.onstatechange = () => s.push('event:' + c.state);
+  c.oncomplete = () => s.push('complete:' + c.state);
+  const note = (p, n) => p.then(() => s.push(n + ':' + c.state), e => s.push(n + ' ' + e.name));
+  act(c, note, s);
+  s.push('sync:' + c.state);
+  queueMicrotask(() => s.push('micro'));
+  await tick(); await tick();
+  out.push(s.join(', '));
+}
+await run(rt, (c, n) => n(c.close(), 'P'));
+await run(rt, (c, n) => n(c.suspend(), 'P'));
+await run(rt, (c, n) => n(c.resume(), 'P'));
+await run(susp, (c, n) => n(c.resume(), 'P'));
+await run(rt, (c, n) => { n(c.suspend(), 'S'); n(c.resume(), 'R'); });
+await run(rt, (c, n) => { n(c.suspend(), 'S'); n(c.close(), 'C'); });
+await run(susp, (c, n) => { n(c.resume(), 'R'); n(c.suspend(), 'S'); });
+await run(susp, (c, n) => { n(c.resume(), 'R'); n(c.close(), 'C'); });
+await run(off, (c, n) => { n(c.startRendering(), 'P'); n(c.close(), 'C'); });
+await run(off, (c, n, s) => { c.suspend(2048 / 44100).then(() => { s.push('S:' + c.state); n(c.resume(), 'R'); }); n(c.startRendering(), 'P'); });
+await run(off, (c, n) => { n(c.suspend(1024 / 44100), 'S'); n(c.close(), 'C'); });
+done = out.length; all = out; })(); 1")?
+    p.wait(.Function("done === 11"), 5000)?
+    assert p.evaluate("all[0]")? == "\"sync:closed, P:closed, micro, event:closed\""
+    assert p.evaluate("all[1]")? == "\"sync:suspended, P:suspended, micro, event:suspended\""
+    assert p.evaluate("all[2]")? == "\"sync:running, P:running, micro\""
+    assert p.evaluate("all[3]")? == "\"sync:suspended, micro, P:running, event:running\""
+    assert p.evaluate("all[4]")? == "\"sync:suspended, S:suspended, micro, event:suspended, R:running, event:running\""
+    assert p.evaluate("all[5]")? == "\"sync:closed, S:closed, C:closed, micro, event:closed, event:closed\""
+    assert p.evaluate("all[6]")? == "\"sync:suspended, S:suspended, micro\""
+    assert p.evaluate("all[7]")? == "\"sync:closed, R InvalidStateError, C:closed, micro, event:closed\""
+    assert p.evaluate("all[8]")? == "\"sync:running, micro, event:running, P AbortError, C:closed, event:closed\""
+    assert p.evaluate("all[9]")? == "\"sync:running, micro, event:running, S:suspended, R:running, event:running, event:running, complete:closed, P:closed, event:closed\""
+    assert p.evaluate("all[10]")? == "\"sync:closed, S InvalidStateError, C:closed, micro, event:closed\""
+}

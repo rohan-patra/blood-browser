@@ -347,6 +347,57 @@ priv fn audio_render_slice(mut rt: js.Runtime, h: Handle) {
 
 // --- State changes -----------------------------------------------------------------------------
 
+// As in Chrome, what a call can do at once it does before returning: the state changes, the promise
+// settles, and `statechange` comes in a later task.
+
+/// close(), and on an offline context that never started.
+pub fn audio_close_now(mut rt: js.Runtime, h: Handle, promise: js.Value) {
+    let c = h.ix
+    rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
+    let waiting: Vec<js.Value> = []
+    for v in rt.host.slots.base_audio_context.at[c].resumes { waiting.push(v) }
+    for v in waiting {
+        let e = audio_exception(mut rt, "InvalidStateError", "AudioContext is closed.")
+        rt.reject(v, e)
+    }
+    rt.host.slots.base_audio_context.at[c].resumes.clear()
+    if rt.host.slots.base_audio_context.at[c].offline { audio_abandon_render(mut rt, c) }
+    rt.resolve(promise, js.UNDEFINED)
+    audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
+}
+
+/// suspend() on a realtime context.
+pub fn audio_suspend_now(mut rt: js.Runtime, h: Handle, promise: js.Value) {
+    let c = h.ix
+    if rt.host.slots.base_audio_context.at[c].state == AUDIO_RUNNING {
+        audio_catch_up(mut rt, c, false)
+        rt.host.slots.base_audio_context.at[c].state = AUDIO_SUSPENDED
+        audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
+    }
+    rt.resolve(promise, js.UNDEFINED)
+}
+
+/// resume() on a realtime context. Starting one takes a task.
+pub fn audio_resume_now(mut rt: js.Runtime, h: Handle, promise: js.Value) {
+    let c = h.ix
+    if rt.host.slots.base_audio_context.at[c].state == AUDIO_RUNNING {
+        audio_resolve_resumes(mut rt, c)
+        rt.resolve(promise, js.UNDEFINED)
+        return
+    }
+    // Without a gesture it stays pending until there is one and another resume().
+    rt.host.slots.base_audio_context.at[c].resumes.push(promise)
+    if rt.host.html_api.ever_active { audio_queue_state(mut rt, h, AUDIO_STATE_RESUME, promise) }
+}
+
+priv fn audio_resolve_resumes(mut rt: js.Runtime, c: u32) {
+    let waiting: Vec<js.Value> = []
+    for v in rt.host.slots.base_audio_context.at[c].resumes { waiting.push(v) }
+    for v in waiting { rt.resolve(v, js.UNDEFINED) }
+    rt.host.slots.base_audio_context.at[c].resumes.clear()
+}
+
+
 priv fn audio_state_task(mut rt: js.Runtime, h: Handle, what: u32, promise: js.Value) {
     let c = h.ix
     let state = rt.host.slots.base_audio_context.at[c].state
@@ -356,31 +407,23 @@ priv fn audio_state_task(mut rt: js.Runtime, h: Handle, what: u32, promise: js.V
         rt.resolve(promise, js.UNDEFINED)
     } else if what == AUDIO_STATE_RESUME {
         if state == AUDIO_CLOSED { rt.resolve(promise, js.UNDEFINED); return }
+        // A suspend() came after this resume(): the promise waits for the next one.
+        if rt.host.slots.base_audio_context.at[c].stopped_by_script { return }
         if state != AUDIO_RUNNING { audio_start_clock(mut rt, c) }
-        let waiting: Vec<js.Value> = []
-        for v in rt.host.slots.base_audio_context.at[c].resumes { waiting.push(v) }
-        for v in waiting { rt.resolve(v, js.UNDEFINED) }
-        rt.host.slots.base_audio_context.at[c].resumes.clear()
+        audio_resolve_resumes(mut rt, c)
         rt.resolve(promise, js.UNDEFINED)
         if state != AUDIO_RUNNING { audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED) }
         audio_work(mut rt, c)
     } else if what == AUDIO_STATE_SUSPEND {
-        // An offline context was suspended by its renderer already.
-        if !rt.host.slots.base_audio_context.at[c].offline && state == AUDIO_RUNNING {
-            audio_catch_up(mut rt, c, true)
-            rt.host.slots.base_audio_context.at[c].state = AUDIO_SUSPENDED
-        }
+        // The renderer has suspended an offline context. The promise settles before the event.
         rt.resolve(promise, js.UNDEFINED)
-        if state == AUDIO_RUNNING || rt.host.slots.base_audio_context.at[c].offline { audio_statechange(mut rt, c) }
+        audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
     } else if what == AUDIO_STATE_CLOSE {
-        audio_catch_up(mut rt, c, true)
+        // A rendering offline context, the same way. One that finished first has said so already.
         rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
-        rt.host.slots.base_audio_context.at[c].resumes.clear()
-        let offline = rt.host.slots.base_audio_context.at[c].offline
-        if offline { audio_abandon_render(mut rt, c) }
+        audio_abandon_render(mut rt, c)
         rt.resolve(promise, js.UNDEFINED)
-        // A realtime context was closed by close() itself and has yet to say so.
-        if !offline || state != AUDIO_CLOSED { audio_statechange(mut rt, c) }
+        if state != AUDIO_CLOSED { audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED) }
     } else if what == AUDIO_STATE_FINISH {
         // close() got here first and has rejected the rendering.
         if state == AUDIO_CLOSED { return }

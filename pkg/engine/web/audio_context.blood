@@ -92,7 +92,7 @@ pub fn AudioContext_suspend(mut rt: js.Runtime, this: Handle) -> js.Value fails 
     }
     rt.host.slots.base_audio_context.at[this.ix].stopped_by_script = true
     let promise = rt.new_promise()
-    audio_queue_state(mut rt, this, AUDIO_STATE_SUSPEND, promise)
+    audio_suspend_now(mut rt, this, promise)
     promise
 }
 
@@ -102,12 +102,7 @@ pub fn AudioContext_resume(mut rt: js.Runtime, this: Handle) -> js.Value fails {
     }
     rt.host.slots.base_audio_context.at[this.ix].stopped_by_script = false
     let promise = rt.new_promise()
-    if rt.host.slots.base_audio_context.at[this.ix].state == AUDIO_RUNNING || rt.host.html_api.ever_active {
-        audio_queue_state(mut rt, this, AUDIO_STATE_RESUME, promise)
-    } else {
-        // Stays pending until a gesture and another resume().
-        rt.host.slots.base_audio_context.at[this.ix].resumes.push(promise)
-    }
+    audio_resume_now(mut rt, this, promise)
     promise
 }
 
@@ -116,18 +111,8 @@ pub fn AudioContext_close(mut rt: js.Runtime, this: Handle) -> js.Value fails { 
         fail dom_error(mut rt, "InvalidStateError", "Cannot close a closed AudioContext.")
     }
     let promise = rt.new_promise()
-    let c = this.ix
-    // As in Chrome, the context is closed before this returns, and what waited for a gesture fails.
-    audio_catch_up(mut rt, c, false)
-    rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
-    let waiting: Vec<js.Value> = []
-    for v in rt.host.slots.base_audio_context.at[c].resumes { waiting.push(v) }
-    for v in waiting {
-        let e = audio_exception(mut rt, "InvalidStateError", "AudioContext is closed.")
-        rt.reject(v, e)
-    }
-    rt.host.slots.base_audio_context.at[c].resumes.clear()
-    audio_queue_state(mut rt, this, AUDIO_STATE_CLOSE, promise)
+    audio_catch_up(mut rt, this.ix, false)
+    audio_close_now(mut rt, this, promise)
     promise
 }
 
@@ -272,13 +257,12 @@ pub fn OfflineAudioContext_close(mut rt: js.Runtime, this: Handle) -> js.Value f
     let promise = rt.new_promise()
     // A context that never started closes at once. A rendering one closes in a task.
     if !rt.host.slots.base_audio_context.at[c].started {
-        rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
-        audio_queue_state(mut rt, this, AUDIO_STATE_CHANGED, js.UNDEFINED)
+        audio_close_now(mut rt, this, promise)
     } else {
         // No more quanta: the rendering is rejected even if its task comes first.
         rt.host.slots.base_audio_context.at[c].finished = true
+        audio_queue_state(mut rt, this, AUDIO_STATE_CLOSE, promise)
     }
-    audio_queue_state(mut rt, this, AUDIO_STATE_CLOSE, promise)
     promise
 }
 
