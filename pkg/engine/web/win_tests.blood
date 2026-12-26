@@ -290,3 +290,9 @@ test "a profile lists chrome among the window's keys where Chrome does" {
     assert profile_page(true, script)? == "\"webkitCancelAnimationFrame,true,function\""
     assert profile_page(false, "var out = typeof window.chrome")? == "\"undefined\""
 }
+
+test "a desktop profile has no TouchEvent to create" {
+    let script = "var out; try { document.createEvent('TouchEvent'); out = 'made' } catch (e) { out = e.name }"
+    assert profile_page(true, script)? == "\"NotSupportedError\""
+    assert profile_page(false, script)? == "\"made\""
+}
