@@ -518,6 +518,9 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             "getRenderbufferParameter" | "getFramebufferAttachmentParameter" | "checkFramebufferStatus" |
             "framebufferTexture2D" | "framebufferTextureLayer" | "framebufferRenderbuffer" | "drawBuffers" |
             "readBuffer" => return frame_call(mut g,name,a)
+        // Pixel buffers aren't taken for these, and the client's memory isn't used in their place.
+        "texImage2D" | "texSubImage2D" | "texImage3D" | "texSubImage3D" if g.other[3] != 0 => return error(mut g,1282)
+        "readPixels" if g.other[2] != 0 => return error(mut g,1282)
         "bindTexture" | "activeTexture" | "createTexture" | "deleteTexture" | "generateMipmap" |
             "pixelStorei" | "texParameteri" | "texParameterf" | "getTexParameter" | "texImage2D" |
             "texSubImage2D" | "texStorage2D" | "texImage3D" | "texSubImage3D" | "texStorage3D" => return tex_call(mut g,name,a)
