@@ -1040,8 +1040,8 @@ pub const IFACES: [web.Iface; 557] = [
     web.Iface { name: "MediaSession", parent: 0, area: 4, from: 33, to: 39, ctor: 0x1a6, ctor_len: 0, flags: 4097, store: 0 },
     web.Iface { name: "MemoryInfo", parent: 0, area: 5, from: 3, to: 6, ctor: 0x1a7, ctor_len: 0, flags: 4096, store: 0 },
     web.Iface { name: "MessageChannel", parent: 0, area: 22, from: 53, to: 55, ctor: 0x1a003e, ctor_len: 0, flags: 6145, store: 101 },
-    web.Iface { name: "MimeType", parent: 0, area: 11, from: 1373, to: 1373, ctor: 0x1a9, ctor_len: 0, flags: 4097, store: 102 },
-    web.Iface { name: "MimeTypeArray", parent: 0, area: 11, from: 1373, to: 1376, ctor: 0x1aa, ctor_len: 0, flags: 5217, store: 0 },
+    web.Iface { name: "MimeType", parent: 0, area: 11, from: 1373, to: 1377, ctor: 0x1a9, ctor_len: 0, flags: 4097, store: 102 },
+    web.Iface { name: "MimeTypeArray", parent: 0, area: 11, from: 1377, to: 1380, ctor: 0x1aa, ctor_len: 0, flags: 5217, store: 0 },
     web.Iface { name: "ModelContext", parent: 0, area: 21, from: 53, to: 56, ctor: 0x1ab, ctor_len: 0, flags: 36865, store: 0 },
     web.Iface { name: "MutationObserver", parent: 0, area: 6, from: 594, to: 597, ctor: 0xa0144, ctor_len: 1, flags: 4097, store: 103 },
     web.Iface { name: "MutationRecord", parent: 0, area: 6, from: 597, to: 606, ctor: 0x1ad, ctor_len: 0, flags: 4097, store: 104 },
@@ -1050,12 +1050,12 @@ pub const IFACES: [web.Iface; 557] = [
     web.Iface { name: "NavigationDestination", parent: 0, area: 12, from: 51, to: 57, ctor: 0x1b0, ctor_len: 0, flags: 4097, store: 107 },
     web.Iface { name: "NavigationPrecommitController", parent: 0, area: 12, from: 57, to: 59, ctor: 0x1b1, ctor_len: 0, flags: 4097, store: 108 },
     web.Iface { name: "NavigationTransition", parent: 0, area: 12, from: 59, to: 64, ctor: 0x1b2, ctor_len: 0, flags: 4097, store: 109 },
-    web.Iface { name: "Navigator", parent: 0, area: 11, from: 1376, to: 1433, ctor: 0x1b3, ctor_len: 0, flags: 4097, store: 0 },
+    web.Iface { name: "Navigator", parent: 0, area: 11, from: 1380, to: 1437, ctor: 0x1b3, ctor_len: 0, flags: 4097, store: 0 },
     web.Iface { name: "NavigatorUAData", parent: 0, area: 21, from: 56, to: 61, ctor: 0x1b4, ctor_len: 0, flags: 6145, store: 0 },
     web.Iface { name: "NodeFilter", parent: 0, area: 6, from: 614, to: 630, ctor: 0x1b5, ctor_len: 0, flags: 4097, store: 0 },
     web.Iface { name: "NodeIterator", parent: 0, area: 6, from: 630, to: 638, ctor: 0x1b6, ctor_len: 0, flags: 4097, store: 110 },
     web.Iface { name: "NodeList", parent: 0, area: 6, from: 638, to: 641, ctor: 0x1b7, ctor_len: 0, flags: 4129, store: 111 },
-    web.Iface { name: "RadioNodeList", parent: 439, area: 11, from: 1433, to: 1434, ctor: 0x1b8, ctor_len: 0, flags: 4129, store: 111 },
+    web.Iface { name: "RadioNodeList", parent: 439, area: 11, from: 1437, to: 1438, ctor: 0x1b8, ctor_len: 0, flags: 4129, store: 111 },
     web.Iface { name: "OffscreenCanvasRenderingContext2D", parent: 0, area: 1, from: 100, to: 174, ctor: 0x1b9, ctor_len: 0, flags: 6145, store: 112 },
     web.Iface { name: "Origin", parent: 0, area: 21, from: 61, to: 65, ctor: 0x19007b, ctor_len: 0, flags: 6145, store: 113 },
     web.Iface { name: "Path2D", parent: 0, area: 1, from: 174, to: 185, ctor: 0x500f6, ctor_len: 0, flags: 6145, store: 114 },
@@ -1073,19 +1073,19 @@ pub const IFACES: [web.Iface; 557] = [
     web.Iface { name: "PerformanceNavigationTiming", parent: 454, area: 14, from: 72, to: 83, ctor: 0x1c7, ctor_len: 0, flags: 4097, store: 115 },
     web.Iface { name: "PerformanceScriptTiming", parent: 444, area: 14, from: 83, to: 83, ctor: 0x1c8, ctor_len: 0, flags: 4097, store: 115 },
     web.Iface { name: "TaskAttributionTiming", parent: 444, area: 14, from: 83, to: 87, ctor: 0x1c9, ctor_len: 0, flags: 4097, store: 115 },
-    web.Iface { name: "VisibilityStateEntry", parent: 444, area: 11, from: 1434, to: 1434, ctor: 0x1ca, ctor_len: 0, flags: 4097, store: 115 },
+    web.Iface { name: "VisibilityStateEntry", parent: 444, area: 11, from: 1438, to: 1438, ctor: 0x1ca, ctor_len: 0, flags: 4097, store: 115 },
     web.Iface { name: "PerformanceNavigation", parent: 0, area: 14, from: 87, to: 94, ctor: 0x1cb, ctor_len: 0, flags: 4097, store: 0 },
     web.Iface { name: "PerformanceObserver", parent: 0, area: 14, from: 94, to: 98, ctor: 0x1200dc, ctor_len: 1, flags: 6145, store: 116 },
     web.Iface { name: "PerformanceObserverEntryList", parent: 0, area: 14, from: 98, to: 101, ctor: 0x1cd, ctor_len: 0, flags: 6145, store: 117 },
     web.Iface { name: "PerformanceServerTiming", parent: 0, area: 14, from: 101, to: 105, ctor: 0x1ce, ctor_len: 0, flags: 6145, store: 118 },
     web.Iface { name: "PerformanceTiming", parent: 0, area: 14, from: 105, to: 127, ctor: 0x1cf, ctor_len: 0, flags: 4097, store: 0 },
     web.Iface { name: "PerformanceTimingConfidence", parent: 0, area: 14, from: 127, to: 127, ctor: 0x1d0, ctor_len: 0, flags: 4096, store: 0 },
-    web.Iface { name: "Permissions", parent: 0, area: 11, from: 1434, to: 1435, ctor: 0x1d1, ctor_len: 0, flags: 6145, store: 0 },
-    web.Iface { name: "Plugin", parent: 0, area: 11, from: 1435, to: 1435, ctor: 0x1d2, ctor_len: 0, flags: 5121, store: 119 },
-    web.Iface { name: "PluginArray", parent: 0, area: 11, from: 1435, to: 1439, ctor: 0x1d3, ctor_len: 0, flags: 5217, store: 0 },
-    web.Iface { name: "PushManager", parent: 0, area: 11, from: 1439, to: 1443, ctor: 0x1d4, ctor_len: 0, flags: 38913, store: 0 },
-    web.Iface { name: "PushSubscription", parent: 0, area: 11, from: 1443, to: 1449, ctor: 0x1d5, ctor_len: 0, flags: 38913, store: 120 },
-    web.Iface { name: "PushSubscriptionOptions", parent: 0, area: 11, from: 1449, to: 1451, ctor: 0x1d6, ctor_len: 0, flags: 38913, store: 121 },
+    web.Iface { name: "Permissions", parent: 0, area: 11, from: 1438, to: 1439, ctor: 0x1d1, ctor_len: 0, flags: 6145, store: 0 },
+    web.Iface { name: "Plugin", parent: 0, area: 11, from: 1439, to: 1445, ctor: 0x1d2, ctor_len: 0, flags: 5217, store: 119 },
+    web.Iface { name: "PluginArray", parent: 0, area: 11, from: 1445, to: 1449, ctor: 0x1d3, ctor_len: 0, flags: 5217, store: 0 },
+    web.Iface { name: "PushManager", parent: 0, area: 11, from: 1449, to: 1453, ctor: 0x1d4, ctor_len: 0, flags: 38913, store: 0 },
+    web.Iface { name: "PushSubscription", parent: 0, area: 11, from: 1453, to: 1459, ctor: 0x1d5, ctor_len: 0, flags: 38913, store: 120 },
+    web.Iface { name: "PushSubscriptionOptions", parent: 0, area: 11, from: 1459, to: 1461, ctor: 0x1d6, ctor_len: 0, flags: 38913, store: 121 },
     web.Iface { name: "ReadableByteStreamController", parent: 0, area: 16, from: 4, to: 9, ctor: 0x1d7, ctor_len: 0, flags: 6145, store: 122 },
     web.Iface { name: "ReadableStream", parent: 0, area: 16, from: 9, to: 17, ctor: 0x140021, ctor_len: 0, flags: 6145, store: 123 },
     web.Iface { name: "ReadableStreamBYOBReader", parent: 0, area: 16, from: 17, to: 21, ctor: 0x14002b, ctor_len: 1, flags: 6145, store: 124 },
@@ -1124,7 +1124,7 @@ pub const IFACES: [web.Iface; 557] = [
     web.Iface { name: "Sanitizer", parent: 0, area: 5, from: 6, to: 15, ctor: 0x90013, ctor_len: 0, flags: 4097, store: 143 },
     web.Iface { name: "Scheduler", parent: 0, area: 21, from: 65, to: 67, ctor: 0x1fb, ctor_len: 0, flags: 6145, store: 144 },
     web.Iface { name: "Scheduling", parent: 0, area: 4, from: 39, to: 40, ctor: 0x1fc, ctor_len: 0, flags: 4097, store: 0 },
-    web.Iface { name: "Selection", parent: 0, area: 11, from: 1451, to: 1480, ctor: 0x1fd, ctor_len: 0, flags: 4097, store: 145 },
+    web.Iface { name: "Selection", parent: 0, area: 11, from: 1461, to: 1490, ctor: 0x1fd, ctor_len: 0, flags: 4097, store: 145 },
     web.Iface { name: "SpeechSynthesisVoice", parent: 0, area: 5, from: 15, to: 15, ctor: 0x1fe, ctor_len: 0, flags: 4097, store: 0 },
     web.Iface { name: "Storage", parent: 0, area: 15, from: 120, to: 126, ctor: 0x1ff, ctor_len: 0, flags: 4161, store: 146 },
     web.Iface { name: "StorageManager", parent: 0, area: 15, from: 126, to: 129, ctor: 0x200, ctor_len: 0, flags: 38913, store: 0 },
@@ -1140,8 +1140,8 @@ pub const IFACES: [web.Iface; 557] = [
     web.Iface { name: "TextEncoder", parent: 0, area: 8, from: 115, to: 118, ctor: 0xc00ab, ctor_len: 0, flags: 6145, store: 152 },
     web.Iface { name: "TextEncoderStream", parent: 0, area: 8, from: 118, to: 121, ctor: 0xc00b0, ctor_len: 0, flags: 6145, store: 153 },
     web.Iface { name: "TextMetrics", parent: 0, area: 1, from: 185, to: 197, ctor: 0x20c, ctor_len: 0, flags: 6145, store: 154 },
-    web.Iface { name: "TextTrackCueList", parent: 0, area: 11, from: 1480, to: 1482, ctor: 0x20d, ctor_len: 0, flags: 4129, store: 155 },
-    web.Iface { name: "TimeRanges", parent: 0, area: 11, from: 1482, to: 1485, ctor: 0x20e, ctor_len: 0, flags: 4097, store: 156 },
+    web.Iface { name: "TextTrackCueList", parent: 0, area: 11, from: 1490, to: 1492, ctor: 0x20d, ctor_len: 0, flags: 4129, store: 155 },
+    web.Iface { name: "TimeRanges", parent: 0, area: 11, from: 1492, to: 1495, ctor: 0x20e, ctor_len: 0, flags: 4097, store: 156 },
     web.Iface { name: "Touch", parent: 0, area: 7, from: 189, to: 204, ctor: 0xb020d, ctor_len: 1, flags: 4097, store: 157 },
     web.Iface { name: "TouchList", parent: 0, area: 7, from: 204, to: 206, ctor: 0x210, ctor_len: 0, flags: 4129, store: 158 },
     web.Iface { name: "TransformStream", parent: 0, area: 16, from: 32, to: 34, ctor: 0x140040, ctor_len: 0, flags: 6145, store: 159 },
@@ -1155,10 +1155,10 @@ pub const IFACES: [web.Iface; 557] = [
     web.Iface { name: "URL", parent: 0, area: 19, from: 0, to: 18, ctor: 0x170000, ctor_len: 1, flags: 6145, store: 166 },
     web.Iface { name: "URLPattern", parent: 0, area: 19, from: 18, to: 29, ctor: 0x17001c, ctor_len: 0, flags: 6145, store: 167 },
     web.Iface { name: "URLSearchParams", parent: 0, area: 19, from: 29, to: 42, ctor: 0x170031, ctor_len: 0, flags: 6145, store: 168 },
-    web.Iface { name: "UserActivation", parent: 0, area: 11, from: 1485, to: 1487, ctor: 0x21c, ctor_len: 0, flags: 4097, store: 0 },
-    web.Iface { name: "ValidityState", parent: 0, area: 11, from: 1487, to: 1498, ctor: 0x21d, ctor_len: 0, flags: 4097, store: 169 },
-    web.Iface { name: "VideoPlaybackQuality", parent: 0, area: 11, from: 1498, to: 1502, ctor: 0x21e, ctor_len: 0, flags: 4097, store: 170 },
-    web.Iface { name: "ViewTransition", parent: 0, area: 11, from: 1502, to: 1502, ctor: 0x21f, ctor_len: 0, flags: 4096, store: 0 },
+    web.Iface { name: "UserActivation", parent: 0, area: 11, from: 1495, to: 1497, ctor: 0x21c, ctor_len: 0, flags: 4097, store: 0 },
+    web.Iface { name: "ValidityState", parent: 0, area: 11, from: 1497, to: 1508, ctor: 0x21d, ctor_len: 0, flags: 4097, store: 169 },
+    web.Iface { name: "VideoPlaybackQuality", parent: 0, area: 11, from: 1508, to: 1512, ctor: 0x21e, ctor_len: 0, flags: 4097, store: 170 },
+    web.Iface { name: "ViewTransition", parent: 0, area: 11, from: 1512, to: 1512, ctor: 0x21f, ctor_len: 0, flags: 4096, store: 0 },
     web.Iface { name: "WakeLock", parent: 0, area: 4, from: 40, to: 41, ctor: 0x220, ctor_len: 0, flags: 36865, store: 0 },
     web.Iface { name: "WorkerLocation", parent: 0, area: 22, from: 55, to: 65, ctor: 0x221, ctor_len: 0, flags: 2049, store: 0 },
     web.Iface { name: "WorkerNavigator", parent: 0, area: 22, from: 65, to: 88, ctor: 0x222, ctor_len: 0, flags: 2049, store: 0 },
@@ -1166,7 +1166,7 @@ pub const IFACES: [web.Iface; 557] = [
     web.Iface { name: "WritableStream", parent: 0, area: 16, from: 38, to: 42, ctor: 0x14004a, ctor_len: 0, flags: 6145, store: 171 },
     web.Iface { name: "WritableStreamDefaultController", parent: 0, area: 16, from: 42, to: 44, ctor: 0x225, ctor_len: 0, flags: 6145, store: 172 },
     web.Iface { name: "WritableStreamDefaultWriter", parent: 0, area: 16, from: 44, to: 51, ctor: 0x140053, ctor_len: 1, flags: 6145, store: 173 },
-    web.Iface { name: "XMLSerializer", parent: 0, area: 11, from: 1502, to: 1503, ctor: 0xf083c, ctor_len: 0, flags: 4097, store: 174 },
+    web.Iface { name: "XMLSerializer", parent: 0, area: 11, from: 1512, to: 1513, ctor: 0xf083c, ctor_len: 0, flags: 4097, store: 174 },
     web.Iface { name: "XPathEvaluator", parent: 0, area: 6, from: 652, to: 655, ctor: 0xa0182, ctor_len: 0, flags: 4097, store: 175 },
     web.Iface { name: "XPathExpression", parent: 0, area: 6, from: 655, to: 656, ctor: 0x229, ctor_len: 0, flags: 4097, store: 176 },
     web.Iface { name: "XPathResult", parent: 0, area: 6, from: 656, to: 675, ctor: 0x22a, ctor_len: 0, flags: 4097, store: 177 },
@@ -7771,10 +7771,13 @@ pub fn indexed_len(mut rt: js.Runtime, cls: u16, ix: u32) -> u32 fails { js.Thro
             web.HTMLOptionsCollection_length(mut rt, web.Handle { ix })
         }
         CLS_MIME_TYPE_ARRAY => {
-            web.MimeTypeArray_length()
+            web.MimeTypeArray_length(rt)
+        }
+        CLS_PLUGIN => {
+            web.Plugin_length()
         }
         CLS_PLUGIN_ARRAY => {
-            web.PluginArray_length()
+            web.PluginArray_length(rt)
         }
         CLS_TEXT_TRACK_CUE_LIST => {
             web.TextTrackCueList_length(rt, web.Handle { ix })
@@ -7870,11 +7873,15 @@ pub fn indexed_get(mut rt: js.Runtime, cls: u16, ix: u32, i: u32) -> js.Value fa
             if r.is_none() { js.EMPTY } else { web.wrap_node(mut rt, r) }
         }
         CLS_MIME_TYPE_ARRAY => {
-            let r = web.MimeTypeArray_item(i)
+            let r = web.MimeTypeArray_item(mut rt, i)
+            if r.is_none() { js.EMPTY } else { web.wrap_mime_type(mut rt, r) }
+        }
+        CLS_PLUGIN => {
+            let r = web.Plugin_item(mut rt, web.Handle { ix }, i)
             if r.is_none() { js.EMPTY } else { web.wrap_mime_type(mut rt, r) }
         }
         CLS_PLUGIN_ARRAY => {
-            let r = web.PluginArray_item(i)
+            let r = web.PluginArray_item(mut rt, i)
             if r.is_none() { js.EMPTY } else { web.wrap_plugin(mut rt, r) }
         }
         CLS_TEXT_TRACK_CUE_LIST => {
@@ -7936,11 +7943,15 @@ pub fn named_get(mut rt: js.Runtime, cls: u16, ix: u32, name: str) -> js.Value f
             (match r { .Some(x) => x, .None => js.EMPTY })
         }
         CLS_MIME_TYPE_ARRAY => {
-            let r = web.MimeTypeArray_named_item(name)
+            let r = web.MimeTypeArray_named_item(mut rt, name)
+            if r.is_none() { js.EMPTY } else { web.wrap_mime_type(mut rt, r) }
+        }
+        CLS_PLUGIN => {
+            let r = web.Plugin_named_item(mut rt, web.Handle { ix }, name)
             if r.is_none() { js.EMPTY } else { web.wrap_mime_type(mut rt, r) }
         }
         CLS_PLUGIN_ARRAY => {
-            let r = web.PluginArray_named_item(name)
+            let r = web.PluginArray_named_item(mut rt, name)
             if r.is_none() { js.EMPTY } else { web.wrap_plugin(mut rt, r) }
         }
         CLS_STORAGE => {
@@ -7975,10 +7986,13 @@ pub fn named_keys(mut rt: js.Runtime, cls: u16, ix: u32) -> Vec<str> fails { js.
             web.HTMLAllCollection_named_keys(rt, web.Handle { ix })
         }
         CLS_MIME_TYPE_ARRAY => {
-            web.MimeTypeArray_named_keys()
+            web.MimeTypeArray_named_keys(rt)
+        }
+        CLS_PLUGIN => {
+            web.Plugin_named_keys(rt, web.Handle { ix })
         }
         CLS_PLUGIN_ARRAY => {
-            web.PluginArray_named_keys()
+            web.PluginArray_named_keys(rt)
         }
         CLS_STORAGE => {
             web.Storage_named_keys(rt, web.Handle { ix })
@@ -9984,7 +9998,7 @@ pub const MEMBERS_GEOMETRY: [web.Member; 119] = [
     web.Member { name: "height", kind: 1, len: 0, flags: 0, get: 0xe00c3, set: 0xe00c4 }
 ]
 
-pub const MEMBERS_HTML: [web.Member; 1503] = [
+pub const MEMBERS_HTML: [web.Member; 1513] = [
     // BarProp
     web.Member { name: "visible", kind: 1, len: 0, flags: 0, get: 0xf00fb, set: 0xffffffff },
     // ClipboardItem
@@ -11455,6 +11469,11 @@ pub const MEMBERS_HTML: [web.Member; 1503] = [
     web.Member { name: "MEDIA_ERR_SRC_NOT_SUPPORTED", kind: 2, len: 0, flags: 0, get: 0x4, set: 0xffffffff },
     web.Member { name: "code", kind: 1, len: 0, flags: 0, get: 0xf0775, set: 0xffffffff },
     web.Member { name: "message", kind: 1, len: 0, flags: 0, get: 0xf0777, set: 0xffffffff },
+    // MimeType
+    web.Member { name: "type", kind: 1, len: 0, flags: 0, get: 0xf0779, set: 0xffffffff },
+    web.Member { name: "description", kind: 1, len: 0, flags: 0, get: 0xf077b, set: 0xffffffff },
+    web.Member { name: "suffixes", kind: 1, len: 0, flags: 0, get: 0xf077d, set: 0xffffffff },
+    web.Member { name: "enabledPlugin", kind: 1, len: 0, flags: 0, get: 0xf077f, set: 0xffffffff },
     // MimeTypeArray
     web.Member { name: "length", kind: 1, len: 0, flags: 0, get: 0xf0781, set: 0xffffffff },
     web.Member { name: "item", kind: 0, len: 1, flags: 0, get: 0xf0783, set: 0xffffffff },
@@ -11521,6 +11540,13 @@ pub const MEMBERS_HTML: [web.Member; 1503] = [
     web.Member { name: "value", kind: 1, len: 0, flags: 0, get: 0xf07bc, set: 0xf07bd },
     // Permissions
     web.Member { name: "query", kind: 0, len: 1, flags: 0, get: 0xf07c6, set: 0xffffffff },
+    // Plugin
+    web.Member { name: "name", kind: 1, len: 0, flags: 0, get: 0xf07c7, set: 0xffffffff },
+    web.Member { name: "description", kind: 1, len: 0, flags: 0, get: 0xf07c9, set: 0xffffffff },
+    web.Member { name: "filename", kind: 1, len: 0, flags: 0, get: 0xf07cb, set: 0xffffffff },
+    web.Member { name: "length", kind: 1, len: 0, flags: 0, get: 0xf07cd, set: 0xffffffff },
+    web.Member { name: "item", kind: 0, len: 1, flags: 0, get: 0xf07cf, set: 0xffffffff },
+    web.Member { name: "namedItem", kind: 0, len: 1, flags: 0, get: 0xf07d0, set: 0xffffffff },
     // PluginArray
     web.Member { name: "refresh", kind: 0, len: 0, flags: 0, get: 0xf07d1, set: 0xffffffff },
     web.Member { name: "length", kind: 1, len: 0, flags: 0, get: 0xf07d2, set: 0xffffffff },

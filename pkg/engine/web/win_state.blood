@@ -75,6 +75,8 @@ priv struct WindowState {
     priv service_ready: js.Value = js.UNDEFINED
     priv nav: WinNavigation = WinNavigation {}
     priv timeline: Vec<(Handle, js.Root)> = []
+    /// The PDF viewer's plugins and types: nav_devices.blood.
+    priv pdf: Vec<(Handle, js.Root)> = []
     priv supported_types: js.Value = js.UNDEFINED
     priv idb_turn: u64 = 0
     priv databases: Map<str, js.Root> = Map.new()

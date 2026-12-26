@@ -3154,10 +3154,34 @@ priv fn call_html_block_7(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
                 let r = web.MediaError_message()
                 rt.ret = web.bind.text(mut rt, r)
             }
+            // MimeType.type
+            1913 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_MIME_TYPE, web.CLS_MIME_TYPE)?
+                let r = web.MimeType_type(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // MimeType.description
+            1915 => {
+                let _ = web.bind.this_ref(mut rt, a, web.CLS_MIME_TYPE, web.CLS_MIME_TYPE)?
+                let r = web.MimeType_description()
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // MimeType.suffixes
+            1917 => {
+                let _ = web.bind.this_ref(mut rt, a, web.CLS_MIME_TYPE, web.CLS_MIME_TYPE)?
+                let r = web.MimeType_suffixes()
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // MimeType.enabledPlugin
+            1919 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_MIME_TYPE, web.CLS_MIME_TYPE)?
+                let r = web.MimeType_enabled_plugin(mut rt, this)
+                rt.ret = web.wrap_plugin(mut rt, r)
+            }
             // MimeTypeArray.length
             1921 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_MIME_TYPE_ARRAY, web.CLS_MIME_TYPE_ARRAY)?
-                rt.ret = web.bind.uint(web.MimeTypeArray_length())
+                rt.ret = web.bind.uint(web.MimeTypeArray_length(rt))
             }
             1923 => html_1923(mut rt, a)?
             1924 => html_1924(mut rt, a)?
@@ -3283,7 +3307,7 @@ priv fn call_html_block_7(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             // Navigator.pdfViewerEnabled
             1974 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_NAVIGATOR, web.CLS_NAVIGATOR)?
-                rt.ret = web.bind.boolean(web.NavigatorPlugins_pdf_viewer_enabled())
+                rt.ret = web.bind.boolean(web.NavigatorPlugins_pdf_viewer_enabled(rt))
             }
             // Navigator.hardwareConcurrency
             1976 => {
@@ -3314,6 +3338,31 @@ priv fn call_html_block_7(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
                     }
                 }
             }
+            // Plugin.name
+            1991 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_PLUGIN, web.CLS_PLUGIN)?
+                let r = web.Plugin_name(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // Plugin.description
+            1993 => {
+                let _ = web.bind.this_ref(mut rt, a, web.CLS_PLUGIN, web.CLS_PLUGIN)?
+                let r = web.Plugin_description()
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // Plugin.filename
+            1995 => {
+                let _ = web.bind.this_ref(mut rt, a, web.CLS_PLUGIN, web.CLS_PLUGIN)?
+                let r = web.Plugin_filename()
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // Plugin.length
+            1997 => {
+                let _ = web.bind.this_ref(mut rt, a, web.CLS_PLUGIN, web.CLS_PLUGIN)?
+                rt.ret = web.bind.uint(web.Plugin_length())
+            }
+            1999 => html_1999(mut rt, a)?
+            2000 => html_2000(mut rt, a)?
             // PluginArray.refresh
             2001 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_PLUGIN_ARRAY, web.CLS_PLUGIN_ARRAY)?
@@ -3323,7 +3372,7 @@ priv fn call_html_block_7(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             // PluginArray.length
             2002 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_PLUGIN_ARRAY, web.CLS_PLUGIN_ARRAY)?
-                rt.ret = web.bind.uint(web.PluginArray_length())
+                rt.ret = web.bind.uint(web.PluginArray_length(rt))
             }
             2004 => html_2004(mut rt, a)?
             2005 => html_2005(mut rt, a)?
@@ -8428,7 +8477,7 @@ priv fn html_1923(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "MimeTypeArray.item")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: u32 = web.bind.to_u32(mut rt, v0)?
-    let r = web.MimeTypeArray_item(x0)
+    let r = web.MimeTypeArray_item(mut rt, x0)
     rt.ret = web.wrap_mime_type(mut rt, r)
 }
 
@@ -8439,7 +8488,7 @@ priv fn html_1924(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "MimeTypeArray.namedItem")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = web.bind.to_text(mut rt, v0)?
-    let r = web.MimeTypeArray_named_item(x0)
+    let r = web.MimeTypeArray_named_item(mut rt, x0)
     rt.ret = web.wrap_mime_type(mut rt, r)
 }
 
@@ -8574,6 +8623,28 @@ priv fn html_1990_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     rt.ret = web.Permissions_query(mut rt, x0)?
 }
 
+/// Plugin.item
+@inline(never)
+priv fn html_1999(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_slot(mut rt, a, web.CLS_PLUGIN, web.CLS_PLUGIN)?
+    web.bind.need(mut rt, a, 1, "Plugin.item")?
+    let v0 = web.bind.arg(rt, a, 0)
+    let x0: u32 = web.bind.to_u32(mut rt, v0)?
+    let r = web.Plugin_item(mut rt, this, x0)
+    rt.ret = web.wrap_mime_type(mut rt, r)
+}
+
+/// Plugin.namedItem
+@inline(never)
+priv fn html_2000(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_slot(mut rt, a, web.CLS_PLUGIN, web.CLS_PLUGIN)?
+    web.bind.need(mut rt, a, 1, "Plugin.namedItem")?
+    let v0 = web.bind.arg(rt, a, 0)
+    let x0: str = web.bind.to_text(mut rt, v0)?
+    let r = web.Plugin_named_item(mut rt, this, x0)
+    rt.ret = web.wrap_mime_type(mut rt, r)
+}
+
 /// PluginArray.item
 @inline(never)
 priv fn html_2004(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
@@ -8581,7 +8652,7 @@ priv fn html_2004(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "PluginArray.item")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: u32 = web.bind.to_u32(mut rt, v0)?
-    let r = web.PluginArray_item(x0)
+    let r = web.PluginArray_item(mut rt, x0)
     rt.ret = web.wrap_plugin(mut rt, r)
 }
 
@@ -8592,7 +8663,7 @@ priv fn html_2005(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "PluginArray.namedItem")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = web.bind.to_text(mut rt, v0)?
-    let r = web.PluginArray_named_item(x0)
+    let r = web.PluginArray_named_item(mut rt, x0)
     rt.ret = web.wrap_plugin(mut rt, r)
 }
 
