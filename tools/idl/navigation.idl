@@ -4,8 +4,8 @@
 partial interface Window {
   [Replaceable] readonly attribute Navigation navigation;
   // Old names. WebKitMutationObserver and the other aliases of whole interfaces are LegacyWindowAlias.
-  unsigned long webkitRequestAnimationFrame(FrameRequestCallback callback);
   undefined webkitCancelAnimationFrame(unsigned long handle);
+  unsigned long webkitRequestAnimationFrame(FrameRequestCallback callback);
   const unsigned short TEMPORARY = 0;
   const unsigned short PERSISTENT = 1;
   attribute EventHandler onappinstalled;

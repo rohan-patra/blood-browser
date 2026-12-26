@@ -17,7 +17,8 @@ pub fn Document_create_event(mut rt: js.Runtime, interface: str) -> Handle fails
         "beforeunloadevent" => CLS_BEFORE_UNLOAD_EVENT
         "hashchangeevent" => CLS_HASH_CHANGE_EVENT
         "storageevent" => CLS_STORAGE_EVENT
-        "touchevent" => CLS_TOUCH_EVENT
+        // Chrome has it only where there is a touch screen.
+        "touchevent" if rt.host.tools.touch || !rt.host.tools.browser => CLS_TOUCH_EVENT
         _ => fail dom_error(mut rt, "NotSupportedError", "The provided event type ('$interface') is invalid.")
     }
     let h = new_event(mut rt, cls, "", EventInit {})

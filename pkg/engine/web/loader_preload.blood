@@ -144,6 +144,7 @@ priv fn ahead(mut h: Host, more: [u8], finish: bool) {
                 let .Some(best) = pick_candidate(list,0.0,h.o.scale) else { continue }
                 predicted = list[best.0].url.clone()
                 src = predicted
+                req.image_set = true
             }
             req.dest = .Image
             if a.doc.attr(n,base.atom.SIZES) is .Some(sizes) { req.hints = image_width_hints(h, sizes_width(h, sizes)) }
@@ -155,7 +156,9 @@ priv fn ahead(mut h: Host, more: [u8], finish: bool) {
         if src.is_empty() { continue }
         if resolve(a.doc, src) is .Some(url) {
             req.url = url.clone()
-            let slow = tag == base.atom.SCRIPT && (a.doc.has_attr(n, base.atom.ASYNC) || a.doc.has_attr(n, base.atom.DEFER))
+            let module = h.tools.browser && tag == base.atom.SCRIPT && lower(attr_or_empty(a.doc, n, base.atom.TYPE).trim_view()) == "module"
+            let slow = tag == base.atom.SCRIPT && (a.doc.has_attr(n, base.atom.ASYNC) || !module && a.doc.has_attr(n, base.atom.DEFER))
+                || h.tools.browser && tag == base.atom.IMG && lower(attr_or_empty(a.doc, n, base.atom.LOADING)) == "lazy"
             req.priority = fetch_priority(a.doc, n, if slow { .Low } else { .Auto })
             speculate(mut h, move req)
         }
@@ -170,6 +173,34 @@ priv fn fetch_priority(d: dom.Document, n: base.NodeId, fallback: net.Priority) 
     match lower(attr_or_empty(d, n, a)) {
         "high" => .High, "low" => .Low, _ => fallback
     }
+}
+
+/// Chrome asks for a page's icons once the top document has loaded, and nobody waits for the answer. One
+/// request is made here: the last icon the head names, or `/favicon.ico`. Only its server sees it, so the
+/// page hears nothing of it and no timing entry is made.
+priv fn ask_for_icon(mut h: Host) {
+    if !h.tools.browser || h.view.parent != NO_SLOT || !h.doc.url.starts_with("http:") && !h.doc.url.starts_with("https:") { return }
+    let href = base.own("/favicon.ico")
+    let head = h.doc.find(h.doc.root, base.atom.HEAD)
+    if head.is_some() {
+        let n = h.doc.next_in(head, head)
+        while n.is_some() {
+            let x: view dom.Node = h.doc.at(n)
+            if x.kind is .Element && x.name == base.atom.LINK && has_word(lower(attr_or_empty(h.doc, n, base.atom.REL)), "icon") {
+                let named = base.own(attr_or_empty(h.doc, n, base.atom.HREF))
+                if !named.is_empty() { href = move named }
+            }
+            n = h.doc.next_in(n, head)
+        }
+    }
+    let .Some(url) = h.resolve(href) else { return }
+    if !url.starts_with("http:") && !url.starts_with("https:") { return }
+    let req = net.Request { url: move url, yields: true, dest: .Image, priority: .High, credentials: .Include, referrer: h.doc.url.clone(), referer_policy: h.view.referer_policy.clone() }
+    if !csp_request(mut h, req, .Preload(0)) { return }
+    h.stamp_security(mut req)
+    h.stamp_hints(mut req)
+    // Not one of `h.loads`: the loader drops events it doesn't know.
+    h.view.icon = .Some(h.io.start(move req))
 }
 
 /// A resource hint starts network work but doesn't itself delay load.

@@ -111,9 +111,17 @@ pub struct Request {
     pub cache: CacheMode = .Default
     /// 0 uses `Config.timeout_ms`.
     pub timeout_ms: u64 = 0
-    /// Send `Event.Data` as bytes arrive rather than one block with `Event.Done`. Brotli and
-    /// Zstandard bodies are decoded when complete, so `Fetch` and `Xhr` streams ask for gzip only.
+    /// Send `Event.Data` as bytes arrive rather than one block with `Event.Done`. With no browser
+    /// profile, `Fetch` and `Xhr` streams ask for gzip only.
     pub stream: bool = false
+    /// The asking page is https, or stands inside one that is: no plain http (mixed content).
+    pub secure_page: bool = false
+    /// The asking page has `upgrade-insecure-requests`: ask for http addresses over https.
+    pub upgrade_insecure: bool = false
+    /// From `srcset` or `<picture>`, which is blocked as mixed content rather than upgraded.
+    pub image_set: bool = false
+    /// Nobody waits for the answer: it gives up its stream or connection to a request that would.
+    pub yields: bool = false
 }
 
 @derive(Copy, Eq, Show)

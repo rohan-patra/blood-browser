@@ -38,15 +38,6 @@ pub struct Hello {
     pub ech_lens: Vec<u16> = []
 }
 
-/// The priority fields of a HEADERS frame.
-@derive(Copy)
-pub struct Priority {
-    pub parent: u32
-    pub exclusive: bool
-    /// As on the wire: one less than the weight.
-    pub weight: u8
-}
-
 pub struct Http2 {
     /// SETTINGS in order.
     pub settings: Vec<(u16, u32)>
@@ -54,7 +45,6 @@ pub struct Http2 {
     pub window_update: u32
     /// The order of the pseudo headers, by initial: "masp" is method, authority, scheme, path.
     pub pseudo: str
-    pub headers: Priority
 }
 
 pub struct Profile {

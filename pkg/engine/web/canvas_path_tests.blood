@@ -24,3 +24,33 @@ test "canvas JS: prune empty contours but keep real stroke caps and returning cu
           painted(23,5) && painted(30,15)
         ""","canvas")? == js.TRUE
 }
+
+test "canvas JS: an arc of whole turns against its direction is a full circle, as in Chrome" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    let _ = canvas_test_element(mut rt)
+    assert rt.eval_script("""
+        const ctx = canvas.getContext("2d");
+        const turn = 2 * Math.PI;
+        // What is filled left and right of a circle around (20,20).
+        const drawn = (start, end, ccw) => {
+            const p = new Path2D();
+            p.arc(20, 20, 15, start, end, ccw);
+            return ["10,18", "30,18", "20,10", "20,30"].map(s => ctx.isPointInPath(p, ...s.split(",").map(Number)) ? 1 : 0).join("");
+        };
+        // ellipse() has no such shortcut for equal angles, and an angle too large for a float draws nothing.
+        const oval = new Path2D(); oval.ellipse(20, 20, 15, 15, 0, -3 * turn, -3 * turn, false);
+        const far = new Path2D(); far.arc(20, 20, 15, 0, 1e39);
+        // A small sweep of a small radius is still an arc, however far the transform scales it up.
+        ctx.setTransform(1e5, 0, 0, 1e5, -990, 10); ctx.beginPath(); ctx.arc(0, 0, .01, 0, .01); ctx.resetTransform();
+        ctx.lineWidth = 2;
+        // What rounding leaves of a whole turn is no curve: Chrome draws only the line to it.
+        const rest = new Path2D(), a = -23 * Math.PI / 4; rest.moveTo(350, 20); rest.arc(100, 100, 60, a, -15 * Math.PI / 4, true);
+        const spike = Array.from({length: 24}, (_, i) => i * Math.PI / 12 + .05)
+            .some(t => ctx.isPointInStroke(rest, 100 + 60 * Math.cos(t), 100 + 60 * Math.sin(t)));
+        [+spike, +ctx.isPointInStroke(10, 15), drawn(0, turn, true), drawn(turn, 0, false), drawn(1, 1 + turn, true), drawn(0, -turn, false),
+         drawn(0, 3 * turn, true), drawn(0, 1.5 * turn, true), drawn(0, 0, true), drawn(0, turn, false),
+         drawn(-3 * turn, -3 * turn, false), +ctx.isPointInPath(oval, 20, 20), +ctx.isPointInPath(far, 20, 20)].join()
+        === "0,1,1111,1111,1111,1111,0000,1110,0000,1111,0000,1,0"
+        ""","canvas")? == js.TRUE
+}

@@ -21,3 +21,11 @@ test "polling for the body cannot starve the script blocking the parser" {
     assert p.host.view.scripts.blocking == NO_SLOT
     assert p.host.doc.find(dom.PAGE, base.atom.BODY).is_some()
 }
+
+test "a long chain of zero timers that writes only at its end is part of a plain load" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<body><script>let n=0; (function step(){ if(++n < 1000) setTimeout(step,0); else document.body.textContent='done' })()</script>", "https://a.test/")
+    p.wait(.Settled, 10000)?
+    assert p.evaluate("document.body.textContent")? == "\"done\""
+}
