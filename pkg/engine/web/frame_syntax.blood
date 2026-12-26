@@ -6,13 +6,21 @@ namespace web
 /// the executing heap. Do not share source, URLs, JS values, bytecode,
 /// name caches or globals. Each heap still pays its full script budget.
 @derive(Eq)
-priv struct Syntax {
-    nodes: Vec<js.ast.Node> = []
-    lists: Vec<u32> = []
-    refs: Vec<js.ast.Ref> = []
-    scopes: Vec<js.ast.Scope> = []
-    bindings: Vec<js.ast.Binding> = []
+pub struct Syntax {
+    priv nodes: Vec<js.ast.Node> = []
+    priv lists: Vec<u32> = []
+    priv refs: Vec<js.ast.Ref> = []
+    priv scopes: Vec<js.ast.Scope> = []
+    priv bindings: Vec<js.ast.Binding> = []
 }
+
+pub fn Syntax.nodes(t: Syntax) -> view Vec<js.ast.Node> { t.nodes }
+pub fn Syntax.lists(t: Syntax) -> view Vec<u32> { t.lists }
+pub fn Syntax.refs(t: Syntax) -> view Vec<js.ast.Ref> { t.refs }
+pub fn Syntax.scopes(t: Syntax) -> view Vec<js.ast.Scope> { t.scopes }
+pub fn Syntax.bindings(t: Syntax) -> view Vec<js.ast.Binding> { t.bindings }
+
+pub fn FrameBridge.syntax_pool(b: FrameBridge) -> [Syntax] { b.syntax.pool.view_of() }
 
 priv struct SyntaxLoans {
     heap: u32 = 0

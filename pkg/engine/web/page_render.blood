@@ -358,7 +358,7 @@ priv fn style_images(mut h: Host) -> bool {
         if s != css.NO_STYLE && seen.insert(s) {
             let style: view css.ComputedStyle = h.view.styles.pool[s]
             image_urls(style,mut urls)
-            if s < h.view.styles.resolved.len() && h.view.styles.resolved[s].props.get_view(css.prop.BORDER_IMAGE_SOURCE) is .Some(.Url(url)) {
+            if s < h.view.styles.resolved.len() && h.view.styles.resolved[s].value_view(css.prop.BORDER_IMAGE_SOURCE) is .Some(.Url(url)) {
                 urls.push(base.own(url))
             }
             if style.display is .ListItem && h.view.styles.texts[style.text].list_image is .Url(url) {

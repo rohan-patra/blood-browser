@@ -10,7 +10,7 @@ priv fn inline_color(v:View, b:u32, block:u32) -> bool {
     let i = v.tree.boxes[b].parent
     while i != NONE && i != block {
         let item = v.tree.boxes[i]
-        if item.style < v.css.resolved.len() && v.css.resolved[item.style].props.get_view(css.prop.COLOR).is_some() { return true }
+        if item.style < v.css.resolved.len() && v.css.resolved[item.style].value_view(css.prop.COLOR).is_some() { return true }
         i = item.parent
     }
     false
