@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 tools/upstream/rename_html_test.py
           python3 tools/upstream/runners_test.py
+          python3 tools/upstream/pins_test.py
           sh tools/upstream/sync_test.sh
       - name: Validate GitHub community files
         run: |
