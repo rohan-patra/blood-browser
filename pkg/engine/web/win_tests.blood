@@ -323,3 +323,9 @@ test "a profile asks for the page's icon once it has loaded" {
     assert icons_asked(true, "<meta http-equiv=content-security-policy content=\"img-src 'none'\">")?.is_empty()
     assert icons_asked(false, "<p>x")?.is_empty()
 }
+
+test "a profile's decodingInfo agrees with canPlayType" {
+    let script = "var out; var ask = (type, contentType) => navigator.mediaCapabilities.decodingInfo({ type, [contentType.slice(0, 5)]: { contentType, width: 640, height: 360, bitrate: 1, framerate: 30 } }).then(i => [i.supported, i.smooth].join(':')); Promise.all([ask('file', 'audio/mpeg'), ask('file', 'video/webm; codecs=vp8'), ask('media-source', 'video/mp4; codecs=avc1.42E01E'), ask('file', 'video/mp4'), ask('file', 'video/webm; codecs=vp9'), ask('file', 'video/webm; codecs=opus'), ask('file', 'video/ogg; codecs=theora'), ask('webrtc', 'audio/mpeg')]).then(a => out = a.join())"
+    assert profile_page(true, script)? == "\"true:false,true:false,true:false,false:false,false:false,false:false,false:false,false:false\""
+    assert profile_page(false, script)? == "\"false:false,false:false,false:false,false:false,false:false,false:false,false:false,false:false\""
+}
