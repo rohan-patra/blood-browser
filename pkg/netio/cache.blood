@@ -89,7 +89,8 @@ priv fn cache_partition(io: Io, j: u64) -> str {
     let top = if (try std.url.parse(io.jobs[j].req.top)) is .Ok(t) { t.origin() } else { origin.clone() }
     let credentials = io.sends_cookies(j)
     // Another browser's request may get another answer.
-    if io.config.profile.is_empty() { "$top $origin $credentials" } else { "$top $origin $credentials ${io.config.profile}" }
+    let profile = io.who(io.jobs[j].req).profile
+    if profile.is_empty() { "$top $origin $credentials" } else { "$top $origin $credentials $profile" }
 }
 
 priv fn cache_range(raw: str, length:u64) -> Option<(u64,u64)> {

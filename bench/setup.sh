@@ -27,8 +27,12 @@ if [[ ${1:-} != --speed ]]; then
   timeout 1200 tests/run apps
   timeout 60 node tests/corpus/generate.mjs
 fi
-# As users build it: the installer's recipe, which also puts often used functions together (tools/order).
-# A cold store with the cold recipe takes minutes where an incremental one took half an hour.
-rm -rf .blood/store-main
-BLOOD_QUERY_V2_COLD=1 timeout 2400 ./install.sh build --prefix "$PWD/out/toolchain-build"
+# Use the installer on a fresh external cache, without touching the developer's store.
+build_cache=$(mktemp -d "${TMPDIR:-/tmp}/bb-bench-blood.XXXXXXXX")
+trap 'rm -rf "$build_cache"' EXIT
+(
+  unset BLOOD_DB BLOOD_OBJ_CACHE BLOOD_QUERY_V2_COLD
+  export BLOOD_CACHE_DIR="$build_cache"
+  timeout 2400 ./install.sh build --prefix "$PWD/out/toolchain-build"
+)
 install -m755 out/toolchain-build/bin/blood-browser out/blood-browser

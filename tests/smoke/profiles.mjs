@@ -79,6 +79,11 @@ export async function profiles(bin, run, check, base) {
     };
     const version = await call('Browser.getVersion');
     check('profiles: DevTools version names the server default', version.userAgent === older, version.userAgent);
+    // Chrome's full version in both places, and the one a page can ask for.
+    const full = /^Chrome\/120\.0\.6099\.\d+$/;
+    check('profiles: DevTools product', full.test(version.product), version.product);
+    const listed = await (await fetch(`http://${new URL(cdp.url).host}/json/version`)).json();
+    check('profiles: /json/version', listed.Browser === version.product, listed.Browser);
     let s = await open({});
     said = await visit(s);
     check('profiles: DevTools server default', is(said, older), said);
@@ -92,8 +97,32 @@ export async function profiles(bin, run, check, base) {
     check('profiles: Blood.setProfile none', !is(said, chrome) && !is(said, older) && JSON.parse(said)[2] === 'undefined', said);
     const refused = await call('Blood.setProfile', { profile: 'netscape' }, s).then(() => '', (e) => e.message);
     check('profiles: Blood.setProfile refuses an unknown name', refused.includes('blood-browser profiles'), refused);
-    said = await visit(await open({ bloodProfile: 'chrome' }));
+    // Windows of one process: the first is closed, the second changes, and the third is as the second.
+    const first = await open({});
+    const popup = async (from) => {
+      const before = new Set((await call('Target.getTargets')).targetInfos.map((t) => t.targetId));
+      await call('Runtime.evaluate', { expression: "void window.open('about:blank')", userGesture: true }, from);
+      for (let i = 0; i < 100; i++) {
+        const t = (await call('Target.getTargets')).targetInfos.find((x) => x.type === 'page' && !before.has(x.targetId));
+        if (t) { const { sessionId } = await call('Target.attachToTarget', { targetId: t.targetId, flatten: true }); await call('Page.enable', {}, sessionId); return sessionId; }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error('no popup');
+    };
+    const second = await popup(first);
+    const { targetInfo } = await call('Target.getTargetInfo', {}, first);
+    await call('Target.closeTarget', { targetId: targetInfo.targetId });
+    await call('Blood.setProfile', { profile: 'none' }, second);
+    await visit(second);
+    const third = await popup(second);
+    const shows = (await call('Runtime.evaluate', { expression: 'navigator.userAgent', returnByValue: true }, third)).result.value;
+    const told = (await call('Browser.getVersion', {}, third)).userAgent;
+    check('profiles: a window of a page whose opener is closed', shows === told && told !== older, `${shows} | ${told}`);
+    const own = await open({ bloodProfile: 'chrome' });
+    said = await visit(own);
     check('profiles: a browser context with its own', is(said, chrome), said);
+    const inside = await call('Browser.getVersion', {}, own);
+    check('profiles: a page session is told its own version', inside.userAgent === chrome && !inside.product.startsWith('Chrome/120.'), JSON.stringify(inside));
     const got = await call('Blood.getProfiles');
     check('profiles: Blood.getProfiles', got.profiles.length === info.profiles.length, JSON.stringify(got).slice(0, 200));
     ws.close();
@@ -106,10 +135,27 @@ export async function profiles(bin, run, check, base) {
     const post = async (at, body) => (await (await fetch(root + at, { method: 'POST', body: JSON.stringify(body) })).json()).value;
     const made = await post('/session', { capabilities: { alwaysMatch: { 'blood:profile': 'chrome_120' } } });
     check('profiles: WebDriver capabilities', made.capabilities?.userAgent === older && made.capabilities?.['blood:profile'] === 'chrome_120', JSON.stringify(made));
+    check('profiles: WebDriver browserVersion', /^120\.0\.6099\.\d+$/.test(made.capabilities?.browserVersion), made.capabilities?.browserVersion);
     await post(`/session/${made.sessionId}/url`, { url: `${base}/who` });
     said = await post(`/session/${made.sessionId}/execute/sync`, { script: `return ${SAY}`, args: [] });
     check('profiles: WebDriver page', is(said, older), JSON.stringify(said));
+    said = await post(`/session/${made.sessionId}/goog/cdp/execute`, { cmd: 'Browser.getVersion', params: {} });
+    check('profiles: WebDriver DevTools version', said.product === `Chrome/${made.capabilities.browserVersion}` && said.userAgent === older, JSON.stringify(said));
     await fetch(`${root}/session/${made.sessionId}`, { method: 'DELETE' });
+    // The version asked for is the profile's, wherever in the capabilities either stands.
+    const ask = async (alwaysMatch, first = {}) => {
+      const s = await post('/session', { capabilities: { alwaysMatch, firstMatch: [first] } });
+      if (s.sessionId) await fetch(`${root}/session/${s.sessionId}`, { method: 'DELETE' });
+      return s.capabilities?.browserVersion ?? s.error;
+    };
+    const wants = [
+      await ask({ browserVersion: made.capabilities.browserVersion, 'blood:profile': 'chrome_120' }),
+      await ask({ browserVersion: '120' }, { 'blood:profile': 'chrome_120' }),
+      await ask({ browserVersion: '151', 'blood:profile': 'chrome_120' }),
+      await ask({ browserVersion: '151' }),
+    ];
+    const v = made.capabilities.browserVersion;
+    check('profiles: WebDriver version asked for', JSON.stringify(wants) === JSON.stringify([v, v, 'session not created', '151.0.0.0']), JSON.stringify(wants));
   } catch (e) { check('profiles: WebDriver', false, `${e.message} ${driver.text()}`); }
   driver.stop();
 

@@ -113,14 +113,14 @@ priv fn used_value(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, id: u32, p: 
     if p == css.prop.TRANSFORM_ORIGIN {
         if x.kind is .Inline { return .None }
         let deep = ""
-        if h.view.styles.resolved[id].props.get_view(p) is .Some(.Seq(xs)) && xs.len() == 2 && xs[0] is .Seq(_) && xs[1] is .Dim { v, .. } && v != 0.0 { deep = " ${px(v.to_f32()/z)}" }
+        if h.view.styles.resolved[id].value_view(p) is .Some(.Seq(xs)) && xs.len() == 2 && xs[0] is .Seq(_) && xs[1] is .Dim { v, .. } && v != 0.0 { deep = " ${px(v.to_f32()/z)}" }
         return .Some("${px(h.view.styles.resolve(s.transform_origin.0, x.w)/z)} ${px(h.view.styles.resolve(s.transform_origin.1, x.h)/z)}$deep")
     }
     if p == css.prop.PERSPECTIVE_ORIGIN {
         if x.kind is .Inline { return .None }
         let (w, h2) = (x.w, x.h)
         let at = (css.Len.Pct(50.0), css.Len.Pct(50.0))
-        if h.view.styles.resolved[id].props.get_view(p) is .Some(v) {
+        if h.view.styles.resolved[id].value_view(p) is .Some(v) {
             let v = v.clone()
             at = css.origin_of(mut h.view.styles, v)
         }

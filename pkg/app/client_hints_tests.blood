@@ -22,6 +22,8 @@ priv fn hints_response(path: str, port: u16) -> str {
         fields = "Accept-CH: \r\n"
     } else if path == "/critical" {
         fields = "Accept-CH: Sec-CH-UA-Arch\r\nCritical-CH: Sec-CH-UA-Arch\r\n"
+    } else if path == "/critical-versions" {
+        fields = "Accept-CH: Sec-CH-UA-Full-Version-List\r\nCritical-CH: Sec-CH-UA-Full-Version-List\r\n"
     } else if path == "/allow" || path == "/allowed" {
         fields = "Accept-CH: Sec-CH-UA-Arch, Sec-CH-UA-Model\r\n"
         if path == "/allowed" { fields = "${fields}Permissions-Policy: ch-ua-arch=(self), ch-ua-model=(\"$other\")\r\n" }

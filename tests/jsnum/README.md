@@ -1,6 +1,6 @@
 # JS numeric and data built-ins
 
-Run from the checkout root with Blood 0.0.21 and Node 24. The engine is Blood only.
+Run from the checkout root with Blood 0.0.23 and Node 24. The engine is Blood only.
 Node generates the reference answers; it is not linked or invoked by the engine.
 
 ## Pure algorithms
@@ -20,7 +20,7 @@ Comparisons use exact strings and double bit patterns, including signed zero,
 canonicalizing NaNs. When Node lacks Math.sumPrecise the generator sums integer
 multiples of 2^-1074 with BigInt and rounds once.
 
-Measured on the worker with Node v24.22.1: **2,100,000/2,100,000** matched
+Measured on the worker with Blood 0.0.21 and Node v24.22.1: **2,100,000/2,100,000** matched
 in 9.96 s and **250,000/250,000** additional non-UTC zone cases matched. Release
 microbenchmarks: 8.1 ns per small integer print, 3.1 ns per short integer parse,
 30.3 ns per 256-bit multiply, 2.44 µs per 4096-bit multiply. These are isolated

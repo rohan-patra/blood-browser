@@ -46,6 +46,7 @@ priv fn bidi_preload(mut f: Front, i: u64, d: u64, client: i64, op: str, v: std.
         f.drivers[d].preloads[index].clone()
     }
     let targets = net_targets(f,d,rule.tabs)
+    let everywhere = rule.tabs.is_empty()
     targets.retain { t => preload_applies(rule,f.targets[t].id,user_context(f.drivers[d],f.targets[t].ctx)) }
     if targets.len() + f.calls.len() > MAX_CALLS { fail wd_error("unknown error","Command limit") }
     let ref = "{\"script\":${q(id)}}"
@@ -54,10 +55,13 @@ priv fn bidi_preload(mut f: Front, i: u64, d: u64, client: i64, op: str, v: std.
     else { f.drivers[d].preloads.retain { r => r.id != id } }
     if targets.is_empty() { return .Some(if add { ref.clone() } else { "{}" }) }
     let batch = f.sequence + 1
+    // What is gone with its tab is removed all the same.
+    let closed = if !add { "{}" } else if everywhere { ref.clone() } else { "" }
     for t in targets {
         driver_send(mut f,d,i,client,t,op,msg)?
         let n = f.calls.len()-1
         f.calls[n].batch = batch
+        f.calls[n].closed = closed.clone()
     }
     .None
 }

@@ -3,7 +3,8 @@ namespace js
 priv fn verify_script(src: str, expected: str) fails { std.sys.IoError } {
     let rt = Runtime.new()?
     defer rt.close()
-    rt.set_deadline(std.perf.now_ns() + 2000000000)
+    // Only stops a script that never ends: a loaded machine takes over 2 s for the longest ones.
+    rt.set_deadline(std.perf.now_ns() + 30000000000)
     let actual = try { let v = rt.eval_script(src, "test.js")?; rt.to_text(v)? } catch {
         Throw { v } => rt.format_uncaught(v)
     }

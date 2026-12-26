@@ -183,6 +183,7 @@ priv fn emulate(mut f: Front, i: u64, d: u64, id: i64, op: str, v: std.json.Valu
         } else { driver_send(mut f,d,i,id,t,op,v)? }
         let index = f.calls.len() - 1
         f.calls[index].batch = batch
+        if !users.is_empty() { f.calls[index].closed = "{}" }
     }
     .None
 }
@@ -243,7 +244,8 @@ priv fn page_emulate(mut c: Cdp, mut p: web.Page, op: str, v: std.json.Value) ->
             p.host.tools.no_place = j_has(v,"error")
         }
         "emulation.setUserAgentOverride" => {
-            let agent = if j_has(v, "userAgent") { j_str(v,"userAgent") } else { c.config.user_agent.clone() }
+            // Without one the override goes; "" leaves the user's or the profile's.
+            let agent = j_str(v,"userAgent")
             let _ = network_command(mut c,mut p,0,"Network.setUserAgentOverride",std.json.Value.parse("{\"userAgent\":${q(agent)}}") ?? .Null) ?? fail invalid_arg("Invalid user agent")
         }
         "emulation.setNetworkConditions" => {

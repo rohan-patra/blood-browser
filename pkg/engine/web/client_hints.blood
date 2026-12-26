@@ -92,6 +92,19 @@ priv fn hint_policy_of(h: Host, doc: u32) -> net.Hints {
 
 /// Say what the request the current document is about to make may carry of client hints.
 pub fn Host.stamp_hints(mut h: Host, mut req: net.Request) {
+    // A navigation that brings another profile is made while the document before it is still shown.
+    // What it says of the browser is that of the profile it goes under.
+    if req.who is .Some(w) && w.profile != h.tools.profile {
+        let shown = h.tools.profile.clone()
+        let agent = h.tools.agent.clone()
+        h.tools.identify(w.profile, agent)
+        h.stamp_shown_hints(mut req)
+        h.tools.identify(shown, agent)
+    } else { h.stamp_shown_hints(mut req) }
+}
+
+/// The same, as the profile `h.tools` names.
+priv fn Host.stamp_shown_hints(mut h: Host, mut req: net.Request) {
     if !h.tools.browser { return }
     if h.is_worker(h.at) {
         req.hints = .Some(net.Hints { none: true })

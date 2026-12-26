@@ -49,6 +49,12 @@ try {
   assert.equal(created(two)[2].parent, created(two)[1].context);
   for (const c of [one, two]) assert.deepEqual(c.events.filter((e) => e.method === 'log.entryAdded').map((e) => e.params.text), ['early']);
 
+  // The tabs are there already, so a client can't have the browser be another one.
+  const other = await open(lines[2] + '/session');
+  await assert.rejects(other.send('session.new', { capabilities: { alwaysMatch: { 'blood:profile': 'chrome_120' } } }), /session not created.*--profile/);
+  assert.equal((await other.send('session.new', { capabilities: { firstMatch: [{ 'blood:profile': 'chrome_120' }, { 'blood:profile': 'none' }] } })).capabilities.browserVersion, '151.0.0.0');
+  await other.send('session.end');
+
   // Over DevTools it's the same browser as well.
   const cdp = await open(lines[1]); const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
   assert.ok((await two.send('browsingContext.getTree')).contexts.some((c) => c.context === targetId));

@@ -16,6 +16,13 @@ pub struct Cache {
 
 pub fn Cache.new() -> Cache { Cache { glyphs: new_glyphs(), decoded: Map.new() } }
 
+/// Capacity in bytes of the decoded image buffers.
+pub fn Cache.decoded_bytes_capacity(c: Cache) -> u64 {
+    let bytes: u64 = 0
+    for image in c.decoded.values_view() { bytes += image.px.cap() }
+    bytes
+}
+
 @derive(Copy)
 priv struct State { m: base.Affine, cull: base.Rect }
 

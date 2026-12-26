@@ -10,7 +10,7 @@ priv fn svg_decl(g:Svg,n:base.NodeId,key:u16) -> (u32,bool) {
         while at < st.resolved.len() {
             if resolved(st,at,key).is_some() { return (at,false) }
             if at == stop { return (css.NO_STYLE,true) }
-            at = st.resolved[at].parent
+            at = st.resolved[at].parent_id()
         }
     }
     (css.NO_STYLE,false)
