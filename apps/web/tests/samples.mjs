@@ -2,7 +2,7 @@
 //   node tests/samples.mjs --bin PATH [--python PATH]
 // Playwright and Puppeteer come from `npm ci` in tests/cdp, Selenium from --python's environment
 // (python3 -m venv DIR && DIR/bin/pip install selenium==4.36.0; default: python3).
-// The MCP example needs the real `claude` and `codex` commands, and registers in homes of its own: no account, no
+// The MCP example needs the real `codex` command, and registers in a home of its own: no account, no
 // model, and nothing in yours. A browser without the `mcp` command skips it, and the page keeps its tab hidden.
 // Writes examples/passed.json: only examples that ran and gave the right answer appear on the page.
 import { spawn, spawnSync } from 'node:child_process';
@@ -78,7 +78,7 @@ async function tools(cmd, args, cwd, calls) {
     return out;
   } finally { clearTimeout(timer); p.stdin.end(); p.kill(); }
 }
-/** Registers the browser with both clients as the page says, then reads a page through the command Claude Code kept. */
+/** Registers the browser with Codex as the page says, then reads a page through the command Codex kept. */
 async function mcp(id, file) {
   const code = readFileSync(path.join(dir, file), 'utf8').trim();
   if (!/mcp/.test(spawnSync(bin, ['help'], { encoding: 'utf8' }).stdout)) { console.log(`skip ${id}: this browser has no mcp command`); return null; }
@@ -86,15 +86,13 @@ async function mcp(id, file) {
   mkdirSync(home);
   symlinkSync(bin, path.join(cwd, 'blood-browser'));
   writeFileSync(path.join(cwd, file), code);
-  const env = { HOME: home, CLAUDE_CONFIG_DIR: home, CODEX_HOME: home, ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '', OPENAI_API_KEY: '' };
+  const env = { HOME: home, CODEX_HOME: home, OPENAI_API_KEY: '' };
   try {
     const r = await run('bash', ['-e', file], cwd, env);
     if (r.code) throw Error(r.out);
-    const [seen, kept] = await Promise.all([run('claude', ['mcp', 'get', 'blood-browser'], cwd, env), run('codex', ['mcp', 'get', 'blood-browser', '--json'], cwd, env)]);
-    if (!/Connected/.test(seen.out)) throw Error('Claude Code did not connect:\n' + seen.out);
-    const server = Object.values(JSON.parse(readFileSync(path.join(home, '.claude.json'), 'utf8')).projects).map((p) => p.mcpServers?.['blood-browser']).find(Boolean);
-    const codex = JSON.parse(kept.out.slice(kept.out.indexOf('{'))).transport;
-    if (codex.command !== server.command || codex.args.join() !== server.args.join()) throw Error('Codex kept another command: ' + kept.out);
+    const kept = await run('codex', ['mcp', 'get', 'blood-browser', '--json'], cwd, env);
+    const server = JSON.parse(kept.out.slice(kept.out.indexOf('{'))).transport;
+    if (server.args.join() !== 'mcp,--profile,chrome') throw Error('Codex kept another command: ' + kept.out);
     // The page here is on this machine, which the browser refuses unless it's told that's fine.
     const [, tree, shot] = await tools(server.command, [...server.args, '--allow-private-networks'], cwd, [['goto', { url }], ['tree', {}], ['screenshot', {}]]);
     if (!tree.some((c) => c.text?.includes('documentation examples'))) throw Error('no text: ' + JSON.stringify(tree).slice(0, 500));

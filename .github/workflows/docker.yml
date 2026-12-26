@@ -39,7 +39,8 @@ jobs:
           - arch: arm64
             system: linux-arm64
             runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner == 'ubuntu-24.04' && 'jog-4vcpu' || matrix.runner }}
+    # Jog runners exist only for the original repository; forks test on GitHub's.
+    runs-on: ${{ matrix.runner == 'ubuntu-24.04' && github.repository == 'context-dot-dev/blood-browser' && 'jog-4vcpu' || matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7

@@ -51,6 +51,13 @@ try {
   assert.ok(pkg.files.includes('bin/blood-browser.exe'));
   assert.deepEqual(fs.readFileSync(path.join(staged, 'bin/blood-browser.exe')), pe);
   assert.deepEqual(manifest(path.dirname(launcher)).optionalDependencies, { [name]: '0.1.1' });
+  // Both packages carry the notices, the one with the launcher too: its README points at them.
+  for (const [tarball, folder] of [['context-dot-dev-blood-browser-0.1.1.tgz', path.dirname(launcher)], ['context-dot-dev-blood-browser-win32-x64-0.1.1.tgz', staged]]) {
+    const files = execFileSync('tar', ['-tzf', path.join(dir, tarball)], { encoding: 'utf8' }).split('\n');
+    assert.ok(files.includes('package/NOTICES.txt'), tarball + ' has no NOTICES.txt: ' + files.join(' '));
+    assert.ok(files.includes('package/LICENSE'), tarball + ' has no LICENSE');
+    assert.match(fs.readFileSync(path.join(folder, 'NOTICES.txt'), 'utf8'), /Copyright \(C\) 2011 Apple Inc\. All rights reserved\./);
+  }
   execFileSync(process.execPath, [path.join(here, 'launcher-systems.cjs'), launcher], { stdio: 'inherit' });
 
   if (process.platform === 'win32' && process.arch === 'x64') {

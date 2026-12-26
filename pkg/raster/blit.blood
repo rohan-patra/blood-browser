@@ -401,7 +401,9 @@ priv fn blend8(mode: Blend, s: Px8, d: Px8) -> Px8 {
     }
 }
 
-/// The separable blend modes on premultiplied channels, as in Skia's raster pipeline.
+/// The separable blend modes on premultiplied channels, as in Skia's raster pipeline. These and
+/// `blend_hsl` follow the blend stages of Skia's SkRasterPipeline_opts.h, BSD 3-Clause: see
+/// THIRD-PARTY.md.
 @inline
 priv fn chan(mode: Blend, s: simd<f32, 8>, d: simd<f32, 8>, sa: simd<f32, 8>, da: simd<f32, 8>) -> simd<f32, 8> {
     let one = splat8(1.0)

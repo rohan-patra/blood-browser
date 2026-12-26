@@ -10,7 +10,7 @@
 #   update      install the newest version again; with `build` before it, pull and compile
 #   uninstall   remove the program
 set -eu
-repo=context-dot-dev/blood-browser
+repo=rohan-patra/blood-browser
 usage() { sed -n '4,10p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2 || :; exit 2; }
 if test "$(id -u)" = 0; then prefix=${PREFIX:-/usr/local}; else prefix=${PREFIX:-"${HOME:-}/.local"}; fi
 action=install release=latest from=
@@ -28,20 +28,33 @@ test -n "$prefix" || usage
 case "$prefix" in /*) ;; *) prefix=$PWD/$prefix ;; esac
 case "$from" in ''|/*) ;; *) from=$PWD/$from ;; esac
 dest=$prefix/bin/blood-browser
+# The licences and notices of the code in the finished program, as install.ps1 and the npm package carry them.
+notices=$prefix/share/doc/blood-browser/NOTICES.txt
 work=
 stage=
-trap 'test -z "$work" || rm -rf "$work"; test -z "$stage" || rm -f "$stage"' EXIT
+staged_notices=
+trap 'test -z "$work" || rm -rf "$work"; rm -f ${stage:+"$stage"} ${staged_notices:+"$staged_notices"}' EXIT
 
-place() { # FILE: into the prefix, in one step
-    mkdir -p "$prefix/bin"
-    test ! -d "$dest" || { echo "$dest is a directory" >&2; exit 1; }
-    stage=$(mktemp "$dest.XXXXXXXX")
-    cat "$1" >"$stage"
-    chmod 755 "$stage"
-    "$stage" version >/dev/null || { echo "The program doesn't start on this machine." >&2; exit 1; }
-    mv -f "$stage" "$dest"
+place() { # FILE [NOTICES]: into the prefix. Both are written beside their places first, so a failure replaces nothing.
+    nothing() { echo "$1 Nothing was replaced." >&2; exit 1; }
+    mkdir -p "$prefix/bin" || nothing "Can't make $prefix/bin."
+    test ! -d "$dest" || nothing "$dest is a directory."
+    stage=$(mktemp "$dest.XXXXXXXX") || nothing "Can't write in $prefix/bin."
+    { cat "$1" >"$stage" && chmod 755 "$stage"; } || nothing "Can't write $stage."
+    "$stage" version >/dev/null || nothing "The program doesn't start on this machine."
+    if test -n "${2:-}"; then
+        mkdir -p "$(dirname "$notices")" || nothing "Can't make $(dirname "$notices")."
+        test ! -d "$notices" || nothing "$notices is a directory."
+        staged_notices=$(mktemp "$notices.XXXXXXXX") || nothing "Can't write in $(dirname "$notices")."
+        { cat "$2" >"$staged_notices" && chmod 644 "$staged_notices"; } || nothing "Can't write $staged_notices."
+        # The notices first: if the program can't follow, the one installed before still runs.
+        mv -f "$staged_notices" "$notices" || nothing "Can't replace $notices."
+        staged_notices=
+    fi
+    mv -f "$stage" "$dest" || { echo "Can't replace $dest; the program installed before is still there." >&2; exit 1; }
     stage=
     echo "Installed $("$dest" version): $dest"
+    test -z "${2:-}" || echo "Licences and notices: $notices"
 }
 on_path() { # new terminals find it; this one needs the printed line
     case ":$PATH:" in *":$prefix/bin:"*) return ;; esac
@@ -56,6 +69,17 @@ on_path() { # new terminals find it; this one needs the printed line
     echo "  $line"
 }
 
+unreleased() { # GitHub sends releases/latest to the newest tag, or to the empty list when there is none
+    to=$(curl -sS --proto '=https' --max-time 60 -o /dev/null -w '%{redirect_url}' "https://github.com/$repo/releases/latest") || return 0
+    case $to in */releases/tag/*) return 0 ;; esac
+    case $0 in *install.sh) test -f "$(dirname "$0")/workspace.blood" && in_checkout=1 ;; esac
+    if test -n "${in_checkout:-}"; then how="  $0 build"
+    else how="  git clone --recurse-submodules https://github.com/$repo
+  cd blood-browser && ./install.sh build"; fi
+    printf '%s\n' "$repo has no releases yet, so there is no finished program to download. Nothing was installed." \
+        "Build it from source instead (about 20 GB of memory, 5 to 20 minutes):" "$how" >&2
+    exit 1
+}
 finished() {
     no() { echo "There is no finished program for this machine: $1. In a checkout, ./install.sh build compiles it." >&2; exit 1; }
     case "$(uname -s) $(uname -m)" in
@@ -76,20 +100,22 @@ finished() {
     fi
     work=$(mktemp -d "${TMPDIR:-/tmp}/blood-browser.XXXXXXXX")
     if test -n "$from"; then
-        cp "$from/$asset" "$from/SHA256SUMS" "$work/"
+        cp "$from/$asset" "$from/SHA256SUMS" "$from/NOTICES.txt" "$work/"
     else
         command -v curl >/dev/null || { echo 'Missing curl.' >&2; exit 1; }
         case $release in latest) at=latest/download ;; *) at=download/$release ;; esac
-        for name in SHA256SUMS "$asset"; do
+        for name in SHA256SUMS "$asset" NOTICES.txt; do
             curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 -o "$work/$name" \
-                "https://github.com/$repo/releases/$at/$name" || { echo "Can't download $name." >&2; exit 1; }
+                "https://github.com/$repo/releases/$at/$name" || { test "$name" != SHA256SUMS || unreleased; echo "Can't download $name." >&2; exit 1; }
         done
     fi
     if command -v sha256sum >/dev/null; then sum=sha256sum; else sum='shasum -a 256'; fi
-    (cd "$work" && grep " $asset\$" SHA256SUMS >sum && $sum -c sum >/dev/null 2>&1) ||
-        { echo "$asset doesn't match its SHA-256. Nothing was installed." >&2; exit 1; }
+    for name in "$asset" NOTICES.txt; do
+        (cd "$work" && grep " $name\$" SHA256SUMS >sum && $sum -c sum >/dev/null 2>&1) ||
+            { echo "$name doesn't match its SHA-256. Nothing was installed." >&2; exit 1; }
+    done
     gunzip -c "$work/$asset" >"$work/blood-browser"
-    place "$work/blood-browser"
+    place "$work/blood-browser" "$work/NOTICES.txt"
     on_path
     if test "$(uname -s)" = Linux && test -z "$(find /usr/share/fonts /usr/local/share/fonts "${HOME:-/nonexistent}/.fonts" "${HOME:-/nonexistent}/.local/share/fonts" \
         -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) -print 2>/dev/null | head -1)"; then
@@ -99,8 +125,9 @@ finished() {
 
 case $action in
     uninstall)
-        rm -f "$dest"
-        echo "Removed $dest; Blood and user data were not touched."
+        rm -f "$dest" "$notices"
+        rmdir "$(dirname "$notices")" 2>/dev/null || :
+        echo "Removed $dest and its notices; Blood and user data were not touched."
         exit ;;
     install) finished; exit ;;
 esac
@@ -108,8 +135,69 @@ esac
 cd "$(dirname "$0")"
 test -f workspace.blood || { echo 'Building needs a checkout of the repository.' >&2; exit 1; }
 if test "$action" = update-build; then
-    # Re-read the installer and pins after advancing the checked-out branch.
-    git pull --ff-only
+    # lines: names that end in NUL, one on each line. Without -z Git quotes names that aren't plain ASCII.
+    lines() { LC_ALL=C tr '\n\000' '\001\n'; }
+    # in_way LIB COMMIT: files Git ignores in LIB that checking out COMMIT would write over (Git replaces them silently).
+    in_way() {
+        { git -C "$1" ls-tree -r -z --name-only "$2" | lines | LC_ALL=C sed 's/^/T /'; git -C "$1" ls-files -z --others --ignored --exclude-standard | lines | LC_ALL=C sed 's/^/I /'; } |
+            LC_ALL=C awk '$1 == "T" { p = substr($0, 3); t[p] = 1; while ((i = match(p, /\/[^\/]*$/)) > 0) { p = substr(p, 1, i - 1); d[p] = 1 }; next }
+                { p = substr($0, 3); sub(/\/$/, "", p); hit = (p in t) || (p in d); q = p
+                  while (!hit && (i = match(q, /\/[^\/]*$/)) > 0) { q = substr(q, 1, i - 1); hit = q in t }
+                  if (hit) print p }'
+    }
+    # Re-read the installer and pins after advancing the checked-out branch. The profile table is made from the
+    # tls-client submodule, so it has to move to the commit the pulled tree records, but never over local work.
+    # Both checkouts are checked before either changes, and a submodule that goes back says so.
+    lib=third_party/tls-client
+    git fetch --quiet || { echo "Fetching failed, so nothing was changed." >&2; exit 1; }
+    up=$(git rev-parse --verify --quiet '@{u}') ||
+        { echo "This branch follows no remote branch, so there is nothing to update from. Nothing was changed." >&2; exit 1; }
+    if ! git merge-base --is-ancestor HEAD "$up"; then
+        echo "This branch has commits that $(git rev-parse --abbrev-ref '@{u}') doesn't, and update only fast-forwards, so nothing was changed. Fix: merge or rebase it yourself, then run ./install.sh build." >&2
+        exit 1
+    fi
+    move=
+    if test -e "$lib/.git"; then
+        if test -n "$(git -C "$lib" status --porcelain --untracked-files=normal)"; then
+            echo "$lib has changes that aren't committed in this checkout, so nothing was pulled. Fix: commit or undo them, then run this again." >&2
+            exit 1
+        fi
+        cur=$(git -C "$lib" rev-parse HEAD)
+        if ! git diff --quiet HEAD -- "$lib"; then
+            echo "$lib is at $(git -C "$lib" rev-parse --short HEAD), not at $(git rev-parse --short HEAD:"$lib"), the commit this checkout records, so nothing was pulled. Fix: git submodule update $lib to go back to the recorded commit, or commit it to keep yours, then run this again." >&2
+            exit 1
+        fi
+        next=$(git rev-parse --verify --quiet "$up:$lib") || next=$cur
+        if test "$next" != "$cur"; then
+            # The commit has to be here before the branch moves: git fetch may not fetch submodules
+            # (fetch.recurseSubmodules=false), and the pulled tree may name another URL.
+            have() { git -C "$lib" cat-file -e "$next^{commit}" 2>/dev/null; }
+            have || git -C "$lib" fetch --quiet origin 2>/dev/null || :
+            have || git -C "$lib" fetch --quiet origin "$next" 2>/dev/null || :
+            url=$(git config --blob "$up:.gitmodules" "submodule.$lib.url" 2>/dev/null) || url=
+            case $url in /*|*://*) have || git -C "$lib" fetch --quiet "$url" "$next" 2>/dev/null || : ;; esac
+            if ! have; then
+                echo "$lib has no commit $next, which the pulled tree records, and it couldn't be fetched, so nothing was changed. Fix: check the network and the submodule's remote (git -C $lib remote -v), then run this again." >&2
+                exit 1
+            fi
+            from=$(git -C "$lib" rev-parse --short "$cur")
+            to=$(git -C "$lib" rev-parse --short "$next" 2>/dev/null || echo "$next")
+            way=$(in_way "$lib" "$next")
+            if test -n "$way"; then
+                echo "$lib has files that Git ignores where $to, the commit the pulled tree records, has files of its own, so they would be written over: $(echo $way). Nothing was changed. Fix: move them away, then run this again." >&2
+                exit 1
+            fi
+            if git -C "$lib" merge-base --is-ancestor "$cur" "$next" 2>/dev/null; then :
+            elif git -C "$lib" merge-base --is-ancestor "$next" "$cur" 2>/dev/null; then
+                move="$lib goes back from $from to $to, the commit the pulled tree records and was tested with."
+            else
+                move="$lib moves from $from to $to, which doesn't descend from it: the commit the pulled tree records."
+            fi
+        fi
+    fi
+    git merge --ff-only --quiet "$up" || { echo "Git couldn't fast-forward (see above), so nothing was changed." >&2; exit 1; }
+    test -z "$move" || echo "$move"
+    if test -e "$lib/.git"; then git submodule sync --quiet -- "$lib" && git submodule update --quiet -- "$lib"; fi
     exec ./install.sh build --prefix "$prefix"
 fi
 version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
@@ -244,7 +332,9 @@ if test "$os" = Linux && test -r /proc/meminfo && test -z "${BUILD_ANYWAY:-}"; t
 fi
 # Browser profiles come from the tls-client submodule. The table in the repository was made the same way, so a
 # checkout without the submodule, or a machine without Go, builds the same program.
-if command -v go >/dev/null && test -f third_party/tls-client/go.mod; then bounded 300 tools/profiles/generate.sh
+# Hand edits to them that aren't committed stop the build instead of being written over.
+if test -n "${KEEP_PROFILES:-}"; then echo 'Using the browser profiles as they are (KEEP_PROFILES).'
+elif command -v go >/dev/null && test -f third_party/tls-client/go.mod; then bounded 300 tools/profiles/generate.sh --keep-edits
 else echo 'Using the browser profiles in the repository (no Go, or no third_party/tls-client).'
 fi
 bounded 1800 blood build app.main -o "$work/blood-browser"
