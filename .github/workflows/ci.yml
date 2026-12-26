@@ -37,3 +37,17 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run lint
+  profiles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git submodule update --init third_party/tls-client
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/profiles/go.mod
+          cache-dependency-path: tools/profiles/go.sum
+      - name: The profile table is what the submodule gives
+        run: tools/profiles/generate.sh --check
