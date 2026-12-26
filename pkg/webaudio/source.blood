@@ -157,20 +157,20 @@ pub fn render_constant(mut sched: Schedule, clock: Clock, offset: Automation, mu
 
 /// Where one channel of an AudioBuffer lives. A detached channel has no bytes.
 @derive(Copy)
-pub struct Span {
+pub struct RenderSpan {
     pub index: u32
     pub off: u64
     pub present: bool
 }
 
 /// The samples of an AudioBuffer, read from the script's own memory while rendering.
-pub struct Clip {
-    pub channels: Vec<Span>
+pub struct SourceClip {
+    pub channels: Vec<RenderSpan>
     pub frames: u64
     pub rate: f64
 }
 
-fn read_sample(mem: [Vec<u8>], span: Span, i: u64) -> f32 {
+fn read_sample(mem: [Vec<u8>], span: RenderSpan, i: u64) -> f32 {
     if !span.present { return 0.0 }
     let bytes = mem[span.index.to_u64()].view_of()
     let at = span.off + 4 * i
@@ -180,7 +180,7 @@ fn read_sample(mem: [Vec<u8>], span: Span, i: u64) -> f32 {
 
 pub struct BufferSource {
     pub sched: Schedule
-    pub clip: Option<Clip>
+    pub clip: Option<SourceClip>
     pub looping: bool
     pub loop_start: f64
     pub loop_end: f64
@@ -273,7 +273,7 @@ priv fn clamp_grain(mut b: BufferSource, unit_rate: bool) {
 
 priv fn frame_nearest(time: f64, rate: f64) -> f64 { std.f64.round(time * rate) }
 
-pub fn BufferSource.set_clip(mut b: BufferSource, move clip: Option<Clip>, unit_rate: bool) {
+pub fn BufferSource.set_clip(mut b: BufferSource, move clip: Option<SourceClip>, unit_rate: bool) {
     b.clip = clip
     if b.grain { clamp_grain(mut b, unit_rate) }
     b.update_loop()
@@ -292,7 +292,7 @@ pub fn BufferSource.start(mut b: BufferSource, when: f64, offset: f64, duration:
     b.sched.state = SOURCE_SCHEDULED
 }
 
-priv struct Head {
+priv struct ReadHead {
     read: f64
     write: u64
 }
@@ -304,7 +304,7 @@ priv fn silence(mut out: Bus, from: u64, frames: u64) {
 }
 
 /// The unit rate path, which copies whole runs of frames.
-priv fn copy_path(mut b: BufferSource, clip: Clip, mem: [Vec<u8>], mut cur: Head, frames: u64, mut out: Bus) {
+priv fn copy_path(mut b: BufferSource, clip: SourceClip, mem: [Vec<u8>], mut cur: ReadHead, frames: u64, mut out: Bus) {
     let read = index_of(cur.read)
     let delta = index_of(b.virtual_end - b.virtual_start)
     let end = index_of(b.virtual_end)
@@ -339,7 +339,7 @@ priv fn copy_path(mut b: BufferSource, clip: Clip, mem: [Vec<u8>], mut cur: Head
 
 priv fn index_of(x: f64) -> u64 { if x >= 0.0 { x.to_u64() } else { 0 } }
 
-priv fn interpolated_path(mut b: BufferSource, clip: Clip, mem: [Vec<u8>], mut cur: Head, rate: f64, frames: u64, mut out: Bus) {
+priv fn interpolated_path(mut b: BufferSource, clip: SourceClip, mem: [Vec<u8>], mut cur: ReadHead, rate: f64, frames: u64, mut out: Bus) {
     let start = b.virtual_start
     let end = b.virtual_end
     let delta = end - start
@@ -484,7 +484,7 @@ pub fn BufferSource.render(mut b: BufferSource, mem: [Vec<u8>], clock: Clock, pl
         frames = 0
         stopping = true
     }
-    let cur = Head { read: index, write: write }
+    let cur = ReadHead { read: index, write: write }
     let whole = rate == 1.0 && index == std.f64.floor(index) && delta == std.f64.floor(delta)
         && b.virtual_end == std.f64.floor(b.virtual_end)
     if b.clip is .Some(c) {

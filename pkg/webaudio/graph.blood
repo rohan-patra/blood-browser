@@ -38,26 +38,26 @@ pub const MAX_GRAPH_BYTES: u64 = 536870912
 
 /// A connection into a node: output `output` of node `node`.
 @derive(Copy)
-pub struct Edge {
+pub struct GraphEdge {
     pub node: u32
     pub output: u32
 }
 
 /// A connection leaving a node: output `output` to input `input` of node `to`, or to param `to`.
 @derive(Copy)
-pub struct Link {
+pub struct GraphLink {
     pub output: u32
     pub to: u32
     pub input: u32
     pub to_param: bool
 }
 
-pub struct Node {
+pub struct GraphNode {
     pub kind: u32
     /// The index of its state in the arena of its kind.
     pub state: u32
-    pub inputs: Vec<Vec<Edge>>
-    pub links: Vec<Link>
+    pub inputs: Vec<Vec<GraphEdge>>
+    pub links: Vec<GraphLink>
     pub params: Vec<u32>
     pub channel_count: u32
     pub count_mode: u32
@@ -85,6 +85,17 @@ pub struct ScriptState {
     pub fired: u64
 }
 
+/// The two halves of a script node with these channel counts and buffer size.
+pub fn ScriptState.new(size: u64, inputs: u64, outputs: u64) -> ScriptState {
+    let input: Vec<Vec<f32>> = []
+    let output: Vec<Vec<f32>> = []
+    for _ in 0..2 {
+        input.push(zeros(size * inputs))
+        output.push(zeros(size * outputs))
+    }
+    ScriptState { size: size, inputs: inputs, outputs: outputs, input: input, output: output, index: 0, pair: 0, fired: 0 }
+}
+
 pub struct WorkletState {
     pub active: bool
     /// Whether the one output follows the one input's channel count.
@@ -94,10 +105,10 @@ pub struct WorkletState {
 pub struct Graph {
     pub rate: f64
     pub frame: u64
-    pub nodes: Vec<Node>
+    pub nodes: Vec<GraphNode>
     pub outputs: Vec<Vec<Bus>>
     pub mixed: Vec<Vec<Bus>>
-    pub params: Vec<Param>
+    pub params: Vec<GraphParam>
     pub values: Vec<Automation>
     pub waves: Vec<Wave>
     pub oscillators: Vec<Oscillator>
@@ -183,7 +194,7 @@ pub fn Graph.fits(g: Graph, bytes: u64) -> bool {
 
 pub fn Graph.add_node(mut g: Graph, kind: u32, state: u32, inputs: u64, outputs: u64, channel_count: u32, count_mode: u32, interpretation: u32) -> u32 {
     let id = g.nodes.len().to_u32()
-    let edges: Vec<Vec<Edge>> = []
+    let edges: Vec<Vec<GraphEdge>> = []
     let mixed: Vec<Bus> = []
     for _ in 0..inputs {
         edges.push([])
@@ -191,7 +202,7 @@ pub fn Graph.add_node(mut g: Graph, kind: u32, state: u32, inputs: u64, outputs:
     }
     let buses: Vec<Bus> = []
     for _ in 0..outputs { buses.push(Bus.new(1)) }
-    g.nodes.push(Node {
+    g.nodes.push(GraphNode {
         kind: kind
         state: state
         inputs: edges
@@ -212,7 +223,7 @@ pub fn Graph.add_node(mut g: Graph, kind: u32, state: u32, inputs: u64, outputs:
 
 pub fn Graph.add_param(mut g: Graph, default_value: f32, min_value: f32, max_value: f32, a_rate: bool) -> u32 {
     let id = g.params.len().to_u32()
-    g.params.push(Param.new(default_value, min_value, max_value, a_rate))
+    g.params.push(GraphParam.new(default_value, min_value, max_value, a_rate))
     let values = Automation.new()
     for i in 0..QUANTUM { values.values[i] = default_value }
     values.a_rate = a_rate
@@ -223,16 +234,16 @@ pub fn Graph.add_param(mut g: Graph, default_value: f32, min_value: f32, max_val
 
 pub fn Graph.node_param(g: Graph, node: u32, i: u64) -> u32 { g.nodes[node.to_u64()].params[i] }
 
-priv fn same_edge(a: Edge, node: u32, output: u32) -> bool { a.node == node && a.output == output }
+priv fn same_edge(a: GraphEdge, node: u32, output: u32) -> bool { a.node == node && a.output == output }
 
-priv fn has_edge(edges: Vec<Edge>, node: u32, output: u32) -> bool {
+priv fn has_edge(edges: Vec<GraphEdge>, node: u32, output: u32) -> bool {
     for i in 0..edges.len() {
         if same_edge(edges[i], node, output) { return true }
     }
     false
 }
 
-priv fn remove_edge(mut edges: Vec<Edge>, node: u32, output: u32) {
+priv fn remove_edge(mut edges: Vec<GraphEdge>, node: u32, output: u32) {
     let kept: u64 = 0
     for i in 0..edges.len() {
         if !same_edge(edges[i], node, output) {
@@ -247,16 +258,16 @@ priv fn remove_edge(mut edges: Vec<Edge>, node: u32, output: u32) {
 pub fn Graph.connect(mut g: Graph, from: u32, output: u32, to: u32, input: u32) {
     let t = to.to_u64()
     if has_edge(g.nodes[t].inputs[input.to_u64()], from, output) { return }
-    g.nodes[t].inputs[input.to_u64()].push(Edge { node: from, output: output })
-    g.nodes[from.to_u64()].links.push(Link { output: output, to: to, input: input, to_param: false })
+    g.nodes[t].inputs[input.to_u64()].push(GraphEdge { node: from, output: output })
+    g.nodes[from.to_u64()].links.push(GraphLink { output: output, to: to, input: input, to_param: false })
     g.stale = true
 }
 
 pub fn Graph.connect_param(mut g: Graph, from: u32, output: u32, param: u32) {
     let p = param.to_u64()
     if has_edge(g.params[p].inputs, from, output) { return }
-    g.params[p].inputs.push(Edge { node: from, output: output })
-    g.nodes[from.to_u64()].links.push(Link { output: output, to: param, input: 0, to_param: true })
+    g.params[p].inputs.push(GraphEdge { node: from, output: output })
+    g.nodes[from.to_u64()].links.push(GraphLink { output: output, to: param, input: 0, to_param: true })
     g.stale = true
 }
 
@@ -268,7 +279,7 @@ pub struct Matching {
     pub param: Option<u32>
 }
 
-priv fn selects(m: Matching, link: Link) -> bool {
+priv fn selects(m: Matching, link: GraphLink) -> bool {
     if m.output is .Some(o) && o != link.output { return false }
     if m.node is .Some(n) && (link.to_param || n != link.to) { return false }
     if m.input is .Some(i) && (link.to_param || i != link.input) { return false }
@@ -303,6 +314,77 @@ priv fn Graph.drop_links(mut g: Graph, from: u32) {
     let _ = g.disconnect(from, Matching { output: .None, node: .None, input: .None, param: .None })
 }
 
+priv fn remove_link(mut links: Vec<GraphLink>, to: u32, output: u32, to_param: bool) {
+    let kept: u64 = 0
+    for i in 0..links.len() {
+        let l = links[i]
+        if l.to != to || l.output != output || l.to_param != to_param {
+            links[kept] = l
+            kept += 1
+        }
+    }
+    links.truncate(kept)
+}
+
+/// Takes a node nobody can reach any more out of the graph, so that `reuse` can hand it out again.
+pub fn Graph.release(mut g: Graph, node: u32) {
+    g.drop_links(node)
+    let n = node.to_u64()
+    for i in 0..g.nodes[n].inputs.len() {
+        for k in 0..g.nodes[n].inputs[i].len() {
+            let e = g.nodes[n].inputs[i][k]
+            remove_link(mut g.nodes[e.node.to_u64()].links, node, e.output, false)
+        }
+        g.nodes[n].inputs[i].clear()
+    }
+    for i in 0..g.nodes[n].params.len() {
+        let id = g.nodes[n].params[i]
+        let p = id.to_u64()
+        for k in 0..g.params[p].inputs.len() {
+            let e = g.params[p].inputs[k]
+            remove_link(mut g.nodes[e.node.to_u64()].links, id, e.output, true)
+        }
+        g.params[p].inputs.clear()
+    }
+    g.stale = true
+}
+
+/// A released node of the same shape, as new. The caller resets its state and params.
+pub fn Graph.reuse(mut g: Graph, node: u32, channel_count: u32, count_mode: u32, interpretation: u32) {
+    let n = node.to_u64()
+    g.nodes[n].channel_count = channel_count
+    g.nodes[n].count_mode = count_mode
+    g.nodes[n].interpretation = interpretation
+    g.nodes[n].last_non_silent = 0.0
+    g.nodes[n].done = false
+    for i in 0..g.outputs[n].len() {
+        g.outputs[n][i].resize(1)
+        g.outputs[n][i].zero()
+    }
+}
+
+pub fn Graph.reset_param(mut g: Graph, id: u32, default_value: f32, min_value: f32, max_value: f32, a_rate: bool) {
+    let p = id.to_u64()
+    g.params[p] = GraphParam.new(default_value, min_value, max_value, a_rate)
+    let values = Automation.new()
+    for i in 0..QUANTUM { values.values[i] = default_value }
+    values.a_rate = a_rate
+    g.values[p] = values
+}
+
+/// Whether a node that no script can reach any more has nothing left to do.
+pub fn Graph.releasable(g: Graph, node: u32) -> bool {
+    let n = node.to_u64()
+    if g.nodes[n].links.len() == 0 { return true }
+    if g.schedule_of(n) is .Some(sched) {
+        return sched.state != SOURCE_SCHEDULED && sched.state != SOURCE_PLAYING
+    }
+    if g.has_inputs(node) { return false }
+    let kind = g.nodes[n].kind
+    if kind == NODE_SCRIPT || kind == NODE_WORKLET { return false }
+    g.nodes[n].last_non_silent + g.tail(n) < g.time()
+}
+
 /// Whether anything is connected to any input of `node`.
 pub fn Graph.has_inputs(g: Graph, node: u32) -> bool {
     let n = node.to_u64()
@@ -325,7 +407,7 @@ priv fn Graph.dependencies(g: Graph, node: u32) -> Vec<u32> {
     found
 }
 
-priv struct Frame {
+priv struct GraphFrame {
     node: u32
     next: u64
     dependencies: Vec<u32>
@@ -334,8 +416,8 @@ priv struct Frame {
 priv fn Graph.visit(mut g: Graph, root: u32, mut marks: Vec<bool>) {
     if marks[root.to_u64()] { return }
     marks[root.to_u64()] = true
-    let stack: Vec<Frame> = []
-    stack.push(Frame { node: root, next: 0, dependencies: g.dependencies(root) })
+    let stack: Vec<GraphFrame> = []
+    stack.push(GraphFrame { node: root, next: 0, dependencies: g.dependencies(root) })
     while stack.len() > 0 {
         let top = stack.len() - 1
         if stack[top].next < stack[top].dependencies.len() {
@@ -344,7 +426,7 @@ priv fn Graph.visit(mut g: Graph, root: u32, mut marks: Vec<bool>) {
             // A node already on the stack closes a cycle and is read a quantum late.
             if !marks[child.to_u64()] {
                 marks[child.to_u64()] = true
-                stack.push(Frame { node: child, next: 0, dependencies: g.dependencies(child) })
+                stack.push(GraphFrame { node: child, next: 0, dependencies: g.dependencies(child) })
             }
         } else {
             g.order.push(stack[top].node)
@@ -457,7 +539,8 @@ priv fn Graph.tail(g: Graph, n: u64) -> f64 {
     0.0
 }
 
-priv fn Graph.schedule_of(g: Graph, n: u64) -> Option<Schedule> {
+/// The schedule of a source node.
+pub fn Graph.schedule_of(g: Graph, n: u64) -> Option<Schedule> {
     let s = g.nodes[n].state.to_u64()
     let kind = g.nodes[n].kind
     if kind == NODE_OSCILLATOR { return .Some(g.oscillators[s].sched) }

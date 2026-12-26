@@ -32,14 +32,14 @@ pub struct Compressor {
     metering_gain: f32
     metering_release_k: f32
     max_attack_diff: f32
-    curve: Curve
+    curve: KneeCurve
     /// What `reduction` reads, in decibels.
     pub reduction: f32
 }
 
 /// The static curve: linear, then a knee, then a fixed slope.
 @derive(Copy)
-priv struct Curve {
+priv struct KneeCurve {
     set: bool = false
     db_threshold: f32 = 0.0
     db_knee: f32 = 0.0
@@ -64,7 +64,7 @@ pub fn Compressor.new(rate: f64) -> Compressor {
         metering_gain: 1.0
         metering_release_k: discrete_time_constant(METERING_RELEASE_SECONDS.to_f32().to_f64(), rate).to_f32()
         max_attack_diff: -1.0
-        curve: Curve {}
+        curve: KneeCurve {}
         reduction: 0.0
     }
 }
@@ -78,20 +78,20 @@ priv fn finite_or(x: f32, fallback: f32) -> f32 { if x - x == 0.0 { x } else { f
 
 priv fn powf(x: f32, y: f32) -> f32 { std.f64.pow(x.to_f64(), y.to_f64()).to_f32() }
 
-priv fn knee_curve(c: Curve, x: f32, k: f32) -> f32 {
+priv fn knee_curve(c: KneeCurve, x: f32, k: f32) -> f32 {
     if x < c.linear_threshold { return x }
     let e = std.f64.exp((-k * (x - c.linear_threshold)).to_f64()).to_f32()
     c.linear_threshold + (1.0 - e) / k
 }
 
-priv fn saturate(c: Curve, x: f32, k: f32) -> f32 {
+priv fn saturate(c: KneeCurve, x: f32, k: f32) -> f32 {
     if x < c.knee_threshold { return knee_curve(c, x, k) }
     let db_y = c.db_yknee_threshold + c.slope * (to_decibels(x) - c.db_knee_threshold)
     to_linear(db_y)
 }
 
 /// The knee sharpness at which the curve leaves the knee with the wanted slope.
-priv fn k_at_slope(c: Curve, desired: f32) -> f32 {
+priv fn k_at_slope(c: KneeCurve, desired: f32) -> f32 {
     let x = to_linear(c.db_threshold + c.db_knee)
     let x2: f32 = 1.0
     let db_x2: f32 = 0.0

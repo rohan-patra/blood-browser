@@ -27,7 +27,7 @@ pub struct Wave {
 
 /// The two tables a fundamental frequency falls between, as offsets, and the blend.
 @derive(Copy)
-struct Tables {
+struct WaveTables {
     lower: u64
     higher: u64
     blend: f32
@@ -113,7 +113,7 @@ pub fn Wave.basic(rate: f64, shape: u32) -> Wave {
     Wave.new(rate, real[0..half], imag[0..half], false)
 }
 
-priv fn tables_for(w: Wave, frequency: f32) -> Tables {
+priv fn tables_for(w: Wave, frequency: f32) -> WaveTables {
     let f = std.f32.abs(frequency)
     let ratio: f32 = if f > 0.0 { f / w.lowest } else { 0.5 }
     let cents = std.f32.log2(ratio) * 1200.0
@@ -121,7 +121,7 @@ priv fn tables_for(w: Wave, frequency: f32) -> Tables {
     let pitch = clamp32(1.0 + cents / CENTS_PER_RANGE, 0.0, last)
     let first = if pitch >= 0.0 { pitch.to_f64().to_u64() } else { 0 }
     let second = if first < w.ranges - 1 { first + 1 } else { first }
-    Tables { lower: second * w.size, higher: first * w.size, blend: pitch - first.to_f32() }
+    WaveTables { lower: second * w.size, higher: first * w.size, blend: pitch - first.to_f32() }
 }
 
 /// `x` wrapped into `[0, size)`.
@@ -142,7 +142,7 @@ priv fn index64(x: f64) -> u64 {
     if x >= 0.0 { x.to_u64() } else { 0 }
 }
 
-priv fn blend(w: Wave, t: Tables, i0: u64, i1: u64, factor: f32) -> f32 {
+priv fn blend(w: Wave, t: WaveTables, i0: u64, i1: u64, factor: f32) -> f32 {
     let high1 = w.tables[t.higher + i0]
     let low1 = w.tables[t.lower + i0]
     let high = high1 + factor * (w.tables[t.higher + i1] - high1)
@@ -151,7 +151,7 @@ priv fn blend(w: Wave, t: Tables, i0: u64, i1: u64, factor: f32) -> f32 {
 }
 
 /// `DoInterpolation`, for increments that may be too small for the linear kernel.
-priv fn interpolate(w: Wave, t: Tables, at: f64, increment: f32) -> f32 {
+priv fn interpolate(w: Wave, t: WaveTables, at: f64, increment: f32) -> f32 {
     let mask = w.size - 1
     let i0 = index64(at)
     let high: f64 = 0.0
@@ -252,7 +252,7 @@ pub fn Wave.render_varying(w: Wave, from: f64, increments: [f32], mut out: [f32]
     let at = from
     let k: u64 = 0
     for _ in 0..n / 4 {
-        let tables: [Tables; 4] = [Tables { lower: 0, higher: 0, blend: 0.0 }; 4]
+        let tables: [WaveTables; 4] = [WaveTables { lower: 0, higher: 0, blend: 0.0 }; 4]
         let big = true
         for m in 0u64..4 {
             let step = increments[k + m]

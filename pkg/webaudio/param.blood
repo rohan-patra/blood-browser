@@ -13,7 +13,7 @@ pub const EVENT_CURVE: u32 = 5
 pub const EVENT_CANCEL: u32 = 6
 pub const EVENT_CURVE_END: u32 = 7
 
-pub struct Event {
+pub struct ParamEvent {
     pub kind: u32
     pub value: f32
     pub time: f64
@@ -32,8 +32,8 @@ pub struct Event {
     pub fresh: bool
 }
 
-pub fn Event.new(kind: u32, value: f32, time: f64) -> Event {
-    Event {
+pub fn ParamEvent.new(kind: u32, value: f32, time: f64) -> ParamEvent {
+    ParamEvent {
         kind: kind
         value: value
         time: time
@@ -51,10 +51,10 @@ pub fn Event.new(kind: u32, value: f32, time: f64) -> Event {
     }
 }
 
-pub fn Event.curve(move values: Vec<f32>, time: f64, duration: f64) -> Event
+pub fn ParamEvent.curve(move values: Vec<f32>, time: f64, duration: f64) -> ParamEvent
     requires values.len() >= 2
 {
-    let e = Event.new(EVENT_CURVE, 0.0, time)
+    let e = ParamEvent.new(EVENT_CURVE, 0.0, time)
     e.duration = duration
     e.points_per_second = (values.len() - 1).to_f64() / duration
     e.end_value = values[values.len() - 1]
@@ -73,23 +73,23 @@ pub fn Clock.time(c: Clock) -> f64 { c.frame.to_f64() / c.rate }
 
 /// The two events an overlap error names.
 pub struct Overlap {
-    pub new_event: Event
-    pub old_event: Event
+    pub new_event: ParamEvent
+    pub old_event: ParamEvent
 }
 
-pub struct Param {
+pub struct GraphParam {
     pub default_value: f32
     pub min_value: f32
     pub max_value: f32
     /// The value the last quantum ended on, or the one a script set since.
     pub intrinsic: f32
     pub a_rate: bool
-    pub events: Vec<Event>
-    pub inputs: Vec<Edge>
+    pub events: Vec<ParamEvent>
+    pub inputs: Vec<GraphEdge>
 }
 
-pub fn Param.new(default_value: f32, min_value: f32, max_value: f32, a_rate: bool) -> Param {
-    Param {
+pub fn GraphParam.new(default_value: f32, min_value: f32, max_value: f32, a_rate: bool) -> GraphParam {
+    GraphParam {
         default_value: default_value
         min_value: min_value
         max_value: max_value
@@ -100,12 +100,12 @@ pub fn Param.new(default_value: f32, min_value: f32, max_value: f32, a_rate: boo
     }
 }
 
-pub fn Param.set_intrinsic(mut p: Param, value: f32) {
+pub fn GraphParam.set_intrinsic(mut p: GraphParam, value: f32) {
     p.intrinsic = clamp32(value, p.min_value, p.max_value)
 }
 
 /// The position of the first event that is strictly later than `time`.
-priv fn upper_bound(p: Param, time: f64) -> u64 {
+priv fn upper_bound(p: GraphParam, time: f64) -> u64 {
     let lo: u64 = 0
     let hi = p.events.len()
     while lo < hi {
@@ -115,7 +115,7 @@ priv fn upper_bound(p: Param, time: f64) -> u64 {
     lo
 }
 
-priv fn drop_front(mut p: Param, count: u64) {
+priv fn drop_front(mut p: GraphParam, count: u64) {
     let n = p.events.len()
     if n <= 1 || count == 0 { return }
     let k = std.num.min(count, n - 1)
@@ -123,7 +123,7 @@ priv fn drop_front(mut p: Param, count: u64) {
     p.events.truncate(n - k)
 }
 
-priv fn is_current(p: Param, i: u64, current_frame: u64, rate: f64) -> bool {
+priv fn is_current(p: GraphParam, i: u64, current_frame: u64, rate: f64) -> bool {
     if i + 1 >= p.events.len() { return true }
     let frame = current_frame.to_f64()
     if p.events[i + 1].time * rate >= frame { return true }
@@ -132,7 +132,7 @@ priv fn is_current(p: Param, i: u64, current_frame: u64, rate: f64) -> bool {
         && event_frame <= frame && frame < event_frame + 1.0
 }
 
-priv fn put(mut p: Param, i: u64, move e: Event) {
+priv fn put(mut p: GraphParam, i: u64, move e: ParamEvent) {
     p.events.push(move e)
     let j = p.events.len() - 1
     while j > i {
@@ -142,14 +142,14 @@ priv fn put(mut p: Param, i: u64, move e: Event) {
 }
 
 /// `InsertEvent`. Fails with the two events when the new one overlaps a value curve.
-pub fn Param.insert(mut p: Param, move event: Event, clock: Clock) -> Option<Overlap> {
+pub fn GraphParam.insert(mut p: GraphParam, move event: ParamEvent, clock: Clock) -> Option<Overlap> {
     let time = event.time
     let skipped: u64 = 0
     let count = p.events.len()
     while skipped < count && !is_current(p, skipped, clock.frame, clock.rate) { skipped += 1 }
     drop_front(mut p, skipped)
     if p.events.is_empty() && (event.kind == EVENT_LINEAR || event.kind == EVENT_EXPONENTIAL) {
-        let first = Event.new(EVENT_SET_VALUE, event.initial, clock.time())
+        let first = ParamEvent.new(EVENT_SET_VALUE, event.initial, clock.time())
         first.fresh = true
         p.events.push(move first)
     }
@@ -177,7 +177,7 @@ pub fn Param.insert(mut p: Param, move event: Event, clock: Clock) -> Option<Ove
             } else {
                 at > event.time && at < end
             }
-            if overlap { return .Some(Overlap { new_event: event, old_event: p.events.get(i) ?? Event.new(EVENT_NONE, 0.0, 0.0) }) }
+            if overlap { return .Some(Overlap { new_event: event, old_event: p.events.get(i) ?? ParamEvent.new(EVENT_NONE, 0.0, 0.0) }) }
             if at < time { break }
         }
     } else if event.kind != EVENT_CURVE_END && event.kind != EVENT_CANCEL {
@@ -188,7 +188,7 @@ pub fn Param.insert(mut p: Param, move event: Event, clock: Clock) -> Option<Ove
             if kind == EVENT_CURVE_END || kind == EVENT_CANCEL { continue }
             let at = p.events[i].time
             if kind == EVENT_CURVE && event.time >= at && event.time < at + p.events[i].duration {
-                return .Some(Overlap { new_event: event, old_event: p.events.get(i) ?? Event.new(EVENT_NONE, 0.0, 0.0) })
+                return .Some(Overlap { new_event: event, old_event: p.events.get(i) ?? ParamEvent.new(EVENT_NONE, 0.0, 0.0) })
             }
             if at < time { break }
         }
@@ -198,7 +198,7 @@ pub fn Param.insert(mut p: Param, move event: Event, clock: Clock) -> Option<Ove
 }
 
 /// `HasSampleAccurateValues` for the timeline alone; connections are the graph's concern.
-pub fn Param.has_timeline_values(p: Param, clock: Clock) -> bool {
+pub fn GraphParam.has_timeline_values(p: GraphParam, clock: Clock) -> bool {
     let n = p.events.len()
     if n == 0 { return false }
     let quantum_end = (clock.frame + QUANTUM).to_f64() / clock.rate
@@ -216,7 +216,7 @@ pub fn Param.has_timeline_values(p: Param, clock: Clock) -> bool {
     }
 }
 
-pub fn Param.cancel_scheduled(mut p: Param, time: f64) {
+pub fn GraphParam.cancel_scheduled(mut p: GraphParam, time: f64) {
     for i in 0..p.events.len() {
         let start = p.events[i].time
         if start >= time || (p.events[i].kind == EVENT_CURVE && start <= time
@@ -235,7 +235,7 @@ priv fn curve_at(t: f64, start: f64, duration: f64, curve: [f32]) -> f32 {
     curve[k] + (curve[k1] - curve[k]) * delta
 }
 
-pub fn Param.cancel_and_hold(mut p: Param, time: f64, clock: Clock) {
+pub fn GraphParam.cancel_and_hold(mut p: GraphParam, time: f64, clock: Clock) {
     let i: u64 = 0
     while i < p.events.len() && !(p.events[i].time > time) { i += 1 }
     let cancelled = i
@@ -245,10 +245,10 @@ pub fn Param.cancel_and_hold(mut p: Param, time: f64, clock: Clock) {
         return
     }
     let kind = p.events[cancelled].kind
-    let replacement: Option<Event> = .None
-    let held: Option<Event> = .None
+    let replacement: Option<ParamEvent> = .None
+    let held: Option<ParamEvent> = .None
     if kind == EVENT_LINEAR || kind == EVENT_EXPONENTIAL {
-        let e = Event.new(EVENT_CANCEL, 0.0, time)
+        let e = ParamEvent.new(EVENT_CANCEL, 0.0, time)
         e.saved_kind = kind
         e.saved_value = p.events[cancelled].value
         e.saved_time = p.events[cancelled].time
@@ -256,7 +256,7 @@ pub fn Param.cancel_and_hold(mut p: Param, time: f64, clock: Clock) {
     } else if kind == EVENT_SET_TARGET {
         if p.events[cancelled].time < time {
             cancelled += 1
-            replacement = .Some(Event.new(EVENT_CANCEL, 0.0, time))
+            replacement = .Some(ParamEvent.new(EVENT_CANCEL, 0.0, time))
         }
     } else if kind == EVENT_CURVE {
         let start = p.events[cancelled].time
@@ -267,13 +267,13 @@ pub fn Param.cancel_and_hold(mut p: Param, time: f64, clock: Clock) {
             } else {
                 let shortened = time - start
                 let end = curve_at(time, start, duration, p.events[cancelled].curve)
-                let e = Event.new(EVENT_CURVE, p.events[cancelled].value, start)
+                let e = ParamEvent.new(EVENT_CURVE, p.events[cancelled].value, start)
                 e.duration = shortened
                 e.curve = p.events[cancelled].curve.clone()
                 e.points_per_second = p.events[cancelled].points_per_second
                 e.end_value = end
                 replacement = .Some(e)
-                held = .Some(Event.new(EVENT_SET_VALUE, end, start + shortened))
+                held = .Some(ParamEvent.new(EVENT_SET_VALUE, end, start + shortened))
             }
         }
     }
@@ -286,13 +286,13 @@ pub fn Param.cancel_and_hold(mut p: Param, time: f64, clock: Clock) {
 
 /// `ValuesForFrameRange`: the timeline over `values.len()` frames, clamped to the nominal range.
 /// Returns the last value.
-priv fn range_values(mut p: Param, start: u64, end: u64, initial: f32, mut values: [f32], rate: f64, control_rate: f64) -> f32 {
+priv fn range_values(mut p: GraphParam, start: u64, end: u64, initial: f32, mut values: [f32], rate: f64, control_rate: f64) -> f32 {
     range_impl(mut p, start, end, initial, mut values, rate, control_rate)
     for i in 0..values.len() { values[i] = clamp32(values[i], p.min_value, p.max_value) }
     values[values.len() - 1]
 }
 
-priv fn clamp_fresh(mut p: Param, now: f64) {
+priv fn clamp_fresh(mut p: GraphParam, now: f64) {
     let clamped = false
     let any = false
     for i in 0..p.events.len() {
@@ -488,7 +488,7 @@ priv fn value_curve(mut values: [f32], mut c: Cursor, to_in: u64, t1: f64, rate:
 }
 
 /// A SetTarget running into a ramp becomes a SetValue at the frame the ramp takes over.
-priv fn target_before_ramp(mut p: Param, i: u64, mut c: Cursor, rate: f64, control_rate: f64) {
+priv fn target_before_ramp(mut p: GraphParam, i: u64, mut c: Cursor, rate: f64, control_rate: f64) {
     if i + 1 >= p.events.len() || p.events[i].kind != EVENT_SET_TARGET { return }
     let next = p.events[i + 1].kind
     if next != EVENT_LINEAR && next != EVENT_EXPONENTIAL { return }
@@ -502,10 +502,10 @@ priv fn target_before_ramp(mut p: Param, i: u64, mut c: Cursor, rate: f64, contr
         let step = discrete_time_constant(time_constant, control_rate).to_f32()
         c.value = c.value + (target - c.value) * step
     }
-    p.events[i] = Event.new(EVENT_SET_VALUE, c.value, c.frame.to_f64() / rate)
+    p.events[i] = ParamEvent.new(EVENT_SET_VALUE, c.value, c.frame.to_f64() / rate)
 }
 
-priv fn range_impl(mut p: Param, start: u64, end: u64, initial_in: f32, mut values: [f32], rate: f64, control_rate: f64) {
+priv fn range_impl(mut p: GraphParam, start: u64, end: u64, initial_in: f32, mut values: [f32], rate: f64, control_rate: f64) {
     let initial = initial_in
     if p.events.is_empty() || end.to_f64() / rate <= p.events[0].time {
         for i in 0..values.len() { values[i] = initial }
@@ -617,7 +617,7 @@ priv fn range_impl(mut p: Param, start: u64, end: u64, initial_in: f32, mut valu
 }
 
 /// The timeline part of `CalculateFinalValues`: fills `values` for the quantum at `clock`.
-pub fn Param.calculate(mut p: Param, clock: Clock, sample_accurate: bool, mut values: [f32]) {
+pub fn GraphParam.calculate(mut p: GraphParam, clock: Clock, sample_accurate: bool, mut values: [f32]) {
     if sample_accurate {
         let last = range_values(mut p, clock.frame, clock.frame + values.len(), p.intrinsic, mut values, clock.rate, clock.rate)
         p.set_intrinsic(last)
@@ -634,4 +634,4 @@ pub fn Param.calculate(mut p: Param, clock: Clock, sample_accurate: bool, mut va
 }
 
 /// `value`'s getter while rendering is paused: the intrinsic value.
-pub fn Param.value(p: Param) -> f32 { p.intrinsic }
+pub fn GraphParam.value(p: GraphParam) -> f32 { p.intrinsic }

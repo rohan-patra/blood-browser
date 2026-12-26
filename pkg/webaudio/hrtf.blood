@@ -150,7 +150,7 @@ priv fn remove_group_delay(mut response: [f32], mut fft: RealFft, size: u64) -> 
 }
 
 /// Scratch for building one elevation.
-priv struct Builder {
+priv struct HrtfBuilder {
     analysis: RealFft
     full: RealFft
     resampler: Resampler
@@ -160,7 +160,7 @@ priv struct Builder {
 }
 
 /// One measured response to a kernel at `re` and `im` from `at`; returns its delay.
-priv fn Builder.kernel(mut b: Builder, source: [f32], mut re: Vec<f32>, mut im: Vec<f32>, at: u64) -> f32 {
+priv fn HrtfBuilder.kernel(mut b: HrtfBuilder, source: [f32], mut re: Vec<f32>, mut im: Vec<f32>, at: u64) -> f32 {
     let half = b.fft / 2
     let length = if b.resampler.ratio == 1.0 { RESPONSE_FRAMES } else { b.resampler.output_length(RESPONSE_FRAMES) }
     let response = zeros(std.num.max(length, half))
@@ -183,7 +183,7 @@ priv fn Builder.kernel(mut b: Builder, source: [f32], mut re: Vec<f32>, mut im: 
 }
 
 /// `FFTFrame::CreateInterpolatedFrame` between azimuths `from` and `to`, into `target`.
-priv fn Builder.blend(mut b: Builder, mut re: Vec<f32>, mut im: Vec<f32>, from: u64, to: u64, target: u64, interp: f64) {
+priv fn HrtfBuilder.blend(mut b: HrtfBuilder, mut re: Vec<f32>, mut im: Vec<f32>, from: u64, to: u64, target: u64, interp: f64) {
     let half = b.fft / 2
     let a = from * half
     let c = to * half
@@ -247,7 +247,7 @@ priv fn HrtfDatabase.build(mut db: HrtfDatabase, index: u64) {
     db.load()
     let half = db.fft / 2
     let angle: i64 = -45 + 15 * index.to_i64()
-    let builder = Builder {
+    let builder = HrtfBuilder {
         analysis: RealFft.new(std.num.max(half, 32))
         full: RealFft.new(std.num.max(db.fft, 32))
         resampler: Resampler.new(44100.0 / db.rate)

@@ -1,0 +1,55 @@
+/// The bridge from Web Audio to typed arrays: an AudioBuffer's channels are Float32Arrays.
+namespace js
+
+priv const FLOAT32_KIND: u32 = 10
+
+pub fn float_array(mut rt: Runtime, len: u64) -> Value fails { Throw } {
+    typed_alloc(mut rt, rt.proto(P_INT8_ARRAY + FLOAT32_KIND), FLOAT32_KIND, len)?
+}
+
+/// Where the elements of a Float32Array are, or nothing for a detached one.
+@derive(Copy)
+pub struct FloatSpan { pub index: u32, pub off: u64, pub len: u64 }
+
+pub fn float_span(rt: Runtime, v: Value) -> Option<FloatSpan> {
+    if rt.class_of(v) != CLASS_TYPED_ARRAY || rt.hidden(v, 3).ix() != FLOAT32_KIND.to_u64() { return .None }
+    if rt.hidden(rt.hidden(v, 0), 2) == TRUE { return .None }
+    let s = view_span(rt, v)?
+    .Some(FloatSpan { index: s.index, off: s.off, len: s.bytes / 4 })
+}
+
+pub fn Runtime.load_float(rt: Runtime, s: FloatSpan, i: u64) -> f32 {
+    let bytes = rt.buffers[s.index.to_u64()].view_of()
+    let at = s.off + 4 * i
+    if i >= s.len || at + 4 > bytes.len() { return 0.0 }
+    std.f32.from_bits(std.bytes.load_u32_le(bytes, at))
+}
+
+pub fn Runtime.store_float(mut rt: Runtime, s: FloatSpan, i: u64, x: f32) {
+    let b = s.index.to_u64()
+    let at = s.off + 4 * i
+    if i >= s.len || at + 4 > rt.buffers[b].len() { return }
+    let bits = std.f32.to_bits(x)
+    rt.buffers[b][at] = (bits & 255).to_u8()
+    rt.buffers[b][at + 1] = ((bits >> 8) & 255).to_u8()
+    rt.buffers[b][at + 2] = ((bits >> 16) & 255).to_u8()
+    rt.buffers[b][at + 3] = (bits >> 24).to_u8()
+}
+
+/// The bytes of a Uint8Array, or nothing for a detached one.
+@derive(Copy)
+pub struct ByteArraySpan { pub index: u32, pub off: u64, pub len: u64 }
+
+priv const UINT8_KIND: u32 = 1
+
+pub fn byte_array_span(rt: Runtime, v: Value) -> Option<ByteArraySpan> {
+    if rt.class_of(v) != CLASS_TYPED_ARRAY || rt.hidden(v, 3).ix() != UINT8_KIND.to_u64() { return .None }
+    if rt.hidden(rt.hidden(v, 0), 2) == TRUE { return .None }
+    let s = view_span(rt, v)?
+    .Some(ByteArraySpan { index: s.index, off: s.off, len: s.bytes })
+}
+
+pub fn Runtime.store_byte(mut rt: Runtime, s: ByteArraySpan, i: u64, x: u8) {
+    let b = s.index.to_u64()
+    if i < s.len && s.off + i < rt.buffers[b].len() { rt.buffers[b][s.off + i] = x }
+}

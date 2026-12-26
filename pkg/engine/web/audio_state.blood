@@ -1,0 +1,225 @@
+/// State of Web Audio: contexts, which own a graph (`pkg/webaudio`), and the nodes, params and
+/// buffers scripts hold. A node's wrapper may be collected while the graph still renders it; its
+/// node leaves the graph once nothing can come of it any more (`audio_sweep`).
+namespace web
+
+pub const AUDIO_SUSPENDED: u8 = 0
+pub const AUDIO_RUNNING: u8 = 1
+pub const AUDIO_CLOSED: u8 = 2
+
+/// The most frames one AudioBuffer holds: the memory is the page's own, this keeps the arithmetic sane.
+pub const AUDIO_MAX_FRAMES: u64 = 134217728
+
+pub struct BaseAudioContext {
+    /// One graph, once built.
+    pub graph: Vec<webaudio.Graph> = []
+    pub offline: bool = false
+    /// The destination's channels: the device's two, or what an offline context asked for.
+    pub max_channels: u32 = 2
+    pub state: u8 = 0
+    pub destination: js.Value = js.NULL
+    pub listener: js.Value = js.NULL
+    pub worklet: js.Value = js.NULL
+    pub stats: js.Value = js.NULL
+    /// The AudioSinkInfo of a context whose sink is `{type: "none"}`.
+    pub sink: js.Value = js.NULL
+    pub sink_id: str = ""
+    pub sink_none: bool = false
+    /// Frames of the device's buffer, for `baseLatency` and `outputLatency`.
+    pub base_frames: u64 = 0
+    /// Arena index of the AudioNode of each node of the graph.
+    pub owner: Vec<u32> = []
+    /// What node `id` reads while rendering: its AudioBuffer.
+    pub held: Vec<js.Value> = []
+    /// Node `id`'s own object, while it must live on without a script holding it.
+    pub pinned: Vec<js.Value> = []
+    /// Nodes whose object is gone and that are still in the graph.
+    pub orphans: Vec<u32> = []
+    /// Nodes out of the graph, ready for reuse.
+    pub released: Vec<u32> = []
+    /// Sources that have ended and have not been told yet.
+    pub ended: Vec<js.Value> = []
+    pub rendering: bool = false
+    /// What each of the graph's waves was built from: a basic shape's number or a PeriodicWave.
+    pub wave_keys: Vec<js.Value> = []
+    // Offline rendering.
+    pub length: u64 = 0
+    pub target: js.Value = js.NULL
+    pub render_promise: js.Value = js.NULL
+    pub started: bool = false
+    pub finished: bool = false
+    pub suspend_frames: Vec<u64> = []
+    pub suspend_promises: Vec<js.Value> = []
+    // Realtime rendering.
+    /// When the clock last started, and the frame it started at.
+    pub start_ns: u64 = 0
+    pub start_frame: u64 = 0
+    pub ran: bool = false
+    pub pumping: bool = false
+    pub resumes: Vec<js.Value> = []
+    /// Stopped by `suspend()`, so that `start()` does not resume it.
+    pub stopped_by_script: bool = false
+    pub worklet_scope: u32 = 0xffffffff
+}
+pub fn BaseAudioContext.trace(c: BaseAudioContext, mut m: Trace) {
+    m.value(c.destination)
+    m.value(c.listener)
+    m.value(c.worklet)
+    m.value(c.stats)
+    m.value(c.sink)
+    m.value(c.target)
+    m.value(c.render_promise)
+    for v in c.held { m.value(v) }
+    for v in c.pinned { m.value(v) }
+    for v in c.ended { m.value(v) }
+    for v in c.suspend_promises { m.value(v) }
+    for v in c.resumes { m.value(v) }
+    for v in c.wave_keys { m.value(v) }
+}
+
+pub struct AudioNode {
+    pub context: Handle = NO_HANDLE
+    pub id: u32 = 0
+    pub context_value: js.Value = js.NULL
+    pub params: Vec<js.Value> = []
+    /// AudioBuffer of a source or convolver, PeriodicWave of an oscillator.
+    pub buffer: js.Value = js.NULL
+    pub buffer_set: bool = false
+    pub osc_type: u32 = 0
+    /// ScriptProcessorNode's input and output AudioBuffers, two of each.
+    pub io: Vec<js.Value> = []
+    pub buffer_size: u32 = 0
+}
+pub fn AudioNode.trace(n: AudioNode, mut m: Trace) {
+    m.value(n.context_value)
+    for v in n.params { m.value(v) }
+    m.value(n.buffer)
+    for v in n.io { m.value(v) }
+}
+
+pub struct AudioParam {
+    pub context: Handle = NO_HANDLE
+    pub id: u32 = 0
+    /// The node or listener it belongs to.
+    pub owner: js.Value = js.NULL
+    /// "Gain.gain", as messages name it.
+    pub name: str = ""
+    pub fixed_rate: bool = false
+}
+pub fn AudioParam.trace(p: AudioParam, mut m: Trace) { m.value(p.owner) }
+
+pub struct AudioListener {
+    pub context: Handle = NO_HANDLE
+    pub context_value: js.Value = js.NULL
+    pub params: Vec<js.Value> = []
+}
+pub fn AudioListener.trace(l: AudioListener, mut m: Trace) {
+    m.value(l.context_value)
+    for v in l.params { m.value(v) }
+}
+
+pub struct AudioBuffer {
+    pub rate: f64 = 0.0
+    pub length: u64 = 0
+    /// One Float32Array for each channel.
+    pub channels: Vec<js.Value> = []
+}
+pub fn AudioBuffer.trace(b: AudioBuffer, mut m: Trace) { for v in b.channels { m.value(v) } }
+
+pub struct PeriodicWave {
+    pub real: Vec<f32> = []
+    pub imag: Vec<f32> = []
+    pub disable_normalization: bool = false
+}
+pub fn PeriodicWave.trace(w: PeriodicWave, mut m: Trace) {}
+
+pub struct AudioSinkInfo {
+    pub none: bool = true
+}
+pub fn AudioSinkInfo.trace(s: AudioSinkInfo, mut m: Trace) {}
+
+pub struct AudioPlaybackStats {
+    pub context_value: js.Value = js.NULL
+}
+pub fn AudioPlaybackStats.trace(s: AudioPlaybackStats, mut m: Trace) { m.value(s.context_value) }
+
+/// The node object was collected: leave the graph's node to `audio_sweep`.
+pub fn audio_node_freed(mut h: Host, ix: u32) {
+    let c = h.slots.audio_node.at[ix].context
+    let id = h.slots.audio_node.at[ix].id.to_u64()
+    if c.is_none() || c.ix.to_u64() >= h.slots.base_audio_context.at.len() || h.slots.base_audio_context.cls[c.ix] == 0 { return }
+    let owner = h.slots.base_audio_context.at[c.ix].owner.len()
+    if id < owner && h.slots.base_audio_context.at[c.ix].owner[id] == ix {
+        h.slots.base_audio_context.at[c.ix].orphans.push(id.to_u32())
+    }
+}
+
+/// Takes out of the graph every orphaned node that can't be heard or seen again.
+pub fn audio_sweep(mut rt: js.Runtime, c: u32) {
+    if rt.host.slots.base_audio_context.at[c].rendering { return }
+    for _ in 0..64 {
+        let changed = false
+        let i: u64 = 0
+        while i < rt.host.slots.base_audio_context.at[c].orphans.len() {
+            let id = rt.host.slots.base_audio_context.at[c].orphans[i]
+            if rt.host.slots.base_audio_context.at[c].graph[0].releasable(id) {
+                rt.host.slots.base_audio_context.at[c].graph[0].release(id)
+                audio_reset_node(mut rt, c, id)
+                let last = rt.host.slots.base_audio_context.at[c].orphans.len() - 1
+                let moved = rt.host.slots.base_audio_context.at[c].orphans[last]
+                rt.host.slots.base_audio_context.at[c].orphans[i] = moved
+                rt.host.slots.base_audio_context.at[c].orphans.truncate(last)
+                rt.host.slots.base_audio_context.at[c].released.push(id)
+                changed = true
+            } else {
+                i += 1
+            }
+        }
+        if !changed { break }
+    }
+}
+
+/// Lets go of what a released node holds.
+priv fn audio_reset_node(mut rt: js.Runtime, c: u32, id: u32) {
+    let n = id.to_u64()
+    rt.host.slots.base_audio_context.at[c].held[n] = js.NULL
+    rt.host.slots.base_audio_context.at[c].pinned[n] = js.NULL
+    let kind = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].kind
+    let s = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].state.to_u64()
+    if kind == webaudio.NODE_BUFFER_SOURCE {
+        rt.host.slots.base_audio_context.at[c].graph[0].sources[s] = webaudio.BufferSource.new()
+    } else if kind == webaudio.NODE_CONVOLVER {
+        audio_drop_reverb(mut rt, c, s)
+    } else if kind == webaudio.NODE_SHAPER {
+        rt.host.slots.base_audio_context.at[c].graph[0].shapers[s] = webaudio.WaveShaper.new()
+    }
+}
+
+/// An `f64` as C's `%g` prints it with `digits` significant digits, for Chrome's messages.
+pub fn audio_g(x: f64, digits: u64) -> str {
+    if x == 0.0 { return "0" }
+    if x != x { return "nan" }
+    if std.f64.abs(x) > 1.7976931348623157e308 { return if x > 0.0 { "inf" } else { "-inf" } }
+    let s = js.num.to_precision(x, digits)
+    let at = s.len()
+    let point = false
+    for i in 0..s.len() {
+        if s.byte(i) == 'e' { at = i; break }
+        if s.byte(i) == '.' { point = true }
+    }
+    let mantissa = s[0..at]
+    let exponent = s[at..s.len()]
+    if point {
+        let end = mantissa.len()
+        while end > 0 && mantissa.byte(end - 1) == '0' { end -= 1 }
+        if end > 0 && mantissa.byte(end - 1) == '.' { end -= 1 }
+        mantissa = mantissa[0..end]
+    }
+    "$mantissa$exponent"
+}
+
+/// A number as JavaScript writes it, for messages.
+pub fn audio_num(mut rt: js.Runtime, x: f64) -> str {
+    let v = rt.number_to_string(js.Value.num(x))
+    rt.to_utf8(v)
+}

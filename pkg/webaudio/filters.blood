@@ -250,21 +250,21 @@ pub fn biquad_tail_seconds(c: Coefficients, rate: f64) -> f64 {
 
 /// Magnitude and phase of the response at `frequency`, a fraction of Nyquist.
 @derive(Copy)
-pub struct Response {
+pub struct FilterResponse {
     pub magnitude: f32
     pub phase: f32
 }
 
-priv fn outside() -> Response { Response { magnitude: std.f32.NAN, phase: std.f32.NAN } }
+priv fn outside() -> FilterResponse { FilterResponse { magnitude: std.f32.NAN, phase: std.f32.NAN } }
 
-priv fn ratio(nr: f64, ni: f64, dr: f64, di: f64) -> Response {
+priv fn ratio(nr: f64, ni: f64, dr: f64, di: f64) -> FilterResponse {
     let square = dr * dr + di * di
     let re = (nr * dr + ni * di) / square
     let im = (ni * dr - nr * di) / square
-    Response { magnitude: magnitude(re, im).to_f32(), phase: std.f64.atan2(im, re).to_f32() }
+    FilterResponse { magnitude: magnitude(re, im).to_f32(), phase: std.f64.atan2(im, re).to_f32() }
 }
 
-pub fn biquad_response(c: Coefficients, frequency: f32) -> Response {
+pub fn biquad_response(c: Coefficients, frequency: f32) -> FilterResponse {
     if frequency < 0.0 || frequency > 1.0 || frequency != frequency { return outside() }
     let omega = -std.f64.PI * frequency.to_f64()
     let zr = std.f64.cos(omega)
@@ -507,7 +507,7 @@ pub fn Iir.process(mut f: Iir, input: Bus, mut out: Bus) {
     out.silent = false
 }
 
-pub fn Iir.response(f: Iir, frequency: f32) -> Response {
+pub fn Iir.response(f: Iir, frequency: f32) -> FilterResponse {
     if frequency < 0.0 || frequency > 1.0 || frequency != frequency { return outside() }
     let omega = -std.f64.PI * frequency.to_f64()
     let zr = std.f64.cos(omega)

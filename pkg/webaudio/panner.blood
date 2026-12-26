@@ -70,16 +70,16 @@ priv fn angle_between(a: Vector, b: Vector) -> f32 {
 }
 
 @derive(Copy)
-struct Direction {
+struct PanDirection {
     azimuth: f64 = 0.0
     elevation: f64 = 0.0
 }
 
 priv fn finite_or_zero(x: f64) -> f64 { if x - x == 0.0 { x } else { 0.0 } }
 
-priv fn direction(position: Vector, listener: Vector, forward: Vector, up: Vector) -> Direction {
+priv fn direction(position: Vector, listener: Vector, forward: Vector, up: Vector) -> PanDirection {
     let source = position.minus(listener)
-    if !source.normalizable() { return Direction {} }
+    if !source.normalizable() { return PanDirection {} }
     let towards = source.normalized()
     let right = forward.cross(up).normalized()
     let ahead = forward.normalized()
@@ -100,7 +100,7 @@ priv fn direction(position: Vector, listener: Vector, forward: Vector, up: Vecto
     } else if elevation < -90.0 {
         elevation = -180.0 - elevation
     }
-    Direction { azimuth: azimuth, elevation: elevation }
+    PanDirection { azimuth: azimuth, elevation: elevation }
 }
 
 /// The nine listener parameters over one quantum: position, forward, up.
@@ -229,7 +229,7 @@ pub struct Panner {
     /// Set whenever a distance or cone attribute changes.
     pub gain_dirty: bool
     direction_dirty: bool
-    cached: Direction
+    cached: PanDirection
     gain: f32
     last_position: Vector
     last_orientation: Vector
@@ -249,7 +249,7 @@ pub fn Panner.new() -> Panner {
         cone_outer_gain: 0.0
         gain_dirty: true
         direction_dirty: true
-        cached: Direction {}
+        cached: PanDirection {}
         gain: 1.0
         last_position: Vector {}
         last_orientation: Vector { x: 1.0, y: 0.0, z: 0.0 }
@@ -320,7 +320,7 @@ priv fn Panner.total_gain(p: Panner, position: Vector, orientation: Vector, list
     (p.distance_gain(distance) * p.cone_gain(position, orientation, listener)).to_f32()
 }
 
-priv fn Panner.pan(mut p: Panner, where: Direction, rate: f64, mut db: HrtfDatabase, input: Bus, mut out: Bus) {
+priv fn Panner.pan(mut p: Panner, where: PanDirection, rate: f64, mut db: HrtfDatabase, input: Bus, mut out: Bus) {
     if p.model == PANNING_HRTF {
         if p.hrtf.len() == 0 { p.hrtf.push(HrtfPanner.new(rate)) }
         p.hrtf[0].pan(where.azimuth, where.elevation, mut db, input, mut out)
@@ -348,7 +348,7 @@ pub fn Panner.process(
         || listener.a_rate()
     if automated && a_rate {
         let gains: [f32; 128] = [0.0; 128]
-        let first = Direction {}
+        let first = PanDirection {}
         for k in 0..QUANTUM {
             let position = Vector { x: at(px, k), y: at(py, k), z: at(pz, k) }
             let orientation = Vector { x: at(ox, k), y: at(oy, k), z: at(oz, k) }
