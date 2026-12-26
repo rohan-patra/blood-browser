@@ -32,6 +32,7 @@ The website's landing page is built from the two lists below, so keep each item 
 
 - **Audio and video.** `canPlayType` answers as Chrome does, so that pages show their player and its cover instead of an "unsupported" message. The element then stays without data, and `play()` is rejected.
 - **Web Audio.** It is part of a Chrome profile only. There is no AudioWorklet, `renderSizeHint` is ignored, and the media element and media stream nodes are absent. HRTF panning differs from Chrome's samples by up to 3e-7.
+- **Timers.** Nested timers aren't held to 4 ms, so a chain of zero timers runs faster than in Chrome.
 - **FLAC in `decodeAudioData`.** A file with a frame whose predictor order equals its partition length decodes in Chrome and fails here. RFC 9639 forbids such frames; libFLAC accepts them.
 - **Damaged FLAC.** A stream that is cut short, has bytes after its last frame or declares more samples than it holds is refused. Chrome returns the frames it can read.
 - **Web Audio limits.** A graph, its curves and its HRTF databases are bounded by the page's memory, and a request beyond that throws where Chrome would go on. Before refusing a curve, an impulse response or an HRTF database it collects dropped contexts, but it cannot do that inside an event handler, so a loop there that makes and drops contexts with very large curves can still reach the bound. A realtime context too heavy to compute drops frames.
