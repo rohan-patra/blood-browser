@@ -8,16 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  jog-access:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
-    permissions:
-      actions: read
-      pull-requests: read
-    uses: ./.github/workflows/jog-access.yml
-
   metadata:
-    needs: jog-access
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -31,14 +22,13 @@ jobs:
       - name: Test upstream sync tooling
         run: |
           python3 tools/upstream/rename_html_test.py
+          python3 tools/upstream/runners_test.py
           sh tools/upstream/sync_test.sh
       - name: Validate GitHub community files
         run: |
           ruby -e 'require "yaml"; ARGV.each { |path| data = YAML.load_file(path, aliases: true); abort "#{path}: expected a YAML mapping" unless data.is_a?(Hash) }' \
             .github/ISSUE_TEMPLATE/*.yml .github/dependabot.yml
   web:
-    needs: jog-access
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:

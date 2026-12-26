@@ -54,6 +54,10 @@ Keep these changes when a merge touches them:
 - `THIRD-PARTY.md` credits what the profiles and Web Audio code take from others.
 - CI and PR tests run on `ubuntu-24.04` instead of the `jog-*` runners, CodeQL checks out the submodule, and
   `.github/CODEOWNERS` names this fork's owner. Jobs that publish stay limited to `context-dot-dev/blood-browser`.
+  The Programs, Release archive and Docker test jobs, which anyone can start by hand, take a `jog-*` runner only
+  there and GitHub's elsewhere. The Jog access check (`jog-access.yml`), whose answer nothing read, is gone, with
+  the permissions it needed. `tools/upstream/runners_test.py` fails on a job a fork can start that names a `jog-*`
+  runner.
 
 ## Keep merges small
 

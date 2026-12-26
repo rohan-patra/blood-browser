@@ -39,8 +39,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Jog runners exist only for the original repository; forks build on GitHub's.
           - system: linux-x64
-            runner: jog-max-8vcpu
+            runner: ${{ github.repository == 'context-dot-dev/blood-browser' && 'jog-max-8vcpu' || 'ubuntu-24.04' }}
           - system: linux-arm64
             runner: ubuntu-24.04-arm
           - system: macos-arm64
@@ -67,7 +68,7 @@ jobs:
         run: |
           set +e +o pipefail
           if [[ "$RUNNER_OS" != Linux ]]; then sysctl hw.memsize vm.swapusage; exit 0; fi
-          # Jog x64 runners have enough RAM. Keep their preinstalled tools and swap intact.
+          # Jog x64 runners (the original repository's) have enough RAM. Keep their preinstalled tools and swap intact.
           if (( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) >= 20*1024*1024 )); then free -h; exit 0; fi
           df -h / /mnt 2>/dev/null
           # Preinstalled toolchains this build never uses: about 20 to 30 GB on the x86-64 image.
@@ -182,7 +183,7 @@ jobs:
   windows-build:
     if: ${{ !inputs.skip_windows }}
     # This is the production cross-link route.  The native job below tests exactly this PE.
-    runs-on: jog-max-8vcpu
+    runs-on: ${{ github.repository == 'context-dot-dev/blood-browser' && 'jog-max-8vcpu' || 'ubuntu-24.04' }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
