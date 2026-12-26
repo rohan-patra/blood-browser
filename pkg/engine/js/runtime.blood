@@ -247,6 +247,8 @@ pub linear struct Runtime {
     /// Contents of array buffers.
     pub buffers: Vec<Vec<u8>>
     pub free_buffers: Vec<u32>
+    /// Places of `buffers` which more than one ArrayBuffer refers to, with how many more: `audio_buffers`.
+    pub shared_buffers: Map<u32, u32>
     pub buffer_bytes: u64
     pub atoms: Vec<u32>
     pub atom_count: u64

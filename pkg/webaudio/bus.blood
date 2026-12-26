@@ -1,0 +1,181 @@
+namespace webaudio
+
+/// One render quantum of audio. Channel `c` is `data[c * QUANTUM .. (c + 1) * QUANTUM]`.
+pub struct Bus {
+    pub channels: u64
+    pub data: Vec<f32>
+    pub silent: bool
+}
+
+pub fn Bus.new(channels: u64) -> Bus {
+    Bus { channels: channels, data: zeros(channels * QUANTUM), silent: true }
+}
+
+/// Changes the channel count, leaving the bus silent when it changes.
+pub fn Bus.resize(mut b: Bus, channels: u64) {
+    if b.channels == channels { return }
+    b.data.clear()
+    for _ in 0..channels * QUANTUM { b.data.push(0.0) }
+    b.channels = channels
+    b.silent = true
+}
+
+pub fn Bus.zero(mut b: Bus) {
+    if b.silent { return }
+    for i in 0..b.data.len() { b.data[i] = 0.0 }
+    b.silent = true
+}
+
+/// Zeroes the data even when the bus is already marked silent.
+pub fn Bus.clear(mut b: Bus) {
+    for i in 0..b.data.len() { b.data[i] = 0.0 }
+    b.silent = true
+}
+
+/// Denormal results are zero, as under FTZ.
+pub fn Bus.flush(mut b: Bus) {
+    for i in 0..b.data.len() { b.data[i] = flush(b.data[i]) }
+}
+
+priv fn add_channel(mut b: Bus, to: u64, source: Bus, from: u64, gain: f32) {
+    let d = to * QUANTUM
+    let s = from * QUANTUM
+    if gain == 1.0 {
+        for i in 0..QUANTUM { b.data[d + i] = b.data[d + i] + source.data[s + i] }
+    } else {
+        for i in 0..QUANTUM { b.data[d + i] = b.data[d + i] + gain * source.data[s + i] }
+    }
+}
+
+priv fn add_pair(mut b: Bus, to: u64, source: Bus, first: u64, second: u64, gain: f32) {
+    let d = to * QUANTUM
+    let x = first * QUANTUM
+    let y = second * QUANTUM
+    for i in 0..QUANTUM {
+        b.data[d + i] = b.data[d + i] + gain * (source.data[x + i] + source.data[y + i])
+    }
+}
+
+/// `AudioBus::SumFrom`: mixes `source` into the bus, up or down as the interpretation asks.
+pub fn Bus.sum_from(mut b: Bus, source: Bus, discrete: bool) {
+    if source.silent { return }
+    b.silent = false
+    let to = b.channels
+    let from = source.channels
+    if to == from {
+        for i in 0..b.data.len() { b.data[i] = b.data[i] + source.data[i] }
+        return
+    }
+    if !discrete {
+        if from == 1 && (to == 2 || to == 4) {
+            add_channel(mut b, 0, source, 0, 1.0)
+            add_channel(mut b, 1, source, 0, 1.0)
+            return
+        }
+        if from == 1 && to == 6 {
+            add_channel(mut b, 2, source, 0, 1.0)
+            return
+        }
+        if from == 2 && (to == 4 || to == 6) {
+            add_channel(mut b, 0, source, 0, 1.0)
+            add_channel(mut b, 1, source, 1, 1.0)
+            return
+        }
+        if from == 4 && to == 6 {
+            add_channel(mut b, 0, source, 0, 1.0)
+            add_channel(mut b, 1, source, 1, 1.0)
+            add_channel(mut b, 4, source, 2, 1.0)
+            add_channel(mut b, 5, source, 3, 1.0)
+            return
+        }
+        let half = std.f32.sqrt(0.5)
+        if from == 2 && to == 1 {
+            add_pair(mut b, 0, source, 0, 1, 0.5)
+            return
+        }
+        if from == 4 && to == 1 {
+            for i in 0..QUANTUM {
+                b.data[i] = b.data[i] + 0.25 * (source.data[i] + source.data[QUANTUM + i]
+                    + source.data[2 * QUANTUM + i] + source.data[3 * QUANTUM + i])
+            }
+            return
+        }
+        if from == 6 && to == 1 {
+            for i in 0..QUANTUM {
+                let l = source.data[i]
+                let r = source.data[QUANTUM + i]
+                let c = source.data[2 * QUANTUM + i]
+                let sl = source.data[4 * QUANTUM + i]
+                let sr = source.data[5 * QUANTUM + i]
+                b.data[i] = b.data[i] + half * (l + r) + c + 0.5 * (sl + sr)
+            }
+            return
+        }
+        if from == 4 && to == 2 {
+            add_pair(mut b, 0, source, 0, 2, 0.5)
+            add_pair(mut b, 1, source, 1, 3, 0.5)
+            return
+        }
+        if from == 6 && to == 2 {
+            for i in 0..QUANTUM {
+                let c = source.data[2 * QUANTUM + i]
+                let l = source.data[i] + half * (c + source.data[4 * QUANTUM + i])
+                let r = source.data[QUANTUM + i] + half * (c + source.data[5 * QUANTUM + i])
+                b.data[i] = b.data[i] + l
+                b.data[QUANTUM + i] = b.data[QUANTUM + i] + r
+            }
+            return
+        }
+        if from == 6 && to == 4 {
+            for i in 0..QUANTUM {
+                let c = half * source.data[2 * QUANTUM + i]
+                b.data[i] = b.data[i] + source.data[i] + c
+                b.data[QUANTUM + i] = b.data[QUANTUM + i] + source.data[QUANTUM + i] + c
+                b.data[2 * QUANTUM + i] = b.data[2 * QUANTUM + i] + source.data[4 * QUANTUM + i]
+                b.data[3 * QUANTUM + i] = b.data[3 * QUANTUM + i] + source.data[5 * QUANTUM + i]
+            }
+            return
+        }
+    }
+    let n = std.num.min(to, from)
+    for c in 0..n { add_channel(mut b, c, source, c, 1.0) }
+}
+
+/// Replaces the bus with `source` mixed to its channel count.
+pub fn Bus.copy_from(mut b: Bus, source: Bus, discrete: bool) {
+    if source.silent {
+        b.zero()
+        return
+    }
+    if b.channels == source.channels {
+        for i in 0..b.data.len() { b.data[i] = source.data[i] }
+        b.silent = false
+        return
+    }
+    b.clear()
+    b.sum_from(source, discrete)
+}
+
+/// `CopyWithGain` between buses of equal channel counts.
+pub fn Bus.copy_gain(mut b: Bus, source: Bus, gain: f32) {
+    if source.silent || gain == 0.0 {
+        b.zero()
+        return
+    }
+    if gain == 1.0 {
+        for i in 0..b.data.len() { b.data[i] = source.data[i] }
+    } else {
+        for i in 0..b.data.len() { b.data[i] = gain * source.data[i] }
+    }
+    b.silent = false
+}
+
+/// Multiplies the bus in place.
+pub fn Bus.scale(mut b: Bus, gain: f32) {
+    if b.silent || gain == 1.0 { return }
+    if gain == 0.0 {
+        b.zero()
+        return
+    }
+    for i in 0..b.data.len() { b.data[i] = gain * b.data[i] }
+}

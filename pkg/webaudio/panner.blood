@@ -1,0 +1,397 @@
+namespace webaudio
+
+// Chromium's PannerHandler: equal-power and HRTF panning, the distance and cone gains, and the
+// listener. Positions are single precision, as `gfx::Vector3dF` holds them.
+
+pub const PANNING_EQUALPOWER: u32 = 0
+pub const PANNING_HRTF: u32 = 1
+pub const DISTANCE_LINEAR: u32 = 0
+pub const DISTANCE_INVERSE: u32 = 1
+pub const DISTANCE_EXPONENTIAL: u32 = 2
+
+const PI_HALF_WIDE: f64 = 1.5707963267948966
+const PI_NARROW: f32 = 3.14159265
+
+@derive(Copy)
+struct Vector {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    z: f32 = 0.0
+}
+
+priv fn Vector.minus(a: Vector, b: Vector) -> Vector { Vector { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+
+priv fn Vector.length_squared(v: Vector) -> f64 {
+    let x = v.x.to_f64()
+    let y = v.y.to_f64()
+    let z = v.z.to_f64()
+    x * x + y * y + z * z
+}
+
+priv fn Vector.length(v: Vector) -> f32 { std.f64.sqrt(v.length_squared()).to_f32() }
+
+priv fn Vector.is_zero(v: Vector) -> bool { v.x == 0.0 && v.y == 0.0 && v.z == 0.0 }
+
+priv fn Vector.normalizable(v: Vector) -> bool { v.length_squared() >= 1.0e-12 }
+
+/// The unit vector, or the vector itself when it has no direction.
+priv fn Vector.normalized(v: Vector) -> Vector {
+    if !v.normalizable() { return v }
+    let scale = std.f64.sqrt(v.length_squared()).to_f32()
+    Vector { x: v.x / scale, y: v.y / scale, z: v.z / scale }
+}
+
+priv fn Vector.cross(a: Vector, b: Vector) -> Vector {
+    let ax = a.x.to_f64()
+    let ay = a.y.to_f64()
+    let az = a.z.to_f64()
+    let bx = b.x.to_f64()
+    let by = b.y.to_f64()
+    let bz = b.z.to_f64()
+    Vector {
+        x: (ay * bz - az * by).to_f32()
+        y: (az * bx - ax * bz).to_f32()
+        z: (ax * by - ay * bx).to_f32()
+    }
+}
+
+priv fn Vector.dot(a: Vector, b: Vector) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+priv fn degrees(radians: f32) -> f32 {
+    let scale: f32 = 180.0 / PI_NARROW
+    radians * scale
+}
+
+priv fn angle_between(a: Vector, b: Vector) -> f32 {
+    let cosine = a.dot(b) / a.length() / b.length()
+    let low: f32 = if cosine < 1.0 { cosine } else { 1.0 }
+    let clamped: f32 = if low > -1.0 { low } else { -1.0 }
+    degrees(std.f32.acos(clamped))
+}
+
+@derive(Copy)
+struct PanDirection {
+    azimuth: f64 = 0.0
+    elevation: f64 = 0.0
+}
+
+priv fn finite_or_zero(x: f64) -> f64 { if x - x == 0.0 { x } else { 0.0 } }
+
+priv fn direction(position: Vector, listener: Vector, forward: Vector, up: Vector) -> PanDirection {
+    let source = position.minus(listener)
+    if !source.normalizable() { return PanDirection {} }
+    let towards = source.normalized()
+    let right = forward.cross(up).normalized()
+    let ahead = forward.normalized()
+    let above = right.cross(ahead)
+    let lift = towards.dot(above)
+    let projected = Vector {
+        x: towards.x - above.x * lift
+        y: towards.y - above.y * lift
+        z: towards.z - above.z * lift
+    }.normalized()
+    let cosine = clamp32(projected.dot(right), -1.0, 1.0)
+    let azimuth = finite_or_zero(degrees(std.f32.acos(cosine)).to_f64())
+    if projected.dot(ahead) < 0.0 { azimuth = 360.0 - azimuth }
+    azimuth = if azimuth >= 0.0 && azimuth <= 270.0 { 90.0 - azimuth } else { 450.0 - azimuth }
+    let elevation = finite_or_zero((90.0 - angle_between(towards, above)).to_f64())
+    if elevation > 90.0 {
+        elevation = 180.0 - elevation
+    } else if elevation < -90.0 {
+        elevation = -180.0 - elevation
+    }
+    PanDirection { azimuth: azimuth, elevation: elevation }
+}
+
+/// The nine listener parameters over one quantum: position, forward, up.
+pub struct Listener {
+    pub values: Vec<Automation>
+    pub dirty: bool
+    last: [f32; 9]
+}
+
+pub fn Listener.new() -> Listener {
+    let values: Vec<Automation> = Vec.with_capacity(9)
+    for _ in 0..9 { values.push(Automation.new()) }
+    // Forward is -z and up is +y.
+    for i in 0..QUANTUM {
+        values[5].values[i] = -1.0
+        values[7].values[i] = 1.0
+    }
+    Listener { values: values, dirty: false, last: [0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0] }
+}
+
+priv fn current(a: Automation) -> f32 {
+    if a.a_rate && a.automated { a.values[QUANTUM - 1] } else { a.values[0] }
+}
+
+priv fn at(a: Automation, frame: u64) -> f32 {
+    if a.varying() { a.values[frame] } else { a.values[0] }
+}
+
+/// Run after each quantum: whether the listener moved since the one before.
+pub fn Listener.update_state(mut l: Listener) {
+    l.dirty = false
+    for i in 0u64..9 {
+        let value = current(l.values[i])
+        if value != l.last[i] {
+            l.dirty = true
+            l.last[i] = value
+        }
+    }
+}
+
+priv fn Listener.automated(l: Listener) -> bool {
+    for i in 0u64..9 {
+        if l.values[i].automated { return true }
+    }
+    false
+}
+
+priv fn Listener.a_rate(l: Listener) -> bool {
+    for i in 0u64..9 {
+        if l.values[i].a_rate { return true }
+    }
+    false
+}
+
+priv fn Listener.vector(l: Listener, first: u64) -> Vector {
+    Vector { x: current(l.values[first]), y: current(l.values[first + 1]), z: current(l.values[first + 2]) }
+}
+
+priv fn Listener.vector_at(l: Listener, first: u64, frame: u64) -> Vector {
+    Vector { x: at(l.values[first], frame), y: at(l.values[first + 1], frame), z: at(l.values[first + 2], frame) }
+}
+
+/// Equal-power panning gains, recomputed only when the angle or the layout changes.
+priv struct EqualPower {
+    azimuth: f64
+    channels: u64
+    left: f64
+    right: f64
+}
+
+priv fn EqualPower.new() -> EqualPower {
+    let e = EqualPower { azimuth: 1000.0, channels: 0, left: 0.0, right: 0.0 }
+    let _ = e.aim(0.0, 1)
+    e
+}
+
+/// Returns the azimuth folded to the front half.
+priv fn EqualPower.aim(mut e: EqualPower, azimuth_in: f64, channels: u64) -> f64 {
+    let azimuth = clamp64(azimuth_in, -180.0, 180.0)
+    if azimuth < -90.0 {
+        azimuth = -180.0 - azimuth
+    } else if azimuth > 90.0 {
+        azimuth = 180.0 - azimuth
+    }
+    if e.azimuth == azimuth && e.channels == channels { return azimuth }
+    e.azimuth = azimuth
+    e.channels = channels
+    let position = if channels == 1 {
+        (azimuth + 90.0) / 180.0
+    } else if azimuth <= 0.0 {
+        (azimuth + 90.0) / 90.0
+    } else {
+        azimuth / 90.0
+    }
+    e.left = std.f64.cos(PI_HALF_WIDE * position)
+    e.right = std.f64.sin(PI_HALF_WIDE * position)
+    azimuth
+}
+
+priv fn EqualPower.frame(e: EqualPower, azimuth: f64, input: Bus, mut out: Bus, i: u64) {
+    let l = input.data[i]
+    if input.channels == 1 {
+        out.data[i] = (l.to_f64() * e.left).to_f32()
+        out.data[QUANTUM + i] = (l.to_f64() * e.right).to_f32()
+        return
+    }
+    let r = input.data[QUANTUM + i]
+    if azimuth <= 0.0 {
+        out.data[i] = (l.to_f64() + r.to_f64() * e.left).to_f32()
+        out.data[QUANTUM + i] = (r.to_f64() * e.right).to_f32()
+    } else {
+        out.data[i] = (l.to_f64() * e.left).to_f32()
+        out.data[QUANTUM + i] = (r.to_f64() + l.to_f64() * e.right).to_f32()
+    }
+}
+
+pub struct Panner {
+    pub model: u32
+    pub distance_model: u32
+    pub ref_distance: f64
+    pub max_distance: f64
+    pub rolloff: f64
+    pub cone_inner: f64
+    pub cone_outer: f64
+    pub cone_outer_gain: f64
+    /// Set whenever a distance or cone attribute changes.
+    pub gain_dirty: bool
+    direction_dirty: bool
+    cached: PanDirection
+    gain: f32
+    last_position: Vector
+    last_orientation: Vector
+    equal: EqualPower
+    hrtf: Vec<HrtfPanner>
+}
+
+pub fn Panner.new() -> Panner {
+    Panner {
+        model: PANNING_EQUALPOWER
+        distance_model: DISTANCE_INVERSE
+        ref_distance: 1.0
+        max_distance: 10000.0
+        rolloff: 1.0
+        cone_inner: 360.0
+        cone_outer: 360.0
+        cone_outer_gain: 0.0
+        gain_dirty: true
+        direction_dirty: true
+        cached: PanDirection {}
+        gain: 1.0
+        last_position: Vector {}
+        last_orientation: Vector { x: 1.0, y: 0.0, z: 0.0 }
+        equal: EqualPower.new()
+        hrtf: []
+    }
+}
+
+/// Changing the model starts its panner afresh.
+pub fn Panner.set_model(mut p: Panner, model: u32) {
+    if model == p.model { return }
+    p.model = model
+    p.hrtf.clear()
+    p.equal = EqualPower.new()
+}
+
+/// `PannerNode.setPosition` and `setOrientation` mark what they change.
+pub fn Panner.moved(mut p: Panner, position: bool) {
+    if position { p.direction_dirty = true }
+    p.gain_dirty = true
+}
+
+pub fn Panner.tail_seconds(p: Panner, rate: f64) -> f64 {
+    if p.model == PANNING_HRTF { HRTF_MAX_DELAY + hrtf_latency_seconds(rate) } else { 0.0 }
+}
+
+pub fn Panner.latency_seconds(p: Panner, rate: f64) -> f64 {
+    if p.model == PANNING_HRTF { hrtf_latency_seconds(rate) } else { 0.0 }
+}
+
+priv fn Panner.distance_gain(p: Panner, distance_in: f64) -> f64 {
+    let distance = distance_in
+    if p.distance_model == DISTANCE_LINEAR {
+        let near = if p.ref_distance < p.max_distance { p.ref_distance } else { p.max_distance }
+        let far = if p.ref_distance > p.max_distance { p.ref_distance } else { p.max_distance }
+        let d = clamp64(distance, near, far)
+        if near == far { return 1.0 - p.rolloff }
+        return 1.0 - clamp64(p.rolloff, 0.0, 1.0) * (d - near) / (far - near)
+    }
+    if p.ref_distance == 0.0 { return 0.0 }
+    if distance < p.ref_distance { distance = p.ref_distance }
+    let rolloff = if p.rolloff > 0.0 { p.rolloff } else { 0.0 }
+    if p.distance_model == DISTANCE_INVERSE {
+        p.ref_distance / (p.ref_distance + rolloff * (distance - p.ref_distance))
+    } else {
+        std.f64.pow(distance / p.ref_distance, -rolloff)
+    }
+}
+
+priv fn Panner.cone_gain(p: Panner, position: Vector, orientation: Vector, listener: Vector) -> f64 {
+    if orientation.is_zero() || (p.cone_inner == 360.0 && p.cone_outer == 360.0) { return 1.0 }
+    let angle = angle_between(listener.minus(position), orientation).to_f64()
+    let off = std.f64.abs(angle)
+    let inner = std.f64.abs(p.cone_inner) / 2.0
+    let outer = std.f64.abs(p.cone_outer) / 2.0
+    if off <= inner {
+        1.0
+    } else if off >= outer {
+        p.cone_outer_gain
+    } else {
+        let x = (off - inner) / (outer - inner)
+        (1.0 - x) + p.cone_outer_gain * x
+    }
+}
+
+priv fn Panner.total_gain(p: Panner, position: Vector, orientation: Vector, listener: Vector) -> f32 {
+    let distance = position.minus(listener).length().to_f64()
+    (p.distance_gain(distance) * p.cone_gain(position, orientation, listener)).to_f32()
+}
+
+priv fn Panner.pan(mut p: Panner, where: PanDirection, rate: f64, mut db: HrtfDatabase, input: Bus, mut out: Bus) {
+    if p.model == PANNING_HRTF {
+        if p.hrtf.len() == 0 { p.hrtf.push(HrtfPanner.new(rate)) }
+        p.hrtf[0].pan(where.azimuth, where.elevation, mut db, input, mut out)
+    } else {
+        let azimuth = p.equal.aim(where.azimuth, input.channels)
+        for i in 0..QUANTUM { p.equal.frame(azimuth, input, mut out, i) }
+        out.silent = false
+    }
+}
+
+/// One quantum: `input` mono or stereo into the stereo `out`.
+pub fn Panner.process(
+    mut p: Panner,
+    px: Automation, py: Automation, pz: Automation,
+    ox: Automation, oy: Automation, oz: Automation,
+    listener: Listener,
+    rate: f64,
+    mut db: HrtfDatabase,
+    input: Bus,
+    mut out: Bus,
+) {
+    let automated = px.automated || py.automated || pz.automated || ox.automated || oy.automated
+        || oz.automated || listener.automated()
+    let a_rate = px.a_rate || py.a_rate || pz.a_rate || ox.a_rate || oy.a_rate || oz.a_rate
+        || listener.a_rate()
+    if automated && a_rate {
+        let gains: [f32; 128] = [0.0; 128]
+        let first = PanDirection {}
+        for k in 0..QUANTUM {
+            let position = Vector { x: at(px, k), y: at(py, k), z: at(pz, k) }
+            let orientation = Vector { x: at(ox, k), y: at(oy, k), z: at(oz, k) }
+            let ear = listener.vector_at(0, k)
+            let where = direction(position, ear, listener.vector_at(3, k), listener.vector_at(6, k))
+            gains[k] = p.total_gain(position, orientation, ear)
+            if k == 0 { first = where }
+            p.cached = where
+            p.gain = gains[k]
+            if p.model != PANNING_HRTF {
+                let azimuth = p.equal.aim(where.azimuth, input.channels)
+                p.equal.frame(azimuth, input, mut out, k)
+            }
+        }
+        if p.model == PANNING_HRTF { p.pan(first, rate, mut db, input, mut out) }
+        for i in 0..QUANTUM {
+            out.data[i] = out.data[i] * gains[i]
+            out.data[QUANTUM + i] = out.data[QUANTUM + i] * gains[i]
+        }
+        out.silent = false
+        return
+    }
+    let position = Vector { x: current(px), y: current(py), z: current(pz) }
+    let orientation = Vector { x: current(ox), y: current(oy), z: current(oz) }
+    if position.x != p.last_position.x || position.y != p.last_position.y || position.z != p.last_position.z
+        || orientation.x != p.last_orientation.x || orientation.y != p.last_orientation.y
+        || orientation.z != p.last_orientation.z
+    {
+        p.last_position = position
+        p.last_orientation = orientation
+        p.direction_dirty = true
+        p.gain_dirty = true
+    }
+    let ear = listener.vector(0)
+    if p.direction_dirty || listener.dirty {
+        p.cached = direction(position, ear, listener.vector(3), listener.vector(6))
+        p.direction_dirty = false
+    }
+    let where = p.cached
+    p.pan(where, rate, mut db, input, mut out)
+    if p.gain_dirty || listener.dirty {
+        p.gain = p.total_gain(position, orientation, ear)
+        p.gain_dirty = false
+    }
+    out.scale(p.gain)
+}

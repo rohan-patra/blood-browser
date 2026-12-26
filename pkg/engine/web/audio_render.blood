@@ -1,0 +1,475 @@
+/// When the graph renders. A realtime context has no device: its clock is the machine's, and the
+/// graph catches up with it whenever a script looks or changes something, and in a task while
+/// sources play. An offline context renders in tasks of bounded length.
+namespace web
+
+pub const AUDIO_JOB_DECODE: u32 = 40
+pub const AUDIO_JOB_RENDER: u32 = 41
+priv const AUDIO_JOB_PUMP: u32 = 42
+pub const AUDIO_JOB_STATE: u32 = 43
+priv const AUDIO_JOB_ENDED: u32 = 44
+
+/// What an `AUDIO_JOB_STATE` task does.
+pub const AUDIO_STATE_CHANGED: u32 = 0
+pub const AUDIO_STATE_RESUME: u32 = 1
+pub const AUDIO_STATE_SUSPEND: u32 = 2
+pub const AUDIO_STATE_CLOSE: u32 = 3
+pub const AUDIO_STATE_FINISH: u32 = 4
+pub const AUDIO_STATE_SINK: u32 = 5
+pub const AUDIO_STATE_RESOLVE: u32 = 6
+pub const AUDIO_STATE_BAD_SINK: u32 = 7
+
+/// How long one task renders an offline context before it lets the page run.
+priv const AUDIO_SLICE_NS: u64 = 20000000
+/// How often a realtime context with something to report renders.
+priv const AUDIO_PUMP_MS: u32 = 10
+/// A device renders on a thread of its own. Here the script waits, so catching up gets this long, and
+/// a context that needs more is then left to fall behind for a while.
+priv const AUDIO_CATCH_UP_NS: u64 = 20000000
+priv const AUDIO_SHED_NS: u64 = 100000000
+
+/// Every Web Audio task comes here. `f` holds what the task was made with.
+pub fn audio_job(mut rt: js.Runtime, id: u32, f: js.Value) fails { js.Throw } {
+    if id == AUDIO_JOB_DECODE { audio_decode_task(mut rt, f)?; return }
+    let context = unwrap(rt, rt.hidden(f, 2))
+    let h = Handle { ix: context.ix }
+    if id == AUDIO_JOB_RENDER { audio_render_slice(mut rt, h) }
+    else if id == AUDIO_JOB_PUMP { audio_pump(mut rt, h.ix) }
+    else if id == AUDIO_JOB_ENDED { audio_deliver_ended(mut rt, h.ix) }
+    else { audio_state_task(mut rt, h, rt.hidden(f, 3).as_num().to_u32(), rt.hidden(f, 4)) }
+}
+
+/// Queues a state change or an event of a context.
+pub fn audio_queue_state(mut rt: js.Runtime, context: Handle, what: u32, promise: js.Value) {
+    let wrapper = wrap_base_audio_context(mut rt, context)
+    let state: [js.Value; 3] = [wrapper, js.Value.uint(what.to_u64()), promise]
+    win_job(mut rt, AUDIO_JOB_STATE, state[0..], 0)
+}
+
+priv fn audio_queue(mut rt: js.Runtime, id: u32, c: u32, delay: u32) {
+    let wrapper = wrap_base_audio_context(mut rt, Handle { ix: c })
+    let state: [js.Value; 1] = [wrapper]
+    win_job(mut rt, id, state[0..], delay)
+}
+
+pub fn audio_context_ref(rt: js.Runtime, c: u32) -> Ref { Ref { cls: rt.host.slots.base_audio_context.cls[c], ix: c } }
+
+/// Changes `state` and fires `statechange`.
+pub fn audio_statechange(mut rt: js.Runtime, c: u32) {
+    let _ = fire_event(mut rt, audio_context_ref(rt, c), "statechange", false, false, false)
+}
+
+// --- The realtime clock ------------------------------------------------------------------------
+
+/// Starts or restarts the clock where the graph stands.
+pub fn audio_start_clock(mut rt: js.Runtime, c: u32) {
+    let frame = rt.host.slots.base_audio_context.at[c].graph[0].frame
+    rt.host.slots.base_audio_context.at[c].start_frame = frame
+    rt.host.slots.base_audio_context.at[c].start_ns = now()
+    rt.host.slots.base_audio_context.at[c].state = AUDIO_RUNNING
+    rt.host.slots.base_audio_context.at[c].ran = true
+}
+
+/// The frame the device would be asking for now, on a quantum boundary.
+priv fn audio_clock_frame(rt: js.Runtime, c: u32) -> u64 {
+    let elapsed = now() - rt.host.slots.base_audio_context.at[c].start_ns
+    let rate = rt.host.slots.base_audio_context.at[c].graph[0].rate
+    let frames = (elapsed.to_f64() * rate / 1.0e9).to_u64()
+    rt.host.slots.base_audio_context.at[c].start_frame + (frames - frames % webaudio.QUANTUM)
+}
+
+/// Scripts run inside rendering, so only a task may render a graph that has them.
+priv fn audio_has_scripts(rt: js.Runtime, c: u32) -> bool {
+    rt.host.slots.base_audio_context.at[c].graph[0].scripts.len() > 0
+}
+
+/// Renders a running realtime context up to now.
+pub fn audio_catch_up(mut rt: js.Runtime, c: u32, in_task: bool) {
+    if rt.host.slots.base_audio_context.at[c].offline || rt.host.slots.base_audio_context.at[c].rendering { return }
+    if rt.host.slots.base_audio_context.at[c].state != AUDIO_RUNNING { return }
+    if !in_task && audio_has_scripts(rt, c) { return }
+    let target = audio_clock_frame(rt, c)
+    let rate = rt.host.slots.base_audio_context.at[c].graph[0].rate
+    // After a long stall the device would have dropped what it could not play.
+    let most = (rate * 2.0).to_u64()
+    let frame = rt.host.slots.base_audio_context.at[c].graph[0].frame
+    if target > frame + most {
+        let jump = target - most
+        rt.host.slots.base_audio_context.at[c].graph[0].frame = jump - jump % webaudio.QUANTUM
+    }
+    let began = now()
+    let shedding = began < rt.host.slots.base_audio_context.at[c].shed_ns
+    let stop = if shedding { began } else { began + AUDIO_CATCH_UP_NS }
+    if rt.deadline_ns != 0 { stop = std.num.min(stop, rt.deadline_ns) }
+    while rt.host.slots.base_audio_context.at[c].graph[0].frame < target
+        && rt.host.slots.base_audio_context.at[c].state == AUDIO_RUNNING {
+        audio_quantum(mut rt, c)
+        if rt.host.slots.base_audio_context.at[c].graph[0].frame + webaudio.QUANTUM < target && now() >= stop {
+            // Drop what did not fit. The last quantum is still rendered, so what ends by now is noticed.
+            rt.host.slots.base_audio_context.at[c].graph[0].frame = target - webaudio.QUANTUM
+            if !shedding { rt.host.slots.base_audio_context.at[c].shed_ns = now() + AUDIO_SHED_NS }
+        }
+    }
+}
+
+/// Renders one quantum, running scripts as the graph reaches them.
+priv fn audio_quantum(mut rt: js.Runtime, c: u32) {
+    rt.host.slots.base_audio_context.at[c].rendering = true
+    while true {
+        let stop = rt.host.slots.base_audio_context.at[c].graph[0].run(rt.buffers[0..], mut rt.host.platform.realm.audio_hrtf)
+        if stop is .Some(n) {
+            if rt.host.slots.base_audio_context.at[c].graph[0].nodes[n.to_u64()].kind == webaudio.NODE_DELAY {
+                audio_grow_delay(mut rt, c, n.to_u64())
+            } else {
+                audio_script(mut rt, c, n.to_u64())
+            }
+            continue
+        }
+        break
+    }
+    rt.host.slots.base_audio_context.at[c].rendering = false
+    audio_collect_ended(mut rt, c)
+}
+
+/// A delay's ring holds its whole time for each channel of its input, which only rendering knows.
+priv fn audio_grow_delay(mut rt: js.Runtime, c: u32, n: u64) {
+    let bytes = rt.host.slots.base_audio_context.at[c].graph[0].ring_bytes(n)
+    let allowed = audio_grant(mut rt, c, bytes)
+    rt.host.slots.base_audio_context.at[c].graph[0].finish_delay(n, allowed)
+}
+
+/// Charges `bytes` about to be allocated for a context's graph, if the graph and the page may hold them.
+pub fn audio_grant(mut rt: js.Runtime, c: u32, bytes: u64) -> bool {
+    if rt.host.slots.base_audio_context.at[c].graph[0].bytes.saturating_add(bytes) > webaudio.MAX_GRAPH_BYTES { return false }
+    let refused = false
+    rt.room(bytes) catch { js.Throw { v } => { refused = true } }
+    if refused { return false }
+    rt.charge(bytes)
+    true
+}
+
+/// Asks for room for something a context may later replace. It isn't charged to the JavaScript heap:
+/// a loop that only replaces it would add up to the limit before any collection, though it holds no more.
+pub fn audio_claim(mut rt: js.Runtime, c: u32, bytes: u64) fails { js.Throw } {
+    if rt.host.slots.base_audio_context.at[c].graph[0].bytes.saturating_add(bytes) > webaudio.MAX_GRAPH_BYTES {
+        fail rt.range_error("Page memory limit exceeded")
+    }
+    rt.room(bytes)?
+}
+
+/// Sources that ended in the last quantum no longer need to be kept, but must still be told.
+priv fn audio_collect_ended(mut rt: js.Runtime, c: u32) {
+    let count = rt.host.slots.base_audio_context.at[c].graph[0].ended.len()
+    if count == 0 { return }
+    let waiting = rt.host.slots.base_audio_context.at[c].ended.len()
+    for i in 0..count {
+        let n = rt.host.slots.base_audio_context.at[c].graph[0].ended[i].to_u64()
+        let node = rt.host.slots.base_audio_context.at[c].pinned[n]
+        if node.is_object() {
+            rt.host.slots.base_audio_context.at[c].ended.push(node)
+            rt.host.slots.base_audio_context.at[c].pinned[n] = js.NULL
+        }
+    }
+    rt.host.slots.base_audio_context.at[c].graph[0].ended.clear()
+    if waiting == 0 && rt.host.slots.base_audio_context.at[c].ended.len() > 0 { audio_queue(mut rt, AUDIO_JOB_ENDED, c, 0) }
+}
+
+priv fn audio_deliver_ended(mut rt: js.Runtime, c: u32) {
+    let list: Vec<js.Value> = []
+    for v in rt.host.slots.base_audio_context.at[c].ended { list.push(v) }
+    // The list still roots what has not fired yet.
+    for i in 0..list.len() {
+        let target = unwrap(rt, list[i])
+        let _ = fire_event(mut rt, target, "ended", false, false, false)
+    }
+    let left: Vec<js.Value> = []
+    for i in list.len()..rt.host.slots.base_audio_context.at[c].ended.len() {
+        left.push(rt.host.slots.base_audio_context.at[c].ended[i])
+    }
+    let more = left.len() > 0
+    rt.host.slots.base_audio_context.at[c].ended = move left
+    if more { audio_queue(mut rt, AUDIO_JOB_ENDED, c, 0) }
+}
+
+/// Something in the graph is to be rendered even if no script looks: a script node, or a source
+/// that has started and not ended.
+priv fn audio_busy(rt: js.Runtime, c: u32) -> bool {
+    for v in rt.host.slots.base_audio_context.at[c].pinned { if v.is_object() { return true } }
+    false
+}
+
+/// Keeps a realtime context with something to report rendering in tasks.
+pub fn audio_work(mut rt: js.Runtime, c: u32) {
+    if rt.host.slots.base_audio_context.at[c].offline || rt.host.slots.base_audio_context.at[c].pumping { return }
+    if rt.host.slots.base_audio_context.at[c].state != AUDIO_RUNNING || !audio_busy(rt, c) { return }
+    // Without a page loop there is nothing to come back from.
+    if !rt.host.o.scripts { return }
+    rt.host.slots.base_audio_context.at[c].pumping = true
+    audio_queue(mut rt, AUDIO_JOB_PUMP, c, AUDIO_PUMP_MS)
+}
+
+priv fn audio_pump(mut rt: js.Runtime, c: u32) {
+    rt.host.slots.base_audio_context.at[c].pumping = false
+    audio_catch_up(mut rt, c, true)
+    audio_work(mut rt, c)
+}
+
+/// `start()` on a source: a context still waiting for a gesture may have had one.
+pub fn audio_source_started(mut rt: js.Runtime, c: u32) {
+    if !rt.host.slots.base_audio_context.at[c].offline
+        && rt.host.slots.base_audio_context.at[c].state == AUDIO_SUSPENDED
+        && !rt.host.slots.base_audio_context.at[c].stopped_by_script
+        && rt.host.html_api.ever_active
+    {
+        audio_start_clock(mut rt, c)
+        audio_queue_state(mut rt, Handle { ix: c }, AUDIO_STATE_CHANGED, js.UNDEFINED)
+    }
+    audio_work(mut rt, c)
+}
+
+// --- Scripts in the graph ----------------------------------------------------------------------
+
+/// Hands a full buffer to a ScriptProcessorNode's `audioprocess` and takes its output.
+priv fn audio_script(mut rt: js.Runtime, c: u32, n: u64) {
+    if rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].kind != webaudio.NODE_SCRIPT { return }
+    let node = rt.host.slots.base_audio_context.at[c].pinned[n]
+    if !node.is_object() { return }
+    let target = unwrap(rt, node)
+    let s = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].state.to_u64()
+    let pair = rt.host.slots.base_audio_context.at[c].graph[0].scripts[s].fired
+    let size = rt.host.slots.base_audio_context.at[c].graph[0].scripts[s].size
+    let input = rt.host.slots.audio_node.at[target.ix].io[pair * 2]
+    let output = rt.host.slots.audio_node.at[target.ix].io[pair * 2 + 1]
+    if input.is_object() {
+        let b = unwrap(rt, input).ix
+        for ch in 0..rt.host.slots.audio_buffer.at[b].channels.len() {
+            if js.float_span(rt, rt.host.slots.audio_buffer.at[b].channels[ch]) is .Some(span) {
+                for i in 0..size {
+                    let x = rt.host.slots.base_audio_context.at[c].graph[0].scripts[s].input[pair][ch * size + i]
+                    rt.store_float(span, i, x)
+                }
+            }
+        }
+    }
+    let frame = rt.host.slots.base_audio_context.at[c].graph[0].frame
+    let rate = rt.host.slots.base_audio_context.at[c].graph[0].rate
+    let init = AudioProcessingEventInit {
+        playback_time: (frame + size).to_f64() / rate
+        input_buffer: if input.is_object() { Handle { ix: unwrap(rt, input).ix } } else { NO_HANDLE }
+        output_buffer: if output.is_object() { Handle { ix: unwrap(rt, output).ix } } else { NO_HANDLE }
+    }
+    let event = new_event(mut rt, CLS_AUDIO_PROCESSING_EVENT, "audioprocess", init.base)
+    event_field(mut rt, event, "playbackTime", js.Value.num(init.playback_time))
+    event_field(mut rt, event, "inputBuffer", input)
+    event_field(mut rt, event, "outputBuffer", output)
+    let _ = dispatch_event(mut rt, target, event, true)
+    if output.is_object() {
+        let b = unwrap(rt, output).ix
+        for ch in 0..rt.host.slots.audio_buffer.at[b].channels.len() {
+            if js.float_span(rt, rt.host.slots.audio_buffer.at[b].channels[ch]) is .Some(span) {
+                for i in 0..size {
+                    let x = rt.load_float(span, i)
+                    rt.host.slots.base_audio_context.at[c].graph[0].scripts[s].output[pair][ch * size + i] = x
+                }
+            }
+        }
+    }
+}
+
+// --- Offline rendering -------------------------------------------------------------------------
+
+/// Copies the destination's quantum into the target buffer.
+priv fn audio_store_quantum(mut rt: js.Runtime, c: u32, at: u64) {
+    let b = unwrap(rt, rt.host.slots.base_audio_context.at[c].target).ix
+    let length = rt.host.slots.base_audio_context.at[c].length
+    let frames = std.num.min(webaudio.QUANTUM, length - at)
+    let have = rt.host.slots.base_audio_context.at[c].graph[0].outputs[0][0].channels
+    for ch in 0..rt.host.slots.audio_buffer.at[b].channels.len() {
+        if ch >= have { break }
+        if js.float_span(rt, rt.host.slots.audio_buffer.at[b].channels[ch]) is .Some(span) {
+            for i in 0..frames {
+                let x = rt.host.slots.base_audio_context.at[c].graph[0].outputs[0][0].data[ch * webaudio.QUANTUM + i]
+                rt.store_float(span, at + i, x)
+            }
+        }
+    }
+}
+
+priv fn audio_suspend_at(mut rt: js.Runtime, h: Handle, frame: u64) -> bool {
+    let c = h.ix
+    let count = rt.host.slots.base_audio_context.at[c].suspend_frames.len()
+    for i in 0..count {
+        if rt.host.slots.base_audio_context.at[c].suspend_frames[i] != frame { continue }
+        let promise = rt.host.slots.base_audio_context.at[c].suspend_promises[i]
+        let last = count - 1
+        let moved_frame = rt.host.slots.base_audio_context.at[c].suspend_frames[last]
+        let moved_promise = rt.host.slots.base_audio_context.at[c].suspend_promises[last]
+        rt.host.slots.base_audio_context.at[c].suspend_frames[i] = moved_frame
+        rt.host.slots.base_audio_context.at[c].suspend_promises[i] = moved_promise
+        rt.host.slots.base_audio_context.at[c].suspend_frames.truncate(last)
+        rt.host.slots.base_audio_context.at[c].suspend_promises.truncate(last)
+        rt.host.slots.base_audio_context.at[c].state = AUDIO_SUSPENDED
+        audio_queue_state(mut rt, h, AUDIO_STATE_SUSPEND, promise)
+        return true
+    }
+    false
+}
+
+/// Renders an offline context until it ends, suspends, or has used its slice of time.
+priv fn audio_render_slice(mut rt: js.Runtime, h: Handle) {
+    let c = h.ix
+    if rt.host.slots.base_audio_context.at[c].state != AUDIO_RUNNING || rt.host.slots.base_audio_context.at[c].finished
+        || rt.host.slots.base_audio_context.at[c].rendering
+    {
+        return
+    }
+    let began = now()
+    let length = rt.host.slots.base_audio_context.at[c].length
+    while rt.host.slots.base_audio_context.at[c].graph[0].frame < length {
+        let at = rt.host.slots.base_audio_context.at[c].graph[0].frame
+        if audio_suspend_at(mut rt, h, at) { return }
+        audio_quantum(mut rt, c)
+        if rt.host.slots.base_audio_context.at[c].graph[0].refused {
+            let e = rt.range_error("Page memory limit exceeded")
+            audio_fail_render(mut rt, h, e)
+            return
+        }
+        audio_store_quantum(mut rt, c, at)
+        if now() - began > AUDIO_SLICE_NS && rt.host.o.scripts {
+            audio_queue(mut rt, AUDIO_JOB_RENDER, c, 0)
+            return
+        }
+    }
+    // After the `ended` events still queued.
+    rt.host.slots.base_audio_context.at[c].finished = true
+    audio_queue_state(mut rt, h, AUDIO_STATE_FINISH, js.UNDEFINED)
+}
+
+// --- State changes -----------------------------------------------------------------------------
+
+// As in Chrome, what a call can do at once it does before returning: the state changes, the promise
+// settles, and `statechange` comes in a later task.
+
+/// close(), and on an offline context that never started.
+pub fn audio_close_now(mut rt: js.Runtime, h: Handle, promise: js.Value) {
+    let c = h.ix
+    rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
+    let waiting: Vec<js.Value> = []
+    for v in rt.host.slots.base_audio_context.at[c].resumes { waiting.push(v) }
+    for v in waiting {
+        let e = audio_exception(mut rt, "InvalidStateError", "AudioContext is closed.")
+        rt.reject(v, e)
+    }
+    rt.host.slots.base_audio_context.at[c].resumes.clear()
+    if rt.host.slots.base_audio_context.at[c].offline { audio_abandon_render(mut rt, c) }
+    rt.resolve(promise, js.UNDEFINED)
+    audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
+}
+
+/// suspend() on a realtime context.
+pub fn audio_suspend_now(mut rt: js.Runtime, h: Handle, promise: js.Value) {
+    let c = h.ix
+    if rt.host.slots.base_audio_context.at[c].state == AUDIO_RUNNING {
+        audio_catch_up(mut rt, c, false)
+        rt.host.slots.base_audio_context.at[c].state = AUDIO_SUSPENDED
+        audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
+    }
+    rt.resolve(promise, js.UNDEFINED)
+}
+
+/// resume() on a realtime context. Starting one takes a task.
+pub fn audio_resume_now(mut rt: js.Runtime, h: Handle, promise: js.Value) {
+    let c = h.ix
+    if rt.host.slots.base_audio_context.at[c].state == AUDIO_RUNNING {
+        audio_resolve_resumes(mut rt, c)
+        rt.resolve(promise, js.UNDEFINED)
+        return
+    }
+    // Without a gesture it stays pending until there is one and another resume().
+    rt.host.slots.base_audio_context.at[c].resumes.push(promise)
+    if rt.host.html_api.ever_active { audio_queue_state(mut rt, h, AUDIO_STATE_RESUME, promise) }
+}
+
+priv fn audio_resolve_resumes(mut rt: js.Runtime, c: u32) {
+    let waiting: Vec<js.Value> = []
+    for v in rt.host.slots.base_audio_context.at[c].resumes { waiting.push(v) }
+    for v in waiting { rt.resolve(v, js.UNDEFINED) }
+    rt.host.slots.base_audio_context.at[c].resumes.clear()
+}
+
+
+priv fn audio_state_task(mut rt: js.Runtime, h: Handle, what: u32, promise: js.Value) {
+    let c = h.ix
+    let state = rt.host.slots.base_audio_context.at[c].state
+    if what == AUDIO_STATE_CHANGED {
+        audio_statechange(mut rt, c)
+    } else if what == AUDIO_STATE_RESOLVE {
+        rt.resolve(promise, js.UNDEFINED)
+    } else if what == AUDIO_STATE_RESUME {
+        if state == AUDIO_CLOSED { rt.resolve(promise, js.UNDEFINED); return }
+        // A suspend() came after this resume(): the promise waits for the next one.
+        if rt.host.slots.base_audio_context.at[c].stopped_by_script { return }
+        if state != AUDIO_RUNNING { audio_start_clock(mut rt, c) }
+        audio_resolve_resumes(mut rt, c)
+        rt.resolve(promise, js.UNDEFINED)
+        if state != AUDIO_RUNNING { audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED) }
+        audio_work(mut rt, c)
+    } else if what == AUDIO_STATE_SUSPEND {
+        // The renderer has suspended an offline context. The promise settles before the event.
+        rt.resolve(promise, js.UNDEFINED)
+        audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
+    } else if what == AUDIO_STATE_CLOSE {
+        // A rendering offline context, the same way. One that finished first has said so already.
+        rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
+        audio_abandon_render(mut rt, c)
+        rt.resolve(promise, js.UNDEFINED)
+        if state != AUDIO_CLOSED { audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED) }
+    } else if what == AUDIO_STATE_FINISH {
+        // close() got here first and has rejected the rendering.
+        if state == AUDIO_CLOSED { return }
+        rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
+        let buffer = rt.host.slots.base_audio_context.at[c].target
+        let init = OfflineAudioCompletionEventInit { rendered_buffer: Handle { ix: unwrap(rt, buffer).ix } }
+        let event = new_event(mut rt, CLS_OFFLINE_AUDIO_COMPLETION_EVENT, "complete", init.base)
+        event_field(mut rt, event, "renderedBuffer", buffer)
+        let _ = dispatch_event(mut rt, audio_context_ref(rt, c), event, true)
+        rt.resolve(rt.host.slots.base_audio_context.at[c].render_promise, buffer)
+        audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
+    } else if what == AUDIO_STATE_SINK {
+        rt.resolve(promise, js.UNDEFINED)
+        let _ = fire_event(mut rt, audio_context_ref(rt, c), "sinkchange", false, false, false)
+    } else if what == AUDIO_STATE_BAD_SINK {
+        rt.host.slots.base_audio_context.at[c].sink_id = ""
+        // Chrome fires two: one for the device, one for the renderer.
+        for _ in 0..2 { let _ = fire_event(mut rt, audio_context_ref(rt, c), "error", false, false, false) }
+    }
+}
+
+/// Ends an offline render that cannot give the output asked for.
+priv fn audio_fail_render(mut rt: js.Runtime, h: Handle, move e: js.Throw) {
+    let c = h.ix
+    rt.host.slots.base_audio_context.at[c].finished = true
+    rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
+    match move e { js.Throw { v } => rt.reject(rt.host.slots.base_audio_context.at[c].render_promise, v) }
+    audio_abandon_render(mut rt, c)
+    audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
+}
+
+/// Rejects what an offline context closed before its end still owes the page.
+priv fn audio_abandon_render(mut rt: js.Runtime, c: u32) {
+    if rt.host.slots.base_audio_context.at[c].started {
+        let e = audio_exception(mut rt, "AbortError", "Audio context is going away")
+        rt.reject(rt.host.slots.base_audio_context.at[c].render_promise, e)
+    }
+    let waiting: Vec<js.Value> = []
+    for v in rt.host.slots.base_audio_context.at[c].suspend_promises { waiting.push(v) }
+    for v in waiting {
+        let e = audio_exception(mut rt, "InvalidStateError", "Audio context is going away")
+        rt.reject(v, e)
+    }
+    rt.host.slots.base_audio_context.at[c].suspend_frames.clear()
+    rt.host.slots.base_audio_context.at[c].suspend_promises.clear()
+}
+
+/// Renders an offline context from where it stands, in tasks.
+pub fn audio_queue_render(mut rt: js.Runtime, c: u32) { audio_queue(mut rt, AUDIO_JOB_RENDER, c, 0) }

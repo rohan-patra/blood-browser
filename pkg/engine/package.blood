@@ -11,6 +11,7 @@ Package {
         Dep { name: "unorm" }
         Dep { name: "webcrypto" }
         Dep { name: "webgl" }
+        Dep { name: "webaudio" }
         Dep { name: "brotli", source: .Blood }
         Dep { name: "image", source: .Blood }
     ]

@@ -66,6 +66,10 @@ Written by `tools/idl/gen.py`: members of `tools/idl/*.idl` with no Blood functi
 - **SVGScriptElement**: crossOrigin, referrerPolicy
 - **SVGStyleElement**: disabled
 
+## webaudio
+
+- **BaseAudioContext**: audioWorklet
+
 ## workers
 
 - **WorkerGlobalScope**: setTimeout(), clearTimeout(), setInterval(), clearInterval()
