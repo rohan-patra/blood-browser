@@ -53,7 +53,7 @@ On an Apple silicon Mac with 48 GB, from a clean checkout of the commit to relea
 
 ```sh
 xcode-select --install                     # once: Command Line Tools (Clang)
-git clone https://github.com/context-dot-dev/blood-browser.git && cd blood-browser
+git clone --recurse-submodules https://github.com/rohan-patra/blood-browser.git && cd blood-browser
 git checkout COMMIT
 ./install.sh doctor                        # prerequisites, fonts, Keychain roots
 ./install.sh build --prefix "$PWD/stage"   # 5 to 15 minutes; fetches the pinned Blood into ~/.blood

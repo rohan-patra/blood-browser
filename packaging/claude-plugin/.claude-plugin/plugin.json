@@ -1,13 +1,13 @@
 {
   "name": "blood-browser",
   "version": "0.1.1",
-  "description": "Blood Browser as an MCP server: a headless browser in one file, started with npx.",
+  "description": "Blood Browser as an MCP server: a headless browser in one file. Build it from source first; the plugin starts blood-browser from PATH.",
   "author": {
     "name": "Context.dev",
     "url": "https://www.context.dev"
   },
-  "homepage": "https://bloodbrowser.context.dev",
-  "repository": "https://github.com/context-dot-dev/blood-browser",
+  "homepage": "https://github.com/rohan-patra/blood-browser",
+  "repository": "https://github.com/rohan-patra/blood-browser",
   "license": "LicenseRef-MITNC-1.0",
   "keywords": [
     "browser",

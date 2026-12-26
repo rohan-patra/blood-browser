@@ -1,7 +1,7 @@
 # Blood Browser from the finished program, checked against its SHA-256. No compiler, well under a minute.
 #   docker build -t blood-browser .
 #   docker run --rm --init -p 127.0.0.1:9222:9222 -e BLOOD_BROWSER_TOKEN=secret blood-browser
-# To compile it instead: packaging/source.Dockerfile
+# To compile it instead: packaging/source.Dockerfile. Until this fork has a release, that is the only way.
 FROM ubuntu:24.04 AS fetch
 # The release to fetch, or "latest". Named here so that Docker fetches a new one instead of taking its cached layer.
 ARG VERSION=v0.1.1

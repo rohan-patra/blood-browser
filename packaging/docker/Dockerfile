@@ -24,8 +24,8 @@ USER 65534:65534
 ENV HOME=/tmp
 EXPOSE 9222
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9222"]
-LABEL org.opencontainers.image.source="https://github.com/context-dot-dev/blood-browser" \
-      org.opencontainers.image.url="https://bloodbrowser.context.dev" \
+LABEL org.opencontainers.image.source="https://github.com/rohan-patra/blood-browser" \
+      org.opencontainers.image.url="https://github.com/rohan-patra/blood-browser" \
       org.opencontainers.image.title="Blood Browser" \
       org.opencontainers.image.description="A headless browser in one file: CDP, WebDriver, an HTTP API, MCP and a command line" \
       org.opencontainers.image.licenses="LicenseRef-MITNC-1.0"

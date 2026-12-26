@@ -1,5 +1,9 @@
 # Blood Browser
 
+> This package is the original Blood Browser's, `@context-dot-dev/blood-browser`. It doesn't have the Chrome
+> profiles of the fork at [rohan-patra/blood-browser](https://github.com/rohan-patra/blood-browser), which publishes
+> no npm package; build the fork from source to get them.
+
 A whole browser in one file, built for scraping, automation and AI agents. Written from scratch in
 [Blood](https://blood-lang.org) by [Context.dev](https://link.context.dev/blood). No Chromium inside.
 

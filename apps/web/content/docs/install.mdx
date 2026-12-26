@@ -3,6 +3,11 @@ title: Install
 description: Install on Windows, Linux or macOS, use npm or Docker, or build from source.
 ---
 
+This fork has no releases, npm package or Docker image yet. Until it has,
+[build it from source](#build-from-source). The npm package and the Docker
+image named below are the original Blood Browser's, without this fork's
+Chrome profiles.
+
 ## Linux and macOS
 
 One line fetches the finished program, checks its SHA-256 and puts it in
@@ -14,8 +19,11 @@ One line fetches the finished program, checks its SHA-256 and puts it in
 - macOS 15 or later on Apple silicon.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rohan-patra/blood-browser/main/install.sh | sh
 ```
+
+Until the fork's first release, this line installs nothing and names the
+command that builds it.
 
 A new terminal finds `blood-browser`. For the current one, run the line
 the installer prints. As root it installs in `/usr/local/bin`. To choose
@@ -26,7 +34,7 @@ On a server without fonts, add some:
 
 ## Windows x64
 
-Download [install.ps1](https://github.com/context-dot-dev/blood-browser/releases/latest/download/install.ps1) from the latest release and review it. In x64 PowerShell, run the following commands from its download directory.
+Download [install.ps1](https://github.com/rohan-patra/blood-browser/releases/latest/download/install.ps1) from the latest release and review it. In x64 PowerShell, run the following commands from its download directory.
 
 ```powershell
 .\install.ps1 -AddToPath
@@ -40,7 +48,8 @@ The experimental CLI requires an x86-64-v3 CPU with AVX2. It supports HTML, text
 
 ## npm
 
-With Node 20 or later, run it without installing anything, or install the
+The npm package is the original Blood Browser's, without this fork's
+Chrome profiles. With Node 20 or later, run it without installing anything, or install the
 command for good. npm fetches only the program for your system, as an
 optional package; nothing is downloaded when it runs.
 
@@ -54,7 +63,10 @@ the command is `npx -y @context-dot-dev/blood-browser mcp` ([MCP](/docs/mcp)).
 
 ## Docker
 
-The image `ghcr.io/context-dot-dev/blood-browser` is for x86-64 and Arm64,
+The image `ghcr.io/context-dot-dev/blood-browser` is the original Blood
+Browser's, without this fork's Chrome profiles. To build this fork's image, use
+`docker build -f packaging/source.Dockerfile -t blood-browser .` in a clone.
+The image is for x86-64 and Arm64,
 runs as an ordinary user and has fonts. Any command works:
 
 ```sh
@@ -66,13 +78,15 @@ Without a command it serves CDP and WebDriver, and asks for a token. See
 
 ## Intel Macs and Alpine
 
-Use the Docker image on these systems.
+Use a Docker image on these systems: one built with `packaging/source.Dockerfile`,
+or the original's.
 
 ## Build from source
 
 To build it yourself, on macOS 15 or later with Apple silicon or on Linux,
-start at the root of your clone of `context-dot-dev/blood-browser` with an
-ordinary account.
+start at the root of your clone of `rohan-patra/blood-browser` with an
+ordinary account. Clone it with its submodule:
+`git clone --recurse-submodules https://github.com/rohan-patra/blood-browser`.
 
 ```sh
 ./install.sh doctor
