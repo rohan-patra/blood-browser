@@ -81,9 +81,9 @@ priv fn driven_as(profile: str) -> Vec<str> needs { std.sys.Host, std.tasks.Task
     seen
 }
 
-test "a window nobody sized is eval's with a profile, and 800x600 without one" {
+test "a window nobody sized is 1280x900 with a profile, and 800x600 without one" {
     let own = first_window(0, CdpPageConfig {}, "chrome_154")
-    assert own.width == 1280 && own.height == 807 && own.x == 10 && own.y == 10
+    assert own.width == 1280 && own.height == 900 && own.x == 10 && own.y == 10
     let plain = first_window(0, CdpPageConfig {}, "")
     assert plain.width == 800 && plain.height == 600 && plain.x == 0 && plain.y == 0
     // `--window-size` is the window, as in Chrome.

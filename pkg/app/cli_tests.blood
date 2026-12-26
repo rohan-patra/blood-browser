@@ -78,3 +78,15 @@ test "CLI and API agree on the explicit grayscale and LCD policies" {
         assert refusal(.Screenshot,"","url=example.test&text_aa=auto").contains("grayscale or lcd")
     }
 }
+
+priv fn sized_height(args: Vec<str>) -> u32 needs { std.sys.Fs, std.sys.Env } fails { ApiError, cli.Usage, std.sys.IoError } {
+    batch(.Screenshot, cli.matches(page_spec(), args)?)?.job.height
+}
+
+test "a page of a profile that nobody sized is the one in its controlled window" {
+    provide { std.sys.Host } {
+        assert sized_height(["a.test", "--profile", "chrome"])? == 813
+        assert sized_height(["a.test", "--profile", "chrome", "--viewport", "1280x720"])? == 720
+        assert sized_height(["a.test", "--profile", "chrome", "--height", "720"])? == 720
+    }
+}

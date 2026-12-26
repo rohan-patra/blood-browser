@@ -4,6 +4,9 @@ namespace web
 
 /// What Chrome's tab strip and toolbar add to the height of the viewport, without an infobar.
 pub const CHROME_BARS: f32 = 87.0
+/// The height of a profile's window nobody sized. Not 720 and the toolbar: a 1280x720 viewport is
+/// what Playwright sets, and pages take it for that.
+pub const CHROME_HEIGHT: f32 = 900.0
 /// Chrome opens a window that nothing has placed at 10,10.
 pub const CHROME_AT: i32 = 10
 

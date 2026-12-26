@@ -102,11 +102,14 @@ network identity: a change in one of them changes it for all.
   shown, so a page that embeds one instead of linking it shows nothing. Without
   a profile there is no viewer.
 - **Under automation:** `navigator.webdriver` is `false` under CDP, WebDriver
-  and BiDi. A window nobody sized is 1280x807 at 10,10 on a 1920x1080 screen,
+  and BiDi. A window nobody sized is 1280x900 at 10,10 on a 1920x1080 screen
+  (`eval`, `render` and the other commands give their page its 1280x813 inside),
   and a size a client names (`--window-size`, window bounds, a window rect) is
   the outer one, with Chrome's 87-pixel toolbar inside it unless it is
-  fullscreen; a viewport you set is exact, and the window reported around one that doesn't fit grows to hold it. `TZ` names the time zone at startup, as in Chrome; unset or
-  unknown is UTC.
+  fullscreen; a viewport you set is exact, and the window reported around one
+  that doesn't fit grows to hold it. Playwright sets 1280x720 itself unless told
+  otherwise, so pass `viewport: null`, or a size of your own, to `newContext`.
+  `TZ` names the time zone at startup, as in Chrome; unset or unknown is UTC.
 
 TLS and HTTP/2 come from
 [tls-client](https://github.com/bogdanfinn/tls-client) (see

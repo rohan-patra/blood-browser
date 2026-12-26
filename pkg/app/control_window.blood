@@ -9,14 +9,14 @@ priv struct ClientWindow {
     width: u32, height: u32
 }
 
-/// The window a page opens in: what `--window-size` names, else with a profile `eval`'s, where Chrome puts it.
+/// The window a page opens in: what `--window-size` names, else with a profile its own, where Chrome puts it.
 priv fn first_window(t: u32, page: CdpPageConfig, profile: str) -> ClientWindow {
     let win = ClientWindow { t, width: page.width, height: page.height }
     if profile == "" { return win }
     if !page.window_named {
         let own = web.PageOptions {}
         win.width = own.width.to_u32()
-        win.height = (own.height + web.CHROME_BARS).to_u32()
+        win.height = web.CHROME_HEIGHT.to_u32()
     }
     win.x = web.CHROME_AT
     win.y = web.CHROME_AT

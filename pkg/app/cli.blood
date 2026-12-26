@@ -46,7 +46,7 @@ priv fn page_spec() -> cli.Spec {
     flag(mut s, "sync", "Flush output files and parent directories for power-loss durability")
     option(mut s, "concurrency", "j", "Parallel pages, 1..64 (default 4)")
     option(mut s, "html", "", "Use literal HTML; URL sets the base")
-    option(mut s, "viewport", "", "WIDTHxHEIGHT in CSS pixels (1280x720)")
+    option(mut s, "viewport", "", "WIDTHxHEIGHT in CSS pixels (1280x720; 1280x813 with a profile)")
     option(mut s, "width", "", "Viewport width")
     option(mut s, "height", "", "Viewport height")
     option(mut s, "scale", "", "Device scale, 0.1..8 (1)")
@@ -173,6 +173,8 @@ priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs, std.sys.E
     }
     if has(m, "block") { set_field(mut r, "block", .Str(std.text.join(values(m, "block"), ",")), true)? }
     if !has(m, "profile") { r.job.profile = env_profile()? }
+    // Nobody sized it: a profile's page is the one in its controlled window.
+    if r.job.profile != "" && !has(m, "viewport") && !has(m, "height") { r.job.height = (web.CHROME_HEIGHT - web.CHROME_BARS).to_u32() }
     r.job.links = !has(m, "no-links")
     r.job.images = !has(m, "no-images")
     r.job.scripts = !has(m, "no-javascript")
@@ -232,8 +234,8 @@ priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.o
 /// A bare URL needs neither the option grammar nor a copy of the arguments.
 /// Use the ordinary validations and job defaults, including for errors.
 priv fn parse_batch(what: What, args: Vec<str>) -> Batch needs { std.sys.Fs, std.sys.Env } fails { ApiError, cli.Usage, std.sys.IoError } {
-    if args.len() == 2 && !args[1].starts_with("-") {
-        let job = Job { what, url: tidy_url(args[1])?, profile: env_profile()?, native_depth: NATIVE_DEPTH }
+    if args.len() == 2 && !args[1].starts_with("-") && env_profile()? == "" {
+        let job = Job { what, url: tidy_url(args[1])?, native_depth: NATIVE_DEPTH }
         check_job(job)?
         let urls: Vec<str> = [job.url.clone()]
         return Batch { job: move job, urls, output: "-", synced: false, json: false, width: 4 }
