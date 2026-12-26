@@ -5,9 +5,6 @@ package tls
 var TestHooks struct {
 	// Certificate, when set, gives the whole handshake message to send instead of Certificate.
 	Certificate func(marshaled []byte) []byte
-	// Signer and SignerScheme replace the key and scheme of CertificateVerify.
-	Signer       any
-	SignerScheme SignatureScheme
 	// Corrupt flips a byte of the ML-KEM ciphertext in the server's key share.
 	Corrupt bool
 	// Settings, when not nil, are sent in ALPS to a client that offers it.

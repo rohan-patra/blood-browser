@@ -89,9 +89,9 @@ npx -y @context-dot-dev/blood-browser html example.com
 
 `blood-browser --help` lists everything.
 
-## Look like another browser
+## Look like Chrome
 
-`--profile chrome` (or `firefox`, `safari`, `safari_ios`, `brave`, or an exact release such as `firefox_148`) makes the TLS handshake, HTTP/2, request headers and `navigator` those of that browser. `BLOOD_PROFILE` sets it for every command, and `blood-browser profiles` lists the names. It's off by default, and page script can still tell the difference. [What it covers, and every way to choose it](docs/PROFILES.md)
+`--profile chrome` (or an exact release such as `chrome_133`) makes the TLS handshake, HTTP/2, request headers and `navigator` those of Chrome. `BLOOD_PROFILE` sets it for every command, and `blood-browser profiles` lists the names. It's off by default, and page script can still tell the difference. [What it covers, and every way to choose it](docs/PROFILES.md)
 
 ## Use it with your tools
 

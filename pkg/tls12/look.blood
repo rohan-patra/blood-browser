@@ -20,7 +20,7 @@ priv fn shared_already(c: Conn, group: u16) -> bool {
 }
 
 /// Browsers offer groups for old servers that we have no code for.
-priv fn can_share(group: u16) -> bool { group == G_X25519 || group == G_P256 || group == G_P384 || group == G_P521 || group == G_HYBRID }
+priv fn can_share(group: u16) -> bool { group == G_X25519 || group == G_P256 || group == G_P384 || group == G_HYBRID }
 
 /// Whether the profile's hello has this extension. Never without a profile: our own few are known where they're read.
 priv fn asked(c: Conn, code: u16) -> bool {
@@ -35,12 +35,6 @@ priv fn suite_for(c: Conn, code: u16, v13: bool) -> u64 fails { Error } {
         else if known is .None && !v13 { fail unsupported(AL_HANDSHAKE, "The server chose an old cipher suite this browser doesn't have.") }
     }
     known ?? fail broken(AL_ILLEGAL, "The server chose a cipher suite nobody offered.")
-}
-
-/// The peer's record_size_limit (RFC 8449), as content bytes.
-priv fn limit_records(mut c: Conn, n: u64) fails { Error } {
-    if n < 63 { fail broken(AL_ILLEGAL, "The server's record size limit is too small.") }
-    c.most = std.num.min<u64>(n, MAX_PLAIN)
 }
 
 /// The `i`th of a connection's GREASE values (RFC 8701): 0x0a0a, 0x1a1a, and so on.
@@ -269,12 +263,8 @@ priv fn on_compressed(mut c: Conn, cl: Client, msg: [u8]) fails { Error } {
     if size == 0 || size > MAX_HANDSHAKE { fail broken(AL_BAD_CERT, "The server's compressed certificate is too long.") }
     let body: Vec<u8> = []
     let bytes = of(msg, packed)
-    let ok = match how {
-        1 => (try std.compress.deflate.inflate_zlib_into(bytes, std.compress.deflate.Options { max_out: size }, mut body)).is_ok()
-        2 => (try brotli.decompress_into(bytes, size, mut body)).is_ok()
-        3 => (try std.compress.zstd.decompress_into(bytes, size, mut body)).is_ok()
-        _ => false
-    }
+    // Chrome's hellos offer brotli (2) alone.
+    let ok = how == 2 && (try brotli.decompress_into(bytes, size, mut body)).is_ok()
     if !ok || body.len() != size { fail broken(AL_BAD_CERT, "The server's compressed certificate can't be unpacked.") }
     let whole = std.bytes.Bytes.with_capacity(size + 4)
     whole.push_byte(HS_CERTIFICATE)
@@ -290,93 +280,16 @@ priv fn get32_24(mut r: Reader, src: [u8]) -> u64 fails { Error } {
 }
 
 /// The extensions of one certificate: only answers to ours. OCSP and SCT data is read past, as nothing here checks
-/// revocation or transparency. Answers a delegated credential.
-priv fn entry_extensions(c: Conn, msg: [u8], exts: Reader) -> Option<Reader> fails { Error } {
+/// revocation or transparency.
+priv fn entry_extensions(c: Conn, msg: [u8], exts: Reader) fails { Error } {
     let r = exts
     let seen: Vec<u16> = []
-    let credential: Option<Reader> = .None
     while left(r) > 0 {
         let ty = get16(mut r, msg)?
-        let b = get_vec(mut r, msg, 2)?
-        let fits = ty == EXT_STATUS || ty == EXT_SCT || ty == EXT_DELEGATED || ty == EXT_TRUST_ANCHORS
+        let _ = get_vec(mut r, msg, 2)?
+        let fits = ty == EXT_STATUS || ty == EXT_SCT || ty == EXT_TRUST_ANCHORS
         if !fits || !asked(c, ty) { fail broken(AL_UNSUPPORTED_EXT, "The server answered a TLS extension nobody offered.") }
         if seen.contains(ty) { fail broken(AL_ILLEGAL, "The server sent a TLS extension twice.") }
         seen.push(ty)
-        if ty == EXT_DELEGATED { credential = .Some(b) }
     }
-    credential
-}
-
-/// How a P-256 and a P-384 SubjectPublicKeyInfo begin; the point follows.
-priv const SPKI_P256: [u8; 26] = [
-    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07,
-    0x03, 0x42, 0x00,
-]
-priv const SPKI_P384: [u8; 23] = [
-    0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22, 0x03, 0x62, 0x00,
-]
-/// A credential lives a week at most (RFC 9345 4.1.3).
-priv const CREDENTIAL_LIFE: i64 = 604800
-
-/// The keys a delegated credential may have here.
-priv fn can_delegate(scheme: u16) -> bool { scheme == 0x0403 || scheme == 0x0503 }
-
-/// A delegated credential (RFC 9345): a short-lived key the certificate signed, which signs the handshake in its place.
-/// The certificate has been checked by now, and its key is in `c.key`.
-priv fn take_credential(mut c: Conn, msg: [u8], body: Reader) fails { Error } {
-    let r = body
-    let start = r.at
-    let valid = get32(mut r, msg)?.to_i64()
-    let scheme = get16(mut r, msg)?
-    let spki = get_vec(mut r, msg, 3)?
-    let code = get16(mut r, msg)?
-    let end = r.at
-    let sig = get_vec(mut r, msg, 2)?
-    done(r)?
-    let bad = "The server's delegated credential isn't valid."
-    let .Some(key) = c.key else { fail broken(AL_BAD_CERT, bad) }
-    let cert = try { tls.Cert.parse_anchor(c.leaf)? } catch { tls.CertRejected { .. } => fail broken(AL_BAD_CERT, bad) }
-    // The certificate must say that it may delegate (DelegationUsage) and that its key may sign (RFC 9345 §4.2).
-    let signs = if cert.key_usage is .Some(u) { u.digital_signature } else { false }
-    let leaf = c.leaf.view_of()
-    let may = if peek(leaf, Reader { at: 0, end: leaf.len }) is .Some(p) {
-        extension(leaf, p, [0x2b, 6, 1, 4, 1, 0x82, 0xda, 0x4b, 0x2c]) is .Some(_)
-    } else { false }
-    let until = cert.not_before + valid
-    if !may || !signs || until <= c.now || until - c.now > CREDENTIAL_LIFE || until > cert.not_after { fail broken(AL_ILLEGAL, bad) }
-    let how = tls.SigScheme.from_code(code) ?? fail broken(AL_ILLEGAL, bad)
-    if !offers_signature(c, code) || !how.takes(key) { fail broken(AL_ILLEGAL, bad) }
-    let signed = std.bytes.Bytes.with_capacity(256 + leaf.len + end - start)
-    for _ in 0..64 { signed.push_byte(0x20) }
-    signed.push_str("TLS, server delegated credentials")
-    signed.push_byte(0)
-    signed.push_bytes(leaf)
-    signed.push_bytes(msg[start..end])
-    check_signature(how.alg(), key, leaf, signed.view_of(), of(msg, sig))?
-    let info = of(msg, spki)
-    let own: tls.PublicKey = if scheme == 0x0403 && info.len == 91 && std.bytes.starts_with(info, SPKI_P256) {
-        .P256 { point: std.bytes.Span { off: 26, len: 65 } }
-    } else if scheme == 0x0503 && info.len == 120 && std.bytes.starts_with(info, SPKI_P384) {
-        .P384 { point: std.bytes.Span { off: 23, len: 97 } }
-    } else if delegates(c, scheme) && !can_delegate(scheme) {
-        fail unsupported(AL_HANDSHAKE, "The server's delegated credential has a kind of key this browser can't check.")
-    } else { fail broken(AL_ILLEGAL, bad) }
-    // Only for the schemes the extension offered.
-    if !delegates(c, scheme) { fail broken(AL_ILLEGAL, bad) }
-    c.delegate = std.slice.to_vec(info)
-    c.delegate_scheme = scheme
-    c.key = .Some(own)
-}
-
-priv fn delegates(c: Conn, scheme: u16) -> bool {
-    let .Some(l) = c.look else { return false }
-    for e in l.exts {
-        if e.code != EXT_DELEGATED { continue }
-        let at: u64 = 2
-        while at + 2 <= e.body.len() {
-            if std.bytes.load_u16_be(e.body.view_of(), at) == scheme { return true }
-            at += 2
-        }
-    }
-    false
 }

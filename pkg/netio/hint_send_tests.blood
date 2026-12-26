@@ -44,9 +44,9 @@ test "a subresource's hints lie where Blink's table puts their names" {
     assert order_of(hinted("chrome_154", req, 0)).starts_with("sec-ch-ua-full-version-list sec-ch-ua-platform viewport-width device-memory sec-ch-ua sec-ch-dpr sec-ch-ua-model sec-ch-ua-mobile sec-ch-ua-form-factors sec-ch-ua-bitness sec-ch-ua-wow64 sec-ch-ua-arch sec-ch-prefers-reduced-transparency sec-ch-ua-full-version sec-ch-viewport-width downlink sec-ch-viewport-height ect sec-ch-device-memory sec-ch-prefers-reduced-motion dpr sec-ch-prefers-color-scheme user-agent rtt sec-ch-ua-platform-version accept sec-fetch-site sec-fetch-mode sec-fetch-dest")
 }
 
-test "no hints for other families, another User-Agent, insecure origins and workers" {
+test "no hints without a profile, under another User-Agent, insecure origins and workers" {
     let req = Request { url: "https://a.test/p", mode: .Navigate, dest: .Document, hints: .Some(everything()) }
-    for profile in ["firefox_148", "safari_27_2", ""] { assert !order_of(hinted(profile, req, ALL)).contains("sec-ch-") }
+    assert !order_of(hinted("", req, ALL)).contains("sec-ch-")
     assert !order_of(hinted("chrome_154", req, ALL, 0, false, "Mine")).contains("sec-ch-")
     let plain = Request { url: "http://a.test/p", mode: .Navigate, dest: .Document }
     assert !order_of(hinted("chrome_154", plain, ALL)).contains("sec-ch-")

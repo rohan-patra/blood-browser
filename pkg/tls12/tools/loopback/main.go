@@ -13,11 +13,9 @@ import (
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/asn1"
 	"encoding/binary"
 	"encoding/pem"
 	"flag"
@@ -30,12 +28,9 @@ import (
 	"time"
 
 	"github.com/andybalholm/brotli"
-	"github.com/klauspost/compress/zstd"
 )
 
 const host = "site.example.test"
-
-var delegationUsage = pkix.Extension{Id: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 44363, 44}, Value: []byte{5, 0}}
 
 func must[T any](v T, err error) T {
 	if err != nil {
@@ -79,15 +74,9 @@ func generate(dir string) {
 		write(name, must(x509.CreateCertificate(rand.Reader, t, ca, key.Public(), caKey)), key)
 	}
 	same := func(*x509.Certificate) {}
-	delegating := func(usage x509.KeyUsage) func(*x509.Certificate) {
-		return func(t *x509.Certificate) { t.KeyUsage, t.ExtraExtensions = usage, []pkix.Extension{delegationUsage} }
-	}
 	leaf("good", p256(), root, rootKey, same)
 	leaf("wrong", p256(), root, rootKey, func(t *x509.Certificate) { t.DNSNames = []string{"other.example.test"} })
 	leaf("untrusted", p256(), other, otherKey, same)
-	leaf("delegating", p256(), root, rootKey, delegating(x509.KeyUsageDigitalSignature))
-	leaf("delegating-no-usage", p256(), root, rootKey, delegating(0))
-	leaf("delegating-bad-usage", p256(), root, rootKey, delegating(x509.KeyUsageKeyEncipherment))
 	leaf("p521", must(ecdsa.GenerateKey(elliptic.P521(), rand.Reader)), root, rootKey, same)
 	leaf("mldsa", must(mldsa.GenerateKey(mldsa.MLDSA44())), root, rootKey, same)
 }
@@ -115,14 +104,12 @@ func compressed(msg []byte, how string, declare, inflate int) []byte {
 	whole := append(bytes.Clone(body), make([]byte, inflate)...)
 	var out bytes.Buffer
 	var w io.WriteCloser
-	alg := map[string]uint16{"zlib": 1, "brotli": 2, "zstd": 3}[how]
+	alg := map[string]uint16{"zlib": 1, "brotli": 2}[how]
 	switch how {
 	case "zlib":
 		w = zlib.NewWriter(&out)
 	case "brotli":
 		w = brotli.NewWriter(&out)
-	case "zstd":
-		w = must(zstd.NewWriter(&out))
 	}
 	must(w.Write(whole))
 	must(0, w.Close())
@@ -136,48 +123,18 @@ func compressed(msg []byte, how string, declare, inflate int) []byte {
 	return append(u24([]byte{25}, len(m)), m...)
 }
 
-// delegate makes a delegated credential (RFC 9345) for leaf, as the leaf's certificate extension.
-func delegate(leaf tls.Certificate, fault string) ([]byte, *ecdsa.PrivateKey) {
-	key := p256()
-	cert := must(x509.ParseCertificate(leaf.Certificate[0]))
-	life := time.Since(cert.NotBefore) + 24*time.Hour
-	switch fault {
-	case "expired":
-		life = time.Since(cert.NotBefore) - time.Minute
-	case "long":
-		life = time.Since(cert.NotBefore) + 8*24*time.Hour
-	}
-	spki := must(x509.MarshalPKIXPublicKey(key.Public()))
-	cred := binary.BigEndian.AppendUint32(nil, uint32(life/time.Second))
-	cred = binary.BigEndian.AppendUint16(cred, 0x0403)
-	cred = append(cred, byte(len(spki)>>16), byte(len(spki)>>8), byte(len(spki)))
-	cred = append(cred, spki...)
-	cred = binary.BigEndian.AppendUint16(cred, 0x0403)
-	signed := bytes.Repeat([]byte{0x20}, 64)
-	signed = append(signed, "TLS, server delegated credentials\x00"...)
-	signed = append(append(signed, leaf.Certificate[0]...), cred...)
-	digest := sha256.Sum256(signed)
-	sig := must(leaf.PrivateKey.(*ecdsa.PrivateKey).Sign(rand.Reader, digest[:], crypto.SHA256))
-	if fault == "signature" {
-		sig[len(sig)-1] ^= 1
-	}
-	cred = append(binary.BigEndian.AppendUint16(cred, uint16(len(sig))), sig...)
-	ext := binary.BigEndian.AppendUint16(nil, 34)
-	return append(binary.BigEndian.AppendUint16(ext, uint16(len(cred))), cred...), key
-}
-
 func main() {
 	gen := flag.String("gen", "", "make the certificates in this directory")
 	dir := flag.String("dir", ".", "where the certificates are")
 	name := flag.String("cert", "good", "the leaf to present")
 	groups := flag.String("groups", "", "the only groups to accept: x25519,p256,p384,p521,mlkem")
 	only12 := flag.Bool("tls12", false, "TLS 1.2 at most")
-	compress := flag.String("compress", "", "send the certificate compressed: zlib, brotli or zstd")
+	compress := flag.String("compress", "", "send the certificate compressed: zlib or brotli")
 	declare := flag.Int("declare", 0, "the length a compressed certificate claims")
 	inflate := flag.Int("inflate", 0, "zero bytes packed after a compressed certificate")
 	corrupt := flag.Bool("corrupt", false, "corrupt the ML-KEM ciphertext")
 	alps := flag.Bool("alps", false, "negotiate ALPS")
-	credential := flag.String("credential", "", "use a delegated credential: valid, expired, long or signature")
+	unasked := flag.Bool("unasked", false, "add a certificate extension the client did not offer")
 	flag.Parse()
 	if *gen != "" {
 		generate(*gen)
@@ -197,16 +154,11 @@ func main() {
 		}
 		config.CurvePreferences = append(config.CurvePreferences, id)
 	}
-	var ext []byte
-	if *credential != "" {
-		var key *ecdsa.PrivateKey
-		ext, key = delegate(leaf, *credential)
-		tls.TestHooks.Signer, tls.TestHooks.SignerScheme = key, tls.ECDSAWithP256AndSHA256
-	}
-	if *credential != "" || *compress != "" {
+	if *unasked || *compress != "" {
 		tls.TestHooks.Certificate = func(msg []byte) []byte {
-			if ext != nil {
-				msg = certificate(leaf.Certificate, ext)
+			if *unasked {
+				// delegated_credential, which Chrome never offers.
+				msg = certificate(leaf.Certificate, []byte{0, 34, 0, 0})
 			}
 			if *compress != "" {
 				msg = compressed(msg, *compress, *declare, *inflate)

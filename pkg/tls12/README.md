@@ -41,8 +41,7 @@ offers both versions, with an X25519 share. No retry on an unauthenticated versi
 alert, extra TCP connection or fallback to an older protocol. A TLS 1.3 HelloRetryRequest
 can change the share or supply a cookie once on the same connection.
 
-- ECDHE X25519, P-256 or P-384, and P-521 (from `pkg/webcrypto`) under a profile that offers it:
-  no P-521 certificates or signatures. A group, signature or suite a profile offers and this
+- ECDHE X25519, P-256 or P-384. A group, signature or suite a profile offers and this
   client lacks fails with an error naming it; [docs/PROFILES.md](../../docs/PROFILES.md) lists them.
   TLS 1.2 ECDHE_RSA and ECDHE_ECDSA with AES-128-GCM,
   AES-256-GCM and ChaCha20-Poly1305; TLS 1.3 has the corresponding three AEAD suites.
@@ -102,11 +101,11 @@ on both versions for a loopback IP SAN and Certificate errors for a mismatched S
 
 `loopback.py` covers what a browser profile negotiates, against Go's `crypto/tls` on
 loopback (the OpenSSL used by `matrix.py` has no X25519MLKEM768): the hybrid handshake,
-hello retry, compressed certificates up to their limits, ALPS under both codes, delegated
-credentials, a corrupted ML-KEM ciphertext, resumption before and after a profile change,
-and wrong-host and untrusted certificates under each profile family. It builds the server
-itself, patching into a copy of `crypto/tls` what Go lacks. The first run fetches two Go
-modules.
+hello retry, compressed certificates up to their limits, ALPS under both codes, an
+unsolicited certificate extension, a corrupted ML-KEM ciphertext, resumption before and
+after a profile change, and wrong-host and untrusted certificates under an old and a new
+release. It builds the server itself, patching into a copy of `crypto/tls` what Go lacks.
+The first run fetches one Go module.
 
 `tools/record.py /tmp/bb-tls12-probe` (run with Python 3) emits new replay fixtures
 for [recorded_tests.blood](recorded_tests.blood). They contain only test server

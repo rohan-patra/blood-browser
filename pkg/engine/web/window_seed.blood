@@ -37,7 +37,7 @@ priv fn use_window_seed(mut p: Page) -> bool {
         // The template has desktop, secure-context bindings with WebMCP
         // disabled, and is our own browser: a profile has other members.
         // Recheck even for a copy made before options arrived.
-        if p.host.tools.browser.is_some() || p.host.tools.touch || p.host.platform.model_context { return false }
+        if p.host.tools.browser || p.host.tools.touch || p.host.platform.model_context { return false }
         if p.host.doc.url.starts_with("http:") && !WindowOrWorkerGlobalScope_is_secure_context(p.host.doc) { return false }
         frame_exchange(mut p.runtimes, mut p.seed.ready)
         // Prepared before anybody knew how deep this page may go.
@@ -75,5 +75,5 @@ priv fn take_sheet(mut h: Host) -> css.UaCache {
 /// Refill at most once while waiting for a top-level response. Recheck
 /// document type, origin and device settings at use, not at request time.
 pub fn Page.prepare_navigation(mut p: Page, source: WindowSeed) {
-    if p.top == 0 && p.host.tools.browser.is_none() && !p.host.tools.touch && !p.host.platform.model_context { source.instantiate(mut p.seed) }
+    if p.top == 0 && !p.host.tools.browser && !p.host.tools.touch && !p.host.platform.model_context { source.instantiate(mut p.seed) }
 }

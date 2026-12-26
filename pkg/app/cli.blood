@@ -79,7 +79,7 @@ priv fn page_spec() -> cli.Spec {
     option(mut s, "cookie", "b", "name=value (repeatable)")
     option(mut s, "cookie-file", "", "JSON object or array, Netscape file or name=value lines")
     option(mut s, "user-agent", "A", "User-Agent header")
-    option(mut s, "profile", "", "Look like a browser: chrome, firefox, safari, ... (see profiles); none for our own")
+    option(mut s, "profile", "", "Look like Chrome: chrome or a version (see profiles); none for our own")
     option(mut s, "language", "", "Accept-Language header")
     option(mut s, "proxy", "", "HTTP(S) or SOCKS5 proxy URL")
     option(mut s, "no-proxy", "", "Comma-separated hosts to bypass proxy")

@@ -133,9 +133,8 @@ pub fn DeprecatedStorageQuota_request_quota(mut rt: js.Runtime, bytes: u64, done
 }
 
 // -- The PDF viewer: the HTML standard's "PDF viewing support" --------------------------------------
-// Desktop browsers say they have one, so a profile of one must. Without a profile, and for iOS Safari,
-// the lists are there and empty: we show no PDF, and pages offer a link instead when told so.
-// The standard fixes every name, so the profiles don't differ.
+// Desktop Chrome says it has one, so a profile must. Without a profile the lists are there and empty:
+// we show no PDF, and pages offer a link instead when told so.
 priv const PDF_NAMES: [str; 5] = ["PDF Viewer", "Chrome PDF Viewer", "Chromium PDF Viewer", "Microsoft Edge PDF Viewer", "WebKit built-in PDF"]
 priv const PDF_TYPES: [str; 2] = ["application/pdf", "text/pdf"]
 pub struct Plugin { pub name: str = "" }
@@ -159,12 +158,12 @@ priv fn pdf_make(mut rt: js.Runtime) {
     }
 }
 priv fn pdf_plugin(mut rt: js.Runtime, i: u32) -> Handle {
-    if !pdf_viewer(rt.host) || i >= 5 { return NO_HANDLE }
+    if !rt.host.tools.browser || i >= 5 { return NO_HANDLE }
     pdf_make(mut rt)
     rt.host.platform.realm.pdf[i].0
 }
 priv fn pdf_type(mut rt: js.Runtime, i: u32) -> Handle {
-    if !pdf_viewer(rt.host) || i >= 2 { return NO_HANDLE }
+    if !rt.host.tools.browser || i >= 2 { return NO_HANDLE }
     pdf_make(mut rt)
     rt.host.platform.realm.pdf[5 + i].0
 }
@@ -178,21 +177,21 @@ priv fn pdf_type_named(mut rt: js.Runtime, name: str) -> Handle {
 }
 priv fn pdf_names(rt: js.Runtime, names: [str]) -> Vec<str> {
     let out: Vec<str> = []
-    if pdf_viewer(rt.host) { for n in names { out.push(base.own(n)) } }
+    if rt.host.tools.browser { for n in names { out.push(base.own(n)) } }
     out
 }
 
-pub fn NavigatorPlugins_pdf_viewer_enabled(rt: js.Runtime) -> bool { pdf_viewer(rt.host) }
+pub fn NavigatorPlugins_pdf_viewer_enabled(rt: js.Runtime) -> bool { rt.host.tools.browser }
 pub fn NavigatorPlugins_plugins(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_PLUGIN_ARRAY) }
 pub fn NavigatorPlugins_mime_types(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_MIME_TYPE_ARRAY) }
 
 pub fn PluginArray_refresh() {}
-pub fn PluginArray_length(rt: js.Runtime) -> u32 { if pdf_viewer(rt.host) { 5 } else { 0 } }
+pub fn PluginArray_length(rt: js.Runtime) -> u32 { if rt.host.tools.browser { 5 } else { 0 } }
 pub fn PluginArray_item(mut rt: js.Runtime, index: u32) -> Handle { pdf_plugin(mut rt, index) }
 pub fn PluginArray_named_item(mut rt: js.Runtime, name: str) -> Handle { pdf_plugin_named(mut rt, name) }
 pub fn PluginArray_named_keys(rt: js.Runtime) -> Vec<str> { pdf_names(rt, PDF_NAMES) }
 
-pub fn MimeTypeArray_length(rt: js.Runtime) -> u32 { if pdf_viewer(rt.host) { 2 } else { 0 } }
+pub fn MimeTypeArray_length(rt: js.Runtime) -> u32 { if rt.host.tools.browser { 2 } else { 0 } }
 pub fn MimeTypeArray_item(mut rt: js.Runtime, index: u32) -> Handle { pdf_type(mut rt, index) }
 pub fn MimeTypeArray_named_item(mut rt: js.Runtime, name: str) -> Handle { pdf_type_named(mut rt, name) }
 pub fn MimeTypeArray_named_keys(rt: js.Runtime) -> Vec<str> { pdf_names(rt, PDF_TYPES) }

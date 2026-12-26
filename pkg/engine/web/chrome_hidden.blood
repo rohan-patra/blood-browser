@@ -1,12 +1,12 @@
 /// What we have and retail Chrome doesn't. Pages ask what exists before they ask what it does, so
-/// with a Chromium profile these names are absent. Measured on Chrome 159 on Linux.
+/// with a Chrome profile these names are absent. Measured on Chrome 159 on Linux.
 namespace web
 
 priv const CHROME_ON_MAC: bool = std.os.target() is .MacOs
 
 /// Whether Chrome lacks this whole interface.
 pub fn chrome_hides(h: Host, name: str) -> bool {
-    if !chromium(h) { return false }
+    if !h.tools.browser { return false }
     let scope = h.platform.realm.worker_cls
     match name {
         "CSSStyleProperties" | "CSSColorValue" | "CSSRGB" | "CSSHSL" | "CSSHWB" | "CSSLab" | "CSSLCH" |
@@ -25,7 +25,7 @@ pub fn chrome_hides(h: Host, name: str) -> bool {
 
 /// Whether Chrome lacks this member of interface `cls`, which it otherwise has.
 pub fn chrome_hides_member(h: Host, cls: u16, name: str) -> bool {
-    if !chromium(h) { return false }
+    if !h.tools.browser { return false }
     let at: str = IFACES[cls].name
     // `<svg>` takes none of the window's handlers that `<body>` takes.
     if at == "SVGSVGElement" { return name.starts_with("on") }
@@ -85,21 +85,21 @@ priv fn chrome_window_only(h: Host, at: str, name: str) -> bool {
 /// Where the members every worker scope shares go. Chrome keeps them on
 /// `WorkerGlobalScope.prototype`; we otherwise make them the global's own.
 pub fn chrome_worker_scope(mut rt: js.Runtime) -> js.Value {
-    if !chromium(rt.host) { return rt.global() }
+    if !rt.host.tools.browser { return rt.global() }
     prototype(mut rt, CLS_WORKER_GLOBAL_SCOPE)
 }
 
 /// Chrome's style objects are plain `CSSStyleDeclaration`s: there is no `CSSStyleProperties`, and
 /// `cssFloat` is on the one prototype. `p` and `c` are that interface's.
 pub fn chrome_style_float(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value) {
-    if cls != CLS_CSS_STYLE_DECLARATION || !chromium(rt.host) { return }
+    if cls != CLS_CSS_STYLE_DECLARATION || !rt.host.tools.browser { return }
     web.bind.members(mut rt, CLS_CSS_STYLE_PROPERTIES, p, c, false)
 }
 
 /// What the engine itself defines and Chrome doesn't. `SharedArrayBuffer` is a global only for an
 /// isolated page; `WebAssembly.Memory` makes its buffers anyway.
 pub fn chrome_hide_intrinsics(mut rt: js.Runtime) {
-    if !chromium(rt.host) { return }
+    if !rt.host.tools.browser { return }
     let g = rt.global()
     chrome_delete(mut rt, g, "ShadowRealm")
     if !WindowOrWorkerGlobalScope_cross_origin_isolated() { chrome_delete(mut rt, g, "SharedArrayBuffer") }
@@ -125,7 +125,7 @@ priv fn chrome_delete_in(mut rt: js.Runtime, owner: str, proto: bool, name: str)
 /// Chrome's timer functions are enumerable, the `clear` ones take no argument for certain, and a
 /// worker has them, with `structuredClone`, on `WorkerGlobalScope.prototype`.
 pub fn chrome_timers(mut rt: js.Runtime) {
-    if !chromium(rt.host) { return }
+    if !rt.host.tools.browser { return }
     let g = rt.global()
     let to = if rt.host.platform.realm.worker_cls == 0 { g } else { chrome_worker_scope(mut rt) }
     for name in ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "structuredClone"] {

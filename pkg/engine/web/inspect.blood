@@ -92,8 +92,8 @@ pub linear struct Tools {
     pub language: str = ""
     pub platform: str = ""
     pub client_hints: std.json.Value = .Null
-    /// The browser whose names `navigator` gives, none for our own. Set by `identify`.
-    pub browser: Option<profile.Family> = .None
+    /// Whether `navigator` gives the names of a profile's browser rather than our own. Set by `identify`.
+    pub browser: bool = false
     pub vendor: str = ""
     /// The profile's `navigator.platform`. Kept apart from `platform`, which automation overrides.
     pub own_platform: str = ""

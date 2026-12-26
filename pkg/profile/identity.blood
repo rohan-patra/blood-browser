@@ -6,52 +6,24 @@ priv const MAC: bool = std.os.target() is .MacOs
 /// One entry of `Sec-CH-UA`.
 pub struct Brand { pub name: str, pub version: str }
 
-pub fn Profile.is_chromium(p: Profile) -> bool { p.family is .Chrome | .Brave }
-
 pub fn Profile.user_agent(p: Profile) -> str {
-    let v = p.major
-    match p.family {
-        .Chrome | .Brave => {
-            let os = if MAC { "Macintosh; Intel Mac OS X 10_15_7" } else { "X11; Linux x86_64" }
-            "Mozilla/5.0 ($os) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$v.0.0.0 Safari/537.36"
-        }
-        .Firefox => {
-            let os = if MAC { "Macintosh; Intel Mac OS X 10.15" } else { "X11; Linux x86_64" }
-            "Mozilla/5.0 ($os; rv:$v.0) Gecko/20100101 Firefox/$v.0"
-        }
-        .Safari => "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/$v.${p.minor} Safari/605.1.15"
-        .SafariIos => {
-            // From version 26 on Safari no longer tells the system's version.
-            let os = if v >= 26 { "18_6" } else { "${v}_${p.minor}" }
-            "Mozilla/5.0 (iPhone; CPU iPhone OS $os like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/$v.${p.minor} Mobile/15E148 Safari/604.1"
-        }
-    }
+    let os = if MAC { "Macintosh; Intel Mac OS X 10_15_7" } else { "X11; Linux x86_64" }
+    "Mozilla/5.0 ($os) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${p.major}.0.0.0 Safari/537.36"
 }
 
 /// `navigator.platform`.
-pub fn Profile.platform(p: Profile) -> str {
-    match p.family {
-        .Safari => "MacIntel"
-        .SafariIos => "iPhone"
-        _ => if MAC { "MacIntel" } else { "Linux x86_64" }
-    }
-}
+pub fn Profile.platform(p: Profile) -> str { if MAC { "MacIntel" } else { "Linux x86_64" } }
 
 /// `navigator.vendor`.
-pub fn Profile.vendor(p: Profile) -> str {
-    match p.family { .Chrome | .Brave => "Google Inc.", .Firefox => "", _ => "Apple Computer, Inc." }
-}
+pub fn Profile.vendor(p: Profile) -> str { "Google Inc." }
 
 /// `Sec-CH-UA-Platform` without its quotes.
-pub fn Profile.hint_platform(p: Profile) -> str {
-    if MAC || !p.is_chromium() { "macOS" } else { "Linux" }
-}
+pub fn Profile.hint_platform(p: Profile) -> str { if MAC { "macOS" } else { "Linux" } }
 
 /// The brands in the order Chromium gives them, which follows from the version alone
 /// (components/embedder_support/user_agent_utils.cc). `version` is the major one, or the full one
-/// for the full version list. Empty outside Chromium.
+/// for the full version list.
 pub fn Profile.brands(p: Profile, full: bool) -> Vec<Brand> {
-    if !p.is_chromium() { return [] }
     let marks: [str; 11] = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"]
     let odd: [str; 3] = ["8", "99", "24"]
     let orders: [[u64; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
@@ -62,7 +34,7 @@ pub fn Profile.brands(p: Profile, full: bool) -> Vec<Brand> {
     let all: [(str, str); 3] = [
         ("Not${marks[n % 11]}A${marks[(n + 1) % 11]}Brand", fake)
         ("Chromium", own.clone())
-        (if p.family is .Brave { "Brave" } else { "Google Chrome" }, own.clone())
+        ("Google Chrome", own.clone())
     ]
     let order = orders[n % 6]
     let out: Vec<Brand> = []
@@ -72,7 +44,7 @@ pub fn Profile.brands(p: Profile, full: bool) -> Vec<Brand> {
     out
 }
 
-/// `Sec-CH-UA`, or "" outside Chromium.
+/// `Sec-CH-UA`.
 pub fn Profile.sec_ch_ua(p: Profile) -> str {
     let out = ""
     for b in p.brands(false) {
@@ -83,9 +55,7 @@ pub fn Profile.sec_ch_ua(p: Profile) -> str {
 }
 
 /// What `navigator.userAgentData` is made of, as JSON in the shape of CDP's `UserAgentMetadata`.
-/// "" outside Chromium, where the object doesn't exist.
 pub fn Profile.client_hints(p: Profile) -> str {
-    if !p.is_chromium() { return "" }
     let list = brands_json(p.brands(false))
     let long = brands_json(p.brands(true))
     let arch = if MAC { "arm" } else { "x86" }

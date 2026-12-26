@@ -298,7 +298,6 @@ priv fn function_text(mut rt: Runtime, f: Value) -> Value {
         return rt.str_wtf8(text)
     }
     let name = if rt.class_of(f) == CLASS_NATIVE { rt.to_utf8(rt.hidden(f, 1)) } else { "" }
-    if rt.native_lines { return rt.str("function $name() {\n    [native code]\n}") }
     rt.str("function $name() { [native code] }")
 }
 
