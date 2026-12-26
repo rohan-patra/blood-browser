@@ -315,7 +315,7 @@ priv fn take_turn(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut page: web
     let _ = page.pump(by)
 }
 
-priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed) -> (u64, bool) needs { std.tasks.Tasks, Replies } {
+priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed) -> (u64, bool) needs { std.sys.Env, std.tasks.Tasks, Replies } {
     if j_str(open,"op") == "install" {
         let handle = move io
         let result = app_install(mut handle,open) ?? "{}"
@@ -331,6 +331,8 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     // Before the first realm: what `navigator` and `window` have depends on the browser.
     page.host.tools.identify(config.profile, config.user_agent)
     page.host.adopt_screen()
+    set_locale(mut page, config.language)
+    start_zone(mut page, std.sys.Env.var("TZ") ?? "")
     page.prepare_navigation(window)
     page.lend_sheet(mut window)
     page.host.tools.connect(out.share(), .Some(web.Relay.new(sinks.sink(), move events)))

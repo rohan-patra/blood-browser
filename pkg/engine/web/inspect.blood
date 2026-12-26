@@ -91,6 +91,8 @@ pub linear struct Tools {
     /// What `navigator` says instead of the truth, "" for that.
     pub agent: str = ""
     pub language: str = ""
+    /// What `TZ` named at the start; "" is UTC.
+    pub home_zone: str = ""
     pub platform: str = ""
     pub client_hints: std.json.Value = .Null
     /// Whether `navigator` gives the names of a profile's browser rather than our own. Set by `identify`.
@@ -335,11 +337,12 @@ priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
     .None
 }
 
-/// Use the time zone `name` from now on, "" for UTC. False when there is no such zone. A link's name
+/// Use the time zone `name` from now on, "" for the one it started in. False when there is no such zone. A link's name
 /// stands for its zone, as in Chrome.
 pub fn Page.set_zone(mut p: Page, name: str) -> bool {
+    let name = if name == "" { p.host.tools.home_zone.clone() } else { base.own(name) }
     let zone = js.date.Zone.utc()
-    let label = base.own(name)
+    let label = name.clone()
     if name != "" && name != "UTC" {
         if name.len() > 255 || name.starts_with("/") { return false }
         for c in name.chars() { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ':' || c == '_' || c == '-' || c == '+' || c == '/') { return false } }

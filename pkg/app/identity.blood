@@ -39,3 +39,8 @@ priv fn profile_from_env(args: [str], given: str) -> str needs { std.sys.Env } f
     if args.any({ a => a == "--profile" || a.starts_with("--profile=") }) { return base.own(given) }
     env_profile()?
 }
+
+/// With a Chrome profile the zone is the one `TZ` names, as in Chrome: unset or unknown leaves UTC.
+priv fn start_zone(mut p: web.Page, tz: str) {
+    if p.host.tools.browser && p.set_zone(tz) { p.host.tools.home_zone = base.own(tz) }
+}

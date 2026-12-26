@@ -21,6 +21,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
     let replay_io = job.clock_ms > 0.0 && !job.seed.is_empty() && std.sys.Env.var("BLOOD_REPLAY_IO") == .Some("1")
     let cap = std.num.parse_u64(std.sys.Env.var("BLOOD_DATA_CAP") ?? "") ?? 150
     let trace_turns = job.timings && std.sys.Env.var("BLOOD_LOAD_TRACE") == .Some("1")
+    let tz = std.sys.Env.var("TZ") ?? ""
     config.trace_transport = trace_turns
     let ready = std.perf.now_ns()
     let prime = !cache.has_ua() && job.what is .Screenshot | .Markdown | .Text
@@ -32,7 +33,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
         let (ua, parse_us) = move prepared
         cache.prime(move ua)
         let up = std.perf.now_ns()
-        let (r,finished_io) = run_job(job, move io, mut cache,false,replay,replay_io,trace_turns,cap)
+        let (r,finished_io) = run_job(job, move io, mut cache,false,replay,replay_io,trace_turns,tz,cap)
         finished_io.close()
         if job.timings {
             if prime { r.timings.push(Timing { stage: "ua prepare", us:parse_us }) }
@@ -48,7 +49,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
 }
 
 /// A job on a page of its own. Holds no host service: everything outside goes through `io`.
-priv fn run_job(job: Job, move io: net.Handle, mut cache: web.WorkerFonts, retained:bool, replay:bool, replay_io:bool, trace_turns:bool, cap:u64 = 150) -> (Output,net.Handle) needs { std.tasks.Tasks } {
+priv fn run_job(job: Job, move io: net.Handle, mut cache: web.WorkerFonts, retained:bool, replay:bool, replay_io:bool, trace_turns:bool, tz:str, cap:u64 = 150) -> (Output,net.Handle) needs { std.tasks.Tasks } {
     let share = !job.prefer_markdown && job.session_jar.is_some() && !job.insecure && job.proxy.is_empty() && job.headers.is_empty()
     if share && !retained && !job.session_cache.is_empty() { io.send(.RestoreHttp(job.session_cache.clone())) }
     if job.session_jar is .Some(jar) { io.send(.LoadCookies(jar.clone())) }
@@ -69,6 +70,8 @@ priv fn run_job(job: Job, move io: net.Handle, mut cache: web.WorkerFonts, retai
     // Use the same identity in script feature selection and HTTP requests.
     page.host.tools.identify(job.profile, job.user_agent)
     page.host.adopt_screen()
+    set_locale(mut page, job.accept_language)
+    start_zone(mut page, tz)
     page.host.borrow_fonts(mut cache)
     let reuse = cache.scripts.enabled && job.session_ticket != 0 && share && job.cookies.is_empty()
     if reuse { std.mem.swap(mut page.host.script_cache, mut cache.scripts) }
@@ -95,7 +98,7 @@ priv fn run_job(job: Job, move io: net.Handle, mut cache: web.WorkerFonts, retai
 }
 
 /// Unlike a one-shot CLI job the service has an I/O task standing by.
-priv fn render_pooled(job:Job, move io:net.Handle, mut cache:web.WorkerFonts) -> (Output,net.Handle)
+priv fn render_pooled(job:Job, move io:net.Handle, mut cache:web.WorkerFonts, tz:str) -> (Output,net.Handle)
     needs { std.sys.Clock, std.tasks.Tasks } {
     let start = std.perf.now_ns()
     if job.width == 0 || job.height == 0 || job.width > 1_000_000 || job.height > 1_000_000
@@ -110,7 +113,7 @@ priv fn render_pooled(job:Job, move io:net.Handle, mut cache:web.WorkerFonts) ->
     // Parsed author data never crosses a session or network-policy boundary.
     cache.begin_assets(hit,job.session_ticket!=0 && job.session_jar.is_some())
     let replay = cache.replay_tasks && job.clock_ms > 0.0 && !job.seed.is_empty()
-    let (out,pipe) = run_job(job,move io,mut cache,hit,replay,false,false)
+    let (out,pipe) = run_job(job,move io,mut cache,hit,replay,false,false,tz)
     let keep = out.ok() && out.session_jar.is_some()
     pipe.send(.ParkPage(if keep { job.session_ticket } else { 0 }))
     if job.timings {

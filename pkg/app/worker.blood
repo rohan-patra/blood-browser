@@ -141,7 +141,8 @@ pub fn worker_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, 
     if args.len()>3 && args[3]=="warm" {
         let scripts = std.sys.Env.var("BLOOD_JS_CACHE") != .Some("0")
         let replay = std.sys.Env.var("BLOOD_REPLAY_TASKS") == .Some("1")
-        return net.with_io(net.Config {}, { move io => page_loop(move io,max_output,scripts,replay) })
+        let tz = std.sys.Env.var("TZ") ?? ""
+        return net.with_io(net.Config {}, { move io => page_loop(move io,max_output,scripts,replay,tz) })
     }
     // An empty frame says we are up.
     if !write_frame([]) { return 0 }
@@ -165,7 +166,7 @@ pub fn worker_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, 
     }
 }
 
-priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool) -> u8 needs { std.sys.Clock, std.tasks.Tasks, Sys } {
+priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool,tz:str) -> u8 needs { std.sys.Clock, std.tasks.Tasks, Sys } {
     let io = move pipe
     let head: [u8; 4] = [0; 4]
     let fonts = web.WorkerFonts.new(true)
@@ -185,7 +186,7 @@ priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool) 
                 Job.decode(text)?
             }
             let out = if move parsed is .Some(job) {
-                let (o,next) = render_pooled(job,move io,mut fonts)
+                let (o,next) = render_pooled(job,move io,mut fonts,tz)
                 io = move next
                 move o
             } else { Output.failed(.BadJob, "the job didn't decode") }

@@ -170,7 +170,7 @@ priv fn ic_init(mut rt: Runtime, n: u32, x: Value, o: Value, mode: u32) -> IC fa
         fail rt.type_error("Invalid options object")
     }
     let _ = ic_choose(mut rt,o,"localeMatcher","lookup","best fit")?
-    let tag: str = if rt.host.tools.language.is_empty() { "en-US" } else { rt.host.tools.language.clone() }
+    let tag: str = web.NavigatorLanguage_language(rt)
     if ic_id(tag) == 9999 { tag = "en-US" }
     for t in tags {
         if ic_id(t) != 9999 { tag = t.clone(); break }
