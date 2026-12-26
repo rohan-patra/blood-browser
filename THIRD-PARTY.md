@@ -24,6 +24,8 @@ The [MIT licence](LICENSE) covers our own code. What comes from others keeps its
 
 The font code is ours. Its fitting and shaping rules follow the behaviour of FreeType and HarfBuzz.
 
+The daylight saving rules in `pkg/engine/js/zone_rules.blood` are from [tzdata](https://www.iana.org/time-zones) 2026b, which is public domain.
+
 **On the website and in the tests**
 
 | What | Where | Terms |
