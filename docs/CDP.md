@@ -115,7 +115,7 @@ Rules that keep it whole: a command's function answers `Some(json)`, or `None` w
 - **Screenshots** in WebP are lossless; a `quality` below 100 only coarsens colours.
 - **Refused with an error**: vision deficiencies, automatic dark mode, sensors, idle state, virtual time, page scales other than 1, pausing in the debugger.
 - **Missing**: targets for cross-site frames (they stay in the page's target), prerendering, DevTools windows, installed web apps, WebMCP, WebRTC, WebTransport.
-- `Browser.getVersion` says `Chrome/151` because both libraries read a version there. The `User-Agent` stays the engine's own, unless a [connection profile](PROFILES.md) or `--user-agent` says otherwise.
+- `Browser.getVersion` says `Chrome/151` because both libraries read a version there; with a connection profile it says that Chrome's full version, as does WebDriver's `browserVersion`. The `User-Agent` stays the engine's own, unless a [connection profile](PROFILES.md) or `--user-agent` says otherwise.
 - **Commands of our own:** `Blood.setProfile {profile}` changes a page's profile from its next document ([state is kept per profile](PROFILES.md#state-is-kept-per-profile)), `Blood.getProfiles` lists the names, and `Target.createBrowserContext` takes `bloodProfile`.
 
 ## Tests

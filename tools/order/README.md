@@ -18,10 +18,21 @@ suffix of its own.
 the hash. One that is really new lands among the rest, and that is dear: each function outside the block makes
 the kernel map 64 KB of its own. With 284 of them, 0.1 MB in all, after two hours of everybody's merges and
 before names were matched without the hash, a page process mapped 12 MB of code instead of 6. So make the list
-again before a release and after large changes, from a release build with symbols:
+again before a release and after large changes. Upstream records its list on a different build.
 
-    BLOOD_KEEP_SYMS=1 BLOOD_DIRECT_LD=0 BLOOD_CC=$PWD/tools/order/clang blood build pkg/app --release -o /tmp/bb
-    node tools/order/collect.mjs /tmp/bb tools/order/functions.txt      # 1 minute, Linux on x86-64
+`tools/upstream/sync.sh` keeps the fork's list and prints a reminder when upstream changes it. Record a new list
+from the branch that will ship, after its feature merges. On Linux x86-64 with Node 24, run from the checkout root:
+
+```sh
+PUPPETEER_SKIP_DOWNLOAD=1 npm ci --prefix tests/cdp
+order_build=$(mktemp -d)
+BLOOD_KEEP_SYMS=1 ./install.sh build --prefix "$order_build"
+node tools/order/collect.mjs "$order_build/bin/blood-browser" tools/order/functions.txt
+git add tools/order/functions.txt
+```
+
+Use an isolated `HOME` if the installer must not change your default Blood toolchain. Then rebuild without
+`BLOOD_KEEP_SYMS` to use the recorded order in the release binary.
 
 `collect.mjs` drives the browser through six kinds of use on the fixtures of `tests/cdp`: Puppeteer, Playwright,
 the raw protocol, pictures, WebDriver and the commands. `first_calls.py` stands in for the program and notes
