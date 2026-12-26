@@ -58,10 +58,7 @@ pub fn AudioBuffer_copy_from_channel(mut rt: js.Runtime, this: Handle, destinati
     let off = buffer_offset.to_u64()
     if source is .Some(from) && js.float_span(rt, destination) is .Some(to) {
         if off >= from.len { return }
-        for i in 0..std.num.min(to.len, from.len - off) {
-            let x = rt.load_float(from, off + i)
-            rt.store_float(to, i, x)
-        }
+        audio_move(mut rt, from, off, to, 0, std.num.min(to.len, from.len - off))
     }
 }
 
@@ -70,11 +67,15 @@ pub fn AudioBuffer_copy_to_channel(mut rt: js.Runtime, this: Handle, source: js.
     let off = buffer_offset.to_u64()
     if target is .Some(to) && js.float_span(rt, source) is .Some(from) {
         if off >= to.len { return }
-        for i in 0..std.num.min(from.len, to.len - off) {
-            let x = rt.load_float(from, i)
-            rt.store_float(to, off + i, x)
-        }
+        audio_move(mut rt, from, 0, to, off, std.num.min(from.len, to.len - off))
     }
+}
+
+/// Copies samples between views which may share memory: all are read before any is written.
+priv fn audio_move(mut rt: js.Runtime, from: js.FloatSpan, source: u64, to: js.FloatSpan, target: u64, n: u64) {
+    let held = Vec.with_capacity(n)
+    for i in 0..n { held.push(rt.load_float(from, source + i)) }
+    for i in 0..n { rt.store_float(to, target + i, held[i]) }
 }
 
 pub fn audio_exception(mut rt: js.Runtime, name: str, message: str) -> js.Value {

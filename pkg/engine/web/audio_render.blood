@@ -325,9 +325,11 @@ priv fn audio_state_task(mut rt: js.Runtime, h: Handle, what: u32, promise: js.V
         audio_catch_up(mut rt, c, true)
         rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
         rt.host.slots.base_audio_context.at[c].resumes.clear()
-        if rt.host.slots.base_audio_context.at[c].offline { audio_abandon_render(mut rt, c) }
+        let offline = rt.host.slots.base_audio_context.at[c].offline
+        if offline { audio_abandon_render(mut rt, c) }
         rt.resolve(promise, js.UNDEFINED)
-        if state != AUDIO_CLOSED { audio_statechange(mut rt, c) }
+        // A realtime context was closed by close() itself and has yet to say so.
+        if !offline || state != AUDIO_CLOSED { audio_statechange(mut rt, c) }
     } else if what == AUDIO_STATE_FINISH {
         // close() got here first and has rejected the rendering.
         if state == AUDIO_CLOSED { return }

@@ -116,6 +116,17 @@ pub fn AudioContext_close(mut rt: js.Runtime, this: Handle) -> js.Value fails { 
         fail dom_error(mut rt, "InvalidStateError", "Cannot close a closed AudioContext.")
     }
     let promise = rt.new_promise()
+    let c = this.ix
+    // As in Chrome, the context is closed before this returns, and what waited for a gesture fails.
+    audio_catch_up(mut rt, c, false)
+    rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
+    let waiting: Vec<js.Value> = []
+    for v in rt.host.slots.base_audio_context.at[c].resumes { waiting.push(v) }
+    for v in waiting {
+        let e = audio_exception(mut rt, "InvalidStateError", "AudioContext is closed.")
+        rt.reject(v, e)
+    }
+    rt.host.slots.base_audio_context.at[c].resumes.clear()
     audio_queue_state(mut rt, this, AUDIO_STATE_CLOSE, promise)
     promise
 }
