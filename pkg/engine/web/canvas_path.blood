@@ -180,28 +180,65 @@ pub fn CanvasPath_round_rect(mut rt: js.Runtime, this: Ref, x: f64, y: f64, w: f
 }
 
 priv const CV_TAU: f64 = 6.283185307179586
+/// Blink's `kTwoPiFloat`.
+priv const CV_TURN: f32 = 6.2831855
+
+priv fn cv_turns(v: f32) -> f32 { if v.abs() < CV_TURN { v } else { js.num.fmod(v.to_f64(), CV_TURN.to_f64()).to_f32() } }
+
+/// The point of the unit circle at `angle` as Skia has it: what is all but zero is zero.
+priv fn cv_unit(angle: f32) -> (f32, f32) {
+    let (c, s) = (angle.cos(), angle.sin())
+    (if c.abs() <= 1.0 / 4096.0 { 0.0 } else { c }, if s.abs() <= 1.0 / 4096.0 { 0.0 } else { s })
+}
+
+/// Whether Skia draws no curve between the ends of an arc, whatever its radius: they are all but the same
+/// point of the unit circle, the second the way round the sweep goes (`SkConic::BuildUnitArc`).
+priv fn cv_flat(from: f32, sweep: f32) -> bool {
+    let (a, b) = cv_unit(from)
+    let (c, d) = cv_unit(from + sweep)
+    let cross = a * d - b * c
+    a * c + b * d > 0.0 && cross.abs() <= 1.0 / 4096.0 && (if sweep > 0.0 { cross >= 0.0 } else { cross <= 0.0 })
+}
+
+/// Where an arc starts and how far it goes. Blink's `CanonicalizeAngle` and `AdjustEndAngle`, in f32 as
+/// there: the rounding decides what a whole number of turns or more draws.
+priv fn cv_sweep(start: f32, end: f32, ccw: bool) -> (f32, f32) {
+    let from = cv_turns(start)
+    if from < 0.0 {
+        from += CV_TURN
+        if from >= CV_TURN { from -= CV_TURN }
+    }
+    let to = end + (from - start)
+    if !ccw && to - from >= CV_TURN { to = from + CV_TURN }
+    else if ccw && from - to >= CV_TURN { to = from - CV_TURN }
+    else if !ccw && from > to { to = from + (CV_TURN - cv_turns(from - to)) }
+    else if ccw && from < to { to = from - (CV_TURN - cv_turns(to - from)) }
+    (from, to - from)
+}
+
 pub fn CanvasPath_arc(mut rt: js.Runtime, this: Ref, x: f64, y: f64, radius: f64, start: f64, end: f64, ccw: bool) fails { js.Throw } {
-    CanvasPath_ellipse(mut rt, this,x,y,radius,radius,0.0,start,end,ccw)?
+    cv_ellipse(mut rt, this,x,y,radius,radius,0.0,start,end,ccw,true)?
 }
 pub fn CanvasPath_ellipse(mut rt: js.Runtime, this: Ref, x: f64, y: f64, rx: f64, ry: f64, rotation: f64, start: f64, end: f64, ccw: bool) fails { js.Throw } {
-    if !x.is_finite() || !y.is_finite() || !rx.is_finite() || !ry.is_finite() || !rotation.is_finite() || !start.is_finite() || !end.is_finite() { return }
+    cv_ellipse(mut rt, this,x,y,rx,ry,rotation,start,end,ccw,false)?
+}
+priv fn cv_ellipse(mut rt: js.Runtime, this: Ref, x: f64, y: f64, rx: f64, ry: f64, rotation: f64, start: f64, end: f64, ccw: bool, circle: bool) fails { js.Throw } {
+    // Blink takes every argument as a float, and one too large for that draws nothing.
+    for v in [x, y, rx, ry, rotation, start, end] { if !v.to_f32().is_finite() { return } }
     if rx < 0.0 || ry < 0.0 { fail dom_error(mut rt, "IndexSizeError", if rx < 0.0 && ry == rx { "The radius provided ($rx) is negative." } else if rx < 0.0 { "The major-axis radius provided ($rx) is negative." } else { "The minor-axis radius provided ($ry) is negative." }) }
-    let sweep = end - start
-    if ccw {
-        if sweep <= -CV_TAU { sweep = -CV_TAU }
-        else if sweep > 0.0 { sweep -= (sweep / CV_TAU).ceil() * CV_TAU }
-    } else {
-        if sweep >= CV_TAU { sweep = CV_TAU }
-        else if sweep < 0.0 { sweep -= (sweep / CV_TAU).floor() * CV_TAU }
-    }
+    let (from, sweep) = cv_sweep(start.to_f32(), end.to_f32(), ccw)
+    // `arc()`, unlike `ellipse()`, takes angles that are equal as floats for an empty arc, whatever the sum
+    // above rounds to. A curve Skia leaves out must not be a segment here either: a stroke would make a
+    // miter spike of it.
+    if circle && start.to_f32() == end.to_f32() || sweep.abs() < 1.0 / 1024.0 && cv_flat(from, sweep) { sweep = 0.0 }
     cv_path_edit(mut rt.host.slots, this) { mut p, m =>
-        cv_arc(mut p,m,x,y,rx,ry,rotation,start,sweep)
+        cv_arc(mut p,m,x,y,rx,ry,rotation,from.to_f64(),sweep.to_f64())
     }
 }
 
 priv fn cv_arc(mut p: raster.Path, m: base.Affine, x: f64, y: f64, rx: f64, ry: f64, rotation: f64, start: f64, sweep: f64) {
     let i = p.pts.len()
-    p.ellipse_arc(x.to_f32(), y.to_f32(), rx.to_f32(), ry.to_f32(), rotation.to_f32(), start.sin().atan2(start.cos()).to_f32(), sweep.to_f32())
+    p.ellipse_arc(x.to_f32(), y.to_f32(), rx.to_f32(), ry.to_f32(), rotation.to_f32(), start.to_f32(), sweep.to_f32())
     for k in i..p.pts.len() { p.pts[k] = m.apply(p.pts[k].x,p.pts[k].y) }
 }
 

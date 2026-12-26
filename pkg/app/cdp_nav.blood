@@ -150,14 +150,22 @@ priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str, who
     retire_network(mut c,p,loader)
     put_workers_to_sleep(mut c, mut p)
     let i = c.frames.len()
-    while i > 1 { i -= 1; drop_frame(mut c, mut p, i.to_u32()) }
+    // With another window open the page's `Host` stays, and a shared worker may go on for that one: its
+    // record stays, for `sync_workers` to judge.
+    let others = p.host.tops.any({ t => !t.closed && t.context != c.window })
+    let running = p.host.running_workers()
+    while i > 1 {
+        i -= 1
+        if others && running.any({ w => w.shared && w.serial == c.frames[i].worker }) { c.frames[i].by = 0 }
+        else { drop_frame(mut c, mut p, i.to_u32()) }
+    }
     c.opening = false
     c.touched = false
     c.drop_worlds(mut p, 0)
     c.functions = Map.new()
     c.past.clear()
     c.emit(.Runtime, "Runtime.executionContextsCleared", "{}")
-    c.frames.truncate(1)
+    while c.frames.len() > 1 && !c.frames[c.frames.len() - 1].live { c.frames.truncate(c.frames.len() - 1) }
     p.host.enter(p.top)
     if who is .Some(w) { take_profile(mut c, mut p, w.clone()) }
     let old = c.frames[0].loader.clone()

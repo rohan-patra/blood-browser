@@ -35,7 +35,11 @@ priv fn tapped(l: Level, t: Tap, x: u32, y: u32, z: u32) -> [f32;4] {
     let pass = truth(compare(t.func,t.value,c[0]))
     [pass,pass,pass,1.0]
 }
-priv fn whole_part(x: f32) -> i32 { std.num.max(-1000000000.0f32,std.num.min(1000000000.0f32,x)).floor().to_i32() }
+// Compared here: `std.num.min` and `max` stayed calls, six for every sample. NaN goes to the upper bound.
+priv fn whole_part(x: f32) -> i32 {
+    let y = if x < -1000000000.0 { -1000000000.0f32 } else if x <= 1000000000.0 { x } else { 1000000000.0 }
+    y.floor().to_i32()
+}
 priv fn filtered(l: Level, t: Tap, uv: [f32;3]) -> [f32;4] {
     let bias: f32 = if t.linear { 0.5 } else { 0.0 }
     let u = uv[0]*l.w.to_f32()-bias
@@ -130,7 +134,7 @@ priv fn cube_level(t: Texture, level: u32, tap: Tap, face: u32, uv: [f32;3]) -> 
 
 /// How many texels of the first level a step covers: the square of the longer side.
 priv fn spread(t: Texture, l: Lookup, dx: [f32;3], dy: [f32;3], at: [f32;3]) -> f32 {
-    let first: view Level = t.levels[t.base_level*(if l.slot == 1 { 6u32 } else { 1u32 })]
+    let first: view Level = t.levels[t.base*(if l.slot == 1 { 6u32 } else { 1u32 })]
     let w = first.w.to_f32()
     let h = first.h.to_f32()
     if l.slot == 1 {
@@ -162,15 +166,15 @@ priv fn vec_at(m: Machine, r: u32, lane: u64) -> [f32;3] { [m.r[r].lane(lane),m.
 
 priv fn lookup(mut m: Machine, ts: Textures, l: Lookup, dst: u32) {
     let unit = m.r[l.unit].lane(0).to_bits()
-    let id: u32 = if unit < 32 { ts.units[unit][l.slot] } else { 0 }
+    let id: u32 = if unit < MAX_UNITS { ts.units[unit][l.slot] } else { 0 }
     let t: view Texture = ts.textures[id]
     let one: f32 = if l.kind == FLOAT { 1.0 } else { as_bits(1) }
     let out: [[f32;4];4] = [[0.0;4],[0.0;4],[0.0;4],[one;4]]
-    let own: u32 = if unit < 32 { ts.sampler[unit] } else { 0 }
+    let own: u32 = if unit < MAX_UNITS { ts.sampler[unit] } else { 0 }
     let s = if own != 0 && own < ts.samplers.len() { ts.samplers[own] } else { t.with }
     let faces: u32 = if l.slot == 1 { 6 } else { 1 }
     if t.chain == 0 { put(mut m,dst,out,l.shadow); return }
-    let format = t.levels[t.base_level*faces].format
+    let format = t.levels[t.base*faces].format
     if l.how == 3 {
         let step = m.r[l.lod].to_array()
         let xs = m.r[l.at].to_array()
@@ -180,7 +184,7 @@ priv fn lookup(mut m: Machine, ts: Textures, l: Lookup, dst: u32) {
             let level = step[lane].to_bits()
             let color: [f32;4] = [0.0;4]
             if level < t.chain {
-                let from: view Level = t.levels[t.base_level+level]
+                let from: view Level = t.levels[t.base+level]
                 let x = xs[lane].to_bits().to_i32().wrapping_add(l.offset[0]).to_u32()
                 let y = ys[lane].to_bits().to_i32().wrapping_add(l.offset[1]).to_u32()
                 let z = zs[lane].to_bits().to_i32().wrapping_add(l.offset[2]).to_u32()
@@ -202,6 +206,10 @@ priv fn lookup(mut m: Machine, ts: Textures, l: Lookup, dst: u32) {
     let ys = m.r[l.at+1].to_array()
     let zs = m.r[l.at+2].to_array()
     let refs = m.r[l.compare].to_array()
+    if s.aniso > 1.0 && mips && l.how != 1 && format.store != 4 && (l.slot == 0 || l.slot == 3) {
+        stretched(mut m,t,s,l,format.depth,func,dst)
+        return
+    }
     let near: f32 = 0.0
     if l.how == 0 && (mips || s.min != s.mag) {
         let dx = [xs[1]-xs[0],ys[1]-ys[0],zs[1]-zs[0]]
@@ -227,13 +235,49 @@ priv fn lookup(mut m: Machine, ts: Textures, l: Lookup, dst: u32) {
         let mip = if filter >= 9984 && lod > 0.0 { std.num.min(lod,last.to_f32()) } else { 0.0 }
         let two = filter >= 9986
         let j = if two { mip.floor().to_u32() } else { std.num.min(last,std.num.max(0.0f32,(mip+0.5).ceil()-1.0).to_u32()) }
-        let color = if l.slot == 1 { cube_level(t,t.base_level+j,tap,face,uv) } else { filtered(t.levels[t.base_level+j],tap,uv) }
+        let color = if l.slot == 1 { cube_level(t,t.base+j,tap,face,uv) } else { filtered(t.levels[t.base+j],tap,uv) }
         let part = mip-mip.floor()
         if two && part > 0.0 && j < last {
-            let next = if l.slot == 1 { cube_level(t,t.base_level+j+1,tap,face,uv) } else { filtered(t.levels[t.base_level+j+1],tap,uv) }
+            let next = if l.slot == 1 { cube_level(t,t.base+j+1,tap,face,uv) } else { filtered(t.levels[t.base+j+1],tap,uv) }
             color = blend4(color,next,part)
         }
         for c in 0..4 { out[c][lane] = color[c] }
+    }
+    put(mut m,dst,out,false)
+}
+/// `lookup` with anisotropic filtering, for a 2D texture or array with mipmaps: several samples along the longer
+/// side of each footprint, at the level of the shorter one.
+priv fn stretched(mut m: Machine, t: Texture, s: Sampler, l: Lookup, depth: u32, func: u32, dst: u32) {
+    let lods = m.r[l.lod].to_array()
+    let xs = m.r[l.at].to_array()
+    let ys = m.r[l.at+1].to_array()
+    let zs = m.r[l.at+2].to_array()
+    let refs = m.r[l.compare].to_array()
+    // Every channel, alpha too, is the average of its samples.
+    let out: [[f32;4];4] = [[0.0;4];4]
+    let shared = Footprint { lod:0.0 }
+    if l.how == 0 { shared = footprint(t,[xs[1]-xs[0],ys[1]-ys[0],0.0],[xs[2]-xs[0],ys[2]-ys[0],0.0],s.aniso) }
+    for lane in 0..4 {
+        let across = if l.how == 0 { shared } else { footprint(t,vec_at(m,l.dx,lane),vec_at(m,l.dy,lane),s.aniso) }
+        let lod = if l.how == 0 { across.lod+lods[lane] } else { across.lod }
+        if lod < s.min_lod { lod = s.min_lod }
+        if lod > s.max_lod { lod = s.max_lod }
+        let filter = if lod > 0.0 { s.min } else { s.mag }
+        let tap = Tap { wrap:s.wrap,linear:filter is 9729 | 9985 | 9987,volume:false,func,offset:l.offset }
+        if func != 0 { tap.value = if depth < 32 { clamp(refs[lane]) } else { refs[lane] } }
+        let last = t.chain-1
+        let mip = if filter >= 9984 && lod > 0.0 { std.num.min(lod,last.to_f32()) } else { 0.0 }
+        let two = filter >= 9986
+        let j = if two { mip.floor().to_u32() } else { std.num.min(last,std.num.max(0.0f32,(mip+0.5).ceil()-1.0).to_u32()) }
+        let part = mip-mip.floor()
+        let share = 1.0/across.taps.to_f32()
+        for i in 0u32..across.taps {
+            let along = (i.to_f32()+0.5)*share-0.5
+            let uv = [xs[lane]+across.step[0]*along,ys[lane]+across.step[1]*along,if l.slot == 0 { 0.0 } else { zs[lane] }]
+            let color = filtered(t.levels[t.base+j],tap,uv)
+            if two && part > 0.0 && j < last { color = blend4(color,filtered(t.levels[t.base+j+1],tap,uv),part) }
+            for c in 0..4 { out[c][lane] += color[c]*share }
+        }
     }
     put(mut m,dst,out,false)
 }
@@ -242,15 +286,15 @@ priv fn put(mut m: Machine, dst: u32, out: [[f32;4];4], dark: bool) {
 }
 priv fn size_of_texture(mut m: Machine, ts: Textures, l: Lookup, dst: u32) {
     let unit = m.r[l.unit].lane(0).to_bits()
-    let id: u32 = if unit < 32 { ts.units[unit][l.slot] } else { 0 }
+    let id: u32 = if unit < MAX_UNITS { ts.units[unit][l.slot] } else { 0 }
     let t: view Texture = ts.textures[id]
     let faces: u32 = if l.slot == 1 { 6 } else { 1 }
     let lods = m.r[l.lod].to_array()
     let out: [[f32;4];3] = [[0.0;4];3]
     for lane in 0..4 {
         let level = lods[lane].to_bits()
-        if level > 32 || (t.base_level+level)*faces >= t.levels.len() { continue }
-        let from: view Level = t.levels[(t.base_level+level)*faces]
+        if level > 32 || (t.base+level)*faces >= t.levels.len() { continue }
+        let from: view Level = t.levels[(t.base+level)*faces]
         out[0][lane] = as_bits(from.w)
         out[1][lane] = as_bits(from.h)
         out[2][lane] = as_bits(from.d)

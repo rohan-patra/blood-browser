@@ -29,9 +29,8 @@ pub fn is_margin_box(name: str) -> bool {
     false
 }
 
-pub fn parse_rules(text: str) -> Vec<RawRule> { parse_rules_for(text, false) }
 /// `paged`: with `size` and `page-orientation` among the declarations, as Chrome shows rules.
-pub fn parse_rules_for(text: str, paged: bool) -> Vec<RawRule> {
+pub fn parse_rules(text: str, paged: bool = false) -> Vec<RawRule> {
     let s = tokenize(text)
     s.paged = paged
     sheet_namespaces(mut s)
@@ -40,8 +39,7 @@ pub fn parse_rules_for(text: str, paged: bool) -> Vec<RawRule> {
     out
 }
 /// One rule and nothing else, as `insertRule` takes it.
-pub fn parse_rule(text: str, parent: str) -> Option<RawRule> { parse_rule_for(text, parent, false) }
-pub fn parse_rule_for(text: str, parent: str, paged: bool) -> Option<RawRule> {
+pub fn parse_rule(text: str, parent: str, paged: bool = false) -> Option<RawRule> {
     let s = tokenize(text)
     s.paged = paged
     sheet_namespaces(mut s)
@@ -232,6 +230,7 @@ priv fn property_ok(r: RawRule) -> bool {
 }
 priv fn page_body(s: Src, start: u32, end: u32, mut r: RawRule) {
     let i = start
+    let read: u64 = 0
     while i < end {
         if s.toks[i].kind is .Ws | .Semi { i += 1; continue }
         let a = i
@@ -246,13 +245,18 @@ priv fn page_body(s: Src, start: u32, end: u32, mut r: RawRule) {
             }
             continue
         }
-        if parse_decl(s, a, i) is .Some(d) { let _ = r.decls.add(d, true) }
+        if parse_decl(s, a, i) is .Some(d) {
+            if s.paged { read += longhands(d).len() }
+            let _ = r.decls.add(d, true)
+        }
         else if !s.paged {
             for d in descriptors(s, a, i) {
                 if d.0 == "size" || d.0 == "page-orientation" || d.0 == "marks" || d.0 == "bleed" { r.descs.push((d.0.clone(), d.1.clone())) }
             }
         }
     }
+    // Chrome sorts a parsed block only past two longhands.
+    if read > 2 { r.decls.important_last() }
 }
 priv fn frames(s: Src, start: u32, end: u32, mut out: Vec<RawRule>) {
     let i = start

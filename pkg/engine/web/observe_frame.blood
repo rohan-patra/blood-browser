@@ -176,6 +176,7 @@ pub fn run_frame(mut rt: js.Runtime, handles: [u32], stamp: f64) {
         intersection_step(mut rt, stamp)
     }
     focus_fixup(mut rt)
+    cv_shown(mut rt)
     let end = now()
     rt.host.scheduler.frames.insert(rt.host.at,(end,(end - began).saturating_sub(calls)))
 }

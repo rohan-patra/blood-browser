@@ -71,8 +71,8 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     let ix = h.add_document(move v)
     h.parked[ix].view.context = ix
     h.tops.push(Top { context: ix, doc: ix, opener: by, name: base.own(name) })
-    if opener { h.keep_opened(ix, by) }
     if opener {
+        h.keep_opened(ix, by)
         for i in 0..h.tools.preload.len() {
             let script = h.tools.preload[i].clone()
             if !script.inherit || script.window != by { continue }
@@ -330,11 +330,16 @@ priv fn close_window(mut h: Host, doc: u32) {
     if h.tools.on { h.tools.closing = .Some(c) } else { h.note("window.close ignored") }
 }
 
+priv fn runs_worker(h: Host, doc: u32) -> bool { h.platform.workers.any({ w => w.doc == doc && !w.stopped }) }
+
 /// Retire every document of a window. Its heaps stay until the page's `Host` is reset, since another
 /// window may hold objects of theirs.
 priv fn retire_window(mut h: Host, context: u32) {
+    // A worker's document is in no window, though `window_of` counts it as the first one's. One that still runs stays:
+    // the window's own dedicated workers are stopped first.
+    for d in 0..h.documents() { if !frame_view(h, d).retired && h.window_of(d) == context && !runs_worker(h, d) { stop_workers_of(mut h, d) } }
     let docs: Vec<u32> = []
-    for d in 0..h.documents() { if !frame_view(h, d).retired && h.window_of(d) == context { docs.push(d) } }
+    for d in 0..h.documents() { if !frame_view(h, d).retired && h.window_of(d) == context && !runs_worker(h, d) { docs.push(d) } }
     let gone: Vec<u64> = []
     h.loads.for_each { id, l => if docs.contains(l.doc) && !(l.what is .FontFile(_) | .FontIndex) { gone.push(id) } }
     for id in gone {
@@ -488,7 +493,8 @@ priv fn hollow(mut p: Page, d: u32) {
         p.host.free_heaps.push(realm)
     }
     let url = p.host.parked[d].doc.url.clone()
-    p.host.parked[d].doc = dom.Document.new()
+    // Pages may hold nodes of one that was theirs. A worker's has none.
+    p.host.parked[d].doc = if p.host.is_worker(d) { dom.Document.gone() } else { dom.Document.new() }
     p.host.parked[d].doc.url = url
     p.host.view_at(d) { v => {
         v.gone = true

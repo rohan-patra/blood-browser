@@ -187,3 +187,38 @@ test "block reflection preserves offsets, indices and unsigned invalid index" {
     let .List(offsets,_) = execute(mut g,"getActiveUniforms",a) else { assert false; return }
     assert offsets[1] == 12 && offsets[2] == 16
 }
+
+/// Whether a context links a program that declares `vary` and `uniforms`; `read` uses them in the fragment shader.
+priv fn links(vary: str, uniforms: str, read: str) -> bool {
+    let g = Context.new(Attributes { two:true,chrome:true },4,4)
+    let outs = vary.replace("in ","out ")
+    let vs = "#version 300 es\n$outs void main(){gl_Position=vec4(0.);}"
+    let fs = "#version 300 es\nprecision highp float;$vary $uniforms out vec4 o;void main(){o=vec4(0.);$read}"
+    let _ = execute(mut g,"createShader",Args { u:[35633,0,0,0,0,0,0,0,0,0,0,0] })
+    let _ = execute(mut g,"createShader",Args { u:[35632,0,0,0,0,0,0,0,0,0,0,0] })
+    let _ = execute(mut g,"createProgram",Args {})
+    for i in 1u32..3 {
+        let _ = execute(mut g,"shaderSource",Args { id:[i,0,0],text:if i == 1 { vs.clone() } else { fs.clone() } })
+        let _ = execute(mut g,"compileShader",Args { id:[i,0,0] })
+        assert g.shaders[i].compiled
+        let _ = execute(mut g,"attachShader",Args { id:[1,i,0] })
+    }
+    let _ = execute(mut g,"linkProgram",Args { id:[1,0,0] })
+    g.programs[1].linked
+}
+
+test "with a Chrome profile, varyings pack and uniforms count as in Chrome" {
+    let two = "in vec3 a[15];in vec3 b[15];"
+    assert links(two,"","o.x=a[0].x+b[0].x;")
+    assert !links("in vec3 a[16];in vec3 b[16];","","o.x=a[0].x+b[0].x;")
+    // Four arrays of 16 floats take the four columns; a fifth has nowhere to go.
+    assert !links("in float a[16],b[16],c[16],d[16],e[16];","","o.x=a[0]+b[0]+c[0]+d[0]+e[0];")
+    assert links("in mat2x3 a[11];","","o.x=a[0][0].x;")
+    assert !links("in mat3x2 a[11];","","o.x=a[0][0].x;")
+    assert links("in vec4 a[31];","","o.x=a[0].x;")
+    assert !links("in vec4 a[31];","","o.x=a[0].x+gl_FragCoord.x;")
+    let used = "o.x=a[0].x+b[0].x;"
+    assert links("","uniform vec3 a[2048];uniform vec3 b[2048];",used)
+    assert !links("","uniform vec3 a[2049];uniform vec3 b[2049];",used)
+    assert !links("","uniform float a[4096];uniform float b[4096];","o.x=a[0]+b[0];")
+}

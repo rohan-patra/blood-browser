@@ -74,19 +74,27 @@ priv fn media_type(kind: str, contents: str) -> bool {
     let mime = std.text.ascii_lower_str(contents[..end].trim())
     (mime.starts_with("$kind/") || mime.starts_with("application/")) && mime.len() > kind.len() + 1
 }
-priv fn media_info(mut rt: js.Runtime, video: Option<MediaVideoConfiguration>, audio: Option<MediaAudioConfiguration>, decoding: bool) -> js.Value fails { js.Throw } {
+priv fn media_info(mut rt: js.Runtime, video: Option<MediaVideoConfiguration>, audio: Option<MediaAudioConfiguration>, decoding: bool, supported: bool) -> js.Value fails { js.Throw } {
     if video is .None && audio is .None { fail rt.type_error("The configuration dictionary has neither |video| nor |audio| specified and needs at least one of them.") }
     if video is .Some(v) && !media_type("video", v.content_type) { fail rt.type_error("The video configuration dictionary is not valid.") }
     if audio is .Some(a) && !media_type("audio", a.content_type) { fail rt.type_error("The audio configuration dictionary is not valid.") }
     let o = rt.new_object()
-    win_put(mut rt, o, "powerEfficient", js.FALSE)
-    win_put(mut rt, o, "smooth", js.FALSE)
-    win_put(mut rt, o, "supported", js.FALSE)
+    // Chrome 159 with no hardware decoder: what it supports is smooth, and only sound alone is cheap.
+    win_put(mut rt, o, "powerEfficient", js.Value.bool(supported && video is .None))
+    win_put(mut rt, o, "smooth", js.Value.bool(supported))
+    win_put(mut rt, o, "supported", js.Value.bool(supported))
     if decoding { win_put(mut rt, o, "keySystemAccess", js.NULL) }
     o
 }
-pub fn MediaCapabilities_decoding_info(mut rt: js.Runtime, c: MediaDecodingConfiguration) -> js.Value fails { js.Throw } { media_info(mut rt, c.video, c.audio, true)? }
-pub fn MediaCapabilities_encoding_info(mut rt: js.Runtime, c: MediaEncodingConfiguration) -> js.Value fails { js.Throw } { media_info(mut rt, c.video, c.audio, false)? }
+pub fn MediaCapabilities_decoding_info(mut rt: js.Runtime, c: MediaDecodingConfiguration) -> js.Value fails { js.Throw } {
+    // With a profile, streams get the answer that `canPlayType` gives, though nothing plays all the same.
+    let source = c.r#type is .MediaSource
+    let supported = rt.host.tools.browser && !(c.r#type is .Webrtc)
+    if c.video is .Some(v) && !media_stream_supported(true, v.content_type, source) { supported = false }
+    if c.audio is .Some(a) && !media_stream_supported(false, a.content_type, source) { supported = false }
+    media_info(mut rt, c.video, c.audio, true, supported)?
+}
+pub fn MediaCapabilities_encoding_info(mut rt: js.Runtime, c: MediaEncodingConfiguration) -> js.Value fails { js.Throw } { media_info(mut rt, c.video, c.audio, false, false)? }
 
 pub fn Navigator_request_media_key_system_access(mut rt: js.Runtime, system: str, configurations: Vec<js.Value>) -> js.Value fails { js.Throw } {
     if system.is_empty() { fail rt.type_error("The keySystem parameter is empty.") }

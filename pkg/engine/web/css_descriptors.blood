@@ -3,47 +3,29 @@
 /// `@font-face` rule they are what the rule says.
 namespace web
 
-/// Chrome 159's, by their script names, sorted.
-priv const DESCRIPTORS: [str; 27] = ["additiveSymbols", "ascentOverride", "basePalette", "descentOverride", "fallback",
-    "fontDisplay", "inherits", "initialValue", "lineGapOverride", "navigation", "negative", "overrideColors", "pad",
-    "pageOrientation", "prefix", "range", "result", "size", "sizeAdjust", "speakAs", "src", "suffix", "symbols", "syntax", "system", "types",
-    "unicodeRange"]
+/// Chrome 159's, each by its script name and as CSS spells it.
+priv const DESCRIPTORS: [(str, str); 27] = [("additiveSymbols", "additive-symbols"), ("ascentOverride", "ascent-override"),
+    ("basePalette", "base-palette"), ("descentOverride", "descent-override"), ("fallback", "fallback"),
+    ("fontDisplay", "font-display"), ("inherits", "inherits"), ("initialValue", "initial-value"),
+    ("lineGapOverride", "line-gap-override"), ("navigation", "navigation"), ("negative", "negative"),
+    ("overrideColors", "override-colors"), ("pad", "pad"), ("pageOrientation", "page-orientation"), ("prefix", "prefix"),
+    ("range", "range"), ("result", "result"), ("size", "size"), ("sizeAdjust", "size-adjust"), ("speakAs", "speak-as"),
+    ("src", "src"), ("suffix", "suffix"), ("symbols", "symbols"), ("syntax", "syntax"), ("system", "system"),
+    ("types", "types"), ("unicodeRange", "unicode-range")]
 
 /// The descriptor `name` means, as CSS spells it, under a Chrome profile.
 pub fn chrome_descriptor(rt: js.Runtime, name: str) -> Option<str> {
     if !rt.host.tools.browser { return .None }
-    // Asked of every property a page reads or writes: a name that is no descriptor must cost next to nothing.
-    let css_name: str = match name {
-        "additiveSymbols" | "additive-symbols" => "additive-symbols"
-        "ascentOverride" | "ascent-override" => "ascent-override"
-        "basePalette" | "base-palette" => "base-palette"
-        "descentOverride" | "descent-override" => "descent-override"
-        "fallback" => "fallback"
-        "fontDisplay" | "font-display" => "font-display"
-        "inherits" => "inherits"
-        "initialValue" | "initial-value" => "initial-value"
-        "lineGapOverride" | "line-gap-override" => "line-gap-override"
-        "navigation" => "navigation"
-        "negative" => "negative"
-        "overrideColors" | "override-colors" => "override-colors"
-        "pad" => "pad"
-        "pageOrientation" | "page-orientation" => "page-orientation"
-        "prefix" => "prefix"
-        "range" => "range"
-        "result" => "result"
-        "size" => "size"
-        "sizeAdjust" | "size-adjust" => "size-adjust"
-        "speakAs" | "speak-as" => "speak-as"
-        "src" => "src"
-        "suffix" => "suffix"
-        "symbols" => "symbols"
-        "syntax" => "syntax"
-        "system" => "system"
-        "types" => "types"
-        "unicodeRange" | "unicode-range" => "unicode-range"
-        _ => return .None
+    for i in 0..DESCRIPTORS.len() {
+        let d: view (str, str) = DESCRIPTORS[i]
+        if name == d.0 || name == d.1 { return .Some(base.own(d.1)) }
     }
-    .Some(base.own(css_name))
+    .None
+}
+
+/// Whether a method that takes CSS names means a descriptor by `property`.
+priv fn names_descriptor(rt: js.Runtime, ix: u32, property: str) -> bool {
+    face_style(rt, ix) || chrome_descriptor(rt, property) is .Some(d) && d == property
 }
 
 /// Whether style object `ix` is that of an `@font-face` rule, whose properties are descriptors too.
@@ -71,7 +53,7 @@ priv fn rule_has(rt: js.Runtime, ix: u32, name: str) -> bool {
 
 pub fn descriptor_get(mut rt: js.Runtime, ix: u32, name: str) -> str {
     if !rule_has(rt, ix, name) { return "" }
-    style_refresh(mut rt.host, ix)
+    fresh(mut rt.host, ix)
     for d in rt.host.slots.css_style_declaration.at[ix].decls.items {
         if d.id == 0 && d.name == name { return css.val_text(d.v) }
     }
@@ -79,11 +61,8 @@ pub fn descriptor_get(mut rt: js.Runtime, ix: u32, name: str) -> str {
 }
 
 /// Write one where it can be held; anywhere else there is nothing to write.
-pub fn descriptor_set(mut rt: js.Runtime, ix: u32, name: str, value: str) fails { js.Throw } {
-    descriptor_put(mut rt, ix, name, value, false)?
-}
-pub fn descriptor_put(mut rt: js.Runtime, ix: u32, name: str, value: str, important: bool) fails { js.Throw } {
-    style_check_writable(mut rt, ix)?
+pub fn descriptor_set(mut rt: js.Runtime, ix: u32, name: str, value: str, important: bool = false) fails { js.Throw } {
+    writable(mut rt, ix)?
     if !rule_has(rt, ix, name) { return }
     let text = base.own(value.trim())
     if css.is_paged(name) && !text.is_empty() {
@@ -94,7 +73,7 @@ pub fn descriptor_put(mut rt: js.Runtime, ix: u32, name: str, value: str, import
     if name == "font-display" && !text.is_empty() && !same_ascii(text, "auto") && !same_ascii(text, "block") &&
         !same_ascii(text, "swap") && !same_ascii(text, "fallback") && !same_ascii(text, "optional") { return }
     if text.contains(";") || text.contains("{") || text.contains("}") { return }
-    style_refresh(mut rt.host, ix)
+    fresh(mut rt.host, ix)
     let items = rt.host.slots.css_style_declaration.at[ix].decls.items.clone()
     let kept: Vec<css.Decl> = []
     let found = false
@@ -109,7 +88,7 @@ pub fn descriptor_put(mut rt: js.Runtime, ix: u32, name: str, value: str, import
         kept.push(css.Decl { id: 0, name: base.own(name), v: .Raw(base.own(text)), important })
     }
     rt.host.slots.css_style_declaration.at[ix].decls.items = move kept
-    style_save(mut rt, ix)
+    store(mut rt, ix)
 }
 
 /// Chrome knows no `font-width`, which we take for `font-stretch`. To scripts that ask, it isn't there.
@@ -126,7 +105,10 @@ pub fn chrome_style_names() -> Vec<str> {
         // Chrome lists neither the EPUB aliases nor `font-width`.
         if !e.0.starts_with("-epub-") && e.0 != "font-width" { names.push(script_name(e.0)) }
     }
-    for d in DESCRIPTORS { names.push(d.clone()) }
+    for i in 0..DESCRIPTORS.len() {
+        let d: view (str, str) = DESCRIPTORS[i]
+        names.push(base.own(d.0))
+    }
     names.sort_by { a, b => a.cmp(b) }
     names
 }

@@ -273,3 +273,87 @@ test "permission overrides prefer exact origins and update existing status objec
     // As headless Chrome without an override.
     assert win_eval(mut rt, "grant.state==='prompt'")? == js.TRUE
 }
+
+/// What `script` leaves in `out` on a page of a Chrome profile, or of none.
+priv fn profile_page(browser: bool, script: str) -> str fails { LoadError, ScriptError, std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = browser
+    let _ = p.set_content("<body></body>", "https://a.test/")
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(script)?
+    p.evaluate("out")?
+}
+
+test "a profile lists chrome among the window's keys where Chrome does" {
+    let script = "var near = a => a.slice(a.indexOf('chrome') - 3, a.indexOf('chrome') + 1).join(); var out = [near(Object.keys(window)), near(Object.getOwnPropertyNames(window)), near(Reflect.ownKeys(window)), typeof chrome.csi, typeof Temporal.Now, typeof WebAssembly.Module].join(';')"
+    let named = "webkitRequestAnimationFrame,Temporal,WebAssembly,chrome"
+    let got = profile_page(true, script)?
+    assert got.contains(",webkitCancelAnimationFrame,webkitRequestAnimationFrame,chrome;")
+    assert got.ends_with(";$named;$named;function;object;function\"")
+    assert profile_page(false, "var out = typeof window.chrome")? == "\"undefined\""
+}
+
+test "a desktop profile has no TouchEvent to create" {
+    let script = "var out; try { document.createEvent('TouchEvent'); out = 'made' } catch (e) { out = e.name }"
+    assert profile_page(true, script)? == "\"NotSupportedError\""
+    assert profile_page(false, script)? == "\"made\""
+}
+
+test "a profile tells the memory and storage of the machine it presents" {
+    let script = "var out; navigator.storage.estimate().then(e => out = [performance.memory.jsHeapSizeLimit, e.quota - e.usage].join())"
+    assert profile_page(true, script)? == "\"4395630592,10737418240\""
+    assert profile_page(false, script)? == "\"536870912,5242880\""
+}
+
+/// The addresses a page of `html` asks for.
+priv fn icons_asked(browser: bool, html: str) -> str fails { LoadError, std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = browser
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content(html, "https://a.test/dir/page")
+    p.wait(.Load, 1000)?
+    let out = ""
+    for held in p.host.io.tap.held { out.push("${held.1.url} ") }
+    out
+}
+
+test "a profile asks for the page's icon once it has loaded" {
+    assert icons_asked(true, "<p>x")? == "https://a.test/favicon.ico "
+    assert icons_asked(true, "<head><link rel='SHORTCUT ICON' href=a.png><link rel=icon sizes=32x32 href=b.png></head>")? == "https://a.test/dir/b.png "
+    assert icons_asked(true, "<head><link rel=icon href=data:,></head>")?.is_empty()
+    assert icons_asked(true, "<meta http-equiv=content-security-policy content=\"img-src 'none'\">")?.is_empty()
+    assert icons_asked(false, "<p>x")?.is_empty()
+}
+
+test "a page's icon request goes when its document does" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    p.host.io.tap.mode = .Hold
+    for keep in [false, true] {
+        let _ = p.set_content("<p>x", "https://a.test/page")
+        p.wait(.Load, 1000)?
+        assert p.host.io.tap.held.len() == 1
+        if keep { assert p.park_history("first", "https://a.test/next") } else { p.fresh_document("https://a.test/next") }
+        assert p.host.io.tap.held.is_empty()
+    }
+    // Going back parks the page that leaves, too.
+    let _ = p.set_content("<p>x", "https://a.test/next")
+    p.wait(.Load, 1000)?
+    assert p.host.io.tap.held.len() == 1
+    assert p.restore_history("second", true)
+    assert p.host.io.tap.held.is_empty()
+}
+
+test "a profile's page asks for its icon after what a pageshow handler asks for" {
+    let asked = icons_asked(true, "<script>onpageshow = () => fetch('/shown')</script>")?
+    assert asked == "https://a.test/shown https://a.test/favicon.ico "
+}
+
+test "a profile's decodingInfo answers as Chrome does where canPlayType agrees" {
+    let script = "var out; var ask = (type, contentType) => navigator.mediaCapabilities.decodingInfo({ type, [contentType.slice(0, 5)]: { contentType, width: 640, height: 360, bitrate: 1, framerate: 30 } }).then(i => [i.supported, i.smooth, i.powerEfficient].map(Number).join('')); Promise.all([ask('file', 'audio/mpeg'), ask('file', 'video/webm; codecs=vp8'), ask('media-source', 'video/mp4; codecs=avc1.42E01E'), ask('media-source', 'audio/mpeg'), ask('file', 'audio/ogg; codecs=vorbis'), ask('media-source', 'audio/ogg; codecs=vorbis'), ask('file', 'video/mp4'), ask('file', 'video/webm; codecs=vp9'), ask('file', 'video/webm; codecs=opus'), ask('file', 'video/ogg; codecs=theora'), ask('webrtc', 'audio/mpeg')]).then(a => out = a.join())"
+    assert profile_page(true, script)? == "\"111,110,110,111,111,000,000,000,000,000,000\""
+    assert profile_page(false, script)? == "\"000,000,000,000,000,000,000,000,000,000,000\""
+}

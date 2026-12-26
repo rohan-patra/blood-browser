@@ -421,6 +421,29 @@ test "selectorText accepts relative scoped selectors without adding an ampersand
     assert run(mut rt,"r.selectorText='> > .bad';r.selectorText") == "> .item"
 }
 
+test "asking whether a property is a descriptor allocates nothing when it is not" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.tools.identify("chrome", "")
+    for name in ["fontDisplay", "font-display"] { assert chrome_descriptor(rt, name) is .Some(d) && d == "font-display" }
+    for name in ["font-Display", "fontdisplay", "font-", "font-display-x"] { assert chrome_descriptor(rt, name) is .None }
+    let before = std.perf.heap_bytes()
+    let found: u32 = 0
+    for _ in 0..1000 {
+        for name in ["color", "background-color", "width"] { if chrome_descriptor(rt, name) is .Some(_) { found += 1 } }
+    }
+    assert std.perf.heap_bytes() == before
+    assert found == 0
+}
+
+// The methods of a style object look for a descriptor only where the name is no property.
+test "no descriptor is also a property" {
+    for i in 0..DESCRIPTORS.len() {
+        let d: view (str, str) = DESCRIPTORS[i]
+        assert css.prop_find(d.0) == 0 && css.prop_find(d.1) == 0
+    }
+}
+
 test "CSSOM: a Chrome profile gives page rules a style and counter styles their descriptors" {
     let rt = js.Runtime.new()?
     defer rt.close()
@@ -461,4 +484,31 @@ test "CSSOM: without a profile element styles have no size" {
     defer rt.close()
     lab(mut rt, "<!doctype html><div id=a></div>")
     assert run(mut rt, "a.style.size = 'letter'; a.style.cssText = 'size: a4; color: red'; [a.style.cssText, CSS.supports('size', 'a4')].join()") == "color: red;,false"
+}
+
+test "CSSOM: with a Chrome profile size and compound conditions are read as Chrome reads them" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.tools.identify("chrome", "")
+    lab(mut rt, "<!doctype html><div id=a></div>")
+    assert run(mut rt, "f = v => { a.style.cssText = ''; a.style.setProperty('size', v); return a.style.getPropertyValue('size') }; ['0 0', '0 10px', '0', '10PX  20PX', 'A4   LANDSCAPE', 'portrait a4', 'calc(10px) 20px', '1e1px', '10px/**/20px'].map(f).join('|')") == "0px 0px|0px 10px|0px|10px 20px|a4 landscape|a4|calc(10px) 20px|10px|10px 20px"
+    assert run(mut rt, "['var()', 'var(x)', 'env()', 'calc()', 'calc(1px + )', 'calc(1)', 'calc(10%)', '1', '10px 1', '-1px', 'thin', 'inherit 1px', 'a4 a4', '10px !important', '1px 2px 3px'].map(f).join('')") == ""
+    assert run(mut rt, "['var(--x)', 'VAR(--X)', 'var(--x) 10px', 'a4 var(--y)', 'env(foo)'].map(f).join('|')") == "var(--x)|VAR(--X)|var(--x) 10px|a4 var(--y)|env(foo)"
+    assert run(mut rt, "['(size: a4) and (color: red)', 'not (size: bogus)', '((size: a4))', 'not (font-width: condensed)', '(font-width: condensed) or (color: red)', 'size: a4'].map(c => CSS.supports(c)).join()") == "true,true,true,true,true,true"
+    assert run(mut rt, "['not (size: a4)', '(color: red) and (font-width: condensed)', '((font-width: condensed))', 'font-width: condensed', '(size: a4) !important', '(size: var())'].map(c => CSS.supports(c)).join()") == "false,false,false,false,false,false"
+}
+
+test "CSSOM: with a Chrome profile what is important moves past the rest as in Chrome" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.tools.identify("chrome", "")
+    lab(mut rt, "<!doctype html><style></style><div id=a style='color: red !important; top: 0'></div>")
+    assert run(mut rt, "sh = document.styleSheets[0]; f = r => { sh.insertRule(r, 0); const t = sh.cssRules[0].cssText; sh.deleteRule(0); return t }; f('@page { color: red !important; top: 0 }')") == "@page { color: red !important; top: 0px; }"
+    assert run(mut rt, "f('@page { margin: 1px !important; color: red }')") == "@page { color: red; margin: 1px !important; }"
+    assert run(mut rt, "f('@page { color: red !important; top: 0; color: blue }')") == "@page { top: 0px; color: red !important; }"
+    assert run(mut rt, "a.style.cssText") == "color: red !important; top: 0px;"
+    assert run(mut rt, "a.style.cssText = 'color: red !important; top: 0'; a.style.cssText") == "top: 0px; color: red !important;"
+    assert run(mut rt, "a.setAttribute('style', 'margin: 1px !important; color: red'); a.style.cssText") == "color: red; margin: 1px !important;"
+    assert run(mut rt, "a.style.cssText = 'margin: 1px !important; color: red'; a.style.cssText") == "color: red; margin: 1px !important;"
+    assert run(mut rt, "a.style.setProperty('margin', '2px', 'important'); a.style.setProperty('top', '1px'); a.style.cssText") == "color: red; margin: 2px !important; top: 1px;"
 }

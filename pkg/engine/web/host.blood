@@ -50,7 +50,7 @@ pub struct PageOptions {
     pub gamut: u8 = 0
     /// The screen for `device-width`; without one it is the viewport.
     pub screen: base.Size = base.Size { w: 0.0, h: 0.0 }
-    /// Set with a Chrome profile (desktop.blood): the media feature `device-posture`.
+    /// Set with a Chrome profile (win_global.blood): the media feature `device-posture`.
     pub posture: bool = false
     /// Laid out as on a phone: the screen is as large as the window then, whatever the layout's width.
     pub phone: bool = false
@@ -150,7 +150,7 @@ pub const MAX_FRAMES: u32 = 256
 /// Everything about one document except the tree itself.
 pub struct View {
     pub phase: Phase = .Empty
-    /// The `allow` of the frame it is in, as of the navigation that brought it: frame_allow.blood.
+    /// The `allow` of the frame it is in, as of the navigation that brought it: client_hints.blood.
     pub allow: FrameRules = FrameRules {}
     /// The viewport of a phone: geom_phone.blood.
     pub phone: Option<Phone> = .None
@@ -226,6 +226,8 @@ pub struct View {
     pub no_popups: bool = false
     pub free_popups: bool = false
     pub retired: bool = false
+    /// The request for its icon, cancelled when it goes.
+    pub icon: Option<net.ReqId> = .None
     pub redirects: u32 = 0
     pub depth: u32 = 0
     /// Client hints: client_hints.blood.
@@ -458,6 +460,8 @@ pub linear struct Host {
     pub image_ix: Map<str, u32>
     /// The pictures asked for now are those of style sheets.
     pub css_pictures: bool = false
+    /// The picture now asked for was named by `srcset` or `<picture>`.
+    priv image_set: bool = false
     pub pictures: paint.Images
     pub paint_cache: paint.Cache
     pub db: fonts.FontDb

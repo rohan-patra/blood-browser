@@ -129,7 +129,7 @@ pub fn DeprecatedStorageQuota_query_usage_and_quota(mut rt: js.Runtime, done: js
     win_job(mut rt, 24, [done, usage, quota], 0)
 }
 pub fn DeprecatedStorageQuota_request_quota(mut rt: js.Runtime, bytes: u64, done: js.Value, failed: js.Value) {
-    if rt.is_callable(done) { win_job(mut rt, 5, [done, js.Value.uint(std.num.min(bytes, STORAGE_BYTES))], 0) }
+    if rt.is_callable(done) { win_job(mut rt, 5, [done, js.Value.uint(std.num.min(bytes, shown_quota(rt, 0)))], 0) }
 }
 
 // -- The PDF viewer: the HTML standard's "PDF viewing support" --------------------------------------

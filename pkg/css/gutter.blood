@@ -6,12 +6,7 @@ pub fn Styles.viewport_gutter(s: Styles, root: base.NodeId, width: f32) -> (f32,
     let id = style_id(s,root,.None)
     if id >= s.resolved.len() { return (0.0,0.0) }
     let props = s.resolved[id].props
-    let stable = read_field(props, prop.SCROLLBAR_GUTTER)
-    let both = false
-    if stable is .Some(v) { both = key(v) == kw.BOTH_EDGES || key(pick(v,1)) == kw.BOTH_EDGES }
-    if !(stable is .Some(v) && (key(v) == kw.STABLE || both)) {
-        return (0.0, custom_scrollbar(s, root, id, width))
-    }
+    let .Some(both) = stable_gutter(props) else { return (0.0, custom_scrollbar(s, root, id, width)) }
     let mode = kw.AUTO
     if read_field(props,prop.SCROLLBAR_WIDTH) is .Some(m) { mode = key(m) }
     if mode == kw.NONE { return (0.0,0.0) }
@@ -24,13 +19,19 @@ pub fn Styles.viewport_gutter(s: Styles, root: base.NodeId, width: f32) -> (f32,
     (if both { size } else { 0.0 },size)
 }
 
+/// `scrollbar-gutter: stable`, when the box has it, and whether on both edges.
+priv fn stable_gutter(props: Fields) -> Option<bool> {
+    let v = read_field(props, prop.SCROLLBAR_GUTTER)?
+    let both = key(v) == kw.BOTH_EDGES || key(pick(v,1)) == kw.BOTH_EDGES
+    if key(v) != kw.STABLE && !both { return .None }
+    .Some(both)
+}
+
 /// Whether the room `viewport_gutter` gives `n` is a styled scrollbar's, which adds to what the box's contents
 /// want. A `scrollbar-gutter` one comes out of them.
 pub fn Styles.gutter_is_styled_bar(s: Styles, n: base.NodeId) -> bool {
     let id = style_id(s,n,.None)
-    if id >= s.resolved.len() { return false }
-    let .Some(v) = read_field(s.resolved[id].props, prop.SCROLLBAR_GUTTER) else { return true }
-    key(v) != kw.STABLE && key(v) != kw.BOTH_EDGES && key(pick(v,1)) != kw.BOTH_EDGES
+    id < s.resolved.len() && stable_gutter(s.resolved[id].props).is_none()
 }
 
 /// The width a styled scrollbar takes from a box that always has one. Unlike the platform's own, which we don't

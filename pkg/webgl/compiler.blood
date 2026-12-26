@@ -16,6 +16,10 @@ struct C {
     t: Vec<str>
     lines: Vec<u32> = []
     es3: bool = false
+    /// A GLSL ES 1.00 shader with GL_EXT_draw_buffers on.
+    draw_buffers: bool = false
+    /// Held to Chrome's limits and rules.
+    chrome: bool = false
     i: u64 = 0
     locals: Vec<Local> = []
     /// Names below `globals` are of the file, those from `frame` of the function being lowered.
@@ -90,6 +94,8 @@ fn C.skip(mut p: C, l: str, r: str) fails { Bad } {
 }
 fn C.lookup(mut p: C, name: str) -> Val fails { Bad } {
     p.steps -= (p.locals.len()-p.frame).to_i64()/4 + p.s.vars.len().to_i64()/4
+    // No shader may declare a name of these itself.
+    p.s.builtins |= match name { "gl_PointSize" => 1, "gl_FragCoord" => 2, "gl_FrontFacing" => 4, "gl_PointCoord" => 8, _ => 0 }
     let i = p.locals.len()
     while i > p.frame {
         i -= 1
@@ -106,17 +112,18 @@ fn C.lookup(mut p: C, name: str) -> Val fails { Bad } {
             return p.s.vars[j].v
         }
     }
-    let limit: u32 = match name {
-        "gl_MaxVertexAttribs" | "gl_MaxTextureImageUnits" | "gl_MaxVertexTextureImageUnits" | "gl_MaxVaryingVectors" => 16
-        "gl_MaxVertexUniformVectors" | "gl_MaxFragmentUniformVectors" => 256
-        "gl_MaxCombinedTextureImageUnits" => 32
-        "gl_MaxVertexOutputVectors" => 16
-        "gl_MaxFragmentInputVectors" => 15
-        "gl_MinProgramTexelOffset" => 0xfffffff8
-        "gl_MaxProgramTexelOffset" => 7
-        "gl_MaxDrawBuffers" => 1
+    let limit: u32 = if !p.chrome { plain_builtin(name) } else { match name {
+        "gl_MaxVertexAttribs" => 16
+        "gl_MaxTextureImageUnits" | "gl_MaxVertexTextureImageUnits" => MAX_STAGE_UNITS
+        "gl_MaxVertexUniformVectors" | "gl_MaxFragmentUniformVectors" => MAX_UNIFORM_VECTORS
+        "gl_MaxCombinedTextureImageUnits" => MAX_UNITS
+        "gl_MaxVaryingVectors" => if p.es3 { 0u32 } else { MAX_VARYING_VECTORS }
+        "gl_MaxVertexOutputVectors" | "gl_MaxFragmentInputVectors" => if p.es3 { 32u32 } else { 0 }
+        "gl_MinProgramTexelOffset" => if p.es3 { 0xfffffff8u32 } else { 0 }
+        "gl_MaxProgramTexelOffset" => if p.es3 { 7u32 } else { 0 }
+        "gl_MaxDrawBuffers" => if p.es3 || p.draw_buffers { DRAW_BUFFERS } else { 1 }
         _ => 0
-    }
+    } }
     if limit != 0 { return p.integer(limit,INT)? }
     fail Bad { why:"undeclared identifier",at:base.own(name) }
 }
@@ -245,6 +252,18 @@ fn C.declare(mut p: C, ty: Val, storage: u32, loc: i32, q: Quals) fails { Bad } 
     if storage == 4 {
         if v.record != 0 || v.cols > 1 || v.kind == BOOL { fail Bad { why:"cannot be used as a fragment output",at:move name } }
         if loc <= 0 && !p.s.vars.any({ x => x.kind/100000 == 4 && x.loc <= 0 }) { p.s.output = v.at; p.s.output_kind = v.kind }
+    }
+    if storage == 4 && p.chrome {
+        let first = std.num.max(loc,0).to_u32()
+        let count = if v.array { v.count } else { 1u32 }
+        if first >= DRAW_BUFFERS || count > DRAW_BUFFERS-first { fail Bad { why:"output location must be < MAX_DRAW_BUFFERS",at:move name } }
+        // What gl_FragColor was bound to gives way to the first declared output.
+        if !p.s.vars.any({ x => x.kind/100000 == 4 }) { p.s.outs = [0;6] }
+        for i in 0u32..count {
+            if p.s.outs[first+i] != 0 { fail Bad { why:"conflicting output locations",at:move name } }
+            p.s.outs[first+i] = v.at+i*v.n
+            p.s.out_kinds[first+i] = v.kind
+        }
     }
     v.lv = storage == 4 || (storage == 3 && p.s.vertex)
     v.why = if storage == 1 { 1 } else { 2 }
@@ -721,10 +740,24 @@ fn C.program(mut p: C) fails { Bad } {
         }
     } else {
         if !p.es3 {
-            p.locals.push(Local { name:"gl_FragColor",v:vec })
-            p.locals.push(Local { name:"gl_FragData",v:Val { array:true,..vec } })
+            if p.draw_buffers {
+                // gl_FragColor is the first of gl_FragData; a shader that names the array writes all of it.
+                let base = p.alloc(4*DRAW_BUFFERS)?.at
+                p.s.output = base
+                let all = p.t.any({ x => x == "gl_FragData" })
+                for i in 0u32..DRAW_BUFFERS { p.s.outs[i] = if i == 0 || all { base+i*4 } else { 0 } }
+                p.locals.push(Local { name:"gl_FragColor",v:Val { at:base,..vec } })
+                p.locals.push(Local { name:"gl_FragData",v:Val { at:base,array:true,count:DRAW_BUFFERS,..vec } })
+            } else {
+                p.locals.push(Local { name:"gl_FragColor",v:vec })
+                p.locals.push(Local { name:"gl_FragData",v:Val { array:true,..vec } })
+            }
             p.locals.push(Local { name:"gl_FragDepthEXT",v:Val { at:17,kind:FLOAT,lv:true,prec:3 } })
-        } else { p.locals.push(Local { name:"gl_FragDepth",v:Val { at:17,kind:FLOAT,lv:true,prec:3 } }) }
+        } else {
+            // Only what is declared is written.
+            p.s.outs = [0;6]
+            p.locals.push(Local { name:"gl_FragDepth",v:Val { at:17,kind:FLOAT,lv:true,prec:3 } })
+        }
         p.locals.push(Local { name:"gl_FragCoord",v:read })
         p.locals.push(Local { name:"gl_PointCoord",v:Val { at:15,n:2,..read } })
         p.locals.push(Local { name:"gl_FrontFacing",v:Val { at:14,kind:BOOL,why:2 } })
@@ -760,12 +793,17 @@ fn C.leaves(mut p: C) fails { Bad } {
 }
 /// Compiles, or says what is wrong the way Chrome does.
 priv fn compile(src: str, vertex: bool) -> Stage fails { Failed } {
+    compile_with(src,vertex,false,false)?
+}
+/// `compile` for a context that may have WEBGL_draw_buffers on, or a Chrome profile.
+priv fn compile_with(src: str, vertex: bool, draw_buffers: bool, chrome: bool) -> Stage fails { Failed } {
     let line: u32 = 1
-    let program = match try preprocess(src,mut line) {
+    let program = match try preprocess(src,mut line,draw_buffers,chrome) {
         .Ok(v) => v
         .Err(e) => { fail Failed { log:report(e,line) } }
     }
-    let p = C { t:move program.t,lines:move program.lines,es3:program.es3,s:Stage { vertex } }
+    let ext = program.draw_buffers && !program.es3
+    let p = C { t:move program.t,lines:move program.lines,es3:program.es3,draw_buffers:ext,chrome,s:Stage { vertex } }
     match try p.program() {
         .Ok(_) => {}
         .Err(e) => {
@@ -779,6 +817,21 @@ priv fn compile(src: str, vertex: bool) -> Stage fails { Failed } {
 }
 priv struct Failed { log: str }
 priv fn report(e: Bad, line: u32) -> str { "ERROR: 0:$line: '${e.at}' : ${e.why}\n\0" }
+
+/// The `gl_Max*` constants without a Chrome profile, the same in both versions of the language.
+priv fn plain_builtin(name: str) -> u32 {
+    match name {
+        "gl_MaxVertexAttribs" | "gl_MaxTextureImageUnits" | "gl_MaxVertexTextureImageUnits" | "gl_MaxVaryingVectors" => 16
+        "gl_MaxVertexUniformVectors" | "gl_MaxFragmentUniformVectors" => 256
+        "gl_MaxCombinedTextureImageUnits" => 32
+        "gl_MaxVertexOutputVectors" => 16
+        "gl_MaxFragmentInputVectors" => 15
+        "gl_MinProgramTexelOffset" => 0xfffffff8
+        "gl_MaxProgramTexelOffset" => 7
+        "gl_MaxDrawBuffers" => 1
+        _ => 0
+    }
+}
 
 fn C.kind(p: C, name: str) -> u32 {
     let k = gl_type(name)
@@ -820,11 +873,11 @@ fn C.block(mut p: C, name: str) fails { Bad } {
         }
         p.need(";")?
     }
-    if rec.n == 0 || p.s.blocks.len() >= 12 || p.records.len() >= 256 { fail Bad { why:"uniform block limit",at:base.own(name) } }
+    if rec.n == 0 || p.s.blocks.len() >= block_count(p.chrome) || p.records.len() >= 256 { fail Bad { why:"uniform block limit",at:base.own(name) } }
     let place = p.alloc(rec.n)?.at
     for f in rec.fields { p.laid(mut b,f.v,f.name,place)? }
     b.words = ((b.words+3)/4)*4
-    if b.words > 4096 { fail Bad { why:"uniform block size",at:base.own(name) } }
+    if b.words > block_words(p.chrome) { fail Bad { why:"uniform block size",at:base.own(name) } }
     if !p.eat(";") {
         let instance = p.name()?
         if p.peek() == "[" { fail Bad { why:"arrays of uniform blocks are not supported",at:move instance } }

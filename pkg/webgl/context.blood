@@ -10,11 +10,22 @@ pub struct Attributes {
     pub stencil: bool = false
     pub premultiplied: bool = true
     pub preserve: bool = false
+    /// Answer as Chrome does: a Chrome profile's strings.
+    pub chrome: bool = false
+    pub desynchronized: bool = false
+    /// As the page asked: 0 default, 1 high-performance, 2 low-power.
+    pub power: u8 = 0
+    /// Four samples per pixel of the drawing buffer, when it isn't too large for that.
+    pub antialias: bool = false
 }
 pub struct Context {
     pub settings: Attributes
     pub lost: bool = false
     error: u32 = 0
+    /// The other kinds of error not yet read, in the order they came. Only with a Chrome profile.
+    later: Vec<u32> = []
+    /// Set by any error: what tells a `copyTex*` that was refused from one that was done.
+    pub refused: bool = false
     indices32: bool = false
     state: State = State {}
     target: Target = Target {}
@@ -30,7 +41,7 @@ pub struct Context {
     array: u32 = 0
     other: [u32;5] = [0;5]
     ubo: u32 = 0
-    bindings: [Range;24] = [Range {};24]
+    bindings: [Range;72] = [Range {};72]
     vaos: Vec<Vao> = [Vao {}]
     vao: u32 = 0
     generic: [[f32;4];16] = [[0.0,0.0,0.0,1.0];16]
@@ -38,11 +49,19 @@ pub struct Context {
     whole: [bool;16] = [false;16]
     /// Extensions: floats can be drawn on.
     float_color: bool = false
+    /// WEBGL_debug_renderer_info: the unmasked names can be asked.
+    debug_info: bool = false
+    /// WEBGL_draw_buffers, for a WebGL 1 context.
+    draw_buffers: bool = false
+    /// The extensions of `extra.blood` that are on.
+    extra: u32 = 0
     bytes: u64 = 0
     fuel: i64 = 150000000
     /// Time all draws took.
     spent: u64 = 0
     pub deadline_ns: u64 = 0
+    /// With a Chrome profile, the most `memory` may come to: what the page's other canvases leave.
+    pub room: u64 = std.u64.MAX
 }
 priv struct Buffer { data: Vec<u8> = [], usage: u32 = 35044, target: u32 = 0 }
 @derive(Copy)
@@ -66,8 +85,8 @@ priv struct Vao {
 priv struct Stencil {
     func: u32 = 519
     value: u32 = 0
-    read: u32 = 255
-    write: u32 = 255
+    read: u32 = 0xffffffff
+    write: u32 = 0xffffffff
     fail_op: u32 = 7680
     zfail: u32 = 7680
     pass_op: u32 = 7680
@@ -114,6 +133,13 @@ priv struct State {
     units: f32 = 0.0
     point: [f32;3] = [0.0;3]
     line: f32 = 1.0
+    depth_clamp: bool = false
+    /// The most the polygon offset may add, or the least when negative. 0 for no limit.
+    offset_limit: f32 = 0.0
+    zero_depth: bool = false
+    upper_left: bool = false
+    /// The context has no Chrome profile.
+    plain: bool = false
 }
 priv struct Target {
     w: u32 = 0
@@ -128,11 +154,39 @@ priv struct Target {
     depth_bits: u32 = 24
     opaque: bool = false
     dirty: bool = false
+    /// Shown, so empty. The pixels are wiped when a call first needs them.
+    unemptied: bool = false
+    // Set until the canvas has been given this buffer once.
+    stale: bool = true
     samples: u64 = 0
+    /// Samples stored per pixel: `color`, `fp`, `depth` and `stencil` hold this many times w*h.
+    multi: u32 = 1
+    /// Draw buffer 0 is NONE: nothing is written to `color`.
+    skip: bool = false
+    /// Draw buffers 1 and up.
+    more: Vec<Plane> = []
+    /// The average of a multisampled drawing buffer's samples, kept as it is drawn.
+    resolved: Vec<u8> = []
+}
+/// Colour of one more draw buffer.
+priv struct Plane {
+    location: u32 = 0
+    color: Vec<u8> = []
+    fp: Vec<f32> = []
+    format: Format = Format {}
 }
 
 pub fn Context.new(settings: Attributes, w: u32, h: u32) -> Context {
     let g = Context { settings }
+    if !g.settings.chrome {
+        g.state.plain = true
+        g.state.front.read = 255
+        g.state.front.write = 255
+        g.state.back.read = 255
+        g.state.back.write = 255
+        g.tex.plain = true
+    }
+    g.tex.gray = g.settings.chrome && !g.settings.two
     g.resize(w,h)
     g.state.viewport = [0,0,g.target.w.to_i32(),g.target.h.to_i32()]
     g.state.scissor = g.state.viewport
@@ -140,7 +194,43 @@ pub fn Context.new(settings: Attributes, w: u32, h: u32) -> Context {
 }
 pub fn Context.width(g: Context) -> u32 { g.target.w }
 pub fn Context.height(g: Context) -> u32 { g.target.h }
-pub fn Context.memory(g: Context) -> u64 { g.bytes + g.target.w.to_u64()*g.target.h.to_u64()*9 }
+pub fn Context.memory(g: Context) -> u64 {
+    if !g.settings.chrome { return g.bytes + g.target.w.to_u64()*g.target.h.to_u64()*9 }
+    g.bytes + g.target.color.len() + g.target.resolved.len() + 4*g.target.depth.len() + g.target.stencil.len()
+}
+/// What the drawing buffer of a `width` by `height` context takes, as `memory` counts it.
+pub fn target_bytes(s: Attributes, width: u32, height: u32) -> u64 {
+    let n = std.num.max(1u32,width).to_u64()*std.num.max(1u32,height).to_u64()
+    let multi: u64 = if s.antialias && n <= MSAA_PIXELS { 4 } else { 1 }
+    n*multi*(4 + (if s.depth { 4u64 } else { 0 }) + (if s.stencil { 1u64 } else { 0 })) + (if multi > 1 { n*4 } else { 0 })
+}
+/// Loses the context and gives its storage back at once. A restored context is a new one.
+pub fn Context.release(mut g: Context) {
+    let w = g.target.w
+    let h = g.target.h
+    let deadline = g.deadline_ns
+    let room = g.room
+    let settings = g.settings
+    g = Context.new(settings,1,1)
+    g.target = Target { w,h }
+    g.deadline_ns = deadline
+    g.room = room
+    g.lost = true
+}
+/// Lost for good, with no drawing buffer: the document of its canvas went.
+pub fn Context.discard(mut g: Context) {
+    if !g.lost {
+        g.release()
+        g.lose_error()
+    }
+    g.target = Target {}
+}
+/// A lost context reports that and nothing that happened before.
+priv fn Context.lose_error(mut g: Context) {
+    g.error = 37442
+    g.later.clear()
+}
+pub fn Context.antialiased(g: Context) -> bool { g.target.multi > 1 }
 pub fn Context.resize(mut g: Context, width: u32, height: u32) {
     let w = std.num.max(1u32,width)
     let h = std.num.max(1u32,height)
@@ -148,21 +238,73 @@ pub fn Context.resize(mut g: Context, width: u32, height: u32) {
     if w > 16384 || h > 16384 || n > 16777216 {
         g.target = Target {}
         g.lost = true
-        g.error = 37442
+        g.lose_error()
         return
     }
-    let t = Target { w,h,opaque:!g.settings.alpha,color:Vec.filled(n*4,0) }
-    if g.settings.depth { t.depth = Vec.filled(n,1.0) }
-    if g.settings.stencil { t.stencil = Vec.filled(n,0) }
-    if t.opaque { for i in 0..n { t.color[i*4+3] = 255 } }
+    if g.settings.chrome {
+        // A lost context has given its storage back and takes none.
+        if g.lost || target_bytes(g.settings,w,h) > g.room.saturating_sub(g.bytes) {
+            g.target = Target { w,h }
+            if !g.lost {
+                g.release()
+                g.lose_error()
+            }
+            return
+        }
+    }
+    let multi: u32 = if g.settings.antialias && n <= MSAA_PIXELS { 4 } else { 1 }
+    let samples = n*multi.to_u64()
+    let t = Target { w,h,multi,opaque:!g.settings.alpha,skip:!g.frames.back_draw,color:Vec.filled(samples*4,0) }
+    if g.settings.depth { t.depth = Vec.filled(samples,1.0) }
+    if g.settings.stencil { t.stencil = Vec.filled(samples,0) }
+    if t.opaque { for i in 0..samples { t.color[i*4+3] = 255 } }
+    if multi > 1 { t.resolved = resolved_color(t) }
     g.target = move t
 }
 pub fn Context.dirty(g: Context) -> bool { g.target.dirty }
-pub fn Context.presented(mut g: Context) { g.target.dirty = false }
+pub fn Context.presented(mut g: Context) {
+    g.target.dirty = false
+    g.target.stale = false
+}
+/// The canvas has lost what it was given, so the next draw gives it the whole buffer again.
+pub fn Context.unshown(mut g: Context) { g.target.stale = true }
+/// The frame was shown, so the drawing buffer is empty from here unless it is preserved. One that is handed
+/// over whole is empty either way. Gives whether it was emptied.
+pub fn Context.composited(mut g: Context, handed_over: bool) -> bool {
+    if g.settings.preserve && !handed_over { return false }
+    g.target.unemptied = true
+    g.target.dirty = false
+    g.target.stale = true
+    true
+}
+/// Wipes a shown drawing buffer before a call that reads it or draws to it.
+priv fn empty_for(mut g: Context, name: str, mask: u32) {
+    let read = name == "readPixels" || name.starts_with("copyTex")
+    let draw = name == "clear" || name.starts_with("clearBuffer") || name.starts_with("drawArrays") ||
+        name.starts_with("drawElements") || name == "drawRangeElements"
+    let blit = name == "blitFramebuffer" && (g.frames.read == 0 || g.frames.draw == 0)
+    if !blit && !(read && g.frames.read == 0) && !(draw && g.frames.draw == 0) { return }
+    // What a clear is about to overwrite entirely needs no wiping.
+    let covered: u32 = 0
+    let r = clip_rect(g.target,g.state)
+    if name == "clear" && (mask & ~17664u32) == 0 && r[0] == 0 && r[1] == 0 && r[2].to_u32() == g.target.w &&
+            r[3].to_u32() == g.target.h {
+        if (mask & 16384) != 0 && fills(g.target,g.state) { covered |= 16384 }
+        if g.state.write_z { covered |= mask & 256 }
+        if (g.state.front.write & 255) == 255 { covered |= mask & 1024 }
+    }
+    let skip = g.target.skip
+    g.target.skip = false
+    clear(mut g.target,State {},17664 & ~covered,0)
+    g.target.skip = skip
+    g.target.unemptied = false
+    g.target.dirty = false
+    g.target.stale = true
+}
 pub fn Context.present(g: Context, mut pixels: [u8]) {
-    if !g.target.dirty || pixels.len() != g.target.color.len() { return }
+    let src: [u8] = if g.target.multi > 1 { g.target.resolved } else { g.target.color }
+    if !g.target.dirty || pixels.len() != src.len() { return }
     let row = g.target.w.to_u64()*4
-    let src: [u8] = g.target.color
     for y in 0..g.target.h.to_u64() {
         let from = y*row
         let to = pixels.len()-row-from
@@ -189,35 +331,102 @@ priv fn clip_rect(t: Target, s: State) -> [i32;4] {
         std.num.min(t.w.to_i64(),a[0].to_i64()+a[2].to_i64()).to_i32(),
         std.num.min(t.h.to_i64(),a[1].to_i64()+a[3].to_i64()).to_i32()]
 }
-priv fn clear(mut t: Target, s: State, mask: u32) {
+/// Whether a call has run past the script's deadline. Long loops look once a row and stop there; the
+/// script is ended when the call returns, so what is left undone is never read. Zero is no deadline.
+priv fn late(until: u64) -> bool { until != 0 && std.perf.now_ns() >= until }
+priv fn clear(mut t: Target, s: State, mask: u32, until: u64) {
     let r = clip_rect(t,s)
     if r[0] >= r[2] || r[1] >= r[3] { return }
-    let c = s.clear
-    if t.format.srgb { for j in 0..3 { c[j] = to_srgb(c[j]) } }
-    let rgba = [byte(c[0]),byte(c[1]),byte(c[2]),byte(c[3])]
-    let channels = if t.opaque { 3 } else { t.format.channels }
-    let color = (mask & 16384) != 0 && !t.color.is_empty()
-    let floats = (mask & 16384) != 0 && !t.fp.is_empty()
+    let color = (mask & 16384) != 0
     let far = depth_kept(s.clear_z,t.depth_bits)
     let depth = (mask & 256) != 0 && s.write_z && !t.depth.is_empty()
     let stencil = (mask & 1024) != 0 && !t.stencil.is_empty()
-    for y in r[1].to_u32()..r[3].to_u32() {
-        for x in r[0].to_u32()..r[2].to_u32() {
-            let at = y*t.w+x
-            if depth { t.depth[at] = far }
-            if stencil {
-                let mask = s.front.write.to_u8()
-                t.stencil[at] = (s.clear_s.to_u8() & mask) | (t.stencil[at] & ~mask)
-            }
-            if color {
-                for j in 0u32..channels { if s.rgba[j] { t.color[at*4+j] = rgba[j] } }
-            }
-            if floats {
-                for j in 0u32..channels { if s.rgba[j] { t.fp[at*4+j] = if t.format.store == 2 { half(s.clear[j]) } else { s.clear[j] } } }
+    if depth && !stencil {
+        // Every frame pays for this, so whole rows are copied.
+        let row: Vec<f32> = Vec.filled(((r[2]-r[0]).to_u32()*t.multi).to_u64(),far)
+        for y in r[1].to_u32()..r[3].to_u32() {
+            if late(until) { return }
+            let at = ((y*t.w+r[0].to_u32())*t.multi).to_u64()
+            let _ = std.slice.copy_from(mut t.depth[at..at+row.len()],row)
+        }
+    } else if stencil {
+        for y in r[1].to_u32()..r[3].to_u32() {
+            if late(until) { return }
+            for x in r[0].to_u32()..r[2].to_u32() {
+                let first = (y*t.w+x)*t.multi
+                for at in first..first+t.multi {
+                    if depth { t.depth[at] = far }
+                    if stencil {
+                        let kept = (s.front.write & 255).to_u8()
+                        t.stencil[at] = (s.clear_s.to_u8() & kept) | (t.stencil[at] & ~kept)
+                    }
+                }
             }
         }
     }
-    if color { t.dirty = true }
+    if !color { return }
+    let written = writes(t,s)
+    let whole = fills(t,s)
+    if whole {
+        let px = clear_bytes(t.format,t.opaque,s)
+        fill_rows(mut t.color,r,t.w,t.multi,px,until)
+        if !t.resolved.is_empty() { fill_rows(mut t.resolved,r,t.w,1,px,until) }
+    } else if !t.skip { clear_color(mut t.color,mut t.fp,t.format,t.opaque,s,r,t.w,t.multi,until) }
+    for i in 0..t.more.len() {
+        let format = t.more[i].format
+        clear_color(mut t.more[i].color,mut t.more[i].fp,format,false,s,r,t.w,t.multi,until)
+    }
+    if !t.color.is_empty() && (written || t.stale) {
+        t.dirty = true
+        if written && !whole && !t.resolved.is_empty() {
+            for y in r[1].to_u32()..r[3].to_u32() {
+                if late(until) { return }
+                for x in r[0].to_u32()..r[2].to_u32() { average(mut t.resolved,t.color,y*t.w+x) }
+            }
+        }
+    }
+}
+/// With every channel written, all the samples are alike: one row is copied to the others.
+priv fn fills(t: Target, s: State) -> bool {
+    writes(t,s) && !t.color.is_empty() && (s.rgba[3] || t.opaque) && s.rgba[0] && s.rgba[1] && s.rgba[2] &&
+        (t.opaque || t.format.channels == 4)
+}
+priv fn writes(t: Target, s: State) -> bool { !t.skip && (s.rgba[0] || s.rgba[1] || s.rgba[2] || s.rgba[3]) }
+priv fn clear_bytes(format: Format, opaque: bool, s: State) -> [u8;4] {
+    let c = s.clear
+    if format.srgb { for j in 0..3 { c[j] = to_srgb(c[j]) } }
+    [byte(c[0]),byte(c[1]),byte(c[2]),if opaque { 255 } else { byte(c[3]) }]
+}
+/// Gives every sample in `r` the same four bytes.
+priv fn fill_rows(mut out: [u8], r: [i32;4], w: u32, per: u32, px: [u8;4], until: u64) {
+    let row: Vec<u8> = Vec.filled(((r[2]-r[0]).to_u32()*per).to_u64()*4,0)
+    for i in 0..row.len() { row[i] = px[i%4] }
+    for y in r[1].to_u32()..r[3].to_u32() {
+        if late(until) { return }
+        let at = ((y*w+r[0].to_u32())*per).to_u64()*4
+        let _ = std.slice.copy_bytes(mut out[at..at+row.len()],row)
+    }
+}
+priv fn clear_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, r: [i32;4], w: u32, multi: u32, until: u64) {
+    let rgba = clear_bytes(format,false,s)
+    let channels = if opaque { 3 } else { format.channels }
+    let bytes = !color.is_empty()
+    let floats = !fp.is_empty()
+    if !bytes && !floats { return }
+    for y in r[1].to_u32()..r[3].to_u32() {
+        if late(until) { return }
+        for x in r[0].to_u32()..r[2].to_u32() {
+            let first = (y*w+x)*multi
+            for at in first..first+multi {
+                if bytes {
+                    for j in 0u32..channels { if s.rgba[j] { color[at*4+j] = rgba[j] } }
+                }
+                if floats {
+                    for j in 0u32..channels { if s.rgba[j] { fp[at*4+j] = if format.store == 2 { half(s.clear[j]) } else { s.clear[j] } } }
+                }
+            }
+        }
+    }
 }
 priv fn compare(kind: u32, a: f32, b: f32) -> bool {
     match kind {
@@ -262,8 +471,11 @@ priv fn stencil_op(op: u32, old: u32, ref_value: u32) -> u32 {
         _ => old
     }
 }
-/// `rgba` as the shader wrote it: each format clamps for itself.
-priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [f32;4]) {
+/// Tests and writes one sample. Gives whether it passed. `rgba` as the shader wrote it: each format clamps for
+/// itself.
+// `pixel`, `write_color` and `shade` run for every sample: as calls they cost a tenth of a draw.
+@inline(always)
+priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [f32;4]) -> bool {
     let z = if t.depth_bits == 32 { depth } else { depth_kept(depth,t.depth_bits) }
     let zpass = !s.depth || t.depth.is_empty() || compare(s.compare,z,t.depth[at])
     if s.stencil && !t.stencil.is_empty() {
@@ -272,22 +484,29 @@ priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [
         let pass = compare(st.func,(st.value & st.read).to_f32(),(old & st.read).to_f32())
         let op = if !pass { st.fail_op } else if zpass { st.pass_op } else { st.zfail }
         let value = stencil_op(op,old,st.value)
-        t.stencil[at] = ((value & st.write) | (old & ~st.write)).to_u8()
-        if !pass { return }
+        t.stencil[at] = (((value & st.write) | (old & ~st.write)) & 255).to_u8()
+        if !pass { return false }
     }
-    if !zpass { return }
+    if !zpass { return false }
     if s.depth && !t.depth.is_empty() && s.write_z { t.depth[at] = z }
     t.samples = t.samples.wrapping_add(1)
-    let i = at*4
-    let floats = !t.fp.is_empty()
-    if t.color.is_empty() && !floats { return }
-    let channels = if t.opaque { 3 } else { t.format.channels }
+    if writes(t,s) {
+        write_color(mut t.color,mut t.fp,t.format,t.opaque,s,at*4,rgba)
+        t.dirty = true
+    }
+    true
+}
+@inline(always)
+priv fn write_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, i: u32, rgba: [f32;4]) {
+    let floats = !fp.is_empty()
+    if color.is_empty() && !floats { return }
+    let channels = if opaque { 3 } else { format.channels }
     let src = rgba
     if !floats { for j in 0..4 { src[j] = clamp(src[j]) } }
-    let blend = s.blend && t.format.store != 4
+    let blend = s.blend && format.store != 4
     let dst: [f32;4] = [0.0;4]
     if blend {
-        for j in 0u32..4 { dst[j] = if floats { t.fp[i+j] } else if t.format.srgb && j < 3 { LINEAR[t.color[i+j]] } else { t.color[i+j].to_f32() / 255.0 } }
+        for j in 0u32..4 { dst[j] = if floats { fp[i+j] } else if format.srgb && j < 3 { LINEAR[color[i+j]] } else { color[i+j].to_f32() / 255.0 } }
     }
     for j in 0u32..channels {
         if !s.rgba[j] { continue }
@@ -304,7 +523,7 @@ priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [
                 _ => a+b
             }
         }
-        if floats { t.fp[i+j] = if t.format.store == 2 { half(x) } else { x } }
-        else { t.color[i+j] = byte(if t.format.srgb && j < 3 { to_srgb(x) } else { x }) }
+        if floats { fp[i+j] = if format.store == 2 { half(x) } else if format.store == 4 && !s.plain { narrowed(x,format,j) } else { x } }
+        else { color[i+j] = byte(if format.srgb && j < 3 { to_srgb(x) } else { x }) }
     }
 }

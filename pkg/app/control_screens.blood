@@ -227,7 +227,7 @@ priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
     p.host.tools.minimized = hidden
     p.host.tools.window_x = .Some(j_num(w,"left",0.0).to_i32())
     p.host.tools.window_y = .Some(j_num(w,"top",0.0).to_i32())
-    // A desktop Chrome's own screen and window (desktop.blood) hold until a client names others.
+    // A desktop Chrome's own screen and window (win_global.blood) hold until a client names others.
     let own = p.host.tools.browser
     c.display = base.Size { w:j_num(v,"screenWidth",800.0).to_f32(), h:j_num(v,"screenHeight",600.0).to_f32() }
     c.actual_screen = if own && !j_bool(v,"added",false) { .None } else { .Some(c.display) }

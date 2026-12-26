@@ -61,6 +61,15 @@ test "denied worker URLs and mismatched shared options report asynchronously" {
     let _ = p.evaluate("var n=0,w=new Worker('https://b.test/hello');w.onerror=function(){n++};var u=URL.createObjectURL(new Blob(['onconnect=function(){}']));var a=new SharedWorker(u),b=new SharedWorker(u,{type:'module'});b.onerror=function(){n++}")?
     assert worker_wait(mut p, "n===2")
 }
+test "with a profile another origin's worker URL throws" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<p>hi", "https://a.test/p")
+    assert p.evaluate("[Worker, SharedWorker].flatMap(C => ['https://b.test/hello', 'http://a.test/p', 'about:blank', 'http://[x'].map(u => { try { new C(u); return 'made' } catch (e) { return e.name + ' ' + e.message } })).join('|')")?.starts_with("\"SecurityError Failed to construct 'Worker': Script at 'https://b.test/hello' cannot be accessed from origin 'https://a.test'.|SecurityError ")
+    assert p.evaluate("try { new SharedWorker('//b.test/x') } catch (e) { e.code + ' ' + e.message }")? == "\"18 Failed to construct 'SharedWorker': Script at 'https://b.test/x' cannot be accessed from origin 'https://a.test'.\""
+    assert p.evaluate("try { new Worker('http://[x') } catch (e) { e.name + ' ' + e.message }")? == "\"SyntaxError Failed to construct 'Worker': 'http://[x' is not a valid URL.\""
+}
 
 test "port transferred to a worker keeps identity and talks to its old peer" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })

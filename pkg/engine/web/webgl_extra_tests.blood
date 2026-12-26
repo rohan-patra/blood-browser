@@ -1,0 +1,179 @@
+/// The extensions that add state or sampling. Every expected line is what Chrome 159 gave for the same function.
+namespace web
+
+priv const EXTRA: str = """
+function lab(kind) { const c = document.createElement('canvas'); c.width = 4; c.height = 4; return c.getContext(kind, { antialias: false, preserveDrawingBuffer: true }) }
+function prog(g, vs, fs) { const p = g.createProgram(); for (const [t, s] of [[g.VERTEX_SHADER, vs], [g.FRAGMENT_SHADER, fs]]) { const h = g.createShader(t); g.shaderSource(h, s); g.compileShader(h); g.attachShader(p, h) } g.linkProgram(p); g.useProgram(p); return p }
+function tri(g, d) { const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, new Float32Array(d), g.STATIC_DRAW); g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 3, g.FLOAT, false, 0, 0) }
+function px(g) { const p = new Uint8Array(64); g.readPixels(0, 0, 4, 4, g.RGBA, g.UNSIGNED_BYTE, p); return p }
+function reds(g) { const p = px(g); const r = []; for (let i = 0; i < 64; i += 4) r.push(p[i]); return r.join() }
+const VS = 'attribute vec3 a; void main(){ gl_Position = vec4(a, 1.0); }';
+const full = z => [-1,-1,z, 3,-1,z, -1,3,z];
+const flat = c => 'precision highp float; void main(){ gl_FragColor = ' + c + '; }';
+const sampler = at => 'precision highp float; uniform sampler2D s; uniform float o; void main(){ gl_FragColor = texture2D(s, ' + at + '); }';
+function names() {
+  const g = lab('webgl2'), out = [];
+  g.enable(34383); out.push(g.getError(), g.getParameter(36379), g.getError(), g.getParameter(37724), g.getError(), g.getParameter(34047), g.getError());
+  const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, 34627); out.push(g.getError());
+  g.texParameterf(g.TEXTURE_2D, 34046, 4); out.push(g.getError(), g.getTexParameter(g.TEXTURE_2D, 34046), g.getError());
+  for (const n of ['EXT_depth_clamp', 'EXT_polygon_offset_clamp', 'EXT_clip_control', 'EXT_texture_mirror_clamp_to_edge', 'EXT_texture_filter_anisotropic']) out.push(String(g.getExtension(n)));
+  out.push(g.isEnabled(34383), g.getParameter(34383), g.getParameter(36379), g.getParameter(37724), g.getParameter(37725), g.getParameter(34047), g.getTexParameter(g.TEXTURE_2D, 34046), g.getError());
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, 34627); out.push(g.getError(), g.getTexParameter(g.TEXTURE_2D, g.TEXTURE_WRAP_S));
+  for (const v of [0.5, 0, -1, 1, 4.5, 100, NaN]) { g.texParameterf(g.TEXTURE_2D, 34046, v); out.push(g.getError(), g.getTexParameter(g.TEXTURE_2D, 34046)) }
+  const s = g.createSampler(); g.samplerParameterf(s, 34046, 8); out.push(g.getError(), g.getSamplerParameter(s, 34046)); g.samplerParameterf(s, 34046, 0.5); out.push(g.getError(), g.getSamplerParameter(s, 34046));
+  g.samplerParameteri(s, g.TEXTURE_WRAP_T, 34627); out.push(g.getError(), g.getSamplerParameter(s, g.TEXTURE_WRAP_T));
+  return out;
+}
+function depthClamp() {
+  const g = lab('webgl2'), out = []; g.getExtension('EXT_depth_clamp');
+  prog(g, VS, flat('vec4(gl_FragCoord.z, 1.0, 0.0, 1.0)')); tri(g, full(1.5)); g.drawArrays(4, 0, 3); out.push(reds(g));
+  g.enable(34383); g.drawArrays(4, 0, 3); out.push(reds(g), g.isEnabled(34383), g.getError());
+  g.depthRange(0.2, 0.6); tri(g, full(-3)); g.clear(16384); g.drawArrays(4, 0, 3); out.push(reds(g));
+  tri(g, full(3)); g.drawArrays(4, 0, 3); out.push(reds(g));
+  return out;
+}
+function offsetClamp() {
+  const g = lab('webgl2'), po = g.getExtension('EXT_polygon_offset_clamp'), out = [];
+  prog(g, VS, 'precision highp float; uniform float c; void main(){ gl_FragColor = vec4(c, gl_FragCoord.z, 0.0, 1.0); }');
+  const c = g.getUniformLocation(g.getParameter(g.CURRENT_PROGRAM), 'c');
+  g.enable(g.DEPTH_TEST);
+  for (const [u, cl] of [[1e6, 0.01], [1e6, 0.005], [1e6, 0], [-1e6, -0.02], [-1e6, -0.01], [-1e6, 0.5]]) {
+    g.clear(16640); g.disable(g.POLYGON_OFFSET_FILL); tri(g, full(u > 0 ? 0.015 : -0.03)); g.uniform1f(c, 0.2); g.drawArrays(4, 0, 3);
+    g.enable(g.POLYGON_OFFSET_FILL); po.polygonOffsetClampEXT(0, u, cl); tri(g, full(0)); g.uniform1f(c, 1); g.drawArrays(4, 0, 3);
+    const p = px(g); out.push(p[0], p[1], g.getParameter(36379), g.getError());
+  }
+  g.disable(g.DEPTH_TEST); po.polygonOffsetClampEXT(0, 1e6, 0); g.drawArrays(4, 0, 3); out.push(px(g)[1]);
+  g.polygonOffset(1, 2); out.push(g.getParameter(36379));
+  return out;
+}
+function clipControl() {
+  const g = lab('webgl2'), cc = g.getExtension('EXT_clip_control'), out = [];
+  prog(g, VS, flat('vec4(gl_FragCoord.z, gl_FrontFacing ? 1.0 : 0.0, 0.0, 1.0)'));
+  const pick = () => { const p = px(g); return [p[0], p[1], p[4], p[16], p[32], p[33], p[36], p[48]].join() };
+  tri(g, [-1,-1,-0.5, 1,-1,-0.5, -1,0,-0.5]);
+  cc.clipControlEXT(36001, 37727); g.drawArrays(4, 0, 3); out.push(pick(), g.getParameter(37724), g.getParameter(37725));
+  tri(g, [-1,-1,0.5, 1,-1,0.5, -1,0,0.5]); g.drawArrays(4, 0, 3); out.push(pick());
+  cc.clipControlEXT(36002, 37726); g.clear(16384); g.drawArrays(4, 0, 3); out.push(pick());
+  g.enable(g.CULL_FACE); g.clear(16384); g.drawArrays(4, 0, 3); out.push(pick(), g.getParameter(g.FRONT_FACE));
+  cc.clipControlEXT(1, 37726); out.push(g.getError()); cc.clipControlEXT(36001, 2); out.push(g.getError(), g.getParameter(37724), g.getParameter(37725));
+  return out;
+}
+function mirrorClamp() {
+  const g = lab('webgl2'), out = []; g.getExtension('EXT_texture_mirror_clamp_to_edge');
+  const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+  g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 4, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array([10,0,0,255, 60,0,0,255, 110,0,0,255, 160,0,0,255]));
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, 34627);
+  const p = prog(g, VS, sampler('vec2(gl_FragCoord.x * 0.75 + o, 0.5)')), o = g.getUniformLocation(p, 'o'); tri(g, full(0));
+  for (const mag of [g.NEAREST, g.LINEAR]) for (const v of [-3.1, -1.6, -0.4, 0]) { g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, mag); g.uniform1f(o, v); g.drawArrays(4, 0, 3); out.push(reds(g).split(',').slice(0, 4).join()) }
+  return out;
+}
+function anisotropy() {
+  const g = lab('webgl2'), out = []; g.getExtension('EXT_texture_filter_anisotropic');
+  const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+  const d = new Uint8Array(64 * 64 * 4);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) d.set([y & 1 ? 255 : 0, 0, 0, 255], (y * 64 + x) * 4);
+  g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 64, 64, 0, g.RGBA, g.UNSIGNED_BYTE, d); g.generateMipmap(g.TEXTURE_2D);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST);
+  prog(g, VS, sampler('vec2(gl_FragCoord.x * 0.25, gl_FragCoord.y / 64.0)')); tri(g, full(0));
+  for (const min of [g.LINEAR_MIPMAP_LINEAR, g.NEAREST_MIPMAP_NEAREST, g.LINEAR, g.NEAREST]) for (const a of [1, 2, 16]) {
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, min); g.texParameterf(g.TEXTURE_2D, 34046, a); g.drawArrays(4, 0, 3); const p = px(g); out.push([p[0], p[4], p[16], p[20]].join());
+  }
+  return out;
+}
+function srgb1() {
+  const g = lab('webgl'), out = [], C = new Uint8Array([188,128,64,128]);
+  const rb = g.createRenderbuffer(); g.bindRenderbuffer(g.RENDERBUFFER, rb); g.renderbufferStorage(g.RENDERBUFFER, 35907, 4, 4); out.push(g.getError());
+  const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+  g.texImage2D(g.TEXTURE_2D, 0, 35906, 1, 1, 0, 35906, g.UNSIGNED_BYTE, C); out.push(g.getError());
+  out.push(String(g.getExtension('EXT_sRGB')));
+  prog(g, VS, sampler('vec2(0.5)')); tri(g, full(0));
+  for (const [f, n] of [[35906, 4], [35904, 3]]) {
+    g.texImage2D(g.TEXTURE_2D, 0, f, 1, 1, 0, f, g.UNSIGNED_BYTE, C.subarray(0, n)); out.push(g.getError());
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST); g.drawArrays(4, 0, 3); out.push(px(g).slice(0, 4).join());
+    g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, 1, 1, f, g.UNSIGNED_BYTE, C.subarray(0, n)); out.push(g.getError());
+    g.generateMipmap(g.TEXTURE_2D); out.push(g.getError());
+    const fb = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, fb); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t, 0);
+    out.push(g.checkFramebufferStatus(g.FRAMEBUFFER), g.getFramebufferAttachmentParameter(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, 33296), g.getError()); g.bindFramebuffer(g.FRAMEBUFFER, null);
+  }
+  g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, 35906, g.UNSIGNED_BYTE, C); out.push(g.getError());
+  g.texImage2D(g.TEXTURE_2D, 0, 35906, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, C); out.push(g.getError());
+  g.texImage2D(g.TEXTURE_2D, 0, 35907, 1, 1, 0, 35906, g.UNSIGNED_BYTE, C); out.push(g.getError());
+  g.texImage2D(g.TEXTURE_2D, 0, 35906, 1, 1, 0, 35906, g.FLOAT, null); out.push(g.getError());
+  g.texImage2D(g.TEXTURE_2D, 0, 35906, 1, 1, 0, 35906, g.UNSIGNED_BYTE, C); g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, C); out.push(g.getError());
+  g.renderbufferStorage(g.RENDERBUFFER, 35907, 4, 4); out.push(g.getError(), g.getRenderbufferParameter(g.RENDERBUFFER, g.RENDERBUFFER_INTERNAL_FORMAT), g.getRenderbufferParameter(g.RENDERBUFFER, g.RENDERBUFFER_RED_SIZE));
+  const fb = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, fb); g.framebufferRenderbuffer(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.RENDERBUFFER, rb);
+  out.push(g.checkFramebufferStatus(g.FRAMEBUFFER), g.getFramebufferAttachmentParameter(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, 33296));
+  g.clearColor(0.5, 0.25, 0.001, 0.5); g.clear(16384); out.push(px(g).slice(0, 4).join());
+  g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE); g.clearColor(0.2, 0.2, 0.2, 0.2); g.clear(16384); prog(g, VS, flat('vec4(0.2)')); g.drawArrays(4, 0, 3); out.push(px(g).slice(0, 4).join(), g.getError());
+  return out;
+}
+function attachments() {
+  const g = lab('webgl2'), out = [];
+  const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+  for (const [i, f] of [[35906, 35906], [35904, 35904], [35907, 35906], [35907, 6408]]) { g.texImage2D(g.TEXTURE_2D, 0, i, 1, 1, 0, f, g.UNSIGNED_BYTE, null); out.push(g.getError()) }
+  for (const [a, p] of [[g.BACK, 36048], [g.BACK, 33296], [g.BACK, 33297], [g.BACK, 33298], [g.BACK, 33301], [g.DEPTH, 36048], [g.DEPTH, 33302], [g.STENCIL, 36048], [g.STENCIL, 33303], [g.BACK, 36049], [g.COLOR_ATTACHMENT0, 36048]]) out.push(g.getFramebufferAttachmentParameter(g.FRAMEBUFFER, a, p), g.getError());
+  const rb = g.createRenderbuffer(); g.bindRenderbuffer(g.RENDERBUFFER, rb); g.renderbufferStorage(g.RENDERBUFFER, g.RGBA8, 4, 4);
+  const fb = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, fb); g.framebufferRenderbuffer(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.RENDERBUFFER, rb);
+  for (const p of [33296, 33297, 33298, 33301, 33302]) out.push(g.getFramebufferAttachmentParameter(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, p), g.getError());
+  out.push(g.getFramebufferAttachmentParameter(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, 33296), g.getError());
+  g.renderbufferStorage(g.RENDERBUFFER, 6408, 4, 4); out.push(g.getError()); g.renderbufferStorage(g.RENDERBUFFER, 35905, 4, 4); out.push(g.getError());
+  return out;
+}
+"""
+
+test "extension parameters are unknown until the extension is on, then take what Chrome takes" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, EXTRA)?
+    assert canvas_gives(mut rt, "JSON.stringify(names())", "[1280,null,1280,null,1280,null,1280,1280,1280,null,1280,\"[object EXTDepthClamp]\",\"[object EXTPolygonOffsetClamp]\",\"[object EXTClipControl]\",\"[object EXTTextureMirrorClampToEdge]\",\"[object EXTTextureFilterAnisotropic]\",false,false,0,36001,37726,16,1,0,0,34627,1281,1,1281,1,1281,1,0,1,0,4.5,1281,4.5,1281,4.5,0,8,1281,8,0,34627]")? == true
+}
+
+test "depth clamp draws what is beyond near and far" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, EXTRA)?
+    assert canvas_gives(mut rt, "JSON.stringify(depthClamp())", "[\"0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\",\"255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\",true,0,\"0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\",\"255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\"]")? == true
+}
+
+test "the polygon offset is held to its clamp, and only shows where depth is tested" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, EXTRA)?
+    assert canvas_gives(mut rt, "JSON.stringify(offsetClamp())", "[51,129,0.009999999776482582,0,255,129,0.004999999888241291,0,51,129,0,0,255,122,-0.019999999552965164,0,51,124,-0.009999999776482582,0,255,112,0.5,0,128,0]")? == true
+}
+
+test "clip control moves the origin and the depth range of clip space" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, EXTRA)?
+    assert canvas_gives(mut rt, "JSON.stringify(clipControl())", "[\"0,0,0,0,0,0,0,0\",36001,37727,\"128,255,128,128,0,0,0,0\",\"0,0,0,0,191,255,0,191\",\"0,0,0,0,191,255,0,191\",2305,1280,1280,36002,37726]")? == true
+}
+
+test "mirror clamp to edge reflects once and then clamps" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, EXTRA)?
+    assert canvas_gives(mut rt, "JSON.stringify(mirrorClamp())", "[\"160,160,160,60\",\"160,60,60,160\",\"10,110,160,160\",\"60,160,160,160\",\"160,160,160,60\",\"160,60,60,160\",\"10,110,160,160\",\"60,160,160,160\"]")? == true
+}
+
+test "anisotropic filtering keeps what a stretched footprint would blur" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, EXTRA)?
+    assert canvas_gives(mut rt, "JSON.stringify(anisotropy())", "[\"128,128,128,128\",\"128,128,128,128\",\"0,0,255,255\",\"128,128,128,128\",\"128,128,128,128\",\"0,0,255,255\",\"0,0,255,255\",\"0,0,255,255\",\"0,0,255,255\",\"0,0,255,255\",\"0,0,255,255\",\"0,0,255,255\"]")? == true
+}
+
+test "EXT_sRGB samples, draws, clears and blends as sRGB in WebGL 1" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, EXTRA)?
+    assert canvas_gives(mut rt, "JSON.stringify(srgb1())", "[1280,1281,\"[object EXTsRGB]\",0,\"128,55,13,128\",0,1282,36053,35904,0,0,\"128,55,13,255\",0,1282,36054,35904,0,1282,1282,1281,1280,1282,0,35907,8,36053,35904,\"188,137,3,128\",\"170,170,170,102\",0]")? == true
+}
+
+test "sRGB formats WebGL 2 refuses, and what attachments say they hold" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, EXTRA)?
+    assert canvas_gives(mut rt, "JSON.stringify(attachments())", "[1281,1281,1280,0,33304,0,9729,0,35863,0,8,0,8,0,33304,0,24,0,0,0,null,1282,null,1280,null,1280,9729,0,35863,0,8,0,8,0,0,0,null,1282,1280,1280]")? == true
+}

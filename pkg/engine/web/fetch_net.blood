@@ -124,7 +124,10 @@ priv fn wire_request(rt: js.Runtime, r: Request, move body: Vec<u8>) -> net.Requ
     let byte_fields = rt.host.slots.headers.at[fields.ix].names.clone()
     // netio also uses referrer as the origin for cookies and CORS. Never
     // substitute a script-supplied referrer for the real requesting page.
-    net.Request { url:strip_fragment(r.url), fragment:base.own(r.url[r.url.find("#") ?? r.url.len()..]), method:r.method.clone(), dest:.Fetch, stream:true,
+    let passed: Option<net.Dest> = if r.passed is .Some(p) { .Some(p.0) } else { .None }
+    let hints: Option<net.Hints> = if r.passed is .Some(p) { .Some(p.1.clone()) } else { .None }
+    let from_css = if r.passed is .Some(p) { p.2 } else { false }
+    net.Request { passed, hints, from_css, url:strip_fragment(r.url), fragment:base.own(r.url[r.url.find("#") ?? r.url.len()..]), method:r.method.clone(), dest:.Fetch, stream:true, priority:if rt.host.tools.browser { r.priority } else { .Auto },
         referer_source:r.referrer.clone(), referer_policy:base.own(r.policy.text()),
         blob_upload:r.blob_upload, disk_parts:r.disk_parts.clone(), force_preflight:r.streaming, non_replayable:r.streaming,
         mode, credentials, redirect, cache, byte_fields:move byte_fields, headers:move headers, body:move body, referrer:requesting_page(rt.host.doc) }
@@ -309,6 +312,9 @@ pub fn Navigator_send_beacon(mut rt: js.Runtime, url: str, data: Option<BodyInit
     if !mime.is_empty() { headers.push(net.Header { name:"content-type",value:move mime }) }
     let req = net.Request { url:move target,method:"POST",body:move bytes,headers:move headers,
         mode,credentials:.Include,dest:.Fetch,referrer:requesting_page(rt.host.doc) }
+    // A beacon that mixed content would block is not queued.
+    rt.host.stamp_security(mut req)
+    if rt.host.tools.browser && (try std.url.parse(req.url)) is .Ok(to) && net.mixed_verdict(to, req) is .Block { return false }
     rt.host.network.keepalive += n
     let id = rt.host.fetch(move req,API_BEACON,n.to_u32())
     let _ = rt.host.network.persistent.insert(id.raw)

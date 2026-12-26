@@ -92,7 +92,6 @@ priv fn chrome_103() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -129,7 +128,6 @@ priv fn chrome_104() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -166,7 +164,6 @@ priv fn chrome_105() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -203,7 +200,6 @@ priv fn chrome_106() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -240,7 +236,6 @@ priv fn chrome_107() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -277,7 +272,6 @@ priv fn chrome_108() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -314,7 +308,6 @@ priv fn chrome_109() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -351,7 +344,6 @@ priv fn chrome_110() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -388,7 +380,6 @@ priv fn chrome_111() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -425,7 +416,6 @@ priv fn chrome_112() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -462,7 +452,6 @@ priv fn chrome_116() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (3, 1000), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -499,7 +488,6 @@ priv fn chrome_117() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -536,7 +524,6 @@ priv fn chrome_120() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -573,7 +560,6 @@ priv fn chrome_130() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -610,7 +596,6 @@ priv fn chrome_131() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -647,7 +632,6 @@ priv fn chrome_133() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -684,7 +668,6 @@ priv fn chrome_144() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -722,7 +705,6 @@ priv fn chrome_146() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -760,7 +742,6 @@ priv fn chrome_150() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -798,7 +779,6 @@ priv fn chrome_152() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }
@@ -836,7 +816,6 @@ priv fn chrome_154() -> Profile {
         }
         http2: Http2 {
             settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
-            headers: Priority { parent: 0, exclusive: true, weight: 255 }
         }
     }
 }

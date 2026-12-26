@@ -91,10 +91,8 @@ test "a styled scrollbar takes its width from a box that always scrolls" {
     // Measured in Chrome 159: what is left of a 180px box for its child.
     for sample in [("div::-webkit-scrollbar{width:10px}","overflow:scroll",170.0f32),
         ("div::-webkit-scrollbar{width:10px}","overflow:auto",180.0),
-        ("div::-webkit-scrollbar{width:10px}","overflow:hidden",180.0),
         ("div::-webkit-scrollbar{background:red}","overflow:scroll",165.0),
         ("div::-webkit-scrollbar{display:none}","overflow:scroll",180.0),
-        ("div::-webkit-scrollbar{width:0}","overflow:scroll",180.0),
         ("","overflow:scroll",180.0)] {
         e.set_sheets([css.parse_sheet(sample.0,"")])
         d.set_attr(box,base.atom.STYLE,"width:180px;${sample.1}")

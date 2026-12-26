@@ -34,8 +34,10 @@ pub fn media_matches(m: Media, text: str) -> bool {
     let s = tokenize(text)
     media_result(s, 0, end_of(s), m, true, 0) ?? false
 }
-pub fn supports(text: str) -> bool {
+/// With `chrome`, as `CSS.supports` reads it under a Chrome profile: `size` is known and `font-width` isn't.
+pub fn supports(text: str, chrome: bool = false) -> bool {
     let s = tokenize(text)
+    s.paged = chrome
     supports_condition(s, 0, end_of(s), 0)
 }
 priv fn supports_condition(s: Src, start: u32, stop: u32, depth: u32) -> bool {
@@ -69,7 +71,8 @@ priv fn supports_condition(s: Src, start: u32, stop: u32, depth: u32) -> bool {
         let text = span_text(s,a+1,inner_end(s,z))
         return (try parse_selector(text)).is_ok() && only_known_parts(to_lower(text))
     }
-    parse_decl(s,a,z).is_some()
+    let .Some(d) = parse_decl(s,a,z) else { return false }
+    !(s.paged && d.name == "font-width")
 }
 
 /// Unknown features are not false: neither they nor their negation match.

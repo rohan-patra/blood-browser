@@ -10,7 +10,7 @@ priv fn joined(n: u64) -> Pair {
     h2_frame(mut settings, 4, 0, 0, [])
     let at: u64 = 0
     let _ = try h.receive(settings, mut at, mut out)
-    for _i in 0..n { let _ = h.request([http.H2Field.new(":method", "GET")], true, mut out) }
+    for _i in 0..n { let _ = h.request(0, [http.H2Field.new(":method", "GET")], true, mut out) }
     out.clear()
     Pair { h: move h, out: move out }
 }
@@ -135,7 +135,7 @@ test "frames without content and resets are counted" {
 
 test "windows: bodies wait for room, and the server gets room back" {
     let p = joined(0)
-    let id = p.h.request([http.H2Field.new(":method", "POST")], false, mut p.out)
+    let id = p.h.request(0, [http.H2Field.new(":method", "POST")], false, mut p.out)
     assert id == .Some(1)
     p.out.clear()
     let body: Vec<u8> = []
@@ -166,7 +166,7 @@ test "a server says how many streams it takes, and when to go" {
     let b = std.bytes.Bytes.new()
     h2_frame(mut b, 4, 0, 0, [0, 3, 0, 0, 0, 1])
     assert told(mut p, b) == ""
-    assert p.h.request([http.H2Field.new(":method", "GET")], true, mut p.out) is .None
+    assert p.h.request(0, [http.H2Field.new(":method", "GET")], true, mut p.out) is .None
     b.clear()
     h2_frame(mut b, 7, 0, 0, [0, 0, 0, 0, 0, 0, 0, 0])
     assert told(mut p, b) == "goaway 0;"

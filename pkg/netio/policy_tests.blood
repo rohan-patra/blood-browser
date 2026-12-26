@@ -44,3 +44,50 @@ test "per-browser network grants compare the whole normalized origin" {
         assert origin_allowed(Config {},std.url.parse(u)?)
     }
 }
+
+test "a secure page's plain http request fails as blocked, before any network" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let ok = with_io(net.Config { profile: "chrome_154" }, { move h =>
+            let id = h.start(net.Request { url: "http://b.test/x.js", dest: .Script, mode: .NoCors, referrer: "https://a.test/" })
+            let got = h.next(3000000000)
+            h.close()
+            got is .Some(.Failed { id: failed, kind: .Blocked, .. }) && failed == id
+        })
+        assert ok
+    }
+}
+
+priv fn verdict(address: str, req: net.Request) -> str {
+    let url = std.url.parse(address) catch { std.Malformed { .. } => return "bad" }
+    match mixed_verdict(url, req) { .Pass => "pass", .Upgrade(to) => to.clone(), .Block => "block" }
+}
+
+test "mixed content: blocked, upgraded and let through as Chrome does" {
+    let page = "https://a.test/"
+    let script = net.Request { url: "", dest: .Script, referrer: page.clone() }
+    assert verdict("http://b.test/x.js", script) == "block"
+    assert verdict("https://b.test/x.js", script) == "pass"
+    assert verdict("http://127.0.0.1:8/x", script) == "pass"
+    // A private address is open only to a page that is near itself.
+    assert verdict("http://192.168.1.2/x.js", script) == "block"
+    assert verdict("http://192.168.1.2/x.js", net.Request { url: "", dest: .Script, referrer: "https://10.0.0.1/" }) == "pass"
+    assert verdict("http://192.168.1.2/x.js", net.Request { url: "", dest: .Script, referrer: "https://10.0.0.1/", from_worker: true }) == "block"
+    let picture = net.Request { url: "", dest: .Image, referrer: page.clone() }
+    assert verdict("http://b.test:80/i.png?q=1#f", picture) == "https://b.test/i.png?q=1#f"
+    // Chrome 159: a public address in figures is blocked, a near one and a `.local` name are not touched.
+    assert verdict("http://93.184.216.34/i.png", picture) == "block"
+    assert verdict("http://[2606:4700:4700::1111]/i.png", picture) == "block"
+    assert verdict("http://192.168.1.2/i.png", picture) == "pass"
+    assert verdict("http://[fd00::1]/i.png", picture) == "pass"
+    assert verdict("http://printer.local/i.png", picture) == "pass"
+    assert verdict("http://b.test/i.png", net.Request { url: "", dest: .Image, referrer: page.clone(), image_set: true }) == "block"
+    assert verdict("http://b.test:8080/v.mp4", net.Request { url: "", dest: .Media, referrer: page.clone() }) == "https://b.test:8080/v.mp4"
+    // Neither a top-level navigation nor an http page is touched.
+    assert verdict("http://b.test/", net.Request { url: "", dest: .Document, referrer: page.clone() }) == "pass"
+    assert verdict("http://b.test/x.js", net.Request { url: "", dest: .Script, referrer: "http://a.test/" }) == "pass"
+    // A frame is judged by the pages around it.
+    assert verdict("http://b.test/", net.Request { url: "", dest: .Frame, referrer: page.clone(), top: "http://c.test/" }) == "pass"
+    assert verdict("http://b.test/", net.Request { url: "", dest: .Frame, referrer: "http://c.test/", top: page.clone() }) == "block"
+    // upgrade-insecure-requests upgrades what would otherwise be blocked.
+    assert verdict("http://b.test/x.js", net.Request { url: "", dest: .Script, referrer: page.clone(), upgrade_insecure: true }) == "https://b.test/x.js"
+}
