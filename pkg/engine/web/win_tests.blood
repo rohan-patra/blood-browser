@@ -286,8 +286,8 @@ priv fn profile_page(browser: bool, script: str) -> str fails { LoadError, Scrip
 }
 
 test "a profile lists chrome among the window's keys where Chrome does" {
-    let script = "var k = Object.keys(window); var out = [k[k.indexOf('chrome') - 1], k.indexOf('chrome') < k.length - 1, typeof chrome.csi].join()"
-    assert profile_page(true, script)? == "\"webkitCancelAnimationFrame,true,function\""
+    let script = "var k = Object.keys(window); var i = k.indexOf('chrome'); var out = [k[i - 2], k[i - 1], i < k.length - 1, typeof chrome.csi].join()"
+    assert profile_page(true, script)? == "\"webkitCancelAnimationFrame,webkitRequestAnimationFrame,true,function\""
     assert profile_page(false, "var out = typeof window.chrome")? == "\"undefined\""
 }
 

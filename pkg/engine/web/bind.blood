@@ -288,7 +288,7 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
             if d.flags & 8 != 0 { rt.define_flags(dest, js.sym.AT_ASYNC_ITERATOR, f, js.HIDDEN) }
         }
         // Where Chrome lists `chrome` among the window's keys.
-        if own && cls == web.CLS_WINDOW && rt.host.tools.browser && rt.realm == 0 && d.name == "webkitCancelAnimationFrame" {
+        if own && cls == web.CLS_WINDOW && rt.host.tools.browser && rt.realm == 0 && d.name == "webkitRequestAnimationFrame" {
             web.install_chrome(mut rt)
         }
     }

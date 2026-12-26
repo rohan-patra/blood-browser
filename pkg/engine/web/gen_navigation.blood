@@ -353,25 +353,25 @@ priv fn navigation_1(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.replace(mut rt, a, "navigation")?
 }
 
-/// Window.webkitRequestAnimationFrame
-@inline(never)
-priv fn navigation_2(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.bind.check_global(mut rt, a)?
-    web.bind.need(mut rt, a, 1, "Window.webkitRequestAnimationFrame")?
-    let v0 = web.bind.arg(rt, a, 0)
-    let x0: js.Value = web.bind.to_callback(mut rt, v0)?
-    rt.ret = web.bind.uint(web.Window_webkit_request_animation_frame(mut rt, x0)?)
-}
-
 /// Window.webkitCancelAnimationFrame
 @inline(never)
-priv fn navigation_3(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_2(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.check_global(mut rt, a)?
     web.bind.need(mut rt, a, 1, "Window.webkitCancelAnimationFrame")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: u32 = web.bind.to_u32(mut rt, v0)?
     web.Window_webkit_cancel_animation_frame(mut rt, x0)
     rt.ret = js.UNDEFINED
+}
+
+/// Window.webkitRequestAnimationFrame
+@inline(never)
+priv fn navigation_3(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.bind.check_global(mut rt, a)?
+    web.bind.need(mut rt, a, 1, "Window.webkitRequestAnimationFrame")?
+    let v0 = web.bind.arg(rt, a, 0)
+    let x0: js.Value = web.bind.to_callback(mut rt, v0)?
+    rt.ret = web.bind.uint(web.Window_webkit_request_animation_frame(mut rt, x0)?)
 }
 
 /// Window.trustedTypes
