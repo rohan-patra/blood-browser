@@ -31,6 +31,13 @@ priv fn codes_of(rec: [u8]) -> Vec<u16> {
     out
 }
 
+/// The codes with GREASE made one value, so only the order of the rest is told apart.
+priv fn drawn_order(rec: [u8]) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in codes_of(rec) { out.push(if c & 0x0f0f == 0x0a0a { 0x0a0au16 } else { c }) }
+    out
+}
+
 test "every profile's hello is well formed and names no extension twice" {
     for name in profile.names() {
         let cl = dressed(name)
@@ -45,9 +52,10 @@ test "the seed alone decides a hello" {
     let a = dressed("chrome_154")
     let b = dressed("chrome_154")
     assert hello_of(mut a, 1) == hello_of(mut b, 1)
-    assert codes_of(hello_of(mut a, 2)) != codes_of(hello_of(mut a, 3))
+    assert drawn_order(hello_of(mut a, 2)) != drawn_order(hello_of(mut a, 3))
+    // Chrome shuffles only from 110.
     let old = dressed("chrome_103")
-    assert codes_of(hello_of(mut old, 2)) == codes_of(hello_of(mut old, 3))
+    assert drawn_order(hello_of(mut old, 2)) == drawn_order(hello_of(mut old, 3))
 }
 
 test "old hellos are padded to 512 bytes" {
