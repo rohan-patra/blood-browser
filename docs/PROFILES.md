@@ -101,6 +101,10 @@ network identity: a change in one of them changes it for all.
   `navigator.pdfViewerEnabled`, five `plugins` and two `mimeTypes`. No PDF is
   shown, so a page that embeds one instead of linking it shows nothing. Without
   a profile there is no viewer.
+- **Under automation:** `navigator.webdriver` is `false` under CDP, WebDriver
+  and BiDi. A window nobody sized has Chrome's toolbar height and sits on a
+  1920x1080 screen. `TZ` names the time zone at startup, as in Chrome; unset or
+  unknown is UTC.
 
 TLS and HTTP/2 come from
 [tls-client](https://github.com/bogdanfinn/tls-client) (see
@@ -156,11 +160,19 @@ this browser from the one it names.** These stay ours:
 - fonts, text measurement and layout;
 - the JavaScript engine and which web APIs exist, apart from those listed
   above;
-- screen, viewport and input;
-- `navigator.webdriver`, which a profile doesn't change;
+- the screen's and window's size and place, and how input is paced;
 - HTTP/3, which we don't speak;
 - the operating system: a profile names Linux or macOS after the machine the
   browser was built for.
+
+Known gaps a page can see, with or without automation:
+
+- a frame of the page's own site inside another site's frame reads the page's
+  `localStorage`: Chrome keeps it apart;
+- `window.open` without a click opens a window: Chrome blocks it.
+
+Under Playwright or Puppeteer, the library's own wrapper names show in error
+stacks and its bindings on `window`, as they do with Chrome.
 
 A profile doesn't get you past a site's bot detection by itself, and using one
 doesn't change what a site permits.
