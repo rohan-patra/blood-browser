@@ -75,7 +75,9 @@ priv fn hints_withheld(h: Host, doc: u32) -> u64 {
     let parent = frame_view(h, doc).parent
     if parent == NO_SLOT { return 0 }
     let above = hint_policy_of(h, parent)
-    ALL_HINTS & ~(above.allowed(ALL_HINTS, above.origin) & above.allowed(ALL_HINTS, frame_origin(h, doc)))
+    let origin = frame_origin(h, doc)
+    let given = frame_inherits(h, doc, above, origin, above.allowed(ALL_HINTS, origin))
+    ALL_HINTS & ~(above.allowed(ALL_HINTS, above.origin) & given)
 }
 
 /// What document `doc` lets its requests carry, the values aside.
@@ -100,6 +102,7 @@ pub fn Host.stamp_hints(mut h: Host, mut req: net.Request) {
     // A frame's navigation goes by the document around it.
     let doc = if req.dest is .Frame && h.view.parent != NO_SLOT { h.view.parent } else { h.at }
     let hints = hint_policy_of(h, doc)
+    if req.dest == .Frame && doc != h.at { frame_navigation_hints(h, h.at, mut hints, req.url) }
     hints.enabled = frame_view(h, top).hints.asked
     for d in frame_view(h, top).hints.delegated { hints.enabled |= d.0 }
     if req.dest != .Frame { hints.enabled |= frame_view(h, doc).hints.meta }

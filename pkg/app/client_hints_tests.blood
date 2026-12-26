@@ -22,6 +22,17 @@ priv fn hints_response(path: str, port: u16) -> str {
         fields = "Accept-CH: \r\n"
     } else if path == "/critical" {
         fields = "Accept-CH: Sec-CH-UA-Arch\r\nCritical-CH: Sec-CH-UA-Arch\r\n"
+    } else if path == "/allow" || path == "/allowed" {
+        fields = "Accept-CH: Sec-CH-UA-Arch, Sec-CH-UA-Model\r\n"
+        if path == "/allowed" { fields = "${fields}Permissions-Policy: ch-ua-arch=(self), ch-ua-model=(\"$other\")\r\n" }
+        body = if path == "/allow" {
+            "<!doctype html><iframe src='$other/f0'></iframe><iframe allow='ch-ua-arch' src='$other/f1'></iframe><iframe allow=\"ch-ua-arch 'none'\" src=/f2></iframe>"
+        } else {
+            "<!doctype html><iframe allow='ch-ua-arch' src='$other/f3'></iframe><iframe allow=\"ch-ua-mobile 'none'; ch-ua-arch\" src='$other/f4'></iframe>"
+        }
+    } else if path.starts_with("/f") {
+        let own = path.replace("/f", "/own")
+        body = "<!doctype html><script>fetch('$own')</script>"
     } else if path == "/clear" {
         fields = "Clear-Site-Data: \"cookies\"\r\n"
     } else if path == "/meta" {
@@ -191,5 +202,25 @@ test "client hints: no profile sends none" {
             let low = head.lower()
             assert !low.contains("\r\nsec-ch-") && !low.contains("\r\ndpr:") && !low.contains("\r\nrtt:") && !low.contains("\r\ndevice-memory:")
         }
+    }
+}
+
+test "an iframe's allow attribute gives and takes client hints" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (_, seen) = hints_run("chrome", "", ["{a}/allow", "{a}/allowed"])
+        // Which of arch, model and mobile each frame's address, and then its own request, came with.
+        let got: str = ""
+        for path in ["/f0", "/own0", "/f1", "/own1", "/f2", "/own2", "/f3", "/own3", "/f4", "/own4"] {
+            for head in seen {
+                if !head.starts_with("GET $path ") { continue }
+                let arch = if hints_field(head, "sec-ch-ua-arch") != "-" { "a" } else { "" }
+                let model = if hints_field(head, "sec-ch-ua-model") != "-" { "d" } else { "" }
+                let mobile = if hints_field(head, "sec-ch-ua-mobile") != "-" { "m" } else { "" }
+                got = "$got$path $arch$model$mobile, "
+                break
+            }
+        }
+        // As retail Chrome 159 sends them.
+        assert got == "/f0 m, /own0 m, /f1 am, /own1 am, /f2 dm, /own2 dm, /f3 adm, /own3 m, /f4 ad, /own4 , "
     }
 }
