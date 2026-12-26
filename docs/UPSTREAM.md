@@ -20,6 +20,11 @@ runs `python3 tools/upstream/rename_html.py` after resolving conflicts to
 rename references brought in by the original project. The encoding and entity
 table generators already emit the `webhtml` namespace.
 
+This fork pins Blood 0.0.23, newer than the original project's 0.0.21. Keep
+`workspace.blood` and the matching installer digest in `install.sh` together
+until the original catches up. If a merge changes dependencies, run
+`blood pkg update` and `blood pkg fetch` with the pinned compiler.
+
 Then check the result:
 
 ```sh
