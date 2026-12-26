@@ -16,8 +16,10 @@ struct Browser {
     platform: str = ""
 }
 
-fn browser_of(config: net.Config) -> Browser {
-    let .Some(p) = profile.find(config.profile) else { return Browser {} }
+fn browser_of(config: net.Config) -> Browser { browser_as(config.profile) }
+
+fn browser_as(name: str) -> Browser {
+    let .Some(p) = profile.find(name) else { return Browser {} }
     let chromium = p.is_chromium()
     Browser {
         named: true, chromium, brave: p.family is .Brave, firefox: p.family is .Firefox
@@ -27,9 +29,11 @@ fn browser_of(config: net.Config) -> Browser {
 }
 
 /// `User-Agent`: the caller's own, else the profile's, else ours.
-pub fn user_agent_of(config: net.Config) -> str {
-    if !config.user_agent.is_empty() { return net.own(config.user_agent) }
-    if profile.find(config.profile) is .Some(p) { return p.user_agent() }
+pub fn user_agent_of(config: net.Config) -> str { user_agent_for(config.profile, config.user_agent) }
+
+fn user_agent_for(name: str, user_agent: str) -> str {
+    if !user_agent.is_empty() { return net.own(user_agent) }
+    if profile.find(name) is .Some(p) { return p.user_agent() }
     DEFAULT_USER_AGENT
 }
 

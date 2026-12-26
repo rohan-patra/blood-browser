@@ -103,7 +103,11 @@ pub linear struct Io {
     open: u64
     dns: Dns
     lookups: Vec<DnsWait>
+    /// One TLS client for each profile that connected, and their names in the same order.
     roots: Vec<tls12.Client>
+    client_names: Vec<str> = []
+    /// Certificates fetched from issuers, for clients made later.
+    intermediates: Vec<Vec<u8>> = []
     jar: Jar
     cache: Cache
     permissions: Vec<PreflightPermission> = []
@@ -173,7 +177,9 @@ pub fn with_io_prepared<T,R>(config: net.Config, prepare: () -> T, body: (move n
         // Keep a second wake reference so even an early return that disposes
         // of a handle without a Quit cannot leave the worker asleep.
         let wake: Option<std.sys.Waker> = match b.waker { .Some(w) => .Some(w.share()), .None => .None }
-        let r = body(net.Handle.make(move tx, move evs, move b),move prepared)
+        let h = net.Handle.make(move tx, move evs, move b)
+        h.who = .Some(net.Identity { profile: config.profile.clone(), user_agent: config.user_agent.clone() })
+        let r = body(move h,move prepared)
         std.sync.Channel.close(cmds)
         if move wake is .Some(w) { w.wake(); w.release() }
         std.tasks.Task.join_ok(move t)
@@ -462,7 +468,7 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
                     io.conn_fail(i.to_u32(), .Aborted, "certificate policy changed")
                 }
             }
-            io.roots.clear()
+            io.forget_clients()
             io.cache = Cache.new(io.config.cache_bytes, "")
             io.config.insecure = ignore
         }

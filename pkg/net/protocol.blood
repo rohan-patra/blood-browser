@@ -52,7 +52,15 @@ pub struct Chain {
     pub end_ns: u64 = 0
 }
 
+/// Who a request goes out as: the connection profile, "" for none, and the `User-Agent` the user set,
+/// "" for the profile's own.
+@derive(Eq)
+pub struct Identity { pub profile: str = "", pub user_agent: str = "" }
+
 pub struct Request {
+    /// Who asks, settled when the request is made, so that a change of identity leaves what is under way
+    /// as it was: its headers, its connection, and where its answer is kept. None: as the I/O thread is.
+    pub who: Option<Identity> = .None
     pub chain: Chain = Chain {}
     pub inspect: bool = false
     /// Observer-only metadata. Do not copy a blob upload into each event.
@@ -360,6 +368,8 @@ pub linear struct Handle {
     pub seed: [u8; 32]
     /// What automation sees of the traffic. Off unless a DevTools client asked: see `tap.blood`.
     pub tap: Tap = Tap {}
+    /// Who the requests made from now on go out as. None until something says.
+    pub who: Option<Identity> = .None
 }
 
 /// What the I/O thread tells the page thread once, when it is ready.
@@ -396,8 +406,15 @@ pub fn Handle.fresh_id(mut h: Handle) -> ReqId {
     ReqId { raw: h.next_id }
 }
 
+/// Another identity for the requests made from now on. Those already made keep theirs.
+pub fn Handle.set_profile(mut h: Handle, profile: str, user_agent: str) {
+    h.who = .Some(Identity { profile: own(profile), user_agent: own(user_agent) })
+    h.send(.SetProfile { profile: own(profile), user_agent: own(user_agent) })
+}
+
 pub fn Handle.start(mut h: Handle, move req: Request) -> ReqId {
     let id = h.fresh_id()
+    if req.who is .None { req.who = h.who.clone() }
     if h.tap.disable_cache { req.cache = .NoStore }
     if h.tap.mode is .Off { h.send(.Start { id, req: move req }) } else { tapped_start(mut h, id, move req) }
     id

@@ -34,6 +34,16 @@ pub struct HeaderInput {
     pub h2: bool
     /// Validators and `Cache-Control` for a cached copy.
     pub extra: view Vec<net.Header>
+    /// Who asks, if not whom `config` names.
+    pub who: Option<net.Identity> = .None
+}
+
+priv fn input_profile(i: HeaderInput) -> str {
+    if i.who is .Some(w) { w.profile.clone() } else { i.config.profile.clone() }
+}
+
+priv fn input_agent(i: HeaderInput) -> str {
+    if i.who is .Some(w) { user_agent_for(w.profile, w.user_agent) } else { user_agent_of(i.config) }
 }
 
 pub fn accept_for(d: net.Dest) -> str {
@@ -105,7 +115,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     let out: Vec<net.Header> = []
     let nav = i.req.mode == .Navigate || i.req.dest == .Document || i.req.dest == .Frame
     let secure = is_trustworthy(i.url)
-    let who = browser_of(i.config)
+    let who = browser_as(input_profile(i))
     // What the caller sets replaces what we would have sent, and keeps our place for it.
     let mine: Vec<net.Header> = []
     let body = i.req.body.len()
@@ -127,7 +137,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
         mine.push(net.Header { name: "sec-ch-ua-mobile", value: "?0" })
         mine.push(net.Header { name: "sec-ch-ua-platform", value: who.platform.clone() })
     }
-    mine.push(net.Header { name: "user-agent", value: user_agent_of(i.config) })
+    mine.push(net.Header { name: "user-agent", value: input_agent(i) })
     let accept = if i.config.prefer_markdown && i.req.dest is .Document {
         "text/markdown, text/html;q=0.9, */*;q=0.8"
     } else { who.accept(i.req.dest) }
@@ -185,7 +195,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
 /// they would name another browser, and Chrome sends none then. A caller who gives hints keeps the
 /// profile's places for them.
 priv fn hints_fit(i: HeaderInput, who: Browser) -> bool {
-    let agent = user_agent_of(i.config)
+    let agent = input_agent(i)
     for h in i.config.headers {
         let name = net.lower(h.name)
         if name.starts_with("sec-ch-ua") { return true }

@@ -48,10 +48,10 @@ test "a changed identity takes a new connection with the new user agent" {
             let server = fork { two_identities(listener) catch { std.sys.IoError { .. } => () } }
             seen = with_io(Config {}, { move h =>
                 let out: Vec<str> = [fetch_text(mut h, url)]
-                h.send(.SetProfile { profile: "firefox_148", user_agent: "Second/1" })
+                h.set_profile("firefox_148", "Second/1")
                 out.push(fetch_text(mut h, url))
                 // The same again changes nothing, so the connection stays.
-                h.send(.SetProfile { profile: "firefox_148", user_agent: "Second/1" })
+                h.set_profile("firefox_148", "Second/1")
                 out.push(fetch_text(mut h, url))
                 h.close()
                 out
@@ -110,5 +110,63 @@ test "the next page of a session takes nothing over from another profile" {
         }
         assert reused == .Some(false)
         assert seen == ["first", "new connection"]
+    }
+}
+
+/// Keeps the first answer back until a request from after the change has come and been answered.
+priv fn held_answer(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let first = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move first) }
+    let asked = identity_head(first)?
+    let second = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move second) }
+    let _ = identity_head(second)?
+    identity_answer(second, "after")?
+    let old = if asked.contains("firefox") { "new agent" } else { "old agent" }
+    std.sys.Net.send(first, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${old.len()}\r\nCache-Control: max-age=600\r\n\r\n$old"))?
+    // Asked again after the change, the address has to come here and not out of the cache.
+    if !identity_head(second)?.is_empty() { identity_answer(second, "fresh")? }
+}
+
+/// The bodies of two requests, however their answers are ordered.
+priv fn answers_to(mut h: Handle, a: ReqId, b: ReqId) -> Vec<str> {
+    let out: Vec<str> = ["no answer", "no answer"]
+    let missing: u32 = 2
+    for _ in 0..16 {
+        if missing == 0 { break }
+        if h.next(3000000000) is .Some(.Done { id, bytes }) && (id == a || id == b) {
+            let at: u64 = if id == a { 0 } else { 1 }
+            out[at] = std.text.from_utf8_lossy(bytes)
+            missing -= 1
+        }
+    }
+    out
+}
+
+test "an answer that is under way at a change of identity stays with the old one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let url = "http://127.0.0.1:$port/"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { held_answer(listener) catch { std.sys.IoError { .. } => () } }
+            seen = with_io(Config { profile: "chrome_154" }, { move h =>
+                let first = h.start(Request { url: url.clone() })
+                h.set_profile("firefox_148", "")
+                let second = h.start(Request { url: "${url}other" })
+                let out = answers_to(mut h, first, second)
+                out.push(fetch_text(mut h, url))
+                h.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == ["old agent", "after", "fresh"]
     }
 }

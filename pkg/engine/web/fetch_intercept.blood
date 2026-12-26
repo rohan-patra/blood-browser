@@ -60,6 +60,8 @@ pub fn Host.service_home(h:Host,id:u64) -> Option<u32> {
 }
 
 priv fn service_begin(mut h:Host,reg:u32,move req:net.Request,external:bool) -> net.ReqId {
+    // The worker may answer, or pass it on, after the identity has changed: it stays whose it was.
+    if req.who is .None { req.who = h.io.who.clone() }
     let id = h.io.fresh_id()
     let client = h.at
     let doc = h.services.registrations[reg].doc
