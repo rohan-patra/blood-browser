@@ -49,6 +49,8 @@ pub struct Context {
     debug_info: bool = false
     /// WEBGL_draw_buffers, for a WebGL 1 context.
     draw_buffers: bool = false
+    /// The extensions of `extra.blood` that are on.
+    extra: u32 = 0
     bytes: u64 = 0
     fuel: i64 = 150000000
     /// Time all draws took.
@@ -125,6 +127,11 @@ priv struct State {
     units: f32 = 0.0
     point: [f32;3] = [0.0;3]
     line: f32 = 1.0
+    depth_clamp: bool = false
+    /// The most the polygon offset may add, or the least when negative. 0 for no limit.
+    offset_limit: f32 = 0.0
+    zero_depth: bool = false
+    upper_left: bool = false
 }
 priv struct Target {
     w: u32 = 0

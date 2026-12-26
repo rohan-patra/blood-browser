@@ -50,7 +50,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         gl_loss_event(mut rt,captured,id == 1007)
         return js.UNDEFINED
     }
-    if id >= 1100 {
+    if id >= 1100 && id < 2000 {
         let ty = id%100
         let v = rt.arg(a,0)
         if id < 1200 {
@@ -75,6 +75,10 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     if id == 1001 { return js.Value.uint(gl_of(rt,r).state.width().to_u64()) }
     if id == 1002 { return js.Value.uint(gl_of(rt,r).state.height().to_u64()) }
     if id == 1003 { return rt.hidden(ctx,1) }
+    if id >= 2000 {
+        if receiver == ctx { fail rt.type_error("Illegal invocation") }
+        return gl_ext_call(mut rt,r,id,a)?
+    }
     if id >= 1008 && id <= 1012 {
         // The drawing buffer is sRGB and RGBA8. Chrome also takes display-p3, which isn't converted here, so it is
         // ignored like any other value.

@@ -57,6 +57,9 @@ priv fn rb_storage(mut g: Context, a: Args, multi: bool) -> Reply {
     let multi: u32 = if samples > 0 { 4 } else { 1 }
     let used = g.bytes-rb_size(g.frames.rb[i])
     let n = w.to_u64()*h.to_u64()
+    // Sized formats only: SRGB8 isn't drawn on, and SRGB8_ALPHA8 in WebGL 1 is EXT_sRGB's.
+    if format is 6402 | 6403 | 6406 | 6407 | 6408 | 6409 | 6410 | 32993 | 33319 | 35904 | 35905 | 35906 ||
+        (format == 35907 && !g.settings.two && (g.extra & SRGB_UNSIZED) == 0) { return error(mut g,1280) }
     let kept = if format == 36168 { Format { store:3,channels:0,stencil:true } } else {
         format_of(if format == 34041 { 35056 } else { format },0) ?? return error(mut g,1280)
     }
@@ -86,7 +89,7 @@ priv fn dimensions(g: Context, a: Attachment, plane: u32) -> (u32,u32) {
         if a.key >= t.levels.len() { return (0,0) }
         let l: view Level = t.levels[a.key]
         let store = l.format.store
-        if l.format.compressed != 0 { return (0,0) }
+        if l.format.compressed != 0 || (l.format.srgb && l.format.channels == 3) { return (0,0) }
         let fits = match plane {
             0 => store == 0 || store == 4 || ((store == 1 || store == 2) && l.format.channels != 3 && g.float_color)
             1 => store == 3
@@ -449,8 +452,11 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     }
     let id = if target == 36008 { g.frames.read } else { g.frames.draw }
     if name == "checkFramebufferStatus" { return .Int(status(g,id).to_i32()) }
-    if id == 0 { return error(mut g,1282) }
     let which = a.u[1]
+    if id == 0 {
+        if name == "getFramebufferAttachmentParameter" && g.settings.two { return drawing_parameter(mut g,which,a.u[2]) }
+        return error(mut g,1282)
+    }
     let index: u32 = if which >= 36064 && which < 36080 { which-36064 } else { 0xffffffff }
     let many = g.settings.two || g.draw_buffers
     if index != 0xffffffff && index > 0 && !many { return error(mut g,1280) }
@@ -464,6 +470,7 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
             36050 => .Int(b.level.to_i32())
             36051 => .Int(if b.target == 3553 { 0 } else { b.target.to_i32() })
             36052 => .Int(b.layer.to_i32())
+            33296 | 33297 | 33298 | 33299 | 33300 | 33301 | 33302 | 33303 => attached_parameter(mut g,b,a.u[2])
             _ => error(mut g,1280)
         }
     }

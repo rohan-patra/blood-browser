@@ -4,15 +4,21 @@ namespace web
 
 /// In Chrome's order: name, interface, the versions that have it (1, 2, or 3 for both), and the members in
 /// Chrome's order. Only extensions that work are here.
-priv const GL_EXTS: [str;25] = [
+priv const GL_EXTS: [str;31] = [
     "ANGLE_instanced_arrays|ANGLEInstancedArrays|1|VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE=35070 drawArraysInstancedANGLE(4) drawElementsInstancedANGLE(5) vertexAttribDivisorANGLE(2)",
     "EXT_blend_minmax|EXTBlendMinMax|1|MIN_EXT=32775 MAX_EXT=32776",
+    "EXT_clip_control|EXTClipControl|3|LOWER_LEFT_EXT=36001 UPPER_LEFT_EXT=36002 NEGATIVE_ONE_TO_ONE_EXT=37726 ZERO_TO_ONE_EXT=37727 CLIP_ORIGIN_EXT=37724 CLIP_DEPTH_MODE_EXT=37725 clipControlEXT(2)",
     "EXT_color_buffer_float|EXTColorBufferFloat|2|",
     "EXT_color_buffer_half_float|EXTColorBufferHalfFloat|3|RGBA16F_EXT=34842 RGB16F_EXT=34843 FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT=33297 UNSIGNED_NORMALIZED_EXT=35863",
+    "EXT_depth_clamp|EXTDepthClamp|3|DEPTH_CLAMP_EXT=34383",
     "EXT_float_blend|EXTFloatBlend|3|",
     "EXT_frag_depth|EXTFragDepth|1|",
+    "EXT_polygon_offset_clamp|EXTPolygonOffsetClamp|3|POLYGON_OFFSET_CLAMP_EXT=36379 polygonOffsetClampEXT(3)",
     "EXT_shader_texture_lod|EXTShaderTextureLOD|1|",
     "EXT_texture_compression_rgtc|EXTTextureCompressionRGTC|3|COMPRESSED_RED_RGTC1_EXT=36283 COMPRESSED_SIGNED_RED_RGTC1_EXT=36284 COMPRESSED_RED_GREEN_RGTC2_EXT=36285 COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT=36286",
+    "EXT_texture_filter_anisotropic|EXTTextureFilterAnisotropic|3|TEXTURE_MAX_ANISOTROPY_EXT=34046 MAX_TEXTURE_MAX_ANISOTROPY_EXT=34047",
+    "EXT_texture_mirror_clamp_to_edge|EXTTextureMirrorClampToEdge|3|MIRROR_CLAMP_TO_EDGE_EXT=34627",
+    "EXT_sRGB|EXTsRGB|1|SRGB_EXT=35904 SRGB_ALPHA_EXT=35906 SRGB8_ALPHA8_EXT=35907 FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING_EXT=33296",
     "OES_element_index_uint|OESElementIndexUint|1|",
     "OES_fbo_render_mipmap|OESFboRenderMipmap|1|",
     "OES_standard_derivatives|OESStandardDerivatives|1|FRAGMENT_SHADER_DERIVATIVE_HINT_OES=35723",
@@ -44,12 +50,14 @@ priv fn gl_enable(mut rt: js.Runtime, r: Ref, name: str) {
         "OES_texture_float_linear" => "float_linear"
         "EXT_color_buffer_float" | "EXT_color_buffer_half_float" | "WEBGL_color_buffer_float" => "float_color"
         "WEBGL_draw_buffers" => "enableDrawBuffers"
+        "EXT_texture_filter_anisotropic" | "EXT_texture_mirror_clamp_to_edge" | "EXT_depth_clamp" | "EXT_polygon_offset_clamp" |
+            "EXT_clip_control" | "EXT_sRGB" => "enableExtra"
         _ => ""
     }
     if name.starts_with("WEBGL_compressed_texture_") || name == "EXT_texture_compression_rgtc" {
         let _ = gl_run(mut rt,r,"enableCompressed",webgl.Args { text:name.clone() })
     }
-    else if call != "" { let _ = gl_run(mut rt,r,call,webgl.Args {}) }
+    else if call != "" { let _ = gl_run(mut rt,r,call,webgl.Args { text:name.clone() }) }
 }
 /// The data of a compressed upload: a view, of which an offset and a length in bytes may name a part, or in WebGL 2
 /// a size and an offset into the unpack buffer. False when the part is outside the view.
@@ -74,6 +82,9 @@ priv fn gl_block_data(mut rt: js.Runtime, a: js.Args, name: str, two: bool, mut 
 priv fn gl_method(name: str) -> u32 {
     if name == "loseContext" { return 1004 }
     if name == "restoreContext" { return 1005 }
+    // Methods that no context has: from 2000.
+    if name == "polygonOffsetClampEXT" { return 2000 }
+    if name == "clipControlEXT" { return 2001 }
     let base: view str = name
     for suffix in ["OES","ANGLE","WEBGL"] {
         if base.ends_with(suffix) { base = base[..base.len()-suffix.len()] }
@@ -82,6 +93,18 @@ priv fn gl_method(name: str) -> u32 {
         if GL_METHOD_NAMES[i] == base { return i.to_u32() }
     }
     1000
+}
+/// The methods only an extension has.
+priv fn gl_ext_call(mut rt: js.Runtime, r: Ref, id: u32, a: js.Args) -> js.Value fails { js.Throw } {
+    let count: u32 = if id == 2000 { 3 } else { 2 }
+    if a.argc < count { fail rt.type_error("Not enough arguments to WebGL method") }
+    let args = webgl.Args {}
+    for i in 0u32..count {
+        if id == 2000 { args.f[i] = rt.to_number(rt.arg(a,i))?.to_f32() }
+        else { args.u[i] = rt.to_uint32(rt.arg(a,i))? }
+    }
+    if !gl_of(rt,r).state.lost { let _ = gl_run(mut rt,r,if id == 2000 { "polygonOffsetClamp" } else { "clipControl" },args) }
+    js.UNDEFINED
 }
 priv fn gl_ext_prototype(mut rt: js.Runtime, j: u64) -> js.Value {
     sync_world(mut rt)

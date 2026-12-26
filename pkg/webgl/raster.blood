@@ -112,8 +112,9 @@ priv fn screen(v: Vertex, s: State) -> Vertex {
     let t = v
     t.w = 1.0/v.w
     t.x = s.viewport[0].to_f32()+(v.x*t.w+1.0)*0.5*s.viewport[2].to_f32()
-    t.y = s.viewport[1].to_f32()+(v.y*t.w+1.0)*0.5*s.viewport[3].to_f32()
-    t.z = s.near+(v.z*t.w+1.0)*0.5*(s.far-s.near)
+    let y = v.y*t.w
+    t.y = s.viewport[1].to_f32()+((if s.upper_left { -y } else { y })+1.0)*0.5*s.viewport[3].to_f32()
+    t.z = if s.zero_depth { s.near+v.z*t.w*(s.far-s.near) } else { s.near+(v.z*t.w+1.0)*0.5*(s.far-s.near) }
     t
 }
 priv fn edge(a: Vertex, b: Vertex, x: simd<f32,4>, y: simd<f32,4>) -> simd<f32,4> {
@@ -128,7 +129,7 @@ priv fn high(x: f32, y: f32, z: f32) -> i32 { std.num.max(x,std.num.max(y,z)).ce
 priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, v1: Vertex, v2: Vertex, tex: Textures, mut fuel: i64) -> bool {
     let det = (v1.x-a.x)*(v2.y-a.y)-(v1.y-a.y)*(v2.x-a.x)
     if det == 0.0 || !det.is_finite() { return true }
-    let front = (det > 0.0) == s.ccw
+    let front = (det > 0.0) == (s.ccw != s.upper_left)
     if s.cull && (s.face == 1032 || front == (s.face == 1028)) { return true }
     let b = if det > 0.0 { v1 } else { v2 }
     let c = if det > 0.0 { v2 } else { v1 }
@@ -142,10 +143,12 @@ priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex,
     let ab = inclusive(a,b)
     let bc = inclusive(b,c)
     let ca = inclusive(c,a)
-    let slope = if s.offset {
+    // Chrome's renderer only offsets the depth that is tested, which also shows in `gl_FragCoord`.
+    let slope = if s.offset && s.depth {
         let dx = ((b.z-a.z)*(c.y-a.y)-(c.z-a.z)*(b.y-a.y)).abs()
         let dy = ((c.z-a.z)*(b.x-a.x)-(b.z-a.z)*(c.x-a.x)).abs()
-        s.factor*std.num.max(dx,dy)/det.abs()+s.units/16777215.0
+        let o = s.factor*std.num.max(dx,dy)/det.abs()+s.units/16777215.0
+        if s.offset_limit > 0.0 { std.num.min(o,s.offset_limit) } else if s.offset_limit < 0.0 { std.num.max(o,s.offset_limit) } else { o }
     } else { 0.0 }
     m.r[14] = splat(if front { 1.0 } else { 0.0 })
     if t.multi > 1 { return triangle_samples(mut t,s,p,mut m,a,b,c,tex,mut fuel,front,slope) }
@@ -194,7 +197,7 @@ priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex,
                         for j in 0u32..4 {
                             if (mask & (1 << j)) == 0 || kill[j] != 0.0 { continue }
                             let at = (iy+j/2)*t.w+ix+j%2
-                            if pixel(mut t,s,at,clamp(rz[j]),front,[red[j],green[j],blue[j],alpha[j]]) && !t.more.is_empty() {
+                            if pixel(mut t,s,at,held(s,rz[j]),front,[red[j],green[j],blue[j],alpha[j]]) && !t.more.is_empty() {
                                 planes(mut t,s,p,m,at,j)
                             }
                         }
@@ -268,7 +271,7 @@ priv fn lerp(a: Vertex, b: Vertex, t: f32, n: u32) -> Vertex {
 priv fn clipped(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, b: Vertex, c: Vertex, tex: Textures, mut fuel: i64) -> bool {
     flatten(mut m,p,c)
     // Nothing to cut off, which is the usual case.
-    if inside(a) && inside(b) && inside(c) {
+    if uncut(a,b,c,s) {
         return triangle(mut t,s,p,mut m,screen(a,s),screen(b,s),screen(c,s),tex,mut fuel)
     }
     let input = [Vertex {};12]
@@ -280,10 +283,10 @@ priv fn clipped(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, 
     for plane in 0u32..6 {
         let k: u32 = 0
         let last = input[n-1]
-        let d = distance(last,plane)
+        let d = plane_distance(last,plane,s)
         for i in 0u32..n {
             let v = input[i]
-            let e = distance(v,plane)
+            let e = plane_distance(v,plane,s)
             if (e >= 0.0) != (d >= 0.0) {
                 if k >= 12 { return true }
                 output[k] = lerp(last,v,d/(d-e),p.components)
@@ -395,8 +398,8 @@ priv fn segment(mut t: Target, state: State, p: Program, mut m: Machine, first: 
     let b = last
     flatten(mut m,p,last)
     for plane in 0u32..6 {
-        let u = distance(a,plane)
-        let v = distance(b,plane)
+        let u = plane_distance(a,plane,state)
+        let v = plane_distance(b,plane,state)
         if u < 0.0 && v < 0.0 { return true }
         if u < 0.0 { a = lerp(a,b,u/(u-v),p.components) }
         else if v < 0.0 { b = lerp(a,b,u/(u-v),p.components) }
@@ -407,6 +410,8 @@ priv fn segment(mut t: Target, state: State, p: Program, mut m: Machine, first: 
     s.ccw = true
     a = screen(a,s)
     b = screen(b,s)
+    // The two triangles below are made in window space, which faces the front.
+    s.upper_left = false
     let c = b
     let d = a
     if point {

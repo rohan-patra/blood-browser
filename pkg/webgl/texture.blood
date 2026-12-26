@@ -93,6 +93,8 @@ priv fn write_texel(mut l: Level, i: u32, color: [f32;4], linear: bool) {
 priv fn wrap_texel(x: i32, extent: u32, wrap: u32) -> u32 {
     let n = extent.to_i32()
     if wrap == 33071 { return std.num.max(0i32,std.num.min(n-1,x)).to_u32() }
+    // Mirrored once about 0, then clamped.
+    if wrap == 34627 { return std.num.min(n-1,if x < 0 { -1-std.num.max(x,-n-1) } else { x }).to_u32() }
     let i = (x%(n*2)+n*2)%(n*2)
     if i < n { i.to_u32() } else if wrap == 33648 { (n*2-1-i).to_u32() } else { (i-n).to_u32() }
 }
@@ -306,6 +308,8 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
     let i = g.tex.units[unit][slot]
     if i == 0 { return error(mut g,1282) }
     if name == "texImage2D" || name == "texSubImage2D" || name == "texImage3D" || name == "texSubImage3D" {
+        let refused = srgb_refused(g,name,u,i)
+        if refused != 0 { return error(mut g,refused) }
         let code = image(mut g.tex,i,name,a,mut g.bytes)
         if code != 0 { return error(mut g,code) }
     } else if name == "texStorage2D" || name == "texStorage3D" {
@@ -327,7 +331,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
     } else if name == "generateMipmap" {
         if !g.tex.textures[i].levels.is_empty() {
             let f = g.tex.textures[i].levels[0].format
-            if f.store >= 3 || f.compressed != 0 { return error(mut g,1282) }
+            if f.store >= 3 || f.compressed != 0 || (f.srgb && (!g.settings.two || f.channels < 4)) { return error(mut g,1282) }
         }
         let code = mip(mut g.tex.textures[i],mut g.bytes,false,14)
         if code != 0 { return error(mut g,code) }
@@ -338,7 +342,6 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
             33085 => return .Int(t.max_level.to_i32())
             0x912f => return .Bool(t.immutable)
             0x82df => return .Int(if t.immutable { t.chain.to_i32() } else { 0 })
-            0x84fe => return .Float(1.0)
             _ => {}
         }
         return parameter_of(mut g,t.with,u[1])
@@ -346,10 +349,9 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
         match u[1] {
             33084 => g.tex.textures[i].base_level = std.num.min(u[2],1000)
             33085 => g.tex.textures[i].max_level = u[2]
-            0x84fe => {}
             _ => {
                 let s = g.tex.textures[i].with
-                let code = set_parameter(mut s,u[1],u[2],a.f[2])
+                let code = set_parameter(mut s,u[1],u[2],a.f[2],g.extra)
                 if code != 0 { return error(mut g,code) }
                 g.tex.textures[i].with = s
             }

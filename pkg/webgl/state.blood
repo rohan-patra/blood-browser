@@ -12,6 +12,7 @@ priv fn cap(mut g: Context, k: u32, on: bool) -> Reply {
         0x8c89 => g.state.discard = on
         0x809e => g.state.alpha_coverage = on
         0x80a0 => g.state.sample_coverage = on
+        34383 if (g.extra & DEPTH_CLAMP) != 0 => g.state.depth_clamp = on
         _ => return error(mut g,1280)
     }
     .Void
@@ -20,6 +21,7 @@ priv fn ints(v: [i32;4]) -> Reply { .Ints([v[0],v[1],v[2],v[3]]) }
 priv fn floats(v: [f32;4]) -> Reply { .Floats([v[0],v[1],v[2],v[3]]) }
 priv fn parameter(mut g: Context, k: u32) -> Reply {
     if !g.settings.two && version_2(k) || (k == 0x9245 || k == 0x9246) && !g.debug_info { let _ = error(mut g,1280); return .Null }
+    if extra_key(k) { return extra_parameter(mut g,k) }
     let s = g.state
     match k {
         0x1f00 | 0x1f01 | 0x1f02 | 0x8b8c | 0x9245 | 0x9246 => .Text(identity(g.settings,k))
@@ -381,6 +383,9 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         "compressedTexImage2D" | "compressedTexSubImage2D" | "compressedTexImage3D" | "compressedTexSubImage3D" =>
             return compressed_call(mut g,name,a)
         "enableCompressed" => enable_compressed(mut g,a.text)
+        "enableExtra" => enable_extra(mut g,a.text)
+        "clipControl" => return clip_control(mut g,k,u[1])
+        "polygonOffsetClamp" => { g.state.factor = f[0]; g.state.units = f[1]; g.state.offset_limit = f[2] }
         "invalidEnum" => return error(mut g,1280)
         "invalidValue" => return error(mut g,1281)
         "invalidOperation" => return error(mut g,1282)
@@ -479,7 +484,7 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             if !f[0].is_finite() || f[0] <= 0.0 { return error(mut g,1281) }
             g.state.line = f[0]
         }
-        "polygonOffset" => { g.state.factor = f[0]; g.state.units = f[1] }
+        "polygonOffset" => { g.state.factor = f[0]; g.state.units = f[1]; g.state.offset_limit = 0.0 }
         "blendColor" => g.state.constant = [clamp(f[0]),clamp(f[1]),clamp(f[2]),clamp(f[3])]
         "blendFunc" | "blendFuncSeparate" => {
             let count: u32 = if name == "blendFunc" { 2 } else { 4 }
