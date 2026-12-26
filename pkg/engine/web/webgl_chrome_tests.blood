@@ -445,3 +445,29 @@ for (const [target, size] of [[g.READ_FRAMEBUFFER, 2], [g.DRAW_FRAMEBUFFER, 2048
     assert ran is .Err(_)
     assert std.perf.now_ns() - began < 5_000_000_000
 }
+
+// Each context may hold 384 MiB, so without a shared figure ten of them took 640 MiB here.
+test "all the WebGL contexts of a page share one limit on their memory" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    assert canvas_gives(mut rt, """
+var held = [];
+for (let i = 0; i < 10; i++) {
+    const g = document.createElement('canvas').getContext('webgl2'), b = g.createBuffer();
+    g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, 67108864, g.STATIC_DRAW);
+    held.push([g, b, g.getError()]);
+}
+const fill = g => { g.bufferData(g.ARRAY_BUFFER, 67108864, g.STATIC_DRAW); return g.getError(); };
+const out = [held.filter(h => h[2] === 0).length, held[9][2]];
+// A deleted buffer and a lost context give their share back.
+held[0][0].deleteBuffer(held[0][1]);
+out.push(fill(held[9][0]));
+out.push(fill(held[8][0]));
+held[1][0].getExtension('WEBGL_lose_context').loseContext();
+out.push(fill(held[8][0]));
+// So does a canvas made small, whose context then has room for no more than the rest leave.
+const big = document.createElement('canvas'); big.width = big.height = 4096;
+out.push(big.getContext('webgl2'));
+out.join()
+""", "7,1285,0,1285,0,")? == true
+}

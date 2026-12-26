@@ -51,13 +51,13 @@ priv fn shader_call(mut g: Context, name: str, a: Args) -> Reply {
     if i == 0 || i >= g.shaders.len() { return error(mut g,1281) }
     match name {
         "shaderSource" => {
-            if a.text.len() > 1048576 || g.bytes+a.text.len() > budget(g.settings.chrome) { return error(mut g,1285) }
+            if a.text.len() > 1048576 || g.bytes+a.text.len() > g.tex.limit { return error(mut g,1285) }
             g.bytes += a.text.len()
             g.bytes -= g.shaders[i].source.len()
             g.shaders[i].source = a.text.clone()
         }
         "compileShader" => {
-            if g.bytes > budget(g.settings.chrome) { return error(mut g,1285) }
+            if g.bytes > g.tex.limit { return error(mut g,1285) }
             g.bytes -= cost(g.shaders[i].stage)
             compile_shader_for(mut g.shaders[i],g.draw_buffers,g.settings.chrome)
             g.bytes += cost(g.shaders[i].stage)
@@ -106,7 +106,7 @@ priv fn program_call(mut g: Context, name: str, a: Args) -> Reply {
         }
         "linkProgram" => {
             g.programs[i].valid = false
-            if g.bytes > budget(g.settings.chrome) { return error(mut g,1285) }
+            if g.bytes > g.tex.limit { return error(mut g,1285) }
             g.bytes -= cost(g.programs[i].vertex)+cost(g.programs[i].fragment)
             link_for(mut g.programs[i],g.shaders,g.settings.chrome)
             g.bytes += cost(g.programs[i].vertex)+cost(g.programs[i].fragment)
@@ -223,7 +223,7 @@ priv fn buffer_call(mut g: Context, name: str, a: Args) -> Reply {
     if name == "bufferData" {
         if a.storage && a.u[1].to_i32() < 0 { return error(mut g,1281) }
         let n = if a.storage { a.u[1].to_u64() } else { a.bytes.len() }
-        if n > budget(g.settings.chrome) || g.bytes-old+n > budget(g.settings.chrome) { return error(mut g,1285) }
+        if n > g.tex.limit || g.bytes-old+n > g.tex.limit { return error(mut g,1285) }
         let usage = a.u[2]
         if usage != 35040 && usage != 35044 && usage != 35048 && !(g.settings.two && usage >= 35040 && usage <= 35050 && usage%4 != 3) { return error(mut g,1280) }
         g.bytes = g.bytes-old+n

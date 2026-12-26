@@ -56,6 +56,8 @@ pub struct Context {
     /// Time all draws took.
     spent: u64 = 0
     pub deadline_ns: u64 = 0
+    /// With a Chrome profile, the most `memory` may come to: what the page's other canvases leave.
+    pub room: u64 = std.u64.MAX
 }
 priv struct Buffer { data: Vec<u8> = [], usage: u32 = 35044, target: u32 = 0 }
 @derive(Copy)
@@ -187,6 +189,25 @@ pub fn Context.memory(g: Context) -> u64 {
     if !g.settings.chrome { return g.bytes + g.target.w.to_u64()*g.target.h.to_u64()*9 }
     g.bytes + g.target.color.len() + g.target.resolved.len() + 4*g.target.depth.len() + g.target.stencil.len()
 }
+/// What the drawing buffer of a `width` by `height` context takes, as `memory` counts it.
+pub fn target_bytes(s: Attributes, width: u32, height: u32) -> u64 {
+    let n = std.num.max(1u32,width).to_u64()*std.num.max(1u32,height).to_u64()
+    let multi: u64 = if s.antialias && n <= MSAA_PIXELS { 4 } else { 1 }
+    n*multi*(4 + (if s.depth { 4u64 } else { 0 }) + (if s.stencil { 1u64 } else { 0 })) + (if multi > 1 { n*4 } else { 0 })
+}
+/// Loses the context and gives its storage back at once. A restored context is a new one.
+pub fn Context.release(mut g: Context) {
+    let w = g.target.w
+    let h = g.target.h
+    let deadline = g.deadline_ns
+    let room = g.room
+    let settings = g.settings
+    g = Context.new(settings,1,1)
+    g.target = Target { w,h }
+    g.deadline_ns = deadline
+    g.room = room
+    g.lost = true
+}
 pub fn Context.antialiased(g: Context) -> bool { g.target.multi > 1 }
 pub fn Context.resize(mut g: Context, width: u32, height: u32) {
     let w = std.num.max(1u32,width)
@@ -197,6 +218,17 @@ pub fn Context.resize(mut g: Context, width: u32, height: u32) {
         g.lost = true
         g.error = 37442
         return
+    }
+    if g.settings.chrome {
+        // A lost context has given its storage back and takes none.
+        if g.lost || target_bytes(g.settings,w,h) > g.room.saturating_sub(g.bytes) {
+            g.target = Target { w,h }
+            if !g.lost {
+                g.release()
+                g.error = 37442
+            }
+            return
+        }
     }
     let multi: u32 = if g.settings.antialias && n <= MSAA_PIXELS { 4 } else { 1 }
     let samples = n*multi.to_u64()

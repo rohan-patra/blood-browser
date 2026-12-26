@@ -44,6 +44,8 @@ priv struct Textures {
     plain: bool = false
     /// The deadline of the call being made, for `late`.
     until: u64 = 0
+    /// The most the context's `bytes` may come to, for this call.
+    limit: u64 = 0
 }
 priv fn tex_slot(target: u32) -> u32 {
     match target {
@@ -112,13 +114,13 @@ priv fn blend4(a: [f32;4], b: [f32;4], f: f32) -> [f32;4] {
 }
 
 
-priv fn allocate(mut l: Level, w: u32, h: u32, d: u32, format: Format, mut bytes: u64, plain: bool) -> bool {
+priv fn allocate(mut l: Level, w: u32, h: u32, d: u32, format: Format, mut bytes: u64, plain: bool, limit: u64) -> bool {
     if plain && (w > 8192 || h > 8192 || d > 256) { return false }
     if w > MAX_CUBE || h > MAX_CUBE || d > MAX_3D { return false }
     let n = w.to_u64()*h.to_u64()*d.to_u64()
     let need = n*(match format.store { 0 => 4u64, 3 => if format.stencil { 5u64 } else { 4u64 }, _ => 16u64 })
     let used = bytes-level_bytes(l)
-    if used+need > budget(!plain) { return false }
+    if used+need > limit { return false }
     bytes = used+need
     l = Level { w,h,d,format }
     if format.store == 3 {
@@ -174,7 +176,7 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
         let .Some(format) = format_of(u[2],kind) else { return 1280 }
         // Integers go with integers and depth with depth.
         if (format.store == 4) != (fmt is 36244 | 33320 | 36248 | 36249) || (format.store == 3) != (fmt == 6402 || fmt == 34041) { return 1282 }
-        if !allocate(mut st.textures[i].levels[key],w,h,d,format,mut bytes,st.plain) { return 1285 }
+        if !allocate(mut st.textures[i].levels[key],w,h,d,format,mut bytes,st.plain,st.limit) { return 1285 }
     }
     if a.storage || w == 0 || h == 0 || d == 0 { return 0 }
     let width = st.textures[i].levels[key].w
@@ -219,7 +221,7 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
 }
 
 
-priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32, plain: bool, until: u64) -> u32 {
+priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32, plain: bool, limit: u64, until: u64) -> u32 {
     let faces: u32 = if t.target == 34067 { 6 } else { 1 }
     for face in 0u32..faces {
         if face >= t.levels.len() || t.levels[face].w == 0 || t.levels[face].h == 0 || t.levels[face].d == 0 { return 1282 }
@@ -235,7 +237,7 @@ priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32, plain: b
             let nh = std.num.max(1u32,h/2)
             let nd = if volume { std.num.max(1u32,d/2) } else { d }
             let out = Level {}
-            if !allocate(mut out,nw,nh,nd,t.levels[prev].format,mut bytes,plain) { return 1285 }
+            if !allocate(mut out,nw,nh,nd,t.levels[prev].format,mut bytes,plain,limit) { return 1285 }
             if !storage {
                 for z in 0u32..nd {
                     for y in 0u32..nh {
@@ -333,9 +335,9 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
         let faces: u32 = if k == 34067 { 6 } else { 1 }
         for j in 0u32..faces {
             if g.tex.textures[i].levels.len() <= j { g.tex.textures[i].levels.push(Level {}) }
-            if !allocate(mut g.tex.textures[i].levels[j],u[3],u[4],d,format,mut g.bytes,g.tex.plain) { return error(mut g,1285) }
+            if !allocate(mut g.tex.textures[i].levels[j],u[3],u[4],d,format,mut g.bytes,g.tex.plain,g.tex.limit) { return error(mut g,1285) }
         }
-        let code = mip(mut g.tex.textures[i],mut g.bytes,true,u[1],g.tex.plain,g.deadline_ns)
+        let code = mip(mut g.tex.textures[i],mut g.bytes,true,u[1],g.tex.plain,g.tex.limit,g.deadline_ns)
         if code != 0 { return error(mut g,code) }
         g.tex.textures[i].immutable = true
     } else if name == "generateMipmap" {
@@ -344,7 +346,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
             let srgb = g.settings.chrome && f.srgb && (!g.settings.two || f.channels < 4)
             if f.store >= 3 || f.compressed != 0 || srgb { return error(mut g,1282) }
         }
-        let code = mip(mut g.tex.textures[i],mut g.bytes,false,14,g.tex.plain,g.deadline_ns)
+        let code = mip(mut g.tex.textures[i],mut g.bytes,false,14,g.tex.plain,g.tex.limit,g.deadline_ns)
         if code != 0 { return error(mut g,code) }
     } else if u[1] == 0x84fe && !g.settings.chrome {
         if name == "getTexParameter" { return .Float(1.0) }

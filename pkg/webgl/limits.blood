@@ -19,6 +19,13 @@ priv const MAX_BLOCK_BINDINGS: u32 = 72
 priv const MAX_BLOCKS: u64 = 14
 priv const MAX_BLOCK_WORDS: u32 = 16384
 
+/// Calls that may take memory, and so need to know what is left.
+pub fn allocates(name: str) -> bool {
+    name.starts_with("texImage") || name.starts_with("texStorage") || name.starts_with("copyTexImage") ||
+        name.starts_with("compressedTexImage") || name.starts_with("renderbufferStorage") ||
+        name is "bufferData" | "generateMipmap" | "shaderSource" | "compileShader" | "linkProgram"
+}
+
 // Without a Chrome profile the figures are the ones this browser had before it took Chrome's.
 priv fn budget(chrome: bool) -> u64 { if chrome { BUDGET } else { 134217728 } }
 priv fn unit_count(chrome: bool) -> u32 { if chrome { MAX_UNITS } else { 32 } }

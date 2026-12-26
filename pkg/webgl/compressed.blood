@@ -89,7 +89,7 @@ priv fn compressed_call(mut g: Context, name: str, a: Args) -> Reply {
     }
     if !sub {
         while key >= g.tex.textures[i].levels.len() { g.tex.textures[i].levels.push(Level {}) }
-        if !allocate(mut g.tex.textures[i].levels[key],w,h,d,compressed_format(format),mut g.bytes,g.tex.plain) { return error(mut g,1285) }
+        if !allocate(mut g.tex.textures[i].levels[key],w,h,d,compressed_format(format),mut g.bytes,g.tex.plain,g.tex.limit) { return error(mut g,1285) }
     }
     if need != 0 {
         if a.storage { unpack_blocks(mut g.tex.textures[i].levels[key],format,g.buffers[from].data,at,x,y,z,w,h,d,g.deadline_ns) }

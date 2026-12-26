@@ -179,6 +179,7 @@ priv fn gl_apply(mut c: Drawing, name: str, args: webgl.Args, deadline: u64) -> 
     move result
 }
 priv fn gl_run(mut rt: js.Runtime, r: Ref, name: str, args: webgl.Args) -> webgl.Reply {
+    if rt.host.tools.browser && webgl.allocates(name) { cv_share(mut rt,r) }
     let reply = if r.cls == CLS_CANVAS_RENDERING_CONTEXT2_D {
         gl_apply(mut rt.host.slots.canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
     } else {

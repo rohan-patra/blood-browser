@@ -363,6 +363,7 @@ pub fn put_attr(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, ns: dom.Nam
     if name == base.atom.OPEN && ns.ns is .None && !rt.host.doc.has_attr(n, name) { queue_details(mut rt, n, false) }
     if !attrs_watched(rt) && rt.host.doc.shadows == 0 {
         rt.host.doc.set_attr_in(n, name, ns, prefix, value)
+        if ns.ns is .None && (name == base.atom.WIDTH || name == base.atom.HEIGHT) { cv_share_node(mut rt, n) }
         if ns.ns is .None { event_attribute_changed(mut rt, n, name); rt.host.attr_changed(n, name); queue_images(mut rt) }
         return
     }
@@ -387,6 +388,7 @@ priv fn attr_steps(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, ns: dom.
     if !(ns.ns is .None) { return }
     if !rt.host.dom.form_customs.is_empty() && (name == base.atom.FORM || name == base.atom.ID || name == base.atom.DISABLED) { check_forms(mut rt) }
     event_attribute_changed(mut rt, n, name)
+    if name == base.atom.WIDTH || name == base.atom.HEIGHT { cv_share_node(mut rt, n) }
     if rt.host.doc.shadows > 0 { slots_attr(mut rt, n, name, old, now) }
     rt.host.attr_changed(n, name)
     queue_images(mut rt)

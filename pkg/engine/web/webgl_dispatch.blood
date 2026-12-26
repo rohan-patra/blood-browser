@@ -302,6 +302,11 @@ priv fn gl_loss_event(mut rt: js.Runtime, ctx: js.Value, restore: bool) {
         return
     }
     if rt.hidden(ctx,3) != js.TRUE { return }
+    // A lost context gave its storage back; it stays lost while the page has no room for it again.
+    let attrs = gl_of(rt,r).state.settings
+    let w = cv(rt,r).surface.w.to_u64()
+    let h = cv(rt,r).surface.h.to_u64()
+    if !cv_room_gl(mut rt,w,h,attrs) { return }
     rt.set_hidden(ctx,3,js.FALSE)
     rt.set_hidden(ctx,2,js.Value.int(rt.hidden(ctx,2).as_int().wrapping_add(1)))
     edit_cv(mut rt.host.slots,r) { mut c =>

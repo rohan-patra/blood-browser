@@ -146,6 +146,12 @@ priv fn cv_dimension(d: dom.Document, n: base.NodeId, key: base.Atom, fallback: 
 pub fn HTMLCanvasElement_width(d: dom.Document, this: base.NodeId) -> u32 { cv_dimension(d, this, base.atom.WIDTH, 300) }
 pub fn HTMLCanvasElement_height(d: dom.Document, this: base.NodeId) -> u32 { cv_dimension(d, this, base.atom.HEIGHT, 150) }
 
+/// Before a WebGL canvas is resized, however its attribute changes.
+priv fn cv_share_node(mut rt: js.Runtime, n: base.NodeId) {
+    if !rt.host.tools.browser { return }
+    let .Some(r) = rt.host.canvases.nodes.lookup(cv_key(rt.host,n)) else { return }
+    if !cv(rt,r).gl.is_empty() { cv_share(mut rt,r) }
+}
 pub fn HTMLCanvasElement_set_width(mut rt: js.Runtime, this: base.NodeId, x: u32) fails { js.Throw } {
     if rt.host.canvases.placeholders.contains(cv_key(rt.host,this)) { fail cv_error(mut rt,"InvalidStateError") }
     let value = if x > 2147483647 { 300 } else { x }
@@ -182,11 +188,59 @@ priv fn cv_room(mut rt: js.Runtime, w: u64, h: u64, kind: CanvasColorType) -> bo
     if w > 131072 || h > 131072 { return false }
     let used = w * h * (if kind is .Float16 { 12u64 } else { 4u64 })
     if used < 65_536 { return true }
-    for i in 0..rt.host.slots.canvas_rendering_context2_d.at.len() { used += cv_bytes(rt.host.slots.canvas_rendering_context2_d.at[i].ctx) }
-    for i in 0..rt.host.slots.offscreen_canvas_rendering_context2_d.at.len() { used += cv_bytes(rt.host.slots.offscreen_canvas_rendering_context2_d.at[i].ctx) }
+    // With a Chrome profile the frames and workers of a page share the figure: WebGL takes far more than 2D.
+    used += if rt.host.tools.browser { cv_page(mut rt) } else { cv_slots_bytes(rt.host.slots) }
     // Leave the ones nobody can reach to the collector before they are in the way.
     if used > CANVAS_BYTES / 2 { rt.want_gc() }
     used <= CANVAS_BYTES
+}
+priv fn cv_room_gl(mut rt: js.Runtime, w: u64, h: u64, attrs: webgl.Attributes) -> bool {
+    if !attrs.chrome || w > 16384 || h > 16384 { return true }
+    let need = w*h*4 + webgl.target_bytes(attrs,w.to_u32(),h.to_u32())
+    let used = cv_page(mut rt)
+    if used+need > CANVAS_BYTES { rt.want_gc() }
+    used+need <= CANVAS_BYTES
+}
+priv fn cv_slots_bytes(s: Slots) -> u64 {
+    let used: u64 = 0
+    for i in 0..s.canvas_rendering_context2_d.at.len() { used += cv_bytes(s.canvas_rendering_context2_d.at[i].ctx) }
+    for i in 0..s.offscreen_canvas_rendering_context2_d.at.len() { used += cv_bytes(s.offscreen_canvas_rendering_context2_d.at[i].ctx) }
+    used
+}
+/// What the canvases of the whole page hold. While a task runs, `peer_heaps` are the page's other frames and workers.
+priv fn cv_page(mut rt: js.Runtime) -> u64 {
+    cv_retire_workers(mut rt)
+    let used = cv_slots_bytes(rt.host.slots)
+    for i in 0..rt.peer_heaps.len_linear() { used += cv_slots_bytes(rt.peer_heaps[i].host.slots) }
+    used
+}
+/// A terminated worker never runs again, so what its WebGL contexts hold goes back now.
+priv fn cv_retire_workers(mut rt: js.Runtime) {
+    for i in 0..rt.host.platform.workers.len() {
+        if !rt.host.platform.workers[i].stopped { continue }
+        let doc = rt.host.platform.workers[i].doc
+        if doc >= rt.host.documents() || doc == rt.host.at { continue }
+        let id = rt.host.parked[doc].view.scripts.realm
+        if id == NO_SLOT { continue }
+        let pos = rt.host.html_api.bridge.positions.get(id.to_u64()) ?? NO_SLOT
+        if pos >= rt.peer_heaps.len_linear() { continue }
+        cv_release(mut rt.peer_heaps[pos].host.slots)
+    }
+}
+priv fn cv_release(mut s: Slots) {
+    for i in 0..s.offscreen_canvas_rendering_context2_d.at.len() {
+        if !s.offscreen_canvas_rendering_context2_d.at[i].ctx.gl.is_empty() {
+            s.offscreen_canvas_rendering_context2_d.at[i].ctx.gl[0].state.release()
+        }
+    }
+}
+/// Tells a WebGL context what the rest of the page leaves it.
+priv fn cv_share(mut rt: js.Runtime, r: Ref) {
+    let used = cv_page(mut rt)
+    let own = gl_of(rt,r).state.memory()
+    let room = CANVAS_BYTES.saturating_sub(used-own)
+    edit_cv(mut rt.host.slots,r) { mut c => c.gl[0].state.room = room }
+    if used > CANVAS_BYTES / 2 { rt.want_gc() }
 }
 priv fn cv_bytes(c: Drawing) -> u64 {
     let extra: u64 = if c.gl.is_empty() { 0 } else { c.gl[0].state.memory() }
@@ -219,6 +273,7 @@ pub fn HTMLCanvasElement_get_context(mut rt: js.Runtime, this: base.NodeId, name
     if bitmap { ctx.settings.color_type = .Unorm8 }
     let width = HTMLCanvasElement_width(rt.host.doc, this).to_u64()
     let height = HTMLCanvasElement_height(rt.host.doc, this).to_u64()
+    if gl && !cv_room_gl(mut rt,width,height,attrs) { return js.NULL }
     if cv_room(mut rt, width, height, ctx.settings.color_type) { resize_cv(mut ctx, width, height) }
     let obj = if bitmap {
         let owner = wrap_node(mut rt,this)
@@ -279,6 +334,7 @@ priv fn offscreen_resize(mut rt: js.Runtime, id: Handle) {
     let w = OffscreenCanvas_width(rt, id)
     let h = OffscreenCanvas_height(rt, id)
     let kind = cv(rt,r).settings.color_type
+    if !cv(rt,r).gl.is_empty() && rt.host.tools.browser { cv_share(mut rt,r) }
     let fits = cv_room(mut rt, w, h, kind)
     edit_cv(mut rt.host.slots, r) { mut c => resize_cv(mut c, if fits { w } else { 0 }, if fits { h } else { 0 }) }
 }
@@ -304,6 +360,7 @@ pub fn OffscreenCanvas_get_context(mut rt: js.Runtime, this: Handle, name: Offsc
     if bitmap { ctx.settings.color_type = .Unorm8 }
     let width = OffscreenCanvas_width(rt, this)
     let height = OffscreenCanvas_height(rt, this)
+    if gl && !cv_room_gl(mut rt,width,height,attrs) { return js.NULL }
     if cv_room(mut rt, width, height, ctx.settings.color_type) { resize_cv(mut ctx, width, height) }
     let obj = if bitmap {
         let id = add_image_bitmap_rendering_context(mut rt,ImageBitmapRenderingContext { owner,ctx:move ctx })
