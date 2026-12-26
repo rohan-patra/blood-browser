@@ -315,6 +315,7 @@ priv fn script_tasks(mut p: Page) -> bool {
                 p.host.platform.realm.timing.load_end = elapsed_ms(p.host)
                 if p.host.platform.realm.timing.largest_wanted { p.host.request_frame(0.0) }
                 if p.host.o.timings && p.host.at == 0 { p.host.scheduler.load_stamp = now() }
+                ask_for_icon(mut p.host)
             }
             if p.host.view.parent != NO_SLOT {
                 let child = p.host.at

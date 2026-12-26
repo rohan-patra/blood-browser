@@ -302,3 +302,24 @@ test "a profile tells the memory and storage of the machine it presents" {
     assert profile_page(true, script)? == "\"4395630592,10737418240\""
     assert profile_page(false, script)? == "\"536870912,5242880\""
 }
+
+/// The addresses a page of `html` asks for.
+priv fn icons_asked(browser: bool, html: str) -> str fails { LoadError, std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = browser
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content(html, "https://a.test/dir/page")
+    p.wait(.Load, 1000)?
+    let out = ""
+    for held in p.host.io.tap.held { out.push("${held.1.url} ") }
+    out
+}
+
+test "a profile asks for the page's icon once it has loaded" {
+    assert icons_asked(true, "<p>x")? == "https://a.test/favicon.ico "
+    assert icons_asked(true, "<head><link rel='SHORTCUT ICON' href=a.png><link rel=icon sizes=32x32 href=b.png></head>")? == "https://a.test/dir/b.png "
+    assert icons_asked(true, "<head><link rel=icon href=data:,></head>")?.is_empty()
+    assert icons_asked(true, "<meta http-equiv=content-security-policy content=\"img-src 'none'\">")?.is_empty()
+    assert icons_asked(false, "<p>x")?.is_empty()
+}
