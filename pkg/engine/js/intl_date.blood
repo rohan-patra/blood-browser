@@ -35,7 +35,10 @@ priv fn ic_date_options(mut rt: Runtime, o: Value, mut c: IC, tag: str, mode: u3
     // A formatter for the emulated zone reads the clock `Date` reads, which has the years before
     // 1970 too, and keeps that clock when the emulation changes. A fixed offset has no need of it.
     if id >= 2000 && rt.date_zone.name != "UTC" && target == ic_zone_target(rt.date_zone.name) {
-        ic_put(mut c,"_clock","${ic_keep_zone(mut rt)}")
+        let at = 0
+        while at < rt.intl_zones.len() && rt.intl_zones[at].name != rt.date_zone.name { at += 1 }
+        if at == rt.intl_zones.len() { rt.intl_zones.push(rt.date_zone.clone()) }
+        ic_put(mut c,"_clock","$at")
     }
     let fields = IC {}
     for i in 0..IC_FIELDS.len() {
@@ -177,15 +180,6 @@ priv fn ic_persian(mut p: js.date.Parts, ms: i64) {
     p.year = y.to_i32()
     p.month = m.to_u8()
     p.day = (cycle+1-(if m < 6 { m*31 } else { 186+(m-6)*30 })).to_u8()
-}
-
-/// Where the heap keeps the emulated zone's clock for the formatters made with it.
-priv fn ic_keep_zone(mut rt: Runtime) -> u64 {
-    for i in 0..rt.intl_zones.len() {
-        if rt.intl_zones[i].name == rt.date_zone.name { return i }
-    }
-    rt.intl_zones.push(rt.date_zone.clone())
-    rt.intl_zones.len() - 1
 }
 
 /// Milliseconds to add to `t` for the wall clock of `c`'s zone: by the clock kept when it was made,
