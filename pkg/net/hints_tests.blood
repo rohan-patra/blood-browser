@@ -1,0 +1,39 @@
+/// `Accept-CH`, the `ch-*` features of `Permissions-Policy` and `delegate-ch`, and who gets what.
+namespace net
+
+priv const ARCH: str = "sec-ch-ua-arch"
+
+test "Accept-CH: tokens of any case, unknown ones ignored, anything else says nothing" {
+    assert parse_accept_ch("Sec-CH-UA-Arch, DPR") == .Some(hint_bit(ARCH) | hint_bit("dpr"))
+    assert parse_accept_ch("sec-ch-nonsense,  sec-ch-ua-arch;x=1;y=\"a,b\"") == .Some(hint_bit(ARCH))
+    assert parse_accept_ch("") == .Some(0) && parse_accept_ch("Sec-CH-Nonsense") == .Some(0)
+    assert parse_accept_ch("\"sec-ch-ua-arch\"") == .None && parse_accept_ch("dpr,") == .None
+    assert parse_accept_ch("dpr rtt") == .None && parse_accept_ch("1dpr") == .None
+}
+
+test "without a policy only the three defaults and Save-Data leave the origin" {
+    let h = Hints { origin: "https://a.test" }
+    let set = HINT_DEFAULTS | hint_bit(ARCH) | hint_bit("dpr") | hint_bit("save-data")
+    assert h.allowed(set, "https://a.test") == set
+    assert h.allowed(set, "https://b.test") == (HINT_DEFAULTS | hint_bit("save-data"))
+}
+
+test "Permissions-Policy and delegate-ch hand hints on as Chrome does" {
+    let arch = hint_bit(ARCH)
+    let mobile = hint_bit("sec-ch-ua-mobile")
+    let h = Hints {
+        origin: "https://a.test"
+        policy: parse_hint_policy("geolocation=(), ch-ua-arch=(self \"https://b.test\" \"https://*.c.test\"), ch-ua-mobile=()")
+        delegated: parse_delegate_ch("sec-ch-dpr https://d.test https://e.test; nonsense https://d.test")
+    }
+    let set = arch | mobile | hint_bit("sec-ch-dpr")
+    assert h.allowed(set, "https://a.test") == (arch | hint_bit("sec-ch-dpr"))
+    assert h.allowed(set, "https://b.test") == arch && h.allowed(set, "https://x.c.test") == arch
+    assert h.allowed(set, "https://d.test") == hint_bit("sec-ch-dpr")
+    assert h.allowed(set, "http://b.test") == 0
+    let all = Hints { origin: "https://a.test", policy: parse_hint_policy("ch-ua-arch=*") }
+    assert all.allowed(arch, "https://z.test") == arch
+    // What the frame around didn't get, no policy gives back.
+    let framed = Hints { origin: "https://a.test", policy: parse_hint_policy("ch-ua-arch=*"), disabled: arch }
+    assert framed.allowed(arch, "https://a.test") == 0
+}
