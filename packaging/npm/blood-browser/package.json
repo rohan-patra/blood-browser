@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "description": "A headless browser in one file, written from scratch in Blood: HTML, Markdown, screenshots, CDP, WebDriver and MCP",
   "mcpName": "io.github.context-dot-dev/blood-browser",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://bloodbrowser.context.dev",
   "repository": {
     "type": "git",

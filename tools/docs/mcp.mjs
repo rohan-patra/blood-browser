@@ -127,12 +127,12 @@ export function render(tools,help='') {
 }
 
 const executable=bin=>bin.includes('/')?path.resolve(bin):bin;
-export async function connect(bin) {
+export async function connect(bin,args=['mcp']) {
   const require=createRequire(new URL('../../tests/mcp/package.json',import.meta.url));
   const {Client}=require('@modelcontextprotocol/sdk/client/index.js');
   const {StdioClientTransport}=require('@modelcontextprotocol/sdk/client/stdio.js');
   const client=new Client({name:'docs',version:'1'});
-  const transport=new StdioClientTransport({command:executable(bin),args:['mcp']});
+  const transport=new StdioClientTransport({command:executable(bin),args});
   try {
     await client.connect(transport,{timeout:5000});
     return client;

@@ -14,7 +14,7 @@ See the [generated command reference](../apps/web/content/docs/agent-commands.md
 |---|---|---|
 | One set of tools: go to, search, Markdown, HTML, screenshot, links, tree, elements, forms, structured data, find, click, hover, fill, select, check, press, scroll, wait, extract, evaluate, cookies, tabs | Done | Same catalogue for agent, scripts and MCP, plus upload from supplied bytes. `tests/mcp/flows.py` calls all 24 |
 | `mcp` over standard input/output and Streamable HTTP, token rules, schemas, annotations, images, choice of tools | Done | Official SDKs and Inspector, `tests/mcp/run` |
-| Setup for Claude Code, Codex and Cursor | Done | Real CLIs in throwaway homes, `tests/mcp/configs.py` |
+| Setup for Codex, Cursor and other MCP clients | Done | Real CLIs in throwaway homes, `tests/mcp/configs.py` |
 | Plain English, or one slash command per tool | Done | `prompt.py`, `person.py`, real model in `local.py` |
 | `key=value`, a single value, or raw JSON | Done | Text values may contain spaces; `/fill #q mint tea`; `/goto example.org` |
 | Descriptions for `/click`, `/fill`, `/hover`, `/select`, `/check`, `/extract`, `/evaluate` | Done | Selectors and code are recognised, the rest goes to the model; it may correct a failed lookup twice. Qwen 9/9 described controls on the small shop test. Without a model, words are matched as visible text |

@@ -42,7 +42,10 @@ for version in first second; do
     git checkout -q fork
     sync --check
     grep -F 'record it again after merging' report
-    if test "$version" = second; then grep -F "$order (kept from the fork)" report; fi
+    if test "$version" = second; then
+        grep -Fx "Merging $UPSTREAM_REF conflicts in these files:" report
+        grep -F "$order (kept from the fork)" report
+    fi
     sync
     grep -F 'record it again after merging' report
     test "$(git show "HEAD:$order")" = 'fork profile'

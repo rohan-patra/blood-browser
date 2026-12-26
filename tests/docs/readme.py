@@ -73,22 +73,22 @@ class Server:
 def ok(what): print('ok', what, flush=True)
 
 
-if os.environ['PART'] == 'build':
-    run('sudo apt-get update')
-    print(run(take('Build from source'), seconds=3600, answer='y\n').strip()[-300:])  # y: apt asks
-    assert '<title>Example Domain</title>' in run('blood-browser html example.com')
-    ok('build from source')
-    if os.environ.get('UNIT_TESTS'):
-        print(run('"$HOME/.blood/bin/blood" test', home / 'blood-browser', seconds=3600).strip()[-400:])
-        ok('the unit tests, with the fonts the README names')
-    raise SystemExit
-
 assert answers(9222, '/') == 0 and answers(9223, '/') == 0, 'something listens on 9222 or 9223 already'
-public = take('Quickstart')
-assert public.strip() == 'curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh'
-print(run(public).strip()[-600:])
+# The fork has no release, so the README starts by building it, and the install page starts with the same block.
+build = take('Quickstart')
+assert build == '''sudo apt-get install clang-18 lld-18 curl git ca-certificates fonts-liberation
+git clone --recurse-submodules https://github.com/rohan-patra/blood-browser && cd blood-browser
+./install.sh doctor
+./install.sh build
+''', build
+run('sudo apt-get update')
+print(run(build, seconds=3600, answer='y\n').strip()[-300:])  # y: apt asks
 print(run('blood-browser version').strip())
-ok('install')
+assert '<title>Example Domain</title>' in run('blood-browser html example.com')
+ok('build from source')
+if os.environ.get('UNIT_TESTS'):
+    print(run('"$HOME/.blood/bin/blood" test', home / 'blood-browser', seconds=3600).strip()[-400:])
+    ok('the unit tests, with the fonts the README names')
 page = run(take('Quickstart'))
 assert page.startswith('<!DOCTYPE html>') and '<title>Example Domain</title>' in page and SAYS in page, page[:500]
 run(take('Quickstart'))
@@ -171,8 +171,6 @@ server.stop()
 ok('one line for Selenium')
 
 run(mcp)
-seen = run('claude mcp get blood-browser')
-assert 'Connected' in seen, seen
 assert 'blood-browser' in run('codex mcp get blood-browser')
 ask = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'readme', 'version': '1'}}},
        {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
@@ -183,7 +181,7 @@ p.stdin.flush()
 p.stdout.readline()
 assert 'Example Domain' in p.stdout.readline()
 p.stdin.close(); p.wait(10)
-ok('MCP: Claude Code connects, Codex has it, a page opens')
+ok('MCP: Codex has it, a page opens')
 
 address = re.search(r'`(ws://127\.0\.0\.1:9222/\?token=secret)`', text)[1]
 server = Server(take('Docker'), '/json/version', 'secret')  # the first line runs html once, the second serves
@@ -210,7 +208,6 @@ opener = re.search(r'^```sh\n(.*?)^```$', (docs / 'agent.mdx').read_text(), re.M
 assert SAYS in json.loads(run(opener))['about']
 ok('agent')
 
-take('Build from source')  # the other container
 left = [b for b in blocks if not b['used']] + [c for c, used in inline.items() if not used]
 assert not left, left
 print(f'{len(blocks)} blocks and {len(inline)} commands in the text, all accounted for')

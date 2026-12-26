@@ -19,8 +19,7 @@ inventory();
 const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'docs-weekly-'));
 const browser=path.join(cwd,'blood-browser');
 const image=path.join(cwd,'page.png');
-const env={HOME:cwd,PATH:cwd+':'+process.env.PATH,CLAUDE_CONFIG_DIR:path.join(cwd,'.claude'),
-  CODEX_HOME:path.join(cwd,'.codex'),CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1'};
+const env={HOME:cwd,PATH:cwd+':'+process.env.PATH,CODEX_HOME:path.join(cwd,'.codex')};
 const read=name=>fs.readFileSync(path.join(examples,files[name]),'utf8');
 let listener;
 function stop() {
@@ -66,17 +65,14 @@ async function client(id) {
 }
 
 async function mcp() {
-  for(const dir of [env.CLAUDE_CONFIG_DIR,env.CODEX_HOME]) fs.mkdirSync(dir);
+  fs.mkdirSync(env.CODEX_HOME);
   await exec('bash','-ec',read('mcp'));
-  const config=JSON.parse(await exec('codex','mcp','get','blood-browser','--json')).transport;
+  const out=await exec('codex','mcp','get','blood-browser','--json');
+  const config=JSON.parse(out.slice(out.indexOf('{'))).transport;
   assert.equal(config.command,browser);
-  assert.deepEqual(config.args,['mcp']);
-  const claude=JSON.parse(fs.readFileSync(path.join(env.CLAUDE_CONFIG_DIR,'.claude.json')));
-  const saved=Object.values(claude.projects).map(p=>p.mcpServers?.['blood-browser']).find(Boolean);
-  assert.equal(saved.command,config.command);
-  assert.deepEqual(saved.args,config.args);
-  // Drive the registered process through the SDK. No model query or login.
-  const sdk=await connect(config.command);
+  assert.deepEqual(config.args,['mcp','--profile','chrome']);
+  // Drive the registered process, as Codex would start it, through the SDK. No model query or login.
+  const sdk=await connect(config.command,config.args);
   try {
     const call=async(name,args={})=>{
       const r=await sdk.callTool({name,arguments:args});

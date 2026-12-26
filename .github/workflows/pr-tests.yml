@@ -18,17 +18,8 @@ permissions:
   contents: read
 
 jobs:
-  jog-access:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
-    permissions:
-      actions: read
-      pull-requests: read
-    uses: ./.github/workflows/jog-access.yml
-
   integration:
-    needs: jog-access
-    if: ${{ !cancelled() }}
-    runs-on: ${{ (github.event_name == 'merge_group' || needs.jog-access.outputs.eligible == 'true') && 'jog-max-8vcpu' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     name: Build and integration tests
     timeout-minutes: 120
     steps:
@@ -115,9 +106,7 @@ jobs:
           ./packaging/docker/test.sh blood-browser:test
 
   validate:
-    needs: jog-access
-    if: ${{ !cancelled() }}
-    runs-on: ${{ (github.event_name == 'merge_group' || needs.jog-access.outputs.eligible == 'true') && 'jog-max-8vcpu' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     name: ${{ matrix.kind == 'check' && 'Workspace check' || 'Unit tests' }}
     timeout-minutes: 20
     strategy:
