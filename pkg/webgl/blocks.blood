@@ -54,7 +54,7 @@ priv fn load(mut s: Stage, id: u32, data: [u8]) {
         }
     }
 }
-priv fn load_blocks(mut p: Program, bindings: [Range;24], buffers: [Buffer]) -> bool {
+priv fn load_blocks(mut p: Program, bindings: [Range;72], buffers: [Buffer]) -> bool {
     for b in p.blocks {
         let range = bindings[b.binding]
         if range.buffer == 0 || range.buffer >= buffers.len() { return false }
@@ -75,7 +75,7 @@ priv fn block_call(mut g: Context, name: str, a: Args) -> Reply {
         if tf && i >= 4 { return error(mut g,1281) }
         if tf && g.streams[g.feedback].active { return error(mut g,1282) }
         let id = a.id[2]
-        if i >= 24 || id >= g.buffers.len() { return error(mut g,1281) }
+        if i >= MAX_BLOCK_BINDINGS || id >= g.buffers.len() { return error(mut g,1281) }
         let range = Range { buffer:id }
         if name == "bindBufferRange" {
             if a.u[3]%(if tf { 4u32 } else { 256u32 }) != 0 || a.u[4] == 0 { return error(mut g,1281) }
@@ -129,7 +129,7 @@ priv fn block_call(mut g: Context, name: str, a: Args) -> Reply {
     }
     if i >= g.programs[id].blocks.len() { return error(mut g,1281) }
     if name == "uniformBlockBinding" {
-        if a.u[2] >= 24 { return error(mut g,1281) }
+        if a.u[2] >= MAX_BLOCK_BINDINGS { return error(mut g,1281) }
         g.programs[id].blocks[i].binding = a.u[2]
         return .Void
     }

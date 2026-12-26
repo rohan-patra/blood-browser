@@ -32,7 +32,7 @@ priv fn link_feedback(mut p: Program, vs: Stage) fails { Bad } {
             }
         }
         let size = v.n*v.count
-        if kind == 0 || p.out_words+size > 64 || (p.separate && (size > 4 || p.outputs.len() >= 4)) {
+        if kind == 0 || p.out_words+size > 128 || (p.separate && (size > 4 || p.outputs.len() >= 4)) {
             fail Bad { why:"invalid transform feedback varying $name" }
         }
         p.outputs.push(Entry { name:base.own(name),kind,n:v.n,count:v.count,array:v.array,loc:p.out_words,vs:v.at })
@@ -76,7 +76,7 @@ priv fn feedback_call(mut g: Context, name: str, a: Args) -> Reply {
         let j = a.u[1]
         let ubo = k == 0x8a28 || k == 0x8a29 || k == 0x8a2a
         if !ubo && k != 0x8c8f && k != 0x8c84 && k != 0x8c85 { return error(mut g,1280) }
-        if j >= 24 || (!ubo && j >= 4) { return error(mut g,1281) }
+        if j >= MAX_BLOCK_BINDINGS || (!ubo && j >= 4) { return error(mut g,1281) }
         let range = if ubo { g.bindings[j] } else { stream.bindings[j] }
         if k == 0x8a28 || k == 0x8c8f { return .Bound(BUFFER,range.buffer) }
         if k == 0x8a29 || k == 0x8c84 { return .UInt(range.offset) }

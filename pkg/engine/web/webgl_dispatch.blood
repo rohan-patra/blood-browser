@@ -13,10 +13,12 @@ priv fn gl_extension(mut rt: js.Runtime, r: Ref, ctx: js.Value, name: str) -> js
         if !std.text.eq_ignore_ascii_case(GL_EXTS[j],name) { continue }
         if !gl_has(j,gl_of(rt,r).state.settings.two) { return js.NULL }
         let key = gl_key(255,j.to_u32())
-        if gl_of(rt,r).objects.lookup(key) is .Some(v) { return v }
+        // Turned on again for a restored context, which starts without.
+        if j == 0 { let _ = gl_run(mut rt,r,"debug_info",webgl.Args {}) }
         if j == 2 { let _ = gl_run(mut rt,r,"indices32",webgl.Args {}) }
         if j == 13 { let _ = gl_run(mut rt,r,"float_linear",webgl.Args {}) }
         if j == 9 || j == 14 || j == 16 { let _ = gl_run(mut rt,r,"float_color",webgl.Args {}) }
+        if gl_of(rt,r).objects.lookup(key) is .Some(v) { return v }
         let v = rt.new_object_with(rt.proto(js.P_OBJECT),GL_EXTENSION,1)
         rt.set_hidden(v,0,ctx)
         let m = gl_module(mut rt)
@@ -167,10 +169,12 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         }
         let proto = gl_prototype(mut rt,12)
         let obj = rt.new_object_with(proto,js.CLASS_OBJECT,0)
+        // Low and medium precision are 16 bits to Chrome's software renderer, though both engines work them out in 32.
         let fp = precision <= 36338
-        gl_set(mut rt,obj,"rangeMin",js.Value.int(if fp { 127 } else { 31 }))
-        gl_set(mut rt,obj,"rangeMax",js.Value.int(if fp { 127 } else { 30 }))
-        gl_set(mut rt,obj,"precision",js.Value.int(if fp { 23 } else { 0 }))
+        let high = precision == 36338 || precision == 36341
+        gl_set(mut rt,obj,"rangeMin",js.Value.int(if high { if fp { 127 } else { 31 } } else { 15 }))
+        gl_set(mut rt,obj,"rangeMax",js.Value.int(if high { if fp { 127 } else { 30 } } else if fp { 15 } else { 14 }))
+        gl_set(mut rt,obj,"precision",js.Value.int(if !fp { 0 } else if high { 23 } else { 10 }))
         return obj
     }
     let args = webgl.Args { count:a.argc }

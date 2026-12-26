@@ -1,0 +1,84 @@
+/// What WebGL answers as Chrome does with a Chrome profile. The figures are Chrome 159's on SwiftShader.
+namespace web
+
+priv const SETUP: str = """
+function gl(kind, o) { return document.createElement('canvas').getContext(kind, o) }
+function ask(g, names) { return names.split(' ').map(n => { const v = g.getParameter(g[n]); return ArrayBuffer.isView(v) ? Array.from(v).join(',') : String(v) }).join('|') }
+"""
+
+test "limits and names are Chrome's with a Chrome profile" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "ask(gl('webgl'), 'VENDOR RENDERER VERSION SHADING_LANGUAGE_VERSION ALIASED_POINT_SIZE_RANGE STENCIL_VALUE_MASK STENCIL_WRITEMASK MAX_TEXTURE_SIZE MAX_VIEWPORT_DIMS SUBPIXEL_BITS MAX_VERTEX_UNIFORM_VECTORS MAX_VARYING_VECTORS MAX_COMBINED_TEXTURE_IMAGE_UNITS MAX_VERTEX_TEXTURE_IMAGE_UNITS MAX_TEXTURE_IMAGE_UNITS MAX_FRAGMENT_UNIFORM_VECTORS MAX_CUBE_MAP_TEXTURE_SIZE MAX_RENDERBUFFER_SIZE')", "WebKit|WebKit WebGL|WebGL 1.0 (OpenGL ES 2.0 Chromium)|WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)|1,1023|4294967295|4294967295|8192|8192,8192|4|4096|31|64|32|32|4096|16384|8192")? == true
+    assert canvas_gives(mut rt, "ask(gl('webgl2'), 'VENDOR RENDERER VERSION SHADING_LANGUAGE_VERSION ALIASED_POINT_SIZE_RANGE STENCIL_VALUE_MASK STENCIL_WRITEMASK MAX_TEXTURE_SIZE MAX_VIEWPORT_DIMS SUBPIXEL_BITS MAX_VERTEX_UNIFORM_VECTORS MAX_VARYING_VECTORS MAX_COMBINED_TEXTURE_IMAGE_UNITS MAX_VERTEX_TEXTURE_IMAGE_UNITS MAX_TEXTURE_IMAGE_UNITS MAX_FRAGMENT_UNIFORM_VECTORS MAX_CUBE_MAP_TEXTURE_SIZE MAX_RENDERBUFFER_SIZE MAX_3D_TEXTURE_SIZE MAX_ELEMENTS_VERTICES MAX_TEXTURE_LOD_BIAS MAX_FRAGMENT_UNIFORM_COMPONENTS MAX_ARRAY_TEXTURE_LAYERS MAX_VARYING_COMPONENTS MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS MAX_VERTEX_UNIFORM_BLOCKS MAX_COMBINED_UNIFORM_BLOCKS MAX_UNIFORM_BUFFER_BINDINGS MAX_UNIFORM_BLOCK_SIZE MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS MAX_VERTEX_OUTPUT_COMPONENTS MAX_SERVER_WAIT_TIMEOUT MAX_ELEMENT_INDEX MAX_CLIENT_WAIT_TIMEOUT_WEBGL')", "WebKit|WebKit WebGL|WebGL 2.0 (OpenGL ES 3.0 Chromium)|WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)|1,1023|4294967295|4294967295|8192|8192,8192|4|4096|31|64|32|32|4096|16384|8192|2048|2147483647|15|16384|2048|124|128|14|60|72|65536|245760|128|0|1073741823|0")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl2'), e = g.getExtension('WEBGL_debug_renderer_info'); ask(g, 'MAX_3D_TEXTURE_SIZE') + '|' + g.getParameter(e.UNMASKED_VENDOR_WEBGL) + '|' + g.getParameter(e.UNMASKED_RENDERER_WEBGL)",
+        "2048|Google Inc. (Google)|ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)")? == true
+}
+
+test "without a profile WebGL names itself" {
+    let rt = canvas_lab("")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "ask(gl('webgl'), 'VENDOR RENDERER')", "Blood Browser|Blood software rasterizer")? == true
+}
+
+test "unmasked names and WebGL 2 limits are invalid where Chrome says so" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "var g = gl('webgl'); [g.getParameter(0x9246), g.getError(), g.getParameter(0x8073), g.getError()].join()", ",1280,,1280")? == true
+}
+
+test "precision formats are Chrome's" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "var g = gl('webgl'); ['LOW_FLOAT','MEDIUM_FLOAT','HIGH_FLOAT','LOW_INT','MEDIUM_INT','HIGH_INT'].map(n => { const f = g.getShaderPrecisionFormat(g.FRAGMENT_SHADER, g[n]); return [f.rangeMin, f.rangeMax, f.precision] }).join(' ')",
+        "15,15,10 15,15,10 127,127,23 15,14,0 15,14,0 31,30,0")? == true
+}
+
+test "context attributes are read and reported as Chrome does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "var seen = [], o = {}; for (const k of ['xrCompatible','stencil','preserveDrawingBuffer','premultipliedAlpha','powerPreference','failIfMajorPerformanceCaveat','desynchronized','depth','antialias','alpha']) Object.defineProperty(o, k, { get() { seen.push(k); return k === 'powerPreference' ? 'low-power' : undefined } }); var a = gl('webgl', o).getContextAttributes(); Object.keys(a).join() + ' ' + (seen.join() === Object.keys(a).join()) + ' ' + a.powerPreference + ' ' + a.depth + a.stencil",
+        "alpha,antialias,depth,desynchronized,failIfMajorPerformanceCaveat,powerPreference,premultipliedAlpha,preserveDrawingBuffer,stencil,xrCompatible true low-power truefalse")? == true
+    assert canvas_gives(mut rt, "try { gl('webgl', { powerPreference: 'x' }) } catch (e) { e.name }", "TypeError")? == true
+}
+
+test "shaders link at Chrome's limits and no further" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, LINK)?
+    assert canvas_gives(mut rt, "[[31,'vec4'],[32,'vec4'],[31,'vec3'],[32,'vec3'],[62,'vec2'],[124,'float']].map(([n, t]) => linked(`out $${t} v[$${n}];`, `in $${t} v[$${n}];`, `for (int k = 0; k < $${n}; k++) v[k] = $${t}(1);`, `for (int k = 0; k < $${n}; k++) o += vec4(v[k]$${t === 'float' ? '' : '.x'});`)).join()",
+        "true,false,true,false,false,false")? == true
+    assert canvas_gives(mut rt, "[[4096,'vec4'],[4097,'vec4'],[4096,'float'],[4096,'vec2']].map(([n, t]) => linked(`uniform $${t} u[$${n}];`, '', `int i = gl_VertexID; gl_Position = vec4(u[i]$${t === 'float' ? '' : '.x'});`, '')).join()",
+        "true,false,true,true")? == true
+    assert canvas_gives(mut rt, "[32,33].map(n => linked('', `uniform sampler2D s[$${n}];`, '', Array.from({length: n}, (_, k) => `o += texture(s[$${k}], vec2(0));`).join(''))).join()",
+        "true,false")? == true
+}
+
+test "large uniform and varying arrays draw" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, LINK)?
+    assert canvas_gives(mut rt, "var p = program(`uniform vec4 u[4096]; out vec4 v[31];`, `in vec4 v[31];`, `for (int k = 0; k < 31; k++) v[k] = u[4095 - k]; vec2 c = vec2(gl_VertexID % 2, gl_VertexID / 2) * 4.0 - 1.0; gl_Position = vec4(c, 0, 1);`, `o = v[30];`); g.useProgram(p); g.uniform4f(g.getUniformLocation(p, 'u[4065]'), 0, 1, 0, 1); g.drawArrays(g.TRIANGLES, 0, 3); var px = new Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); px.join() + ' ' + g.getError()",
+        "0,255,0,255 0")? == true
+}
+
+priv const LINK: str = """
+var g = document.createElement('canvas').getContext('webgl2');
+function program(vd, fd, vb, fb) {
+    const p = g.createProgram(), head = '#version 300 es\\n';
+    for (const [type, source] of [[g.VERTEX_SHADER, head + vd + '\\nvoid main(){' + vb + '}'],
+        [g.FRAGMENT_SHADER, head + 'precision highp float; out vec4 o;' + fd + '\\nvoid main(){' + fb + '}']]) {
+        const s = g.createShader(type); g.shaderSource(s, source); g.compileShader(s); g.attachShader(p, s);
+    }
+    g.linkProgram(p);
+    return p;
+}
+function linked(vd, fd, vb, fb) { return g.getProgramParameter(program(vd, fd, vb, fb), g.LINK_STATUS) }
+"""

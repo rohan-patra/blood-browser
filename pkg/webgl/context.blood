@@ -10,6 +10,11 @@ pub struct Attributes {
     pub stencil: bool = false
     pub premultiplied: bool = true
     pub preserve: bool = false
+    /// Answer as Chrome does: a Chrome profile's strings.
+    pub chrome: bool = false
+    pub desynchronized: bool = false
+    /// As the page asked: 0 default, 1 high-performance, 2 low-power.
+    pub power: u8 = 0
 }
 pub struct Context {
     pub settings: Attributes
@@ -30,7 +35,7 @@ pub struct Context {
     array: u32 = 0
     other: [u32;5] = [0;5]
     ubo: u32 = 0
-    bindings: [Range;24] = [Range {};24]
+    bindings: [Range;72] = [Range {};72]
     vaos: Vec<Vao> = [Vao {}]
     vao: u32 = 0
     generic: [[f32;4];16] = [[0.0,0.0,0.0,1.0];16]
@@ -38,6 +43,8 @@ pub struct Context {
     whole: [bool;16] = [false;16]
     /// Extensions: floats can be drawn on.
     float_color: bool = false
+    /// WEBGL_debug_renderer_info: the unmasked names can be asked.
+    debug_info: bool = false
     bytes: u64 = 0
     fuel: i64 = 150000000
     /// Time all draws took.
@@ -66,8 +73,8 @@ priv struct Vao {
 priv struct Stencil {
     func: u32 = 519
     value: u32 = 0
-    read: u32 = 255
-    write: u32 = 255
+    read: u32 = 0xffffffff
+    write: u32 = 0xffffffff
     fail_op: u32 = 7680
     zfail: u32 = 7680
     pass_op: u32 = 7680
@@ -206,8 +213,8 @@ priv fn clear(mut t: Target, s: State, mask: u32) {
             let at = y*t.w+x
             if depth { t.depth[at] = far }
             if stencil {
-                let mask = s.front.write.to_u8()
-                t.stencil[at] = (s.clear_s.to_u8() & mask) | (t.stencil[at] & ~mask)
+                let kept = (s.front.write & 255).to_u8()
+                t.stencil[at] = (s.clear_s.to_u8() & kept) | (t.stencil[at] & ~kept)
             }
             if color {
                 for j in 0u32..channels { if s.rgba[j] { t.color[at*4+j] = rgba[j] } }
@@ -272,7 +279,7 @@ priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [
         let pass = compare(st.func,(st.value & st.read).to_f32(),(old & st.read).to_f32())
         let op = if !pass { st.fail_op } else if zpass { st.pass_op } else { st.zfail }
         let value = stencil_op(op,old,st.value)
-        t.stencil[at] = ((value & st.write) | (old & ~st.write)).to_u8()
+        t.stencil[at] = (((value & st.write) | (old & ~st.write)) & 255).to_u8()
         if !pass { return }
     }
     if !zpass { return }

@@ -1,0 +1,71 @@
+/// What a context offers, at Chrome's figures on its software renderer (SwiftShader), and the checks that hold
+/// programs and images to them. A figure is here only if drawing works at that size.
+namespace webgl
+
+/// Bytes of buffers, textures and renderbuffers one context may hold: enough for one 8192 by 8192 RGBA image with
+/// its mipmaps.
+priv const BUDGET: u64 = 402653184
+priv const MAX_SIZE: u32 = 8192
+priv const MAX_CUBE: u32 = 16384
+priv const MAX_3D: u32 = 2048
+priv const MAX_LAYERS: u32 = 2048
+priv const MAX_UNITS: u32 = 64
+priv const MAX_STAGE_UNITS: u32 = 32
+priv const MAX_UNIFORM_VECTORS: u32 = 4096
+priv const MAX_VARYING_VECTORS: u32 = 31
+priv const MAX_VARYING_COMPONENTS: u32 = 124
+priv const MAX_BLOCK_BINDINGS: u32 = 72
+/// Of one stage.
+priv const MAX_BLOCKS: u64 = 14
+priv const MAX_BLOCK_WORDS: u32 = 16384
+
+/// Parameters WebGL 1 doesn't have.
+priv fn version_2(k: u32) -> bool {
+    match k {
+        0x8073 | 0x88ff | 0x8b49 | 0x8b4a | 0x8b4b | 0x9122 | 0x9125 | 0x8a2f | 0x8a2e | 0x8a2b | 0x8a2d | 0x8a30 |
+        0x8a34 | 0x8d57 | 0x80e8 | 0x80e9 | 0x8d6b | 0x84fd | 0x9111 | 0x9247 | 0x8c80 | 0x8c8a | 0x8c8b | 0x8a31 |
+        0x8a33 | 0x8904 | 0x8905 | 0x0cf2 | 0x0cf3 | 0x0cf4 | 0x0d02 | 0x0d03 | 0x0d04 | 0x806d | 0x806e | 0x8919 |
+        0x8c89 | 0x8e23 | 0x8e24 | 0x8e25 | 0x8c8f | 0x0c02 | 36662 | 36663 | 35053 | 35055 | 0x8a28 | 0x806a |
+        0x8c1d | 0x8caa => true
+        _ => false
+    }
+}
+/// The width, height and depth an image of `target` may have.
+priv fn image_limit(target: u32) -> [u32;3] {
+    match target {
+        32879 => [MAX_3D,MAX_3D,MAX_3D]
+        35866 => [MAX_SIZE,MAX_SIZE,MAX_LAYERS]
+        34067 | 34069 | 34070 | 34071 | 34072 | 34073 | 34074 => [MAX_CUBE,MAX_CUBE,1]
+        _ => [MAX_SIZE,MAX_SIZE,1]
+    }
+}
+priv fn fits(target: u32, w: u32, h: u32, d: u32) -> bool {
+    let most = image_limit(target)
+    w <= most[0] && h <= most[1] && d <= most[2]
+}
+
+/// The uniforms and samplers one stage uses. Arrays of small types take a vector an element, as when packed.
+priv fn check_stage(s: Stage) fails { Bad } {
+    let stage = if s.vertex { "VERTEX" } else { "FRAGMENT" }
+    let components: u64 = 0
+    let units: u64 = 0
+    let widest = false
+    for v in s.vars {
+        if !v.used || v.kind / 100000 != 1 { continue }
+        let kind = v.kind % 100000
+        if is_sampler(family(kind)) { units += v.v.count.to_u64(); continue }
+        components += v.v.total().to_u64()
+        widest = widest || v.v.count.to_u64()*cols(kind).to_u64() > MAX_UNIFORM_VECTORS.to_u64()
+    }
+    if widest || components > MAX_UNIFORM_VECTORS.to_u64()*4 {
+        fail Bad { why:"$stage shader uniforms count exceeds MAX_${stage}_UNIFORM_VECTORS(4096)\n" }
+    }
+    if units > MAX_STAGE_UNITS.to_u64() {
+        let limit = if s.vertex { "MAX_VERTEX_TEXTURE_IMAGE_UNITS" } else { "MAX_TEXTURE_IMAGE_UNITS" }
+        fail Bad { why:"$stage shader texture image units count exceeds $limit(32)\n" }
+    }
+}
+/// Whether another varying fits after `used` components. An array takes a row for each element.
+priv fn packs(used: u32, v: Var) -> bool {
+    used+v.v.total() <= MAX_VARYING_COMPONENTS && v.v.count*cols(v.kind%100000) <= MAX_VARYING_VECTORS
+}

@@ -63,7 +63,7 @@ priv fn add_uniforms(mut p: Program, s: Stage) fails { Bad } {
             if p.uniforms[i.to_u32()].kind != k || p.uniforms[i.to_u32()].count != v.v.count { fail Bad { why:"uniform type mismatch" } }
             p.uniforms[i.to_u32()].fs = v.v.at
         } else {
-            if p.uniforms.len() >= 512 { fail Bad { why:"too many uniforms" } }
+            if p.uniforms.len() >= 1023 { fail Bad { why:"too many uniforms" } }
             let loc = p.uniforms.len().to_u32()
             p.uniforms.push(Entry { name:v.name.clone(),kind:k,n:v.v.n,count:v.v.count,loc,array:v.v.array,
                 vs:if s.vertex { v.v.at } else { 0 },fs:if s.vertex { 0 } else { v.v.at } })
@@ -82,6 +82,8 @@ priv fn link_stages(mut p: Program, shaders: [Shader]) fails { Bad } {
     p.uniforms.clear()
     p.vary.clear()
     p.components = 0
+    check_stage(vs)?
+    check_stage(fs)?
     add_uniforms(mut p,vs)?
     add_uniforms(mut p,fs)?
     add_blocks(mut p,vs)?
@@ -105,7 +107,7 @@ priv fn link_stages(mut p: Program, shaders: [Shader]) fails { Bad } {
     }
     for f in fs.vars {
         if !f.used || f.kind / 100000 != 3 { continue }
-        if p.components + f.v.total() > 64 { fail Bad { why:"too many varying components" } }
+        if !packs(p.components,f) { fail Bad { why:"Could not pack varying ${f.name}\n" } }
         let found = false
         for v in vs.vars {
             if v.name == f.name && v.kind == f.kind && v.v.count == f.v.count {
@@ -144,7 +146,7 @@ priv fn uniform(mut p: Program, location: u32, values: [f64], given: u32, size: 
         let j = element*u.n+i
         let x = values[i]
         let v = if kind == FLOAT { x.to_f32() } else if kind == BOOL { truth(x != 0.0) } else { as_bits(wrapped(x)) }
-        if picks && wrapped(x) >= 32 { return 1281 }
+        if picks && wrapped(x) >= MAX_UNITS { return 1281 }
         if u.vs != 0 { p.vertex.seed[u.vs+j] = v }
         if u.fs != 0 { p.fragment.seed[u.fs+j] = v }
     }

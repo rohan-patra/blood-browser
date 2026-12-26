@@ -33,11 +33,29 @@ priv fn gl_option(mut rt: js.Runtime, o: js.Value, key: str, def: bool) -> bool 
 }
 priv fn gl_attributes(mut rt: js.Runtime, gl: bool, two: bool, o: js.Value) -> webgl.Attributes fails { js.Throw } {
     if !gl { return webgl.Attributes {} }
-    webgl.Attributes {
-        two, alpha:gl_option(mut rt,o,"alpha",true)?,depth:gl_option(mut rt,o,"depth",true)?,
-        stencil:gl_option(mut rt,o,"stencil",false)?,premultiplied:gl_option(mut rt,o,"premultipliedAlpha",true)?,
-        preserve:gl_option(mut rt,o,"preserveDrawingBuffer",false)?
-    }
+    // Members are read in the dictionary's order, which getters can see. `antialias`, `failIfMajorPerformanceCaveat`
+    // and `xrCompatible` change nothing here.
+    let alpha = gl_option(mut rt,o,"alpha",true)?
+    let _ = gl_option(mut rt,o,"antialias",true)?
+    let depth = gl_option(mut rt,o,"depth",true)?
+    let desynchronized = gl_option(mut rt,o,"desynchronized",false)?
+    let _ = gl_option(mut rt,o,"failIfMajorPerformanceCaveat",false)?
+    let power = gl_power(mut rt,o)?
+    let premultiplied = gl_option(mut rt,o,"premultipliedAlpha",true)?
+    let preserve = gl_option(mut rt,o,"preserveDrawingBuffer",false)?
+    let stencil = gl_option(mut rt,o,"stencil",false)?
+    let _ = gl_option(mut rt,o,"xrCompatible",false)?
+    webgl.Attributes { two,alpha,depth,stencil,premultiplied,preserve,desynchronized,power,chrome:rt.host.tools.browser }
+}
+priv fn gl_power(mut rt: js.Runtime, o: js.Value) -> u8 fails { js.Throw } {
+    if !o.is_object() { return 0 }
+    let v = rt.get_str(o,"powerPreference")?
+    if v.is_undefined() { return 0 }
+    let text = rt.to_text(v)?
+    if text == "default" { return 0 }
+    if text == "high-performance" { return 1 }
+    if text == "low-power" { return 2 }
+    fail rt.type_error("Failed to read the 'powerPreference' property from 'CanvasContextCreationAttributesModule': The provided value '$text' is not a valid enum value of type CanvasPowerPreference.")
 }
 priv fn gl_set(mut rt: js.Runtime, o: js.Value, name: str, v: js.Value) {
     let k = rt.key(name)
@@ -46,13 +64,16 @@ priv fn gl_set(mut rt: js.Runtime, o: js.Value, name: str, v: js.Value) {
 priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes) -> js.Value {
     let v = rt.new_object()
     gl_set(mut rt,v,"alpha",js.Value.bool(settings.alpha))
+    gl_set(mut rt,v,"antialias",js.FALSE)
     gl_set(mut rt,v,"depth",js.Value.bool(settings.depth))
-    gl_set(mut rt,v,"stencil",js.Value.bool(settings.stencil))
+    gl_set(mut rt,v,"desynchronized",js.Value.bool(settings.desynchronized))
+    gl_set(mut rt,v,"failIfMajorPerformanceCaveat",js.FALSE)
+    let pref = rt.str(if settings.power == 1 { "high-performance" } else if settings.power == 2 { "low-power" } else { "default" })
+    gl_set(mut rt,v,"powerPreference",pref)
     gl_set(mut rt,v,"premultipliedAlpha",js.Value.bool(settings.premultiplied))
     gl_set(mut rt,v,"preserveDrawingBuffer",js.Value.bool(settings.preserve))
-    for k in ["antialias","desynchronized","failIfMajorPerformanceCaveat","xrCompatible"] { gl_set(mut rt,v,k,js.FALSE) }
-    let pref = rt.str("default")
-    gl_set(mut rt,v,"powerPreference",pref)
+    gl_set(mut rt,v,"stencil",js.Value.bool(settings.stencil))
+    gl_set(mut rt,v,"xrCompatible",js.FALSE)
     v
 }
 

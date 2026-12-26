@@ -19,29 +19,33 @@ priv fn cap(mut g: Context, k: u32, on: bool) -> Reply {
 priv fn ints(v: [i32;4]) -> Reply { .Ints([v[0],v[1],v[2],v[3]]) }
 priv fn floats(v: [f32;4]) -> Reply { .Floats([v[0],v[1],v[2],v[3]]) }
 priv fn parameter(mut g: Context, k: u32) -> Reply {
+    if !g.settings.two && version_2(k) || (k == 0x9245 || k == 0x9246) && !g.debug_info { let _ = error(mut g,1280); return .Null }
     let s = g.state
     match k {
-        0x1f00 | 0x9245 => .Text("Blood Browser")
-        0x1f01 | 0x9246 => .Text("Blood software rasterizer")
-        0x1f02 => .Text(if g.settings.two { "WebGL 2.0 (Blood Browser)" } else { "WebGL 1.0 (Blood Browser)" })
-        0x8b8c => .Text(if g.settings.two { "WebGL GLSL ES 3.00 (Blood)" } else { "WebGL GLSL ES 1.0 (Blood)" })
-        0x0d33 | 0x84e8 => .Int(4096)
-        0x851c => .Int(2048)
-        0x0d3a => .Ints([16384,16384])
-        0x8073 | 0x88ff => .Int(256)
-        0x8869 | 0x8872 | 0x8b4c | 0x8dfc => .Int(16)
-        0x8b4d => .Int(32)
-        0x8dfb | 0x8dfd => .Int(256)
-        0x8b49 | 0x8b4a => .Int(1024)
-        0x8b4b | 0x9122 | 0x9125 => .Int(64)
-        0x8a2f | 0x8a2e => .Int(24)
-        0x8a2b | 0x8a2d => .Int(12)
-        0x8a30 => .Int(16384)
+        0x1f00 | 0x1f01 | 0x1f02 | 0x8b8c | 0x9245 | 0x9246 => .Text(identity(g.settings,k))
+        0x0d33 | 0x84e8 => .Int(MAX_SIZE.to_i32())
+        0x851c => .Int(MAX_CUBE.to_i32())
+        0x0d3a => .Ints([MAX_SIZE.to_i32(),MAX_SIZE.to_i32()])
+        0x8073 => .Int(MAX_3D.to_i32())
+        0x88ff => .Int(MAX_LAYERS.to_i32())
+        0x8869 => .Int(16)
+        0x8872 | 0x8b4c => .Int(MAX_STAGE_UNITS.to_i32())
+        0x8b4d => .Int(MAX_UNITS.to_i32())
+        0x8dfb | 0x8dfd => .Int(MAX_UNIFORM_VECTORS.to_i32())
+        0x8dfc => .Int(MAX_VARYING_VECTORS.to_i32())
+        0x8b49 | 0x8b4a => .Int(MAX_UNIFORM_VECTORS.to_i32()*4)
+        0x8b4b => .Int(MAX_VARYING_COMPONENTS.to_i32())
+        0x9122 | 0x9125 => .Int(128)
+        0x8a2f => .Int(MAX_BLOCK_BINDINGS.to_i32())
+        0x8a2e => .Int(60)
+        0x8a2b | 0x8a2d => .Int(MAX_BLOCKS.to_i32())
+        0x8a30 => .Int(MAX_BLOCK_WORDS.to_i32()*4)
         0x8a34 => .Int(256)
         0x8cdf | 0x8824 => .Int(4)
         0x8d57 => .Int(1)
         0x80a8 | 0x80a9 => .Int(0)
-        0x0d50 | 0x0d52 | 0x0d53 | 0x0d54 => .Int(8)
+        0x0d50 => .Int(4)
+        0x0d52 | 0x0d53 | 0x0d54 => .Int(8)
         0x0d55 => .Int(if g.settings.alpha { 8 } else { 0 })
         0x0d56 => .Int(if g.settings.depth { 24 } else { 0 })
         0x0d57 => .Int(if g.settings.stencil { 8 } else { 0 })
@@ -52,9 +56,11 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x80ab => .Bool(s.invert)
         0x8192 => .Int(s.hint.to_i32())
         0x8b8b => .Int(s.derivative.to_i32())
-        0x80e8 | 0x80e9 => .Int(1048576)
-        0x8d6b => .UInt(0xffffffff)
-        0x84fd => .Float(2.0)
+        0x80e8 | 0x80e9 => .Int(2147483647)
+        0x8d6b => .UInt(1073741823)
+        0x84fd => .Float(15.0)
+        // Waiting on a fence without spinning is not offered.
+        0x9111 | 0x9247 => .Int(0)
         0x0cf2 => .Int(g.tex.row_length.to_i32())
         0x0cf3 => .Int(g.tex.skip_rows.to_i32())
         0x0cf4 => .Int(g.tex.skip_pixels.to_i32())
@@ -66,12 +72,12 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x8e23 => .Bool(g.streams[g.feedback].paused)
         0x8e24 => .Bool(g.streams[g.feedback].active)
         0x8c80 | 0x8c8b => .Int(4)
-        0x8c8a => .Int(64)
-        0x8a31 | 0x8a33 => .Int(50176)
+        0x8c8a => .Int(128)
+        0x8a31 | 0x8a33 => .Int(245760)
         0x8904 => .Int(-8)
         0x8905 => .Int(7)
         0x0c02 | 0x8825 => .Int(if g.frames.draw == 0 { 1029 } else { 36064 })
-        0x846d => .Floats([1.0,64.0])
+        0x846d => .Floats([1.0,MAX_POINT])
         0x846e => .Floats([1.0,1.0])
         0x0ba2 => ints(s.viewport)
         0x0c10 => ints(s.scissor)
@@ -92,19 +98,19 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x0b90 => .Bool(s.stencil)
         0x0b91 => .Int(s.clear_s.to_i32())
         0x0b92 => .Int(s.front.func.to_i32())
-        0x0b93 => .Int(s.front.read.to_i32())
+        0x0b93 => .UInt(s.front.read)
         0x0b94 => .Int(s.front.fail_op.to_i32())
         0x0b95 => .Int(s.front.zfail.to_i32())
         0x0b96 => .Int(s.front.pass_op.to_i32())
         0x0b97 => .Int(s.front.value.to_i32())
-        0x0b98 => .Int(s.front.write.to_i32())
+        0x0b98 => .UInt(s.front.write)
         0x8800 => .Int(s.back.func.to_i32())
         0x8801 => .Int(s.back.fail_op.to_i32())
         0x8802 => .Int(s.back.zfail.to_i32())
         0x8803 => .Int(s.back.pass_op.to_i32())
         0x8ca3 => .Int(s.back.value.to_i32())
-        0x8ca4 => .Int(s.back.read.to_i32())
-        0x8ca5 => .Int(s.back.write.to_i32())
+        0x8ca4 => .UInt(s.back.read)
+        0x8ca5 => .UInt(s.back.write)
         0x8037 => .Bool(s.offset)
         0x8038 => .Float(s.factor)
         0x2a00 => .Float(s.units)
@@ -140,6 +146,22 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x8b9a => .Int(5121)
         0x84e0 => .Int(33984+g.tex.active.to_i32())
         _ => { let _ = error(mut g,1280); .Null }
+    }
+}
+
+/// The names Chrome gives for its software renderer, or this browser's own.
+priv fn identity(a: Attributes, k: u32) -> str {
+    let chrome = a.chrome
+    match k {
+        0x1f00 => if chrome { "WebKit" } else { "Blood Browser" }
+        0x1f01 => if chrome { "WebKit WebGL" } else { "Blood software rasterizer" }
+        0x1f02 => if !chrome { if a.two { "WebGL 2.0 (Blood Browser)" } else { "WebGL 1.0 (Blood Browser)" } }
+            else if a.two { "WebGL 2.0 (OpenGL ES 3.0 Chromium)" } else { "WebGL 1.0 (OpenGL ES 2.0 Chromium)" }
+        0x8b8c => if !chrome { if a.two { "WebGL GLSL ES 3.00 (Blood)" } else { "WebGL GLSL ES 1.0 (Blood)" } }
+            else if a.two { "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)" } else { "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)" }
+        0x9245 => if chrome { "Google Inc. (Google)" } else { "Blood Browser" }
+        _ => if chrome { "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)" }
+            else { "Blood software rasterizer" }
     }
 }
 
@@ -202,7 +224,7 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
     let w = u[2].to_u64()
     let h = u[3].to_u64()
     if u[2].to_i32() < 0 || u[3].to_i32() < 0 { return error(mut g,1281) }
-    if w > 16384 || h > 16384 || w*h > 16777216 { return error(mut g,1281) }
+    if w > 16384 || h > 16384 || w*h > 67108864 { return error(mut g,1281) }
     let n = channels(u[4]).to_u64()
     let size = component_size(u[5]).to_u64()
     if n == 0 || size == 0 { return error(mut g,1280) }
@@ -307,6 +329,7 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         }
         "loseContext" => { g.lost = true; return error(mut g,37442) }
         "indices32" => g.indices32 = true
+        "debug_info" => g.debug_info = true
         "compressedTexImage2D" | "compressedTexSubImage2D" | "compressedTexImage3D" | "compressedTexSubImage3D" => return error(mut g,1280)
         "invalidEnum" => return error(mut g,1280)
         "invalidOperation" => return error(mut g,1282)
@@ -332,7 +355,12 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         "viewport" | "scissor" => {
             if u[2].to_i32() < 0 || u[3].to_i32() < 0 { return error(mut g,1281) }
             let r = [k.to_i32(),u[1].to_i32(),u[2].to_i32(),u[3].to_i32()]
-            if name == "viewport" { g.state.viewport = r } else { g.state.scissor = r }
+            if name == "viewport" {
+                // Chrome holds the viewport to MAX_VIEWPORT_DIMS.
+                r[2] = std.num.min(r[2],MAX_SIZE.to_i32())
+                r[3] = std.num.min(r[3],MAX_SIZE.to_i32())
+                g.state.viewport = r
+            } else { g.state.scissor = r }
         }
         "stencilMask" | "stencilFunc" | "stencilOp" | "stencilMaskSeparate" | "stencilFuncSeparate" | "stencilOpSeparate" => {
             let separate = name.ends_with("Separate")
@@ -342,12 +370,12 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             for front in [true,false] {
                 if face != 1032 && front != (face == 1028) { continue }
                 let st = if front { g.state.front } else { g.state.back }
-                if name.starts_with("stencilMask") { st.write = u[at] & 255 }
+                if name.starts_with("stencilMask") { st.write = u[at] }
                 else if name.starts_with("stencilFunc") {
                     if u[at] < 512 || u[at] > 519 { return error(mut g,1280) }
                     st.func = u[at]
                     st.value = std.num.max(0i32,std.num.min(u[at+1].to_i32(),255)).to_u32()
-                    st.read = u[at+2] & 255
+                    st.read = u[at+2]
                 } else {
                     for j in 0u32..3 {
                         let op = u[at+j]

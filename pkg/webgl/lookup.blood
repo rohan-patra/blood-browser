@@ -162,11 +162,11 @@ priv fn vec_at(m: Machine, r: u32, lane: u64) -> [f32;3] { [m.r[r].lane(lane),m.
 
 priv fn lookup(mut m: Machine, ts: Textures, l: Lookup, dst: u32) {
     let unit = m.r[l.unit].lane(0).to_bits()
-    let id: u32 = if unit < 32 { ts.units[unit][l.slot] } else { 0 }
+    let id: u32 = if unit < MAX_UNITS { ts.units[unit][l.slot] } else { 0 }
     let t: view Texture = ts.textures[id]
     let one: f32 = if l.kind == FLOAT { 1.0 } else { as_bits(1) }
     let out: [[f32;4];4] = [[0.0;4],[0.0;4],[0.0;4],[one;4]]
-    let own: u32 = if unit < 32 { ts.sampler[unit] } else { 0 }
+    let own: u32 = if unit < MAX_UNITS { ts.sampler[unit] } else { 0 }
     let s = if own != 0 && own < ts.samplers.len() { ts.samplers[own] } else { t.with }
     let faces: u32 = if l.slot == 1 { 6 } else { 1 }
     if t.chain == 0 { put(mut m,dst,out,l.shadow); return }
@@ -242,7 +242,7 @@ priv fn put(mut m: Machine, dst: u32, out: [[f32;4];4], dark: bool) {
 }
 priv fn size_of_texture(mut m: Machine, ts: Textures, l: Lookup, dst: u32) {
     let unit = m.r[l.unit].lane(0).to_bits()
-    let id: u32 = if unit < 32 { ts.units[unit][l.slot] } else { 0 }
+    let id: u32 = if unit < MAX_UNITS { ts.units[unit][l.slot] } else { 0 }
     let t: view Texture = ts.textures[id]
     let faces: u32 = if l.slot == 1 { 6 } else { 1 }
     let lods = m.r[l.lod].to_array()

@@ -49,7 +49,7 @@ priv fn rb_storage(mut g: Context, a: Args, multi: bool) -> Reply {
     }
     let color = kept.store != 3
     if color && (kept.store == 1 || kept.store == 2) && !g.float_color { return error(mut g,1280) }
-    if used+n*(if kept.store == 0 || kept.store == 3 { 5u64 } else { 16u64 }) > 134217728 { return error(mut g,1285) }
+    if used+n*(if kept.store == 0 || kept.store == 3 { 5u64 } else { 16u64 }) > BUDGET { return error(mut g,1285) }
     let t = Target { w,h,format:if color { kept } else { Format {} } }
     if kept.depth != 0 { t.depth = Vec.filled(n,1.0); t.depth_bits = kept.depth }
     if kept.stencil { t.stencil = Vec.filled(n,0) }

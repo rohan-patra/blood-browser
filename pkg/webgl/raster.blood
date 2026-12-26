@@ -9,8 +9,9 @@ priv struct Vertex {
     z: f32 = 0.0
     w: f32 = 1.0
     size: f32 = 1.0
-    v: [f32;64] = [0.0;64]
+    v: [f32;124] = [0.0;124]
 }
+priv const MAX_POINT: f32 = 1023.0
 priv fn component_size(kind: u32) -> u32 {
     match kind {
         5120 | 5121 => 1
@@ -237,6 +238,9 @@ priv fn distance(v: Vertex, plane: u32) -> f32 {
         _ => v.w-v.z
     }
 }
+priv fn inside(v: Vertex) -> bool {
+    v.w+v.x >= 0.0 && v.w-v.x >= 0.0 && v.w+v.y >= 0.0 && v.w-v.y >= 0.0 && v.w+v.z >= 0.0 && v.w-v.z >= 0.0
+}
 priv fn lerp(a: Vertex, b: Vertex, t: f32, n: u32) -> Vertex {
     let u = 1.0-t
     let v = Vertex { x:a.x*u+b.x*t,y:a.y*u+b.y*t,z:a.z*u+b.z*t,w:a.w*u+b.w*t }
@@ -245,6 +249,10 @@ priv fn lerp(a: Vertex, b: Vertex, t: f32, n: u32) -> Vertex {
 }
 priv fn clipped(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, b: Vertex, c: Vertex, tex: Textures, mut fuel: i64) -> bool {
     flatten(mut m,p,c)
+    // Nothing to cut off, which is the usual case.
+    if inside(a) && inside(b) && inside(c) {
+        return triangle(mut t,s,p,mut m,screen(a,s),screen(b,s),screen(c,s),tex,mut fuel)
+    }
     let input = [Vertex {};12]
     let output = [Vertex {};12]
     input[0] = a
@@ -373,7 +381,7 @@ priv fn segment(mut t: Target, state: State, p: Program, mut m: Machine, first: 
     let c = b
     let d = a
     if point {
-        let size = std.num.max(1.0,std.num.min(a.size,64.0))
+        let size = std.num.max(1.0,std.num.min(a.size,MAX_POINT))
         let half = size*0.5
         a.x -= half
         a.y -= half

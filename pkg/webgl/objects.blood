@@ -131,13 +131,13 @@ priv fn sampler_call(mut g: Context, name: str, a: Args) -> Reply {
         return .New(SAMPLER,g.tex.samplers.len().to_u32()-1)
     }
     if name == "bindSampler" {
-        if a.u[0] >= 32 || a.id[1] >= g.tex.samplers.len() { return error(mut g,1281) }
+        if a.u[0] >= MAX_UNITS || a.id[1] >= g.tex.samplers.len() { return error(mut g,1281) }
         g.tex.sampler[a.u[0]] = a.id[1]
         return .Void
     }
     let i = a.id[0]
     if name == "deleteSampler" {
-        for j in 0..32 { if g.tex.sampler[j] == i { g.tex.sampler[j] = 0 } }
+        for j in 0..64 { if g.tex.sampler[j] == i { g.tex.sampler[j] = 0 } }
         return .Void
     }
     if i == 0 || i >= g.tex.samplers.len() { return error(mut g,1282) }

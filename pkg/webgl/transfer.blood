@@ -6,7 +6,7 @@ priv fn copy_image(mut g: Context, a: Args, sub: bool, three: bool) -> Reply {
     let pos: u32 = if three { 5 } else if sub { 4 } else { 3 }
     let w = a.u[pos+2]
     let h = a.u[pos+3]
-    if w > 4096 || h > 4096 { return error(mut g,1281) }
+    if w > MAX_SIZE || h > MAX_SIZE { return error(mut g,1281) }
     let slot = tex_slot(a.u[0])
     if slot == 4 { return error(mut g,1280) }
     let tex = g.tex.units[g.tex.active][slot]

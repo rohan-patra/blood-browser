@@ -25,9 +25,9 @@ priv struct Texture {
 }
 priv struct Textures {
     samplers: Vec<Sampler> = [Sampler {}]
-    sampler: [u32;32] = [0;32]
+    sampler: [u32;64] = [0;64]
     textures: Vec<Texture> = [Texture {}]
-    units: [[u32;4];32] = [[0;4];32]
+    units: [[u32;4];64] = [[0;4];64]
     active: u32 = 0
     /// The extension that lets 32-bit floats be filtered.
     float_linear: bool = false
@@ -102,11 +102,11 @@ priv fn blend4(a: [f32;4], b: [f32;4], f: f32) -> [f32;4] {
 
 
 priv fn allocate(mut l: Level, w: u32, h: u32, d: u32, format: Format, mut bytes: u64) -> bool {
-    if w > 8192 || h > 8192 || d > 256 { return false }
+    if w > MAX_CUBE || h > MAX_CUBE || d > MAX_3D { return false }
     let n = w.to_u64()*h.to_u64()*d.to_u64()
     let need = n*(match format.store { 0 => 4u64, 3 => if format.stencil { 5u64 } else { 4u64 }, _ => 16u64 })
     let used = bytes-level_bytes(l)
-    if used+need > 134217728 { return false }
+    if used+need > BUDGET { return false }
     bytes = used+need
     l = Level { w,h,d,format }
     if format.store == 3 {
@@ -126,13 +126,13 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
     let three = name.ends_with("3D")
     let u = a.u
     let level = u[1]
-    if level > 13 { return 1281 }
+    if level > 14 { return 1281 }
     let key = level_key(u[0],level)
     let off: u32 = if sub { if three { 5 } else { 4 } } else { 3 }
     let w = u[off]
     let h = u[off+1]
     let d: u32 = if three { u[off+2] } else { 1 }
-    if w > 8192 || h > 8192 || d > 256 { return 1281 }
+    if !fits(u[0],w,h,d) { return 1281 }
     let x: u32 = if sub { u[2] } else { 0 }
     let y: u32 = if sub { u[3] } else { 0 }
     let z: u32 = if sub && three { u[4] } else { 0 }
@@ -269,7 +269,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
         if i != 0 && i < g.tex.textures.len() {
             g.bytes -= texture_bytes(g.tex.textures[i])
             g.tex.textures[i] = Texture {}
-            for unit in 0..32 {
+            for unit in 0..64 {
                 for slot in 0..4 {
                     if g.tex.units[unit][slot] == i { g.tex.units[unit][slot] = 0 }
                 }
@@ -279,7 +279,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
     }
     if name == "pixelStorei" { return pixel_store(mut g,k,u[1]) }
     if name == "activeTexture" {
-        if k < 33984 || k >= 34016 { return error(mut g,1280) }
+        if k < 33984 || k >= 33984+MAX_UNITS { return error(mut g,1280) }
         g.tex.active = k-33984
         return .Void
     }
@@ -305,9 +305,10 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
         let code = image(mut g.tex,i,name,a,mut g.bytes)
         if code != 0 { return error(mut g,code) }
     } else if name == "texStorage2D" || name == "texStorage3D" {
-        if u[1] == 0 || u[1] > 14 || u[3] == 0 || u[4] == 0 { return error(mut g,1281) }
+        if u[1] == 0 || u[1] > 15 || u[3] == 0 || u[4] == 0 { return error(mut g,1281) }
         if g.tex.textures[i].immutable { return error(mut g,1282) }
         let d: u32 = if name == "texStorage2D" { 1 } else { u[5] }
+        if !fits(k,u[3],u[4],d) { return error(mut g,1281) }
         let .Some(format) = format_of(u[2],0) else { return error(mut g,1280) }
         let faces: u32 = if k == 34067 { 6 } else { 1 }
         for j in 0u32..faces {

@@ -107,13 +107,14 @@ fn C.lookup(mut p: C, name: str) -> Val fails { Bad } {
         }
     }
     let limit: u32 = match name {
-        "gl_MaxVertexAttribs" | "gl_MaxTextureImageUnits" | "gl_MaxVertexTextureImageUnits" | "gl_MaxVaryingVectors" => 16
-        "gl_MaxVertexUniformVectors" | "gl_MaxFragmentUniformVectors" => 256
-        "gl_MaxCombinedTextureImageUnits" => 32
-        "gl_MaxVertexOutputVectors" => 16
-        "gl_MaxFragmentInputVectors" => 15
-        "gl_MinProgramTexelOffset" => 0xfffffff8
-        "gl_MaxProgramTexelOffset" => 7
+        "gl_MaxVertexAttribs" => 16
+        "gl_MaxTextureImageUnits" | "gl_MaxVertexTextureImageUnits" => MAX_STAGE_UNITS
+        "gl_MaxVertexUniformVectors" | "gl_MaxFragmentUniformVectors" => MAX_UNIFORM_VECTORS
+        "gl_MaxCombinedTextureImageUnits" => MAX_UNITS
+        "gl_MaxVaryingVectors" => if p.es3 { 0u32 } else { MAX_VARYING_VECTORS }
+        "gl_MaxVertexOutputVectors" | "gl_MaxFragmentInputVectors" => if p.es3 { 32u32 } else { 0 }
+        "gl_MinProgramTexelOffset" => if p.es3 { 0xfffffff8u32 } else { 0 }
+        "gl_MaxProgramTexelOffset" => if p.es3 { 7u32 } else { 0 }
         "gl_MaxDrawBuffers" => 1
         _ => 0
     }
@@ -820,11 +821,11 @@ fn C.block(mut p: C, name: str) fails { Bad } {
         }
         p.need(";")?
     }
-    if rec.n == 0 || p.s.blocks.len() >= 12 || p.records.len() >= 256 { fail Bad { why:"uniform block limit",at:base.own(name) } }
+    if rec.n == 0 || p.s.blocks.len() >= MAX_BLOCKS || p.records.len() >= 256 { fail Bad { why:"uniform block limit",at:base.own(name) } }
     let place = p.alloc(rec.n)?.at
     for f in rec.fields { p.laid(mut b,f.v,f.name,place)? }
     b.words = ((b.words+3)/4)*4
-    if b.words > 4096 { fail Bad { why:"uniform block size",at:base.own(name) } }
+    if b.words > MAX_BLOCK_WORDS { fail Bad { why:"uniform block size",at:base.own(name) } }
     if !p.eat(";") {
         let instance = p.name()?
         if p.peek() == "[" { fail Bad { why:"arrays of uniform blocks are not supported",at:move instance } }
