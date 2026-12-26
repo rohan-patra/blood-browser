@@ -74,6 +74,8 @@ priv fn audio_wave_slot(mut rt: js.Runtime, c: u32, key: js.Value, wave: Handle)
     if !rt.host.slots.base_audio_context.at[c].graph[0].fits(bytes) {
         fail dom_error(mut rt, "NotSupportedError", "This context holds too many periodic waves.")
     }
+    rt.room(bytes)?
+    rt.charge(bytes)
     rt.host.slots.base_audio_context.at[c].graph[0].bytes += bytes
     rt.host.slots.base_audio_context.at[c].graph[0].waves.push(move built)
     rt.host.slots.base_audio_context.at[c].wave_keys.push(key)

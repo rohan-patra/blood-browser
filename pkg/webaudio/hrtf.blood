@@ -43,6 +43,8 @@ priv struct Elevation {
 /// The kernels of one context rate.
 pub struct HrtfDatabase {
     rate: f64
+    /// The bank has counted what all its elevations will take.
+    counted: bool
     fft: u64
     /// The decoded composite responses, at 44100 Hz.
     left: Vec<f32>
@@ -63,7 +65,42 @@ pub fn HrtfDatabase.new(rate: f64) -> HrtfDatabase {
             delay_right: []
         })
     }
-    HrtfDatabase { rate: rate, fft: hrtf_fft_size(rate), left: [], right: [], elevations: elevations }
+    HrtfDatabase { rate: rate, counted: false, fft: hrtf_fft_size(rate), left: [], right: [], elevations: elevations }
+}
+
+/// What the database for a rate takes with every elevation built: 8 MB at 48 kHz, 126 MB at 768 kHz.
+pub fn hrtf_bytes(rate: f64) -> u64 {
+    let elevation = AZIMUTHS * (hrtf_fft_size(rate) / 2 * 4 + 2) * 4
+    RAW_ELEVATIONS * elevation + RESPONSE_FRAMES * RAW_AZIMUTHS * RAW_ELEVATIONS * 8
+}
+
+/// The databases that contexts share, one for each rate.
+pub struct HrtfBank {
+    pub databases: Vec<HrtfDatabase>
+    /// The bytes counted so far.
+    pub bytes: u64
+}
+
+pub fn HrtfBank.new() -> HrtfBank { HrtfBank { databases: [], bytes: 0 } }
+
+pub fn HrtfBank.slot(mut b: HrtfBank, rate: f64) -> u64 {
+    for i in 0..b.databases.len() {
+        if b.databases[i].rate == rate { return i }
+    }
+    b.databases.push(HrtfDatabase.new(rate))
+    b.databases.len() - 1
+}
+
+/// What the database for `rate` adds to the count, which is nothing once counted.
+pub fn HrtfBank.wants(mut b: HrtfBank, rate: f64) -> u64 {
+    let i = b.slot(rate)
+    if b.databases[i].counted { 0 } else { hrtf_bytes(rate) }
+}
+
+pub fn HrtfBank.count(mut b: HrtfBank, rate: f64) {
+    let i = b.slot(rate)
+    b.bytes += b.wants(rate)
+    b.databases[i].counted = true
 }
 
 priv fn HrtfDatabase.load(mut db: HrtfDatabase) {

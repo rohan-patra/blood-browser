@@ -126,7 +126,6 @@ pub struct Graph {
     pub worklets: Vec<WorkletState>
     pub listener: Listener
     pub listener_params: Vec<u32>
-    hrtf: Vec<HrtfDatabase>
     order: Vec<u32>
     stale: bool
     /// Where in `order` the quantum stands; 0 between quanta.
@@ -166,7 +165,6 @@ pub fn Graph.new(rate: f64, channels: u32) -> Graph {
         worklets: []
         listener: Listener.new()
         listener_params: []
-        hrtf: []
         order: []
         stale: true
         cursor: 0
@@ -561,8 +559,17 @@ priv fn Graph.shape(mut g: Graph, n: u64, channels: u64) {
     g.outputs[n][0].resize(channels)
 }
 
+/// The bytes the automation curves of all params hold.
+pub fn Graph.curve_bytes(g: Graph) -> u64 {
+    let total: u64 = 0
+    for p in 0..g.params.len() {
+        for e in 0..g.params[p].events.len() { total += g.params[p].events[e].curve.len() * 4 }
+    }
+    total
+}
+
 /// Processes one node. Returns false when the host has to act before its output is ready.
-priv fn Graph.process(mut g: Graph, n: u64, mem: [Vec<u8>]) -> bool {
+priv fn Graph.process(mut g: Graph, n: u64, mem: [Vec<u8>], mut bank: HrtfBank) -> bool {
     let clock = g.clock()
     let kind = g.nodes[n].kind
     let s = g.nodes[n].state.to_u64()
@@ -647,7 +654,7 @@ priv fn Graph.process(mut g: Graph, n: u64, mem: [Vec<u8>]) -> bool {
         stereo_pan(g.values[p], g.mixed[n][0], mut g.outputs[n][0])
     } else if kind == NODE_PANNER {
         g.shape(n, 2)
-        if g.hrtf.len() == 0 { g.hrtf.push(HrtfDatabase.new(g.rate)) }
+        let database = bank.slot(g.rate)
         let px = g.nodes[n].params[0].to_u64()
         let py = g.nodes[n].params[1].to_u64()
         let pz = g.nodes[n].params[2].to_u64()
@@ -656,7 +663,7 @@ priv fn Graph.process(mut g: Graph, n: u64, mem: [Vec<u8>]) -> bool {
         let oz = g.nodes[n].params[5].to_u64()
         g.panners[s].process(
             g.values[px], g.values[py], g.values[pz], g.values[ox], g.values[oy], g.values[oz],
-            g.listener, g.rate, mut g.hrtf[0], g.mixed[n][0], mut g.outputs[n][0],
+            g.listener, g.rate, mut bank.databases[database], g.mixed[n][0], mut g.outputs[n][0],
         )
     } else if kind == NODE_CONVOLVER {
         let input = g.mixed[n][0].channels
@@ -795,7 +802,7 @@ pub fn Graph.paused(g: Graph) -> bool { g.cursor > 0 }
 /// Renders the rest of the current quantum. Returns the script or worklet node that has to run
 /// first, after which the caller calls again. `None` means the quantum is complete: the
 /// destination's output holds it and `frame` has advanced.
-pub fn Graph.run(mut g: Graph, mem: [Vec<u8>]) -> Option<u32> {
+pub fn Graph.run(mut g: Graph, mem: [Vec<u8>], mut bank: HrtfBank) -> Option<u32> {
     if g.cursor == 0 {
         if g.stale { g.sort() }
         let clock = g.clock()
@@ -811,7 +818,7 @@ pub fn Graph.run(mut g: Graph, mem: [Vec<u8>]) -> Option<u32> {
     while g.cursor < g.order.len() {
         let n = g.order[g.cursor]
         g.cursor += 1
-        if !g.process(n.to_u64(), mem) { return .Some(n) }
+        if !g.process(n.to_u64(), mem, mut bank) { return .Some(n) }
     }
     g.cursor = 0
     g.listener.update_state()

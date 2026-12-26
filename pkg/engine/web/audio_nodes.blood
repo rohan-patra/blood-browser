@@ -701,13 +701,22 @@ pub fn DynamicsCompressorNode_reduction(mut rt: js.Runtime, this: Handle) -> f32
 // --- Wave shaper and convolver ----------------------------------------------------------------
 
 priv const AUDIO_MAX_CURVE: u64 = 16777216
+/// What the HRTF databases of a page's contexts may come to.
+priv const AUDIO_MAX_HRTF: u64 = 268435456
 
-priv fn audio_set_curve(mut rt: js.Runtime, this: Handle, move curve: Vec<f32>) fails { js.Throw } {
-    let n = curve.len()
+/// Checks a curve of `n` values and the room for it, before it is copied.
+priv fn audio_claim_curve(mut rt: js.Runtime, this: Handle, n: u64) fails { js.Throw } {
     if n < 2 { fail dom_error(mut rt, "InvalidAccessError", "The curve length provided ($n) is less than the minimum bound (2).") }
     if n > AUDIO_MAX_CURVE { fail dom_error(mut rt, "NotSupportedError", "The curve length exceeds the maximum supported length") }
     let p = audio_live(mut rt, this)
-    rt.host.slots.base_audio_context.at[p.c].graph[0].shapers[p.s].curve = move curve
+    audio_claim(mut rt, p.c, n * 4)?
+}
+
+/// Gives a shaper its curve, empty for none.
+pub fn audio_put_curve(mut rt: js.Runtime, c: u32, s: u64, move curve: Vec<f32>) {
+    let was = rt.host.slots.base_audio_context.at[c].graph[0].shapers[s].curve.len() * 4
+    rt.host.slots.base_audio_context.at[c].graph[0].bytes = rt.host.slots.base_audio_context.at[c].graph[0].bytes + curve.len() * 4 - was
+    rt.host.slots.base_audio_context.at[c].graph[0].shapers[s].curve = move curve
 }
 
 pub fn WaveShaperNode_new(mut rt: js.Runtime, context: Handle, options: WaveShaperOptions) -> Handle fails { js.Throw } {
@@ -719,7 +728,11 @@ pub fn WaveShaperNode_new(mut rt: js.Runtime, context: Handle, options: WaveShap
     let params: [AudioParamSpec; 0] = []
     let h = audio_finish_node(mut rt, context, CLS_WAVE_SHAPER_NODE, shape, old, s, params[0..])
     audio_channel_options(mut rt, h, options.base)?
-    if options.curve is .Some(curve) { audio_set_curve(mut rt, h, curve.clone())? }
+    if options.curve is .Some(curve) {
+        audio_claim_curve(mut rt, h, curve.len())?
+        let p = audio_live(mut rt, h)
+        audio_put_curve(mut rt, p.c, p.s, curve.clone())
+    }
     WaveShaperNode_set_oversample(mut rt, h, options.oversample)
     h
 }
@@ -741,14 +754,15 @@ pub fn WaveShaperNode_curve(mut rt: js.Runtime, this: Handle) -> js.Value fails 
 pub fn WaveShaperNode_set_curve(mut rt: js.Runtime, this: Handle, v: js.Value) fails { js.Throw } {
     if v.is_nullish() {
         let p = audio_live(mut rt, this)
-        rt.host.slots.base_audio_context.at[p.c].graph[0].shapers[p.s].curve.clear()
+        audio_put_curve(mut rt, p.c, p.s, [])
         return
     }
     if js.float_span(rt, v) is .Some(span) {
-        if span.len > AUDIO_MAX_CURVE { fail dom_error(mut rt, "NotSupportedError", "The curve length exceeds the maximum supported length") }
+        audio_claim_curve(mut rt, this, span.len)?
         let curve: Vec<f32> = Vec.with_capacity(span.len)
         for i in 0..span.len { curve.push(rt.load_float(span, i)) }
-        audio_set_curve(mut rt, this, move curve)?
+        let p = audio_live(mut rt, this)
+        audio_put_curve(mut rt, p.c, p.s, move curve)
     } else {
         fail rt.type_error("The provided value is not of type 'Float32Array'.")
     }
@@ -789,6 +803,7 @@ priv fn audio_convolver_set(mut rt: js.Runtime, this: Handle, buffer: Handle) fa
         if length > webaudio.MAX_IMPULSE_FRAMES || !rt.host.slots.base_audio_context.at[p.c].graph[0].fits(audio_reverb_bytes(length, channels)) {
             fail dom_error(mut rt, "NotSupportedError", "The impulse response is too long.")
         }
+        audio_claim(mut rt, p.c, audio_reverb_bytes(length, channels))?
         response = Vec.with_capacity(channels * length)
         for ch in 0..channels {
             let span = js.float_span(rt, rt.host.slots.audio_buffer.at[buffer.ix].channels[ch])
@@ -1069,7 +1084,7 @@ pub fn PannerNode_new(mut rt: js.Runtime, context: Handle, options: PannerOption
     ]
     let h = audio_finish_node(mut rt, context, CLS_PANNER_NODE, shape, old, s, params[0..])
     audio_channel_options(mut rt, h, options.base)?
-    PannerNode_set_panning_model(mut rt, h, options.panning_model)
+    PannerNode_set_panning_model(mut rt, h, options.panning_model)?
     PannerNode_set_distance_model(mut rt, h, options.distance_model)
     let values: [f32; 6] = [options.position_x, options.position_y, options.position_z, options.orientation_x, options.orientation_y, options.orientation_z]
     for i in 0..6 { audio_init_param(mut rt, h, i, values[i])? }
@@ -1086,11 +1101,23 @@ pub fn PannerNode_panning_model(rt: js.Runtime, this: Handle) -> PanningModelTyp
     let p = audio_spot(rt, this)
     if rt.host.slots.base_audio_context.at[p.c].graph[0].panners[p.s].model == webaudio.PANNING_HRTF { PanningModelType.HRTF } else { PanningModelType.Equalpower }
 }
-pub fn PannerNode_set_panning_model(mut rt: js.Runtime, this: Handle, v: PanningModelType) {
+pub fn PannerNode_set_panning_model(mut rt: js.Runtime, this: Handle, v: PanningModelType) fails { js.Throw } {
     let p = audio_live(mut rt, this)
     let model = match v { .Equalpower => webaudio.PANNING_EQUALPOWER, .HRTF => webaudio.PANNING_HRTF }
+    if model == webaudio.PANNING_HRTF { audio_count_hrtf(mut rt, p.c)? }
     rt.host.slots.base_audio_context.at[p.c].graph[0].panners[p.s].set_model(model)
 }
+/// One database serves every context of its rate, and is counted whole when first asked for.
+priv fn audio_count_hrtf(mut rt: js.Runtime, c: u32) fails { js.Throw } {
+    let rate = rt.host.slots.base_audio_context.at[c].graph[0].rate
+    let bytes = rt.host.platform.realm.audio_hrtf.wants(rate)
+    if bytes == 0 { return }
+    if rt.host.platform.realm.audio_hrtf.bytes + bytes > AUDIO_MAX_HRTF { fail rt.range_error("Page memory limit exceeded") }
+    rt.room(bytes)?
+    rt.charge(bytes)
+    rt.host.platform.realm.audio_hrtf.count(rate)
+}
+
 pub fn PannerNode_distance_model(rt: js.Runtime, this: Handle) -> DistanceModelType {
     let p = audio_spot(rt, this)
     let m = rt.host.slots.base_audio_context.at[p.c].graph[0].panners[p.s].distance_model

@@ -1548,7 +1548,7 @@ priv fn webaudio_177(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let v = web.bind.arg(rt, a, 0)
     let s = web.bind.to_text(mut rt, v)?
     let .Some(x) = web.PanningModelType.parse(s) else { return }
-    web.PannerNode_set_panning_model(mut rt, this, x)
+    web.PannerNode_set_panning_model(mut rt, this, x)?
     rt.ret = js.UNDEFINED
 }
 

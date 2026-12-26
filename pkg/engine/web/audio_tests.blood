@@ -96,3 +96,46 @@ setTimeout(() => new OfflineAudioContext(1, 128, 768000).decodeAudioData(w.buffe
     assert p.evaluate("done")? == "false"
     assert took < 2000
 }
+
+test "a wave shaper's curve counts towards its context, once" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "function make(last) {
+    const c = new OfflineAudioContext(1, 128, 44100), w = c.createWaveShaper();
+    w.curve = new Float32Array(100000); w.curve = last;
+    return [c, w, c.createGain()];
+}
+var kept = [make(new Float32Array(100000)), make(null)]; 1")?
+    let most: u64 = 0
+    let least: u64 = std.u64.MAX
+    for r in 0..p.runtimes.len() {
+        for i in 0..p.runtimes[r].host.slots.base_audio_context.at.len() {
+            if p.runtimes[r].host.slots.base_audio_context.at[i].graph.len() == 0 { continue }
+            let bytes = p.runtimes[r].host.slots.base_audio_context.at[i].graph[0].bytes
+            most = std.num.max(most, bytes)
+            least = std.num.min(least, bytes)
+        }
+    }
+    assert most - least == 400000
+    // With the budget all but used, curves of both kinds are refused.
+    for r in 0..p.runtimes.len() {
+        for i in 0..p.runtimes[r].host.slots.base_audio_context.at.len() {
+            if p.runtimes[r].host.slots.base_audio_context.at[i].graph.len() == 0 { continue }
+            p.runtimes[r].host.slots.base_audio_context.at[i].graph[0].bytes = webaudio.MAX_GRAPH_BYTES - 100
+        }
+    }
+    assert p.evaluate("const [c, , gain] = kept[1], tries = [
+    () => { c.createWaveShaper().curve = new Float32Array(100) },
+    () => { gain.gain.setValueCurveAtTime(new Float32Array(100), 0, 1) }];
+tries.map(t => { try { t(); return 'set' } catch (e) { return e.name } }).join()")? == "\"NotSupportedError,RangeError\""
+}
+
+test "contexts of one rate share an HRTF database, and only so many rates get one" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "var out = [768000, 768000, 767000, 766000, 768000].map(rate => {
+    try { new PannerNode(new OfflineAudioContext(2, 128, rate), {panningModel: 'HRTF'}); return 'made' }
+    catch (e) { return e.name }
+}); 1")?
+    assert p.evaluate("out.join()")? == "\"made,made,made,RangeError,made\""
+}
