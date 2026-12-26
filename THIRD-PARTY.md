@@ -16,6 +16,7 @@ The [MIT licence](LICENSE) covers our own code. What comes from others keeps its
 | Numeric tables of the AV1 specification | `pkg/avif` | [Notice of the Alliance for Open Media](pkg/avif/NOTICE) |
 | WebGL names | `pkg/engine/web/webgl_names.blood` | Khronos Group, notice in the file |
 | Encoding tables and named characters of the WHATWG standards | `pkg/html/encoding_tables.blood`, `entities_table.blood` | BSD 3-Clause, copyright WHATWG (Apple, Google, Mozilla, Microsoft) |
+| Head related impulse responses (Chromium's `Composite.flac`, derived from the IRCAM Listen database) and audio algorithms after Chromium | `pkg/webaudio` | BSD 3-Clause, copyright The Chromium Authors |
 | Interface definitions of the web standards, from web-platform-tests | `tools/idl/*.idl` and the bindings generated from them | BSD 3-Clause, copyright web-platform-tests contributors; W3C and WHATWG specification terms |
 
 The font code is ours. Its fitting and shaping rules follow the behaviour of FreeType and HarfBuzz.

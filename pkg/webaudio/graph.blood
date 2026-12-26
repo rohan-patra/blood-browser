@@ -1,0 +1,8 @@
+namespace webaudio
+
+/// A connection: output `output` of node `node`.
+@derive(Copy)
+pub struct Edge {
+    pub node: u32
+    pub output: u32
+}

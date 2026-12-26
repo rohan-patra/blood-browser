@@ -1,0 +1,99 @@
+namespace webaudio
+
+// Chromium's media::SincResampler with a request size of 64, as `decodeAudioData` and the HRTF
+// responses are converted: a 32 point Blackman windowed sinc at 33 sub-sample offsets, with the
+// AVX2 convolution's order of operations.
+
+const SINC_KERNEL: u64 = 32
+const SINC_OFFSETS: u64 = 32
+const SINC_REQUEST: u64 = 64
+
+pub struct Resampler {
+    /// Input rate over output rate.
+    pub ratio: f64
+    kernel: Vec<f32>
+}
+
+pub fn Resampler.new(ratio: f64) -> Resampler {
+    let scale = if ratio > 1.0 { 1.0 / ratio } else { 1.0 } * 0.90
+    let kernel: Vec<f32> = Vec.with_capacity(SINC_KERNEL * (SINC_OFFSETS + 1))
+    let pi: f32 = std.f64.PI.to_f32()
+    for offset in 0..=SINC_OFFSETS {
+        let sub: f32 = offset.to_f32() / SINC_OFFSETS.to_f32()
+        for i in 0..SINC_KERNEL {
+            let at: f32 = i.to_f32() - (SINC_KERNEL / 2).to_f32() - sub
+            let pre_sinc = pi * at
+            let x: f32 = (i.to_f32() - sub) / SINC_KERNEL.to_f32()
+            let window = (0.42 - 0.5 * std.f64.cos(2.0 * std.f64.PI * x.to_f64())
+                + 0.08 * std.f64.cos(4.0 * std.f64.PI * x.to_f64())).to_f32()
+            let p = pre_sinc.to_f64()
+            let sinc = if pre_sinc != 0.0 { std.f64.sin(scale * p) / p } else { scale }
+            kernel.push((window.to_f64() * sinc).to_f32())
+        }
+    }
+    Resampler { ratio: ratio, kernel: kernel }
+}
+
+/// Frames that `length` input frames become.
+pub fn Resampler.output_length(r: Resampler, length: u64) -> u64 {
+    frame_of(length.to_f64() / r.ratio)
+}
+
+priv fn convolve(r: Resampler, buffer: Vec<f32>, start: u64, offset: u64, fraction: f64) -> f32 {
+    let sum1: [f32; 8] = [0.0; 8]
+    let sum2: [f32; 8] = [0.0; 8]
+    let k1 = offset * SINC_KERNEL
+    let k2 = k1 + SINC_KERNEL
+    let i: u64 = 0
+    while i < SINC_KERNEL {
+        for lane in 0u64..8 {
+            let input = buffer[start + i + lane]
+            sum1[lane] = std.f32.fma(input, r.kernel[k1 + i + lane], sum1[lane])
+            sum2[lane] = std.f32.fma(input, r.kernel[k2 + i + lane], sum2[lane])
+        }
+        i += 8
+    }
+    let low: f32 = (1.0 - fraction).to_f32()
+    let high: f32 = fraction.to_f32()
+    let h: [f32; 4] = [0.0; 4]
+    for j in 0u64..4 {
+        h[j] = (sum1[j] + sum1[j + 4]) * low + (sum2[j] + sum2[j + 4]) * high
+    }
+    (h[2] + h[0]) + (h[3] + h[1])
+}
+
+/// Fills `out` from `source`, reading zeros past its end.
+pub fn Resampler.run(r: Resampler, source: [f32], mut out: [f32]) {
+    let size = SINC_REQUEST + SINC_KERNEL
+    let buffer = zeros(size)
+    let taken: u64 = 0
+    let load: u64 = SINC_KERNEL / 2
+    let block: u64 = SINC_REQUEST - SINC_KERNEL / 2
+    let index: f64 = 0.0
+    let written: u64 = 0
+    let primed = false
+    while written < out.len() {
+        if primed {
+            index -= block.to_f64()
+            let tail = load + SINC_REQUEST - SINC_KERNEL
+            for i in 0..SINC_KERNEL { buffer[i] = buffer[tail + i] }
+            if load == SINC_KERNEL / 2 {
+                load = SINC_KERNEL
+                block = SINC_REQUEST
+            }
+        }
+        for i in 0..SINC_REQUEST {
+            buffer[load + i] = if taken < source.len() { source[taken] } else { 0.0 }
+            if taken < source.len() { taken += 1 }
+        }
+        primed = true
+        while index < block.to_f64() && written < out.len() {
+            let at = index.to_u64()
+            let virtual = (index - at.to_f64()) * SINC_OFFSETS.to_f64()
+            let offset = virtual.to_u64()
+            out[written] = convolve(r, buffer, at, offset, virtual - offset.to_f64())
+            written += 1
+            index += r.ratio
+        }
+    }
+}

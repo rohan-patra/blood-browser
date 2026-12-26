@@ -1,0 +1,534 @@
+namespace webaudio
+
+// Chromium's Biquad and IIRFilter kernels with their handlers' coefficient bookkeeping.
+
+pub const BIQUAD_LOWPASS: u32 = 0
+pub const BIQUAD_HIGHPASS: u32 = 1
+pub const BIQUAD_BANDPASS: u32 = 2
+pub const BIQUAD_LOWSHELF: u32 = 3
+pub const BIQUAD_HIGHSHELF: u32 = 4
+pub const BIQUAD_PEAKING: u32 = 5
+pub const BIQUAD_NOTCH: u32 = 6
+pub const BIQUAD_ALLPASS: u32 = 7
+
+const MAX_TAIL_AMPLITUDE: f64 = 0.000030517578125
+const BIQUAD_MAX_TAIL_SECONDS: f64 = 30.0
+const IIR_MAX_TAIL_SECONDS: f64 = 10.0
+/// The most coefficients either side of an IIR filter may have.
+pub const IIR_MAX_COEFFICIENTS: u64 = 20
+const IIR_RING: u64 = 32
+
+const DOUBLE_MIN: f64 = 2.2250738585072014e-308
+
+priv fn flush64(x: f64) -> f64 { if x < DOUBLE_MIN && x > -DOUBLE_MIN { 0.0 } else { x } }
+
+/// Normalised coefficients: `y = b0 x + b1 x1 + b2 x2 - a1 y1 - a2 y2`.
+@derive(Copy)
+pub struct Coefficients {
+    pub b0: f64 = 1.0
+    pub b1: f64 = 0.0
+    pub b2: f64 = 0.0
+    pub a1: f64 = 0.0
+    pub a2: f64 = 0.0
+}
+
+priv fn normalized(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Coefficients {
+    let inverse = 1.0 / a0
+    Coefficients { b0: b0 * inverse, b1: b1 * inverse, b2: b2 * inverse, a1: a1 * inverse, a2: a2 * inverse }
+}
+
+priv fn gain_only(g: f64) -> Coefficients { normalized(g, 0.0, 0.0, 1.0, 0.0, 0.0) }
+
+/// `10^x` through fdlibm's single precision exponential, as Chromium computes it.
+priv fn pow10(x: f64) -> f64 {
+    let narrowed = (x * 2.302585092994045684).to_f32()
+    std.f64.exp(narrowed.to_f64()).to_f32().to_f64()
+}
+
+priv fn pass_filter(cutoff_in: f64, resonance_in: f64, high: bool) -> Coefficients {
+    let cutoff = clamp64(cutoff_in, 0.0, 1.0)
+    if cutoff == 1.0 { return gain_only(if high { 0.0 } else { 1.0 }) }
+    if !(cutoff > 0.0) { return gain_only(if high { 1.0 } else { 0.0 }) }
+    let resonance = pow10(resonance_in / 20.0)
+    let theta = std.f64.PI * cutoff
+    let alpha = std.f64.sin(theta) / (2.0 * resonance)
+    let cosw = std.f64.cos(theta)
+    let beta = if high { (1.0 + cosw) / 2.0 } else { (1.0 - cosw) / 2.0 }
+    let b1 = if high { -2.0 * beta } else { 2.0 * beta }
+    normalized(beta, b1, beta, 1.0 + alpha, -2.0 * cosw, 1.0 - alpha)
+}
+
+priv fn low_shelf(frequency_in: f64, db_gain: f64) -> Coefficients {
+    let frequency = clamp64(frequency_in, 0.0, 1.0)
+    let a = pow10(db_gain / 40.0)
+    if frequency == 1.0 { return gain_only(a * a) }
+    if !(frequency > 0.0) { return gain_only(1.0) }
+    let w0 = std.f64.PI * frequency
+    let s = 1.0
+    let alpha = 0.5 * std.f64.sin(w0) * std.f64.sqrt((a + 1.0 / a) * (1.0 / s - 1.0) + 2.0)
+    let k = std.f64.cos(w0)
+    let k2 = 2.0 * std.f64.sqrt(a) * alpha
+    let plus = a + 1.0
+    let minus = a - 1.0
+    normalized(
+        a * (plus - minus * k + k2)
+        2.0 * a * (minus - plus * k)
+        a * (plus - minus * k - k2)
+        plus + minus * k + k2
+        -2.0 * (minus + plus * k)
+        plus + minus * k - k2
+    )
+}
+
+priv fn high_shelf(frequency_in: f64, db_gain: f64) -> Coefficients {
+    let frequency = clamp64(frequency_in, 0.0, 1.0)
+    let a = pow10(db_gain / 40.0)
+    if frequency == 1.0 { return gain_only(1.0) }
+    if !(frequency > 0.0) { return gain_only(a * a) }
+    let w0 = std.f64.PI * frequency
+    let s = 1.0
+    let alpha = 0.5 * std.f64.sin(w0) * std.f64.sqrt((a + 1.0 / a) * (1.0 / s - 1.0) + 2.0)
+    let k = std.f64.cos(w0)
+    let k2 = 2.0 * std.f64.sqrt(a) * alpha
+    let plus = a + 1.0
+    let minus = a - 1.0
+    normalized(
+        a * (plus + minus * k + k2)
+        -2.0 * a * (minus + plus * k)
+        a * (plus + minus * k - k2)
+        plus - minus * k + k2
+        2.0 * (minus - plus * k)
+        plus - minus * k - k2
+    )
+}
+
+priv fn peaking(frequency_in: f64, q_in: f64, db_gain: f64) -> Coefficients {
+    let frequency = clamp64(frequency_in, 0.0, 1.0)
+    let q = std.f64.max(0.0, q_in)
+    let a = pow10(db_gain / 40.0)
+    if !(frequency > 0.0 && frequency < 1.0) { return gain_only(1.0) }
+    if !(q > 0.0) { return gain_only(a * a) }
+    let w0 = std.f64.PI * frequency
+    let alpha = std.f64.sin(w0) / (2.0 * q)
+    let k = std.f64.cos(w0)
+    normalized(1.0 + alpha * a, -2.0 * k, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * k, 1.0 - alpha / a)
+}
+
+/// Allpass, notch and bandpass, which share `alpha` and `cos(w0)`.
+priv fn resonant(kind: u32, frequency_in: f64, q_in: f64) -> Coefficients {
+    let frequency = if kind == BIQUAD_BANDPASS {
+        std.f64.max(0.0, frequency_in)
+    } else {
+        clamp64(frequency_in, 0.0, 1.0)
+    }
+    let q = std.f64.max(0.0, q_in)
+    if !(frequency > 0.0 && frequency < 1.0) {
+        return gain_only(if kind == BIQUAD_BANDPASS { 0.0 } else { 1.0 })
+    }
+    if !(q > 0.0) {
+        return gain_only(if kind == BIQUAD_ALLPASS { -1.0 } else if kind == BIQUAD_NOTCH { 0.0 } else { 1.0 })
+    }
+    let w0 = std.f64.PI * frequency
+    let alpha = std.f64.sin(w0) / (2.0 * q)
+    let k = std.f64.cos(w0)
+    let a0 = 1.0 + alpha
+    let a1 = -2.0 * k
+    let a2 = 1.0 - alpha
+    if kind == BIQUAD_ALLPASS {
+        normalized(1.0 - alpha, -2.0 * k, 1.0 + alpha, a0, a1, a2)
+    } else if kind == BIQUAD_NOTCH {
+        normalized(1.0, -2.0 * k, 1.0, a0, a1, a2)
+    } else {
+        normalized(alpha, 0.0, -alpha, a0, a1, a2)
+    }
+}
+
+pub fn biquad_coefficients(kind: u32, frequency: f64, q: f64, db_gain: f64) -> Coefficients {
+    match kind {
+        BIQUAD_LOWPASS => pass_filter(frequency, q, false)
+        BIQUAD_HIGHPASS => pass_filter(frequency, q, true)
+        BIQUAD_LOWSHELF => low_shelf(frequency, db_gain)
+        BIQUAD_HIGHSHELF => high_shelf(frequency, db_gain)
+        BIQUAD_PEAKING => peaking(frequency, q, db_gain)
+        _ => resonant(kind, frequency, q)
+    }
+}
+
+/// The cutoff as a fraction of Nyquist, with detune applied.
+pub fn normalize_frequency(frequency: f32, nyquist: f64, detune: f32) -> f64 {
+    let normalized = frequency.to_f64() / nyquist
+    if detune == 0.0 { normalized } else { normalized * std.f32.exp2(detune / 1200.0).to_f64() }
+}
+
+priv fn finite(x: f64) -> bool { x - x == 0.0 }
+
+priv fn magnitude(re: f64, im: f64) -> f64 { std.f64.hypot(re, im) }
+
+priv fn repeated_root(n: f64, c1: f64, c2: f64, r: f64, log_eps: f64) -> f64 {
+    (n - 2.0) * std.f64.ln(std.f64.abs(r)) + std.f64.ln(std.f64.abs(c1 * (n + 1.0) * r * r + c2)) - log_eps
+}
+
+priv fn find_root(low_in: f64, high_in: f64, f_low_in: f64, f_high_in: f64, log_eps: f64, c1: f64, c2: f64, r: f64) -> f64 {
+    let low = low_in
+    let high = high_in
+    let f_low = f_low_in
+    let f_high = f_high_in
+    let side: i64 = 0
+    let root: f64 = 0.0
+    for _ in 0..10 {
+        root = (f_low * high - f_high * low) / (f_low - f_high)
+        if std.f64.abs(high - low) < 0.5 * std.f64.abs(high + low) { break }
+        let value = repeated_root(root, c1, c2, r, log_eps)
+        if value * f_high > 0.0 {
+            high = root
+            f_high = value
+            side = -1
+        } else if f_low * value > 0.0 {
+            low = root
+            f_low = value
+            if side == 1 { f_high = f_high / 2.0 }
+            side = 1
+        } else {
+            break
+        }
+    }
+    root
+}
+
+/// The frame after which the filter's response stays below a sixteen bit step.
+priv fn tail_frame(c: Coefficients, max_frame: f64) -> f64 {
+    let a1 = c.a1
+    let a2 = c.a2
+    let b0 = c.b0
+    let b1 = c.b1
+    let b2 = c.b2
+    if !finite(a1) || !finite(a2) || !finite(b0) || !finite(b1) || !finite(b2) { return 0.0 }
+    let discriminant = a1 * a1 - 4.0 * a2
+    if discriminant > 0.0 {
+        let plus = (-a1 + std.f64.sqrt(discriminant)) / 2.0
+        let minus = (-a1 - std.f64.sqrt(discriminant)) / 2.0
+        let r1 = if std.f64.abs(plus) >= std.f64.abs(minus) { plus } else { minus }
+        let r2 = a2 / r1
+        let c1 = (b0 * r1 * r1 + b1 * r1 + b2) / (r2 - r1)
+        let c2 = (b0 * r2 * r2 + b1 * r2 + b2) / (r2 - r1)
+        let frame = 1.0 + std.f64.ln(MAX_TAIL_AMPLITUDE / (std.f64.abs(c1) + std.f64.abs(c2))) / std.f64.ln(std.f64.abs(r1))
+        return if frame > 0.0 { frame } else { 0.0 }
+    }
+    if discriminant < 0.0 {
+        let x = -a1 / 2.0
+        let y = std.f64.sqrt(-discriminant) / 2.0
+        let r = magnitude(x, y)
+        if r == 1.0 { return max_frame }
+        // Both roots give numerators of equal size over a divisor of size 2y.
+        let square_re = x * x - y * y
+        let square_im = 2.0 * x * y
+        let size = magnitude(b0 * square_re + b1 * x + b2, b0 * square_im + b1 * y) / std.f64.abs(2.0 * y)
+        if size == 0.0 { return 0.0 }
+        return 1.0 + std.f64.ln(MAX_TAIL_AMPLITUDE / (size + size)) / std.f64.ln(r)
+    }
+    let r = -a1 / 2.0
+    if r == 0.0 { return 2.0 }
+    if std.f64.abs(r) >= 1.0 { return std.f64.INFINITY }
+    let c1 = (b0 * r * r + b1 * r + b2) / (r * r)
+    let c2 = b1 * r + 2.0 * b2
+    if c1 == 0.0 && c2 == 0.0 { return 0.0 }
+    let log_r = std.f64.ln(std.f64.abs(r))
+    let low = clamp64(-(1.0 + log_r) / log_r, 1.0, max_frame - 1.0)
+    let high = max_frame
+    let log_eps = std.f64.ln(MAX_TAIL_AMPLITUDE)
+    let f_low = repeated_root(low, c1, c2, r, log_eps)
+    let f_high = repeated_root(high, c1, c2, r, log_eps)
+    if f_low <= 0.0 { return 0.0 }
+    if f_high >= 0.0 { return high }
+    find_root(low, high, f_low, f_high, log_eps, c1, c2, r)
+}
+
+pub fn biquad_tail_seconds(c: Coefficients, rate: f64) -> f64 {
+    let seconds = tail_frame(c, BIQUAD_MAX_TAIL_SECONDS * rate) / rate
+    if seconds != seconds { 0.0 } else { clamp64(seconds, 0.0, BIQUAD_MAX_TAIL_SECONDS) }
+}
+
+/// Magnitude and phase of the response at `frequency`, a fraction of Nyquist.
+@derive(Copy)
+pub struct Response {
+    pub magnitude: f32
+    pub phase: f32
+}
+
+priv fn outside() -> Response { Response { magnitude: std.f32.NAN, phase: std.f32.NAN } }
+
+priv fn ratio(nr: f64, ni: f64, dr: f64, di: f64) -> Response {
+    let square = dr * dr + di * di
+    let re = (nr * dr + ni * di) / square
+    let im = (ni * dr - nr * di) / square
+    Response { magnitude: magnitude(re, im).to_f32(), phase: std.f64.atan2(im, re).to_f32() }
+}
+
+pub fn biquad_response(c: Coefficients, frequency: f32) -> Response {
+    if frequency < 0.0 || frequency > 1.0 || frequency != frequency { return outside() }
+    let omega = -std.f64.PI * frequency.to_f64()
+    let zr = std.f64.cos(omega)
+    let zi = std.f64.sin(omega)
+    let ur = c.b1 + c.b2 * zr
+    let ui = c.b2 * zi
+    let nr = c.b0 + (ur * zr - ui * zi)
+    let ni = ur * zi + ui * zr
+    let vr = c.a1 + c.a2 * zr
+    let vi = c.a2 * zi
+    let dr = 1.0 + (vr * zr - vi * zi)
+    let di = vr * zi + vi * zr
+    ratio(nr, ni, dr, di)
+}
+
+/// One channel's history.
+@derive(Copy)
+priv struct History {
+    x1: f64 = 0.0
+    x2: f64 = 0.0
+    y1: f64 = 0.0
+    y2: f64 = 0.0
+}
+
+pub struct Biquad {
+    pub kind: u32
+    /// Per frame coefficients; only the first is used unless `varying`.
+    coefficients: Vec<Coefficients>
+    varying: bool
+    history: Vec<History>
+    reset: bool
+    previous: [f32; 4]
+    pub tail_seconds: f64
+}
+
+pub fn Biquad.new(kind: u32) -> Biquad {
+    Biquad {
+        kind: kind
+        coefficients: [Coefficients {}]
+        varying: false
+        history: [History {}]
+        reset: true
+        previous: [0.0f32; 4]
+        tail_seconds: 0.0
+    }
+}
+
+pub fn Biquad.set_kind(mut b: Biquad, kind: u32) {
+    if kind == b.kind { return }
+    b.kind = kind
+    for i in 0..b.history.len() { b.history[i] = History {} }
+    b.reset = true
+}
+
+/// Makes the filter state for `channels` input channels, forgetting it when the count changes.
+pub fn Biquad.set_channels(mut b: Biquad, channels: u64) {
+    if b.history.len() == channels { return }
+    b.history.clear()
+    for _ in 0..channels { b.history.push(History {}) }
+    b.reset = true
+}
+
+priv fn design(b: Biquad, nyquist: f64, frequency: f32, q: f32, db_gain: f32, detune: f32) -> Coefficients {
+    biquad_coefficients(b.kind, normalize_frequency(frequency, nyquist, detune), q.to_f64(), db_gain.to_f64())
+}
+
+priv fn constant(values: Vec<f32>) -> bool {
+    for i in 1..values.len() { if values[i] != values[0] { return false } }
+    true
+}
+
+/// Updates the coefficients from the quantum's parameter values.
+pub fn Biquad.update(mut b: Biquad, rate: f64, frequency: Automation, q: Automation, db_gain: Automation, detune: Automation) {
+    let nyquist = 0.5 * rate
+    let automated = frequency.automated || q.automated || db_gain.automated || detune.automated
+    let audio_rate = frequency.a_rate || q.a_rate || db_gain.a_rate || detune.a_rate
+    if !automated {
+        let now: [f32; 4] = [frequency.values[0], q.values[0], db_gain.values[0], detune.values[0]]
+        if b.reset {
+            b.reset = false
+        } else if now[0] == b.previous[0] && now[1] == b.previous[1] && now[2] == b.previous[2] && now[3] == b.previous[3] {
+            return
+        }
+        b.previous = now
+    }
+    let count: u64 = 1
+    if automated && audio_rate
+        && !(constant(frequency.values) && constant(q.values) && constant(db_gain.values) && constant(detune.values)) {
+        count = QUANTUM
+    }
+    while b.coefficients.len() < count { b.coefficients.push(Coefficients {}) }
+    b.varying = count > 1
+    for k in 0..count {
+        b.coefficients[k] = design(b, nyquist, frequency.values[k], q.values[k], db_gain.values[k], detune.values[k])
+    }
+    b.tail_seconds = biquad_tail_seconds(b.coefficients[count - 1], rate)
+}
+
+pub fn Biquad.process(mut b: Biquad, input: Bus, mut out: Bus) {
+    let channels = std.num.min(b.history.len(), std.num.min(input.channels, out.channels))
+    for c in 0..channels {
+        let h = b.history[c]
+        let k = b.coefficients[0]
+        let base = c * QUANTUM
+        for i in 0..QUANTUM {
+            if b.varying { k = b.coefficients[i] }
+            let x = input.data[base + i]
+            let wide = x.to_f64()
+            let y = (k.b0 * wide + k.b1 * h.x1 + k.b2 * h.x2 - k.a1 * h.y1 - k.a2 * h.y2).to_f32()
+            out.data[base + i] = y
+            h.x2 = h.x1
+            h.x1 = wide
+            h.y2 = h.y1
+            h.y1 = y.to_f64()
+        }
+        h.x1 = flush64(h.x1)
+        h.x2 = flush64(h.x2)
+        h.y1 = flush64(h.y1)
+        h.y2 = flush64(h.y2)
+        b.history[c] = h
+    }
+    out.silent = false
+}
+
+pub struct Iir {
+    feedforward: Vec<f64>
+    feedback: Vec<f64>
+    /// `IIR_RING` past inputs and outputs for each channel.
+    x: Vec<f64>
+    y: Vec<f64>
+    index: Vec<u64>
+    pub tail_seconds: f64
+}
+
+/// Whether every pole is inside the unit circle (Schur and Cohn's test).
+pub fn iir_stable(feedback: [f64]) -> bool {
+    let n = feedback.len()
+    let coefficients = zeros64(n)
+    let work = zeros64(n)
+    for i in 0..n { coefficients[i] = feedback[i] / feedback[0] }
+    let order = n - 1
+    while order >= 1 {
+        let k = coefficients[order]
+        if std.f64.abs(k) >= 1.0 { return false }
+        let factor = 1.0 - k * k
+        for m in 0..=order { work[m] = (coefficients[m] - k * coefficients[order - m]) / factor }
+        for m in 0..=order { coefficients[m] = work[m] }
+        order -= 1
+    }
+    true
+}
+
+/// The coefficients are those a script gave; they are divided by the first feedback term.
+pub fn Iir.new(rate: f64, feedforward: [f64], feedback: [f64]) -> Iir
+    requires feedforward.len() >= 1 && feedforward.len() <= IIR_MAX_COEFFICIENTS
+        && feedback.len() >= 1 && feedback.len() <= IIR_MAX_COEFFICIENTS
+{
+    let scale = feedback[0]
+    let ff: Vec<f64> = Vec.with_capacity(feedforward.len())
+    for i in 0..feedforward.len() { ff.push(feedforward[i] / scale) }
+    let fb: Vec<f64> = Vec.with_capacity(feedback.len())
+    for i in 0..feedback.len() { fb.push(if i == 0 { 1.0 } else { feedback[i] / scale }) }
+    let f = Iir { feedforward: ff, feedback: fb, x: [], y: [], index: [], tail_seconds: IIR_MAX_TAIL_SECONDS }
+    if iir_stable(feedback) { f.tail_seconds = impulse_tail(mut f, rate) }
+    f.x.clear()
+    f.y.clear()
+    f.index.clear()
+    f.set_channels(1)
+    f
+}
+
+pub fn Iir.set_channels(mut f: Iir, channels: u64) {
+    if f.index.len() == channels { return }
+    f.index.clear()
+    f.x.clear()
+    f.y.clear()
+    for _ in 0..channels {
+        f.index.push(0)
+        for _ in 0..IIR_RING {
+            f.x.push(0.0)
+            f.y.push(0.0)
+        }
+    }
+}
+
+priv fn step(mut f: Iir, channel: u64, sample: f64) -> f64 {
+    let base = channel * IIR_RING
+    let at = f.index[channel]
+    let forward = f.feedforward.len()
+    let back = f.feedback.len()
+    let shared = std.num.min(forward, back)
+    let y = f.feedforward[0] * sample
+    for k in 1..shared {
+        let m = base + ((at + IIR_RING - k) & (IIR_RING - 1))
+        y += f.feedforward[k] * f.x[m]
+        y -= f.feedback[k] * f.y[m]
+    }
+    for k in shared..forward { y += f.feedforward[k] * f.x[base + ((at + IIR_RING - k) & (IIR_RING - 1))] }
+    for k in shared..back { y -= f.feedback[k] * f.y[base + ((at + IIR_RING - k) & (IIR_RING - 1))] }
+    y = flush64(y)
+    f.x[base + at] = sample
+    f.y[base + at] = y
+    f.index[channel] = (at + 1) & (IIR_RING - 1)
+    y
+}
+
+/// The time of the last quantum of the impulse response that is still audible.
+priv fn impulse_tail(mut f: Iir, rate: f64) -> f64 {
+    f.set_channels(1)
+    let blocks = frame_of(std.f64.ceil(rate * IIR_MAX_TAIL_SECONDS / QUANTUM.to_f64()))
+    let last = blocks - 1
+    let audible: u64 = 0
+    let found = false
+    let input: f64 = 1.0
+    for block in 0..blocks {
+        let largest: f32 = 0.0
+        for _ in 0..QUANTUM {
+            let m = std.f32.abs(step(mut f, 0, input).to_f32())
+            if m > largest { largest = m }
+            input = 0.0
+        }
+        if largest.to_f64() > MAX_TAIL_AMPLITUDE {
+            audible = block
+            found = true
+        }
+    }
+    let index = if found { audible } else { last }
+    ((index + 1) * QUANTUM).to_f64() / rate
+}
+
+pub fn Iir.process(mut f: Iir, input: Bus, mut out: Bus) {
+    let channels = std.num.min(f.index.len(), std.num.min(input.channels, out.channels))
+    for c in 0..channels {
+        let base = c * QUANTUM
+        for i in 0..QUANTUM {
+            let y = step(mut f, c, input.data[base + i].to_f64())
+            out.data[base + i] = y.to_f32()
+        }
+    }
+    out.silent = false
+}
+
+pub fn Iir.response(f: Iir, frequency: f32) -> Response {
+    if frequency < 0.0 || frequency > 1.0 || frequency != frequency { return outside() }
+    let omega = -std.f64.PI * frequency.to_f64()
+    let zr = std.f64.cos(omega)
+    let zi = std.f64.sin(omega)
+    let nr: f64 = 0.0
+    let ni: f64 = 0.0
+    let k = f.feedforward.len()
+    while k > 0 {
+        k -= 1
+        let re = nr * zr - ni * zi + f.feedforward[k]
+        ni = nr * zi + ni * zr
+        nr = re
+    }
+    let dr: f64 = 0.0
+    let di: f64 = 0.0
+    k = f.feedback.len()
+    while k > 0 {
+        k -= 1
+        let re = dr * zr - di * zi + f.feedback[k]
+        di = dr * zi + di * zr
+        dr = re
+    }
+    ratio(nr, ni, dr, di)
+}

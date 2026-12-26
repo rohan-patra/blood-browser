@@ -1,0 +1,290 @@
+namespace webaudio
+
+// Chromium's PeriodicWave and the oscillator kernel that reads it. The band limited tables come
+// from an inverse FFT of the partials; the kernel's vector loops are written out lane by lane,
+// because their rounding differs from the scalar path's.
+
+/// Above this phase increment the tables are read with linear interpolation.
+const TWO_POINT: f32 = 0.3
+const THREE_POINT: f32 = 0.16
+
+const CENTS_PER_RANGE: f32 = 400.0
+
+pub const WAVE_SINE: u32 = 0
+pub const WAVE_SQUARE: u32 = 1
+pub const WAVE_SAWTOOTH: u32 = 2
+pub const WAVE_TRIANGLE: u32 = 3
+
+/// Band limited tables of one periodic waveform, a third of an octave apart.
+pub struct Wave {
+    pub size: u64
+    ranges: u64
+    lowest: f32
+    pub rate_scale: f32
+    /// `ranges` tables of `size` samples each.
+    tables: Vec<f32>
+}
+
+/// The two tables a fundamental frequency falls between, as offsets, and the blend.
+@derive(Copy)
+struct Tables {
+    lower: u64
+    higher: u64
+    blend: f32
+}
+
+/// Samples per table at a sample rate.
+pub fn wave_size(rate: f64) -> u64 {
+    if rate <= 24000.0 { 2048 } else if rate <= 88200.0 { 4096 } else { 16384 }
+}
+
+/// Builds the tables from cosine (`real`) and sine (`imag`) terms of equal length.
+pub fn Wave.new(rate: f64, real: [f32], imag: [f32], disable_normalization: bool) -> Wave
+    requires real.len() == imag.len()
+{
+    let size = wave_size(rate)
+    let half = size / 2
+    let ranges: u64 = match size {
+        2048 => 33
+        4096 => 36
+        _ => 42
+    }
+    let count = std.num.min(real.len(), half)
+    let re = zeros(half)
+    let im = zeros(half)
+    let tables = zeros(ranges * size)
+    let fft = RealFft.new(size)
+    let scale = size.to_f32()
+    let normalization: f32 = 0.5
+    for range in 0..ranges {
+        for i in 0..count {
+            re[i] = real[i] * scale
+            im[i] = imag[i] * -scale
+        }
+        let cents = range.to_f32() * CENTS_PER_RANGE
+        let culling = std.f64.pow(2.0, (-cents / 1200.0).to_f64()).to_f32()
+        let partials = (culling * half.to_f32()).to_f64().to_u64()
+        for i in std.num.min(count, partials + 1)..half {
+            re[i] = 0.0
+            im[i] = 0.0
+        }
+        re[0] = 0.0
+        im[0] = 0.0
+        let from = range * size
+        fft.inverse(re[0..half], im[0..half], mut tables[from..from + size])
+        if !disable_normalization && range == 0 {
+            let largest: f32 = 0.0
+            for i in 0..size {
+                let m = std.f32.abs(tables[i])
+                if m > largest { largest = m }
+            }
+            if largest != 0.0 { normalization = 1.0 / largest }
+        }
+        for i in from..from + size { tables[i] = tables[i] * normalization }
+    }
+    Wave {
+        size: size
+        ranges: ranges
+        lowest: rate.to_f32() / size.to_f32()
+        rate_scale: size.to_f32() / rate.to_f32()
+        tables: tables
+    }
+}
+
+/// One of the four basic shapes.
+pub fn Wave.basic(rate: f64, shape: u32) -> Wave {
+    let half = wave_size(rate) / 2
+    let real = zeros(half)
+    let imag = zeros(half)
+    let pi: f32 = std.f64.PI.to_f32()
+    for n in 1..half {
+        let factor: f32 = 2.0 / (n.to_f32() * pi)
+        imag[n] = match shape {
+            WAVE_SINE => if n == 1 { 1.0 } else { 0.0 }
+            WAVE_SQUARE => if n % 2 == 1 { 2.0 * factor } else { 0.0 }
+            WAVE_SAWTOOTH => factor * (if n % 2 == 1 { 1.0 } else { -1.0 })
+            _ => if n % 2 == 1 {
+                2.0 * factor * factor * (if ((n - 1) / 2) % 2 == 1 { -1.0 } else { 1.0 })
+            } else {
+                0.0
+            }
+        }
+    }
+    Wave.new(rate, real[0..half], imag[0..half], false)
+}
+
+priv fn tables_for(w: Wave, frequency: f32) -> Tables {
+    let f = std.f32.abs(frequency)
+    let ratio: f32 = if f > 0.0 { f / w.lowest } else { 0.5 }
+    let cents = std.f32.log2(ratio) * 1200.0
+    let last = (w.ranges - 1).to_f32()
+    let pitch = clamp32(1.0 + cents / CENTS_PER_RANGE, 0.0, last)
+    let first = if pitch >= 0.0 { pitch.to_f64().to_u64() } else { 0 }
+    let second = if first < w.ranges - 1 { first + 1 } else { first }
+    Tables { lower: second * w.size, higher: first * w.size, blend: pitch - first.to_f32() }
+}
+
+/// `x` wrapped into `[0, size)`.
+priv fn wrap64(x: f64, size: f64, inverse: f64) -> f64 {
+    x - std.f64.floor(x * inverse) * size
+}
+
+priv fn wrap32(x: f32, size: f32, inverse: f32) -> f32 {
+    x - std.f32.floor(x * inverse) * size
+}
+
+/// A read position as an index; the positions here are never negative.
+priv fn index32(x: f32) -> u64 {
+    if x >= 0.0 { x.to_f64().to_u64() } else { 0 }
+}
+
+priv fn index64(x: f64) -> u64 {
+    if x >= 0.0 { x.to_u64() } else { 0 }
+}
+
+priv fn blend(w: Wave, t: Tables, i0: u64, i1: u64, factor: f32) -> f32 {
+    let high1 = w.tables[t.higher + i0]
+    let low1 = w.tables[t.lower + i0]
+    let high = high1 + factor * (w.tables[t.higher + i1] - high1)
+    let low = low1 + factor * (w.tables[t.lower + i1] - low1)
+    high + t.blend * (low - high)
+}
+
+/// `DoInterpolation`, for increments that may be too small for the linear kernel.
+priv fn interpolate(w: Wave, t: Tables, at: f64, increment: f32) -> f32 {
+    let mask = w.size - 1
+    let i0 = index64(at)
+    let high: f64 = 0.0
+    let low: f64 = 0.0
+    if increment >= TWO_POINT {
+        let factor = (at.to_f32() - i0.to_f32()).to_f64()
+        let a = i0 & mask
+        let b = (i0 + 1) & mask
+        high = (1.0 - factor) * w.tables[t.higher + a].to_f64() + factor * w.tables[t.higher + b].to_f64()
+        low = (1.0 - factor) * w.tables[t.lower + a].to_f64() + factor * w.tables[t.lower + b].to_f64()
+    } else {
+        let x = at - i0.to_f64()
+        let weights: [f64; 5] = [0.0f64; 5]
+        let points: u64 = 3
+        let first: u64 = w.size - 1
+        if increment >= THREE_POINT {
+            weights[0] = 0.5 * x * (x - 1.0)
+            weights[1] = 1.0 - x * x
+            weights[2] = 0.5 * x * (x + 1.0)
+        } else {
+            points = 5
+            first = w.size - 2
+            let square = x * x
+            weights[0] = x * (square - 1.0) * (x - 2.0) / 24.0
+            weights[1] = -x * (x - 1.0) * (square - 4.0) / 6.0
+            weights[2] = (square - 1.0) * (square - 4.0) / 4.0
+            weights[3] = -x * (x + 1.0) * (square - 4.0) / 6.0
+            weights[4] = x * (square - 1.0) * (x + 2.0) / 24.0
+        }
+        for k in 0..points {
+            let i = (i0 + first + k) & mask
+            low = low + weights[k] * w.tables[t.lower + i].to_f64()
+            high = high + weights[k] * w.tables[t.higher + i].to_f64()
+        }
+    }
+    ((1.0f32 - t.blend).to_f64() * high + t.blend.to_f64() * low).to_f32()
+}
+
+/// A frequency and detune that hold for the whole quantum, as one clamped frequency.
+pub fn steady_frequency(frequency: f32, detune: f32, nyquist: f32) -> f32 {
+    let f = frequency * std.f32.exp2(detune / 1200.0)
+    if f != f { nyquist } else { clamp32(f, -nyquist, nyquist) }
+}
+
+/// `ProcessKRate`: writes `out` from read position `from` and returns the new position.
+pub fn Wave.render_steady(w: Wave, from: f64, frequency: f32, mut out: [f32]) -> f64 {
+    let n = out.len()
+    let size = w.size.to_f64()
+    let inverse = 1.0 / size
+    let mask = w.size - 1
+    let t = tables_for(w, frequency)
+    let increment = frequency * w.rate_scale
+    let at = from
+    if increment >= TWO_POINT {
+        let size32 = w.size.to_f32()
+        let inverse32: f32 = 1.0 / size32
+        let lanes: [f32; 4] = [
+            wrap32(at.to_f32(), size32, inverse32)
+            wrap32((at + increment.to_f64()).to_f32(), size32, inverse32)
+            wrap32((at + (2.0f32 * increment).to_f64()).to_f32(), size32, inverse32)
+            wrap32((at + (3.0f32 * increment).to_f64()).to_f32(), size32, inverse32)
+        ]
+        let step = 4.0f32 * increment
+        let k: u64 = 0
+        for _ in 0..n / 4 {
+            for m in 0u64..4 {
+                let i0 = index32(lanes[m]) & mask
+                let i1 = (i0 + 1) & mask
+                out[k + m] = blend(w, t, i0, i1, lanes[m] - i0.to_f32())
+                lanes[m] = wrap32(lanes[m] + step, size32, inverse32)
+            }
+            k += 4
+        }
+        let v = wrap64(at + (k.to_f32() * increment).to_f64(), size, inverse)
+        for i in k..n {
+            let i0 = index64(v)
+            let factor = v.to_f32() - i0.to_f32()
+            out[i] = blend(w, t, i0 & mask, (i0 + 1) & mask, factor)
+            v = wrap64(v + increment.to_f64(), size, inverse)
+        }
+        return wrap64(at + (n.to_f32() * increment).to_f64(), size, inverse)
+    }
+    let magnitude = std.f32.abs(increment)
+    for i in 0..n {
+        out[i] = interpolate(w, t, at, magnitude)
+        at = wrap64(at + increment.to_f64(), size, inverse)
+    }
+    at
+}
+
+/// `ProcessARate`: `increments` holds the per frame phase steps.
+pub fn Wave.render_varying(w: Wave, from: f64, increments: [f32], mut out: [f32]) -> f64 {
+    let n = out.len()
+    let size = w.size.to_f64()
+    let inverse = 1.0 / size
+    let mask = w.size - 1
+    let inverse_rate: f32 = 1.0 / w.rate_scale
+    let at = from
+    let k: u64 = 0
+    for _ in 0..n / 4 {
+        let tables: [Tables; 4] = [Tables { lower: 0, higher: 0, blend: 0.0 }; 4]
+        let big = true
+        for m in 0u64..4 {
+            let step = increments[k + m]
+            big = big && std.f32.abs(step) >= TWO_POINT
+            tables[m] = tables_for(w, inverse_rate * step)
+        }
+        if big {
+            let sum0 = increments[k].to_f64()
+            let sum1 = sum0 + increments[k + 1].to_f64()
+            let sum2 = sum1 + increments[k + 2].to_f64()
+            let sum3 = sum2 + increments[k + 3].to_f64()
+            let positions: [f64; 4] = [at, at + sum0, at + sum1, at + sum2]
+            for m in 0u64..4 {
+                let position = wrap64(positions[m], size, inverse)
+                let i0 = index64(position)
+                let factor = position.to_f32() - i0.to_f32()
+                out[k + m] = blend(w, tables[m], i0 & mask, (i0 + 1) & mask, factor)
+            }
+            at = wrap64(at + sum3, size, inverse)
+        } else {
+            for m in 0u64..4 {
+                let step = increments[k + m]
+                out[k + m] = interpolate(w, tables[m], at, std.f32.abs(step))
+                at = wrap64(at + step.to_f64(), size, inverse)
+            }
+        }
+        k += 4
+    }
+    for i in k..n {
+        let step = increments[i]
+        out[i] = interpolate(w, tables_for(w, inverse_rate * step), at, std.f32.abs(step))
+        at = wrap64(at + step.to_f64(), size, inverse)
+    }
+    at
+}

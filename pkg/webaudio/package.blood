@@ -3,5 +3,5 @@
 Package {
     name: "webaudio"
     caps: []
-    deps: []
+    deps: [Dep { name: "flac", source: .Blood }]
 }

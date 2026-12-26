@@ -1,0 +1,59 @@
+namespace webaudio
+
+/// Frames rendered at a time. Chrome's default render quantum.
+pub const QUANTUM: u64 = 128
+
+const FLT_MIN: f32 = 1.17549435e-38
+
+/// Chrome renders with FTZ and DAZ set, so a denormal result is zero.
+fn flush(x: f32) -> f32 {
+    if x < FLT_MIN && x > -FLT_MIN { 0.0 } else { x }
+}
+
+/// The frame a time falls on, rounding up, as `audio_utilities::TimeToSampleFrame` does it.
+pub fn frame_up(time: f64, sample_rate: f64) -> u64 {
+    let frame = std.f64.round(time * sample_rate * 1024.0) / 1024.0
+    frame_of(std.f64.ceil(frame))
+}
+
+/// A frame number as an integer, saturating far beyond any length that is rendered.
+pub fn frame_of(frame: f64) -> u64 {
+    if frame >= 9.0e15 { 9000000000000000 } else if frame >= 0.0 { frame.to_u64() } else { 0 }
+}
+
+fn clamp32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn clamp64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn to_linear(decibels: f32) -> f32 {
+    std.f32.pow(10.0, 0.05 * decibels)
+}
+
+fn to_decibels(linear: f32) -> f32 {
+    20.0 * std.f32.log10(linear)
+}
+
+/// `1 - exp(-1 / (rate * time_constant))`, the step of an exponential approach.
+fn discrete_time_constant(time_constant: f64, sample_rate: f64) -> f64 {
+    1.0 - std.f64.exp(-1.0 / (sample_rate * time_constant))
+}
+
+fn fill_zero(mut x: [f32]) {
+    for i in 0..x.len() { x[i] = 0.0 }
+}
+
+fn zeros(n: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(0.0) }
+    out
+}
+
+fn zeros64(n: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(0.0) }
+    out
+}

@@ -1,0 +1,249 @@
+namespace webaudio
+
+// Chromium's DynamicsCompressor kernel, in single precision as it computes.
+
+const PRE_DELAY_SIZE: u64 = 1024
+const PRE_DELAY_MASK: u64 = 1023
+const DIVISION: u64 = 32
+const METERING_RELEASE_SECONDS: f64 = 0.325
+const HALF_PI: f32 = 1.5707964
+
+/// Chrome processes two channels whatever the input has.
+pub const COMPRESSOR_CHANNELS: u64 = 2
+
+/// The parameters, read once per quantum.
+@derive(Copy)
+pub struct CompressorSettings {
+    pub threshold: f32
+    pub knee: f32
+    pub ratio: f32
+    pub attack: f32
+    pub release: f32
+}
+
+pub struct Compressor {
+    rate: f32
+    delay: Vec<f32>
+    delay_frames: u64
+    read_index: u64
+    write_index: u64
+    detector_average: f32
+    compressor_gain: f32
+    metering_gain: f32
+    metering_release_k: f32
+    max_attack_diff: f32
+    curve: Curve
+    /// What `reduction` reads, in decibels.
+    pub reduction: f32
+}
+
+/// The static curve: linear, then a knee, then a fixed slope.
+@derive(Copy)
+priv struct Curve {
+    set: bool = false
+    db_threshold: f32 = 0.0
+    db_knee: f32 = 0.0
+    ratio: f32 = 0.0
+    slope: f32 = 0.0
+    linear_threshold: f32 = 0.0
+    knee_threshold: f32 = 0.0
+    db_knee_threshold: f32 = 0.0
+    db_yknee_threshold: f32 = 0.0
+    k: f32 = 0.0
+}
+
+pub fn Compressor.new(rate: f64) -> Compressor {
+    Compressor {
+        rate: rate.to_f32()
+        delay: zeros(COMPRESSOR_CHANNELS * PRE_DELAY_SIZE)
+        delay_frames: 256
+        read_index: 0
+        write_index: 256
+        detector_average: 0.0
+        compressor_gain: 1.0
+        metering_gain: 1.0
+        metering_release_k: discrete_time_constant(METERING_RELEASE_SECONDS.to_f32().to_f64(), rate).to_f32()
+        max_attack_diff: -1.0
+        curve: Curve {}
+        reduction: 0.0
+    }
+}
+
+/// Seconds of output that may follow silent input.
+pub fn Compressor.tail_seconds(c: Compressor) -> f64 { 5.0 * METERING_RELEASE_SECONDS.to_f32().to_f64() }
+
+pub fn Compressor.latency_seconds(c: Compressor) -> f64 { c.delay_frames.to_f64() / c.rate.to_f64() }
+
+priv fn finite_or(x: f32, fallback: f32) -> f32 { if x - x == 0.0 { x } else { fallback } }
+
+priv fn powf(x: f32, y: f32) -> f32 { std.f64.pow(x.to_f64(), y.to_f64()).to_f32() }
+
+priv fn knee_curve(c: Curve, x: f32, k: f32) -> f32 {
+    if x < c.linear_threshold { return x }
+    let e = std.f64.exp((-k * (x - c.linear_threshold)).to_f64()).to_f32()
+    c.linear_threshold + (1.0 - e) / k
+}
+
+priv fn saturate(c: Curve, x: f32, k: f32) -> f32 {
+    if x < c.knee_threshold { return knee_curve(c, x, k) }
+    let db_y = c.db_yknee_threshold + c.slope * (to_decibels(x) - c.db_knee_threshold)
+    to_linear(db_y)
+}
+
+/// The knee sharpness at which the curve leaves the knee with the wanted slope.
+priv fn k_at_slope(c: Curve, desired: f32) -> f32 {
+    let x = to_linear(c.db_threshold + c.db_knee)
+    let x2: f32 = 1.0
+    let db_x2: f32 = 0.0
+    if !(x < c.linear_threshold) {
+        x2 = (x.to_f64() * 1.001).to_f32()
+        db_x2 = to_decibels(x2)
+    }
+    let db_x = c.db_threshold + c.db_knee
+    let low: f32 = 0.1
+    let high: f32 = 10000.0
+    let k: f32 = 5.0
+    let slope: f32 = 1.0
+    for _ in 0..15 {
+        if !(x < c.linear_threshold) {
+            let db_y = to_decibels(knee_curve(c, x, k))
+            let db_y2 = to_decibels(knee_curve(c, x2, k))
+            slope = (db_y2 - db_y) / (db_x2 - db_x)
+        }
+        if slope < desired { high = k } else { low = k }
+        k = std.f32.sqrt(low * high)
+    }
+    k
+}
+
+priv fn update_curve(mut c: Compressor, s: CompressorSettings) -> f32 {
+    let curve = c.curve
+    if !curve.set || s.threshold != curve.db_threshold || s.knee != curve.db_knee || s.ratio != curve.ratio {
+        curve.set = true
+        curve.db_threshold = s.threshold
+        curve.linear_threshold = to_linear(s.threshold)
+        curve.db_knee = s.knee
+        curve.ratio = s.ratio
+        curve.slope = 1.0 / s.ratio
+        let k = k_at_slope(curve, 1.0 / s.ratio)
+        curve.db_knee_threshold = s.threshold + s.knee
+        curve.knee_threshold = to_linear(curve.db_knee_threshold)
+        curve.db_yknee_threshold = to_decibels(knee_curve(curve, curve.knee_threshold, k))
+        curve.k = k
+        c.curve = curve
+    }
+    curve.k
+}
+
+priv fn set_pre_delay(mut c: Compressor) {
+    let frames = frame_of((0.006f32 * c.rate).to_f64())
+    let wanted = std.num.min(frames, PRE_DELAY_SIZE - 1)
+    if wanted == c.delay_frames { return }
+    c.delay_frames = wanted
+    for i in 0..c.delay.len() { c.delay[i] = 0.0 }
+    c.read_index = 0
+    c.write_index = wanted
+}
+
+pub fn Compressor.process(mut c: Compressor, s: CompressorSettings, input: Bus, mut out: Bus)
+    requires out.channels == COMPRESSOR_CHANNELS && input.channels >= 1
+{
+    let zone1: f32 = 0.09
+    let zone2: f32 = 0.16
+    let zone3: f32 = 0.42
+    let zone4: f32 = 0.98
+    let a_base: f32 = 0.9999999999999998 * zone1 + 1.8432219684323923e-16 * zone2
+        - 1.9373394351676423e-16 * zone3 + 8.824516011816245e-18 * zone4
+    let b_base: f32 = -1.5788320352845888 * zone1 + 2.3305837032074286 * zone2
+        - 0.9141194204840429 * zone3 + 0.1623677525612032 * zone4
+    let c_base: f32 = 0.5334142869106424 * zone1 - 1.272736789213631 * zone2
+        + 0.9258856042207512 * zone3 - 0.18656310191776226 * zone4
+    let d_base: f32 = 0.08783463138207234 * zone1 - 0.1694162967925622 * zone2
+        + 0.08588057951595272 * zone3 - 0.00429891410546283 * zone4
+    let e_base: f32 = -0.042416883008123074 * zone1 + 0.1115693827987602 * zone2
+        - 0.09764676325265872 * zone3 + 0.028494263462021576 * zone4
+    let k = update_curve(mut c, s)
+    let post_gain = powf(1.0 / saturate(c.curve, 1.0, k), 0.6)
+    let attack_frames = std.f32.max(0.001, s.attack) * c.rate
+    let release_frames = c.rate * s.release
+    let sat_release_frames = 0.0025f32 * c.rate
+    let ra = release_frames * a_base
+    let rb = release_frames * b_base
+    let rc = release_frames * c_base
+    let rd = release_frames * d_base
+    let re = release_frames * e_base
+    set_pre_delay(mut c)
+    let right = if input.channels > 1 { QUANTUM } else { 0 }
+    let frame: u64 = 0
+    while frame < QUANTUM {
+        c.detector_average = finite_or(c.detector_average, 1.0)
+        let desired = std.f64.asin(c.detector_average.to_f64()).to_f32() / HALF_PI
+        let releasing = desired > c.compressor_gain
+        let diff: f32 = if desired == 0.0 {
+            if releasing { -1.0 } else { 1.0 }
+        } else {
+            to_decibels(c.compressor_gain / desired)
+        }
+        let envelope_rate: f32 = 0.0
+        if releasing {
+            c.max_attack_diff = -1.0
+            let x = clamp32(finite_or(diff, -1.0), -12.0, 0.0)
+            x = 0.25 * (x + 12.0)
+            let x2 = x * x
+            let x3 = x2 * x
+            let x4 = x2 * x2
+            let frames = ra + rb * x + rc * x2 + rd * x3 + re * x4
+            envelope_rate = to_linear(5.0f32 / frames)
+        } else {
+            let d = finite_or(diff, 1.0)
+            if c.max_attack_diff == -1.0 || c.max_attack_diff < d { c.max_attack_diff = d }
+            let effective = std.f32.max(0.5, c.max_attack_diff)
+            envelope_rate = 1.0 - powf(0.25 / effective, 1.0 / attack_frames)
+        }
+        let read = c.read_index
+        let write = c.write_index
+        let detector = c.detector_average
+        let gain = c.compressor_gain
+        let count = std.num.min(DIVISION, QUANTUM - frame)
+        for _ in 0..count {
+            let left_in = input.data[frame]
+            let right_in = input.data[right + frame]
+            c.delay[write] = left_in
+            c.delay[PRE_DELAY_SIZE + write] = right_in
+            let abs_input = std.f32.max(std.f32.abs(left_in), std.f32.abs(right_in))
+            let shaped = saturate(c.curve, abs_input, k)
+            let attenuation: f32 = if abs_input <= 0.0001 { 1.0 } else { shaped / abs_input }
+            let db_attenuation = std.f32.max(2.0, -to_decibels(attenuation))
+            let sat_rate = to_linear(db_attenuation / sat_release_frames) - 1.0
+            let rate: f32 = if attenuation > detector { sat_rate } else { 1.0 }
+            detector += (attenuation - detector) * rate
+            if detector > 1.0 { detector = 1.0 }
+            detector = finite_or(detector, 1.0)
+            if envelope_rate < 1.0 {
+                gain += (desired - gain) * envelope_rate
+            } else {
+                gain = gain * envelope_rate
+                if gain > 1.0 { gain = 1.0 }
+            }
+            let warped = std.f64.sin((HALF_PI * gain).to_f64()).to_f32()
+            let total = post_gain * warped
+            let db_gain = to_decibels(warped)
+            if db_gain < c.metering_gain {
+                c.metering_gain = db_gain
+            } else {
+                c.metering_gain += (db_gain - c.metering_gain) * c.metering_release_k
+            }
+            out.data[frame] = c.delay[read] * total
+            out.data[QUANTUM + frame] = c.delay[PRE_DELAY_SIZE + read] * total
+            frame += 1
+            read = (read + 1) & PRE_DELAY_MASK
+            write = (write + 1) & PRE_DELAY_MASK
+        }
+        c.read_index = read
+        c.write_index = write
+        c.detector_average = flush(detector)
+        c.compressor_gain = flush(gain)
+    }
+    c.reduction = c.metering_gain
+    out.silent = false
+}

@@ -1,0 +1,508 @@
+namespace webaudio
+
+// The scheduled sources: AudioScheduledSourceHandler's start and stop bookkeeping, and the
+// oscillator, constant and buffer sources built on it.
+
+pub const SOURCE_UNSCHEDULED: u32 = 0
+pub const SOURCE_SCHEDULED: u32 = 1
+pub const SOURCE_PLAYING: u32 = 2
+pub const SOURCE_FINISHED: u32 = 3
+
+/// When a source plays. `end` is negative while no stop time is set.
+@derive(Copy)
+pub struct Schedule {
+    pub state: u32 = 0
+    pub start: f64 = 0.0
+    pub end: f64 = -1.0
+}
+
+/// The part of one quantum a source fills.
+@derive(Copy)
+struct Window {
+    offset: u64
+    frames: u64
+    /// How far the start time is from the first frame played, on the quantum it starts.
+    start_offset: f64
+}
+
+/// `UpdateSchedulingInfo`. Zeroes the frames of `out` outside the window and finishes the source
+/// when its stop time falls in this quantum.
+priv fn window(mut s: Schedule, clock: Clock, mut out: Bus) -> Window {
+    let none = Window { offset: 0, frames: 0, start_offset: 0.0 }
+    let first = clock.frame
+    let last = first + QUANTUM
+    let start_frame = frame_up(s.start, clock.rate)
+    let end_frame = if s.end < 0.0 { 0 } else { frame_up(s.end, clock.rate) }
+    if s.end >= 0.0 && end_frame <= first { s.state = SOURCE_FINISHED }
+    if s.state == SOURCE_UNSCHEDULED || s.state == SOURCE_FINISHED || start_frame >= last { return none }
+    let start_offset: f64 = 0.0
+    if s.state == SOURCE_SCHEDULED {
+        s.state = SOURCE_PLAYING
+        start_offset = s.start * clock.rate - start_frame.to_f64()
+    }
+    let offset = if start_frame > first { std.num.min(start_frame - first, QUANTUM) } else { 0 }
+    let frames = QUANTUM - offset
+    if frames == 0 { return none }
+    for c in 0..out.channels {
+        for i in 0..offset { out.data[c * QUANTUM + i] = 0.0 }
+    }
+    if s.end >= 0.0 && end_frame >= first && end_frame <= last {
+        if end_frame < last {
+            let zero_from = end_frame - first
+            let zeroed = QUANTUM - zero_from
+            frames = if zeroed > frames { 0 } else { frames - zeroed }
+            for c in 0..out.channels {
+                for i in zero_from..QUANTUM { out.data[c * QUANTUM + i] = 0.0 }
+            }
+        }
+        s.state = SOURCE_FINISHED
+    }
+    Window { offset: offset, frames: frames, start_offset: start_offset }
+}
+
+pub struct Oscillator {
+    pub sched: Schedule
+    /// The index of its wave in the context's list.
+    pub wave: u64
+    pub read_index: f64
+}
+
+pub fn Oscillator.new(wave: u64) -> Oscillator {
+    Oscillator { sched: Schedule {}, wave: wave, read_index: 0.0 }
+}
+
+/// A parameter's values over one quantum. `automated` is whether its timeline or a connection
+/// can make them differ, `a_rate` whether it is computed per frame.
+pub struct Automation {
+    pub values: Vec<f32>
+    pub automated: bool
+    pub a_rate: bool
+}
+
+pub fn Automation.new() -> Automation {
+    Automation { values: zeros(QUANTUM), automated: false, a_rate: true }
+}
+
+pub fn Automation.varying(a: Automation) -> bool { a.automated && a.a_rate }
+
+/// Renders one quantum of an oscillator. `steps` is scratch of one quantum.
+pub fn Oscillator.render(mut o: Oscillator, wave: Wave, clock: Clock, frequency: Automation, detune: Automation, mut steps: [f32], mut out: Bus) {
+    let w = window(mut o.sched, clock, mut out)
+    if w.frames == 0 {
+        out.clear()
+        return
+    }
+    let nyquist = clock.rate.to_f32() / 2.0
+    let final_scale = wave.rate_scale
+    let varying = false
+    let by_frequency = false
+    if frequency.varying() {
+        varying = true
+        by_frequency = true
+        for i in 0..QUANTUM { steps[i] = frequency.values[i] }
+    } else {
+        final_scale *= frequency.values[0]
+    }
+    if detune.varying() {
+        varying = true
+        let k: f32 = (1.0f64 / 1200.0).to_f32()
+        for i in 0..QUANTUM {
+            let multiplier = std.f32.exp2(detune.values[i] * k)
+            steps[i] = if by_frequency { multiplier * steps[i] } else { multiplier }
+        }
+    } else {
+        final_scale *= std.f32.exp2(detune.values[0] / 1200.0)
+    }
+    if varying {
+        for i in 0..QUANTUM {
+            let f = steps[i]
+            steps[i] = final_scale * (if f != f { nyquist } else { clamp32(f, -nyquist, nyquist) })
+        }
+    }
+    let steady = if varying { 0.0f32 } else { steady_frequency(frequency.values[0], detune.values[0], nyquist) }
+    let at = w.offset
+    let n = w.frames
+    let index = o.read_index
+    if w.start_offset > 0.0 {
+        at += 1
+        n -= 1
+        index += (1.0 - w.start_offset) * steady.to_f64() * wave.rate_scale.to_f64()
+    } else if w.start_offset < 0.0 {
+        index = -w.start_offset * steady.to_f64() * wave.rate_scale.to_f64()
+    }
+    o.read_index = if varying {
+        wave.render_varying(index, steps[0..n], mut out.data[at..at + n])
+    } else {
+        wave.render_steady(index, steady, mut out.data[at..at + n])
+    }
+    out.silent = false
+}
+
+pub fn render_constant(mut sched: Schedule, clock: Clock, offset: Automation, mut out: Bus) {
+    let w = window(mut sched, clock, mut out)
+    if w.frames == 0 {
+        out.clear()
+        return
+    }
+    if offset.varying() {
+        for i in w.offset..w.offset + w.frames { out.data[i] = offset.values[i] }
+        out.silent = false
+    } else if offset.values[0] == 0.0 {
+        out.clear()
+    } else {
+        for i in w.offset..w.offset + w.frames { out.data[i] = offset.values[0] }
+        out.silent = false
+    }
+}
+
+/// Where one channel of an AudioBuffer lives. A detached channel has no bytes.
+@derive(Copy)
+pub struct Span {
+    pub index: u32
+    pub off: u64
+    pub present: bool
+}
+
+/// The samples of an AudioBuffer, read from the script's own memory while rendering.
+pub struct Clip {
+    pub channels: Vec<Span>
+    pub frames: u64
+    pub rate: f64
+}
+
+fn read_sample(mem: [Vec<u8>], span: Span, i: u64) -> f32 {
+    if !span.present { return 0.0 }
+    let bytes = mem[span.index.to_u64()].view_of()
+    let at = span.off + 4 * i
+    if at + 4 > bytes.len() { return 0.0 }
+    std.f32.from_bits(std.bytes.load_u32_le(bytes, at))
+}
+
+pub struct BufferSource {
+    pub sched: Schedule
+    pub clip: Option<Clip>
+    pub looping: bool
+    pub loop_start: f64
+    pub loop_end: f64
+    virtual_start: f64
+    virtual_end: f64
+    read_index: f64
+    played: f64
+    grain: bool
+    duration_given: bool
+    grain_offset: f64
+    grain_duration: f64
+}
+
+pub fn BufferSource.new() -> BufferSource {
+    BufferSource {
+        sched: Schedule {}
+        clip: .None
+        looping: false
+        loop_start: 0.0
+        loop_end: 0.0
+        virtual_start: 0.0
+        virtual_end: 0.0
+        read_index: 0.0
+        played: 0.0
+        grain: false
+        duration_given: false
+        grain_offset: 0.0
+        grain_duration: 0.02
+    }
+}
+
+/// A time in frames, snapped to a whole frame when it is within rounding error of one.
+priv fn floating_frame(time: f64, rate: f64) -> f64 {
+    let frame = time * rate
+    let whole = std.f64.round(frame)
+    let tolerance = std.f64.max(whole, 1.0) * (10.0 * 2.220446049250313e-16)
+    if std.f64.abs(frame - whole) <= tolerance { whole } else { frame }
+}
+
+/// `UpdateEffectiveLoopPoints`.
+pub fn BufferSource.update_loop(mut b: BufferSource) {
+    let frames: f64 = 0.0
+    let rate: f64 = 1.0
+    if b.clip is .Some(c) {
+        frames = c.frames.to_f64()
+        rate = c.rate
+    } else {
+        b.virtual_start = 0.0
+        b.virtual_end = 0.0
+        return
+    }
+    let duration = frames / rate
+    b.virtual_start = 0.0
+    b.virtual_end = frames
+    if !b.looping { return }
+    let start = clamp64(b.loop_start, 0.0, duration)
+    let end = if b.loop_end == 0.0 { duration } else { clamp64(b.loop_end, 0.0, duration) }
+    if start < end {
+        if start > 0.0 { b.virtual_start = floating_frame(start, rate) }
+        if end < duration { b.virtual_end = floating_frame(end, rate) }
+    }
+    if b.virtual_start >= b.virtual_end {
+        b.virtual_start = 0.0
+        b.virtual_end = frames
+    }
+}
+
+/// `ClampGrainParameters`; `unit_rate` is whether playbackRate is 1 and detune 0.
+priv fn clamp_grain(mut b: BufferSource, unit_rate: bool) {
+    let duration: f64 = 0.0
+    let rate: f64 = 1.0
+    if b.clip is .Some(c) {
+        rate = c.rate
+        duration = c.frames.to_f64() / c.rate
+    } else {
+        return
+    }
+    b.grain_offset = clamp64(b.grain_offset, 0.0, duration)
+    if !b.duration_given {
+        b.grain_duration = std.f64.INFINITY
+    } else if b.grain_duration < 0.0 {
+        b.grain_duration = 0.0
+    }
+    b.read_index = if unit_rate {
+        frame_nearest(b.grain_offset, rate)
+    } else {
+        b.grain_offset * rate
+    }
+}
+
+priv fn frame_nearest(time: f64, rate: f64) -> f64 { std.f64.round(time * rate) }
+
+pub fn BufferSource.set_clip(mut b: BufferSource, move clip: Option<Clip>, unit_rate: bool) {
+    b.clip = clip
+    if b.grain { clamp_grain(mut b, unit_rate) }
+    b.update_loop()
+    b.read_index = 0.0
+    b.played = 0.0
+}
+
+/// `start(when, offset, duration)`, after the arguments have been checked.
+pub fn BufferSource.start(mut b: BufferSource, when: f64, offset: f64, duration: Option<f64>, unit_rate: bool) {
+    b.grain = true
+    b.duration_given = duration.is_some()
+    b.grain_offset = offset
+    b.grain_duration = duration ?? (if b.clip is .Some(c) { c.frames.to_f64() / c.rate } else { 0.0 })
+    b.sched.start = when
+    clamp_grain(mut b, unit_rate)
+    b.sched.state = SOURCE_SCHEDULED
+}
+
+priv struct Head {
+    read: f64
+    write: u64
+}
+
+priv fn silence(mut out: Bus, from: u64, frames: u64) {
+    for c in 0..out.channels {
+        for i in from..from + frames { out.data[c * QUANTUM + i] = 0.0 }
+    }
+}
+
+/// The unit rate path, which copies whole runs of frames.
+priv fn copy_path(mut b: BufferSource, clip: Clip, mem: [Vec<u8>], mut cur: Head, frames: u64, mut out: Bus) {
+    let read = index_of(cur.read)
+    let delta = index_of(b.virtual_end - b.virtual_start)
+    let end = index_of(b.virtual_end)
+    let left = frames
+    while left > 0 {
+        let this = if end > read { std.num.min(end - read, left) } else { 0 }
+        for c in 0..out.channels {
+            let span = clip.channels[c]
+            let base = c * QUANTUM + cur.write
+            for i in 0..this { out.data[base + i] = read_sample(mem, span, read + i) }
+        }
+        cur.write += this
+        read += this
+        left -= this
+        if delta == 0 {
+            b.sched.state = SOURCE_FINISHED
+            break
+        }
+        if read >= end {
+            if !b.looping {
+                silence(mut out, cur.write, left)
+                b.sched.state = SOURCE_FINISHED
+                read = std.num.min(read, clip.frames)
+                break
+            }
+            let over = (read - end) % delta
+            read = end - delta + over
+        }
+    }
+    cur.read = read.to_f64()
+}
+
+priv fn index_of(x: f64) -> u64 { if x >= 0.0 { x.to_u64() } else { 0 } }
+
+priv fn interpolated_path(mut b: BufferSource, clip: Clip, mem: [Vec<u8>], mut cur: Head, rate: f64, frames: u64, mut out: Bus) {
+    let start = b.virtual_start
+    let end = b.virtual_end
+    let delta = end - start
+    let last_index = clip.frames - 1
+    let at = cur.read
+    for i in 0..frames {
+        let remaining = frames - i - 1
+        let i0 = index_of(at)
+        let factor = at - i0.to_f64()
+        let i1 = i0 + 1
+        if b.looping && i0.to_f64() < end && i1.to_f64() >= end {
+            let wrapped: f64 = start
+            if delta >= 1.0 {
+                wrapped = at + 1.0 - delta
+            } else if delta > 0.0 {
+                wrapped = start + (at + 1.0 - start) % delta
+            }
+            i1 = index_of(wrapped)
+        } else if i1 >= clip.frames {
+            i1 = i0
+        }
+        i0 = std.num.min(i0, last_index)
+        i1 = std.num.min(i1, last_index)
+        for c in 0..out.channels {
+            let span = clip.channels[c]
+            let value: f32 = 0.0
+            if span.present {
+                let sample: f64 = 0.0
+                if i0 == i1 && i0 >= 1 {
+                    let s1 = read_sample(mem, span, i0 - 1).to_f64()
+                    let s2 = read_sample(mem, span, i0).to_f64()
+                    sample = s2 + (s2 - s1) * factor
+                } else {
+                    let s1 = read_sample(mem, span, i0).to_f64()
+                    let s2 = read_sample(mem, span, i1).to_f64()
+                    sample = (1.0 - factor) * s1 + factor * s2
+                }
+                value = sample.to_f32()
+            }
+            out.data[c * QUANTUM + cur.write] = value
+        }
+        cur.write += 1
+        at += rate
+        if delta <= 0.0 {
+            b.sched.state = SOURCE_FINISHED
+            break
+        }
+        if rate >= 0.0 && at >= end {
+            if !b.looping {
+                silence(mut out, cur.write, remaining)
+                b.sched.state = SOURCE_FINISHED
+                at = std.f64.min(at, clip.frames.to_f64())
+                break
+            }
+            at = end - delta + (at - end) % delta
+        } else if rate < 0.0 && at < start {
+            if !b.looping {
+                silence(mut out, cur.write, remaining)
+                b.sched.state = SOURCE_FINISHED
+                at = std.f64.max(0.0, at)
+                break
+            }
+            at = start + delta - (start - at) % delta
+        }
+    }
+    cur.read = at
+}
+
+/// Renders one quantum. `playback_rate` and `detune` are the quantum's k-rate values.
+pub fn BufferSource.render(mut b: BufferSource, mem: [Vec<u8>], clock: Clock, playback_rate: f32, detune: f32, mut out: Bus) {
+    let clip_rate: f64 = 0.0
+    let clip_frames: u64 = 0
+    if b.clip is .Some(c) {
+        clip_rate = c.rate
+        clip_frames = c.frames
+    } else {
+        out.clear()
+        if b.sched.state != SOURCE_UNSCHEDULED { b.sched.state = SOURCE_FINISHED }
+        return
+    }
+    let w = window(mut b.sched, clock, mut out)
+    if w.frames == 0 {
+        out.clear()
+        return
+    }
+    let delta = b.virtual_end - b.virtual_start
+    let rate = clip_rate / clock.rate * playback_rate.to_f64()
+    rate *= std.f64.pow(2.0, (detune / 1200.0).to_f64())
+    rate = clamp64(rate, -1024.0, 1024.0)
+    if rate != rate || std.f64.abs(rate) > delta {
+        out.clear()
+        return
+    }
+    silence(mut out, 0, w.offset)
+    let index = b.read_index
+    let frames = w.frames
+    let write = w.offset
+    let length = clip_frames.to_f64()
+    if rate >= 0.0 {
+        if b.looping && index >= b.virtual_end {
+            index = std.f64.min(b.virtual_start, length - 1.0)
+            b.read_index = index
+        }
+        if w.start_offset < 0.0 && rate != 0.0 {
+            let skipped = std.f64.abs(w.start_offset * rate)
+            index += skipped
+            b.played += skipped
+        }
+    } else {
+        if b.looping && index < b.virtual_start {
+            index = b.virtual_start
+            b.read_index = index
+        }
+        if w.start_offset < 0.0 {
+            let skipped = std.f64.abs(w.start_offset * rate)
+            index -= skipped
+            b.played += skipped
+        }
+        while frames > 0 && index >= length {
+            for c in 0..out.channels { out.data[c * QUANTUM + write] = 0.0 }
+            write += 1
+            index += rate
+            frames -= 1
+        }
+    }
+    let stopping = false
+    if b.duration_given {
+        let left = b.grain_duration * clip_rate - b.played
+        if left <= 0.0 {
+            frames = 0
+            stopping = true
+        } else if rate != 0.0 {
+            let until = std.f64.ceil(left / std.f64.abs(rate))
+            if until < frames.to_f64() {
+                frames = index_of(until)
+                stopping = true
+            }
+        }
+    }
+    if !b.looping && ((rate >= 0.0 && index >= length) || (rate < 0.0 && index < 0.0)) {
+        index = clamp64(index, 0.0, length)
+        frames = 0
+        stopping = true
+    }
+    let cur = Head { read: index, write: write }
+    let whole = rate == 1.0 && index == std.f64.floor(index) && delta == std.f64.floor(delta)
+        && b.virtual_end == std.f64.floor(b.virtual_end)
+    if b.clip is .Some(c) {
+        if clip_frames == 0 {
+            silence(mut out, write, frames)
+            cur.write += frames
+        } else if whole {
+            copy_path(mut b, c, mem, mut cur, frames, mut out)
+        } else {
+            interpolated_path(mut b, c, mem, mut cur, rate, frames, mut out)
+        }
+    }
+    out.silent = false
+    if rate != 0.0 { b.played += (cur.write - w.offset).to_f64() * std.f64.abs(rate) }
+    if stopping {
+        let limit = w.offset + w.frames
+        if limit > cur.write { silence(mut out, cur.write, limit - cur.write) }
+        b.sched.state = SOURCE_FINISHED
+    }
+    b.read_index = cur.read
+}
