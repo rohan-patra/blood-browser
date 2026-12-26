@@ -138,6 +138,7 @@ priv fn retire_frame(mut h: Host, n: base.NodeId) {
     let held = !h.parked[child].view.scripts.loaded && !(h.parked[child].view.phase is .Failed)
     if held && h.view.pending > 0 { h.view.pending -= 1 }
     h.parked[child].view.retired = true
+    cv_document_gone(mut h, child)
     stop_workers_of(mut h, child)
     h.scheduler.alarms.retain { a => a.doc != child }
     let _ = h.view.frame_pictures.remove(n.ix)

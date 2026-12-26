@@ -211,6 +211,14 @@ pub fn Context.release(mut g: Context) {
     g.room = room
     g.lost = true
 }
+/// Lost for good, with no drawing buffer: the document of its canvas went.
+pub fn Context.discard(mut g: Context) {
+    if !g.lost {
+        g.release()
+        g.error = 37442
+    }
+    g.target = Target {}
+}
 pub fn Context.antialiased(g: Context) -> bool { g.target.multi > 1 }
 pub fn Context.resize(mut g: Context, width: u32, height: u32) {
     let w = std.num.max(1u32,width)

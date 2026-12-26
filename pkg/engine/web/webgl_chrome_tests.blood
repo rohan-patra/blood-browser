@@ -556,3 +556,91 @@ test "with a Chrome profile, an immutable texture is complete by the levels it a
         }
     }
 }
+
+/// Untouched pixels take no memory, so these fill the canvas budget without filling the machine.
+priv const HOLD: str = """
+function make(doc, n, size = 4096) {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+        const c = doc.createElement('canvas'); c.width = c.height = size;
+        const x = c.getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 1, 1); out.push(x);
+    }
+    return out;
+}
+function has(x) { return x.getImageData(0, 0, 1, 1).data[3] }
+function held(n) { const own = make(document, n); const got = own.map(has).join(); for (const x of own) x.canvas.width = 0; return got }
+"""
+
+priv fn budget_page() -> Page fails { std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    p.host.tools.browser = true
+    let _ = p.set_content("<body></body>", "https://a.test/")
+    move p
+}
+
+test "the canvases of a removed or navigated frame give their memory back" {
+    for how in ["f.remove()", "f.srcdoc = '<p>next'"] {
+        let p = budget_page()?
+        defer p.close()
+        p.wait(.Load, 1000)?
+        let _ = p.evaluate(HOLD)?
+        assert p.evaluate("""
+            var f = document.createElement('iframe'); document.body.appendChild(f);
+            var d = f.contentDocument, inside = make(d, 6);
+            var g = d.createElement('canvas').getContext('webgl');
+            g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT);
+            held(6)
+            """)? == "\"255,0,0,0,0,0\""
+        let _ = p.evaluate(how)?
+        p.wait(.Function("true"), 1000)?
+        assert p.evaluate("held(6)")? == "\"255,255,255,255,255,255\""
+        // As Chrome: the old pixels are gone and the context is lost for good.
+        assert p.evaluate("[has(inside[0]), g.isContextLost(), g.getError(), g.getError(), g.getParameter(g.MAX_TEXTURE_SIZE), g.drawingBufferWidth].join()")? == "\"0,true,37442,0,,0\""
+    }
+}
+
+test "a canvas nothing can reach gives its memory back, and one in the document keeps its pixels" {
+    for profile in [false, true] {
+        let p = budget_page()?
+        defer p.close()
+        p.host.tools.browser = profile
+        p.wait(.Load, 1000)?
+        let _ = p.evaluate(HOLD)?
+        assert p.evaluate("""
+            var shown = make(document, 1, 64)[0], kept = make(document, 1, 64)[0].canvas;
+            document.body.appendChild(shown.canvas); shown = null;
+            var got = [];
+            for (let i = 0; i < 12; i++) got.push(has(make(document, 1)[0]));
+            got.join() + ' ' + has(document.querySelector('canvas').getContext('2d')) + ' ' + has(kept.getContext('2d'))
+            """)? == "\"255,255,255,255,255,255,255,255,255,255,255,255 255 255\""
+        assert p.evaluate("""
+            var got = [];
+            for (let i = 0; i < 12; i++) {
+                const c = document.createElement('canvas'); c.width = c.height = 4096;
+                const g = c.getContext('webgl', { depth: false, antialias: false });
+                got.push(g !== null && !g.isContextLost());
+            }
+            got.every(x => x)
+            """)? == "true"
+    }
+}
+
+test "with a Chrome profile, a canvas doesn't grow past the page's budget" {
+    let p = budget_page()?
+    defer p.close()
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(HOLD)?
+    // 400 MiB held: one canvas may still grow to 64 MiB, a second may not.
+    assert p.evaluate("""
+        var full = make(document, 6), more = make(document, 1, 2048), a = make(document, 1, 16)[0], b = make(document, 1, 16)[0];
+        for (const x of [a, b]) { x.canvas.width = 4096; x.canvas.height = 4096; x.fillRect(0, 0, 1, 1) }
+        [has(a), has(b)].join()
+        """)? == "\"255,0\""
+    // The drawing buffer would fit beside 400 MiB, but not with the canvas it belongs to.
+    assert p.evaluate("""
+        a.canvas.width = 0;
+        var g = document.createElement('canvas').getContext('webgl', { depth: false, antialias: false });
+        g.canvas.width = 4096; g.canvas.height = 4096;
+        [g.isContextLost(), g.getError()].join()
+        """)? == "\"true,37442\""
+}
