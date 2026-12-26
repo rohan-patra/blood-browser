@@ -76,16 +76,6 @@ priv fn plain_report(mut rt: js.Runtime, settings: webgl.Attributes) -> js.Value
     gl_set(mut rt,v,"powerPreference",pref)
     v
 }
-/// The two context interfaces are lazy globals. The others appear when one of their objects is first made.
-priv fn plain_globals(mut rt: js.Runtime, m: u32) {
-    for id in 9u32..11 {
-        let name = GL_TYPES[id]
-        let key = rt.key(name)
-        let get = rt.new_native(m,1100+id,"get $name",0)
-        let set = rt.new_native(m,1200+id,"set $name",1)
-        let _ = rt.ordinary_define(rt.global().ix(),key,js.Desc.accessor(get,set,js.CONFIGURABLE))
-    }
-}
 priv fn plain_prototype(mut rt: js.Runtime, id: u32) -> js.Value {
     let key: u16 = 65000+id.to_u16()
     if rt.host.bindings.singletons.lookup(key) is .Some(proto) { return proto }

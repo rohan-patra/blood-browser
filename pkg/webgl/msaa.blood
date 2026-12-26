@@ -19,9 +19,6 @@ priv fn average(mut to: [u8], from: [u8], pix: u32) {
         to[pix.to_u64()*4+j] = ((a+b+1)/2).to_u8()
     }
 }
-priv fn resolve(mut t: Target, pix: u32) {
-    average(mut t.resolved,t.color,pix)
-}
 /// A multisampled buffer's colours as one sample per pixel.
 priv fn resolved_color(t: Target) -> Vec<u8> {
     let n = t.w.to_u64()*t.h.to_u64()
@@ -176,7 +173,7 @@ priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0
                             if !t.more.is_empty() { planes(mut t,s,p,m,at,j) }
                         }
                     }
-                    if passed && !t.resolved.is_empty() && writes(t,s) { resolve(mut t,pix) }
+                    if passed && !t.resolved.is_empty() && writes(t,s) { average(mut t.resolved,t.color,pix) }
                 }
             }
             tx += 2

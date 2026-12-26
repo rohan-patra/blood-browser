@@ -350,7 +350,7 @@ priv fn clear(mut t: Target, s: State, mask: u32, until: u64) {
         if written && !whole && !t.resolved.is_empty() {
             for y in r[1].to_u32()..r[3].to_u32() {
                 if late(until) { return }
-                for x in r[0].to_u32()..r[2].to_u32() { resolve(mut t,y*t.w+x) }
+                for x in r[0].to_u32()..r[2].to_u32() { average(mut t.resolved,t.color,y*t.w+x) }
             }
         }
     }
@@ -372,9 +372,7 @@ priv fn fill_rows(mut out: [u8], r: [i32;4], w: u32, per: u32, px: [u8;4], until
     }
 }
 priv fn clear_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, r: [i32;4], w: u32, multi: u32, until: u64) {
-    let c = s.clear
-    if format.srgb { for j in 0..3 { c[j] = to_srgb(c[j]) } }
-    let rgba = [byte(c[0]),byte(c[1]),byte(c[2]),byte(c[3])]
+    let rgba = clear_bytes(format,false,s)
     let channels = if opaque { 3 } else { format.channels }
     let bytes = !color.is_empty()
     let floats = !fp.is_empty()

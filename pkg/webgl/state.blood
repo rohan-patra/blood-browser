@@ -230,7 +230,7 @@ priv const DRAW_ALLOWANCE: u64 = 2400000000
 /// Whether a sampler of the program reads a level of a texture that is attached to the framebuffer drawn
 /// into. As Chrome, layers and cube faces aren't told apart, and draw buffers that aren't written count too.
 priv fn feeds_back(g: Context, f: Frame) -> bool {
-    let attached = [f.color,f.depth,f.stencil,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4]]
+    let attached = attachments_of(f)
     let p: view Program = g.programs[g.program]
     if !p.linked { return false }
     for i in 0..p.uniforms.len() {

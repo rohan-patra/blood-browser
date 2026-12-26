@@ -264,18 +264,11 @@ priv fn cv_peer(rt: js.Runtime, doc: u32) -> Option<u64> {
     if pos.to_u64() >= rt.peer_heaps.len_linear() { return .None }
     .Some(pos.to_u64())
 }
-/// A terminated worker never runs again, so what its WebGL contexts hold goes back now.
+/// A terminated worker never runs again, so what its canvases hold goes back now.
 priv fn cv_retire_workers(mut rt: js.Runtime) {
     for i in 0..rt.host.platform.workers.len() {
         if !rt.host.platform.workers[i].stopped { continue }
-        if cv_peer(rt, rt.host.platform.workers[i].doc) is .Some(pos) { cv_release(mut rt.peer_heaps[pos].host.slots) }
-    }
-}
-priv fn cv_release(mut s: Slots) {
-    for i in 0..s.offscreen_canvas_rendering_context2_d.at.len() {
-        if !s.offscreen_canvas_rendering_context2_d.at[i].ctx.gl.is_empty() {
-            s.offscreen_canvas_rendering_context2_d.at[i].ctx.gl[0].state.release()
-        }
+        if cv_peer(rt, rt.host.platform.workers[i].doc) is .Some(pos) { cv_discard(mut rt.peer_heaps[pos].host.slots) }
     }
 }
 /// The canvases of a document that was removed or navigated away from lose their pixels, and its WebGL

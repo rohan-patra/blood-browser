@@ -53,8 +53,9 @@ priv struct Frames {
 priv fn rb_size(r: Renderbuffer) -> u64 {
     r.target.color.len()+4*(r.target.fp.len()+r.target.depth.len())+r.target.stencil.len()
 }
+/// `both`, WebGL1's depth-stencil point, is last: whoever draws looks at the first eight.
 priv fn attachments_of(f: Frame) -> [Attachment;9] {
-    [f.color,f.depth,f.stencil,f.both,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4]]
+    [f.color,f.depth,f.stencil,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4],f.both]
 }
 /// Whether any framebuffer has this image attached.
 priv fn held_by_framebuffer(g: Context, kind: u32, id: u32) -> bool {
@@ -222,7 +223,7 @@ priv fn status(g: Context, id: u32) -> u32 {
         if points > 1 { return 36061 }
         f = framed(f)
     }
-    let attachments = [f.color,f.depth,f.stencil,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4]]
+    let attachments = attachments_of(f)
     let w: u32 = 0
     let h: u32 = 0
     let samples: i64 = -1
@@ -252,7 +253,7 @@ priv fn status(g: Context, id: u32) -> u32 {
         // One image under two colour attachments.
         for i in 0u32..j {
             let b = attachments[i]
-            if i != 1 && i != 2 && b.id == a.id && b.kind == a.kind && b.key == a.key && b.layer == a.layer { twice = true }
+            if i != 1 && i != 2 && same_image(b,a) { twice = true }
         }
     }
     // Depth and stencil have to be one image.
@@ -293,7 +294,7 @@ priv fn put_color(mut g: Context, a: Attachment, w: u32, h: u32, move color: Vec
 /// Takes the storage of the attachments for drawing on it, or lends a copy of one layer.
 priv fn target_in(mut g: Context, f: Frame) -> Target {
     let t = Target { skip:(f.draws & 1) == 0 }
-    let attachments = [f.color,f.depth,f.stencil,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4]]
+    let attachments = attachments_of(f)
     for j in 0u32..8 {
         let a = attachments[j]
         if a.id == 0 { continue }

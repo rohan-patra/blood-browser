@@ -91,11 +91,14 @@ priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes, antialiased: b
 priv fn gl_names(mut rt: js.Runtime) {
     let m = rt.add_mod(js.NativeMod { f:gl_dispatch })
     rt.host.bindings.singletons.insert(64999,js.Value.int(m.to_i32()))
-    if !rt.host.tools.browser { plain_globals(mut rt,m); return }
+    let browser = rt.host.tools.browser
     for id in 0u32..GL_TYPES.len().to_u32() {
-        let key = rt.key(GL_TYPES[id])
-        let get = rt.new_native(m,1100+id,"",0)
-        let set = rt.new_native(m,1200+id,"",1)
+        // Without a profile only the context interfaces are lazy; the others appear with their first object.
+        if !browser && id != 9 && id != 10 { continue }
+        let name = GL_TYPES[id]
+        let key = rt.key(name)
+        let get = rt.new_native(m,1100+id,if browser { "" } else { "get $name" },0)
+        let set = rt.new_native(m,1200+id,if browser { "" } else { "set $name" },1)
         let _ = rt.ordinary_define(rt.global().ix(),key,js.Desc.accessor(get,set,js.CONFIGURABLE))
     }
 }
