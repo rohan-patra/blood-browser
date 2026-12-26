@@ -86,6 +86,7 @@ priv fn dimensions(g: Context, a: Attachment, plane: u32) -> (u32,u32) {
         if a.key >= t.levels.len() { return (0,0) }
         let l: view Level = t.levels[a.key]
         let store = l.format.store
+        if l.format.compressed != 0 { return (0,0) }
         let fits = match plane {
             0 => store == 0 || store == 4 || ((store == 1 || store == 2) && l.format.channels != 3 && g.float_color)
             1 => store == 3

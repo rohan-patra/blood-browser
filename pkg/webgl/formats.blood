@@ -12,6 +12,8 @@ priv struct Format {
     kind: u32 = FLOAT
     depth: u32 = 0
     stencil: bool = false
+    /// The compressed format it was uploaded as. Its texels are kept unpacked.
+    compressed: u32 = 0
 }
 priv fn format_of(internal: u32, kind: u32) -> Option<Format> {
     let ints = Format { store:4,kind:INT }

@@ -38,6 +38,8 @@ priv struct Textures {
     row_length: u32 = 0
     skip_rows: u32 = 0
     skip_pixels: u32 = 0
+    /// Compressed formats an extension has turned on, in that order, which is how they are listed.
+    formats: Vec<u32> = []
 }
 priv fn tex_slot(target: u32) -> u32 {
     match target {
@@ -154,9 +156,11 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
         if key >= st.textures[i].levels.len() { return 1282 }
         let l: view Level = st.textures[i].levels[key]
         if x > l.w || y > l.h || z > l.d || x+w > l.w || y+h > l.h || z+d > l.d { return 1281 }
+        if l.format.compressed != 0 { return 1282 }
     } else {
         if st.textures[i].immutable { return 1282 }
         while key >= st.textures[i].levels.len() { st.textures[i].levels.push(Level {}) }
+        if st.formats.contains(u[2]) { return 1282 }
         let .Some(format) = format_of(u[2],kind) else { return 1280 }
         // Integers go with integers and depth with depth.
         if (format.store == 4) != (fmt is 36244 | 33320 | 36248 | 36249) || (format.store == 3) != (fmt == 6402 || fmt == 34041) { return 1282 }
@@ -309,7 +313,9 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
         if g.tex.textures[i].immutable { return error(mut g,1282) }
         let d: u32 = if name == "texStorage2D" { 1 } else { u[5] }
         if !fits(k,u[3],u[4],d) { return error(mut g,1281) }
-        let .Some(format) = format_of(u[2],0) else { return error(mut g,1280) }
+        let squashed = g.tex.formats.contains(u[2])
+        if squashed && (k == 32879 || (block_aligned(u[2]) && (u[3]%4 != 0 || u[4]%4 != 0))) { return error(mut g,1282) }
+        let .Some(format) = (if squashed { Option.Some(compressed_format(u[2])) } else { format_of(u[2],0) }) else { return error(mut g,1280) }
         let faces: u32 = if k == 34067 { 6 } else { 1 }
         for j in 0u32..faces {
             if g.tex.textures[i].levels.len() <= j { g.tex.textures[i].levels.push(Level {}) }
@@ -319,7 +325,10 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
         if code != 0 { return error(mut g,code) }
         g.tex.textures[i].immutable = true
     } else if name == "generateMipmap" {
-        if !g.tex.textures[i].levels.is_empty() && g.tex.textures[i].levels[0].format.store >= 3 { return error(mut g,1282) }
+        if !g.tex.textures[i].levels.is_empty() {
+            let f = g.tex.textures[i].levels[0].format
+            if f.store >= 3 || f.compressed != 0 { return error(mut g,1282) }
+        }
         let code = mip(mut g.tex.textures[i],mut g.bytes,false,14)
         if code != 0 { return error(mut g,code) }
     } else if name == "getTexParameter" {

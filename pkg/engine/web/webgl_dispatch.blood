@@ -235,6 +235,10 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             if i == 1 && name == "bufferData" { args.storage = true }
         }
     }
+    if name.starts_with("compressedTex") && !gl_block_data(mut rt,a,name,settings.two,mut args)? {
+        let _ = gl_run(mut rt,r,"invalidValue",webgl.Args {})
+        return js.UNDEFINED
+    }
     if name == "getBufferSubData" || name == "bufferData" || name == "bufferSubData" {
         let get = name == "getBufferSubData"
         let v = rt.arg(a,if name == "bufferData" { 1 } else { 2 })
