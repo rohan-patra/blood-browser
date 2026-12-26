@@ -34,19 +34,23 @@ priv fn park_page(mut io:Io, ticket:u64) needs { std.sys.Net, std.sys.Poll, std.
     io.ids = Map.new()
     io.sockets = []
     io.permissions = []
-    io.jar = Jar.new()
+    io.jars = []
     io.dirty = []
-    for g in mut io.groups { g.waiting = []; g.dirty = false }
+    // The requests for issuers' certificates went with the jobs: nobody may wait for them.
+    for g in mut io.groups { g.waiting = []; g.dirty = false; g.paused = false }
+    io.issuers.retain({ i => i.done_ns != 0 })
     if !save {
         let key = [0u8;16]
         io.rng.take(mut key)
         let sip = std.crypto.SipKey.from_bytes(key)
         io.dns = blank_dns(sip)
-        io.roots = []
+        io.forget_clients()
         io.groups = []
         io.group_of = std.SecureMap.with_key(sip)
         io.cache = Cache.new(io.config.cache_bytes,"")
         io.hint_prefs = []
+        io.issuers = []
+        io.intermediates = []
     }
     io.parked = if save { ticket } else { 0 }
 }
@@ -91,6 +95,7 @@ pub fn next_page(mut h:Handle, config:Config, previous:u64) -> Option<bool>
             h.seed = seed
             h.epoch_ms = page_ms(config)
             h.epoch_ns = std.perf.now_ns()
+            h.who = .Some(Identity { profile: config.profile.clone(), user_agent: config.user_agent.clone() })
             return .Some(bytes[0] == 1)
         }
     }

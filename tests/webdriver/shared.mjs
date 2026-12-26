@@ -18,9 +18,19 @@ try {
   const open = async (url) => {
     const ws = new WebSocket(url), wait = new Map(), events = []; let n = 0;
     await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
-    ws.onmessage = ({ data }) => { const v = JSON.parse(data); if (v.id) wait.get(v.id)(v); else events.push(v); };
+    ws.onmessage = ({ data }) => {
+      let v; try { v = JSON.parse(data); } catch { return; }
+      if (!Number.isSafeInteger(v?.id)) { events.push(v); return; }
+      const pending = wait.get(v.id);
+      if (typeof pending !== 'function') return;
+      wait.delete(v.id);
+      pending(v);
+    };
     const closed = new Promise((ok) => { ws.onclose = ok; });
-    const send = (method, params = {}) => new Promise((ok, no) => { wait.set(++n, (v) => (v.error ? no(Error(`${method}: ${JSON.stringify(v)}`)) : ok(v.result))); ws.send(JSON.stringify({ id: n, method, params })); });
+    const send = (method, params = {}) => new Promise((ok, no) => {
+      wait.set(++n, (v) => (v.error ? no(Error(`${method}: ${JSON.stringify(v)}`)) : ok(v.result)));
+      ws.send(JSON.stringify({ id: n, method, params }));
+    });
     const call = async (context, functionDeclaration) => { const r = await send('script.callFunction', { functionDeclaration, awaitPromise: true, target: { context } }); return r.result?.value ?? r; };
     return { events, send, call, closed, ws };
   };
@@ -48,6 +58,12 @@ try {
   assert.deepEqual(created(two).map((c) => c.parent === null), [true, false, false]);
   assert.equal(created(two)[2].parent, created(two)[1].context);
   for (const c of [one, two]) assert.deepEqual(c.events.filter((e) => e.method === 'log.entryAdded').map((e) => e.params.text), ['early']);
+
+  // The tabs are there already, so a client can't have the browser be another one.
+  const other = await open(lines[2] + '/session');
+  await assert.rejects(other.send('session.new', { capabilities: { alwaysMatch: { 'blood:profile': 'chrome_120' } } }), /session not created.*--profile/);
+  assert.equal((await other.send('session.new', { capabilities: { firstMatch: [{ 'blood:profile': 'chrome_120' }, { 'blood:profile': 'none' }] } })).capabilities.browserVersion, '151.0.0.0');
+  await other.send('session.end');
 
   // Over DevTools it's the same browser as well.
   const cdp = await open(lines[1]); const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });

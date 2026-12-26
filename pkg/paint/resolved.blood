@@ -4,7 +4,7 @@
 namespace paint
 
 priv fn resolved(st: css.Styles, i: u32, key: u16) -> Option<view css.Val> from { st } {
-    if i < st.resolved.len() { return st.resolved[i].props.get_view(key) }
+    if i < st.resolved.len() { return st.resolved[i].value_view(key) }
     .None
 }
 
@@ -206,7 +206,7 @@ priv fn lower_paint(st: css.Styles, ix: u32) -> Option<css.ComputedStyle> {
     if ix >= st.resolved.len() || ix >= st.pool.len() { return .None }
     let auto_outline = resolved(st,ix,css.prop.OUTLINE_STYLE) is .Some(css.Val.Kw(css.kw.AUTO))
     let needed = auto_outline
-    for key in st.resolved[ix].props.keys_view() {
+    for key in st.resolved[ix].keys_view() {
         if key is css.prop.TRANSFORM | css.prop.TRANSLATE | css.prop.SCALE | css.prop.ROTATE | css.prop.FILTER
             | css.prop.BACKGROUND_IMAGE | css.prop.MASK_IMAGE | css.prop.BOX_SHADOW | css.prop.MIX_BLEND_MODE | css.prop.BACKDROP_FILTER { needed = true; break }
     }

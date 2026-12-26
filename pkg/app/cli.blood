@@ -138,6 +138,8 @@ priv struct Batch {
     output: str
     synced: bool
     jar: str = ""
+    /// What the jar file has, by profile.
+    jars: Map<str, Vec<net.Cookie>> = Map.new()
     json: bool
     width: u64
 }
@@ -244,7 +246,10 @@ priv fn parse_batch(what: What, args: Vec<str>) -> Batch needs { std.sys.Fs, std
         b.job.session_jar = .Some([])
         if std.sys.Fs.exists(jar)? {
             let bytes = std.sys.Fs.read(jar)?
-            b.job.session_jar = .Some(std.json.decode_bytes<Vec<net.Cookie>>(bytes) ?? fail bad("invalid cookie jar"))
+            b.jars = read_jar_file(bytes) ?? fail bad("invalid cookie jar")
+            let kept: Vec<net.Cookie> = []
+            if b.jars.get_view(b.job.profile) is .Some(list) { kept = list.to_owned() }
+            b.job.session_jar = .Some(move kept)
         }
     }
     b.jar = move jar
@@ -255,7 +260,10 @@ priv fn command(args: Vec<str>, entered: u64) -> u8 needs { std.sys.Host, std.ta
     let cmd = args.get(0) ?? "help"
     match cmd {
         "version" | "--version" | "-V" => { std.sys.Stdio.write_out("blood-browser $VERSION\n")?; return 0 }
-        "serve" => return serve(config(cli.matches(service_spec(), args.slice(1, args.len()))?)?)?
+        "serve" => {
+            if std.os.target() is .Windows { std.sys.Stdio.eprintln("blood-browser: serve is not available in the experimental Windows build"); return 2 }
+            return serve(config(cli.matches(service_spec(), args.slice(1, args.len()))?)?)?
+        }
         "reference" => { std.sys.Stdio.write_out(reference_json())?; return 0 }
         "doctor" => return doctor()?
         "profiles" => {
@@ -275,7 +283,9 @@ priv fn command(args: Vec<str>, entered: u64) -> u8 needs { std.sys.Host, std.ta
         if out.ok() && !jar.is_empty() {
             let .Some(cookies) = out.session_jar else { fail bad("could not save cookie jar") }
             let f = std.sys.AtomicFile.create(jar, 384)?
-            f.write_all(std.json.encode<Vec<net.Cookie>>(cookies)) catch {
+            let lists = b.jars.clone()
+            lists.insert(b.job.profile.clone(), cookies.clone())
+            f.write_all(jar_file(lists)) catch {
                 err => { f.abort(); fail err }
             }
             f.commit()?
@@ -286,6 +296,20 @@ priv fn command(args: Vec<str>, entered: u64) -> u8 needs { std.sys.Host, std.ta
         // of the service and out of the usual JSON duration fields.
         if b.job.timings && std.sys.Env.var("BLOOD_TRACE_CLI") == .Some("1") {
             std.sys.Stdio.eprintln("cli-ns $entered ${std.perf.now_ns()}")
+        }
+        return code
+    }
+    if std.os.target() is .Windows {
+        let code:u8 = 0
+        for i in 0..b.urls.len() {
+            let job = b.job.clone()
+            job.url = b.urls[i].clone()
+            // Unlike Unix workers, the in-process renderer cannot be killed at the deadline.
+            // Discard a late result even if encoding finished successfully.
+            let deadline = std.perf.now_ns() + job.timeout_ms * 1_000_000
+            let out = render(job)
+            if std.perf.now_ns() >= deadline { out = Output.failed(.Timeout, "page deadline exceeded") }
+            code = std.num.max(code, emit(b, i + 1, move out)?)
         }
         return code
     }

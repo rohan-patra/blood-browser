@@ -84,6 +84,8 @@ priv struct Group {
     old_way: bool = false
     /// Waits for an issuer's certificate; no use in connecting before.
     paused: bool = false
+    root_pending: bool = false
+    root_attempts: Vec<[u8; 32]> = []
 }
 
 priv struct DnsWait { look: Lookup, fd: Vec<std.os.Fd>, live: bool }
@@ -105,8 +107,15 @@ pub linear struct Io {
     open: u64
     dns: Dns
     lookups: Vec<DnsWait>
+    /// One TLS client for each profile that connected, and their names in the same order.
     roots: Vec<tls12.Client>
-    jar: Jar
+    client_names: Vec<str> = []
+    /// Certificates fetched from issuers, for clients made later.
+    intermediates: Vec<Vec<u8>> = []
+    /// Cookies are kept by profile: a change of identity must not take them along to link the
+    /// two. One entry for each profile that had any to do with cookies.
+    jars: Vec<ProfileJar> = []
+    root_checks: Vec<RootCheck>
     cache: Cache
     /// What each origin's `Accept-CH` asked for, the least recently said first.
     hint_prefs: Vec<(str, u64)> = []
@@ -121,6 +130,24 @@ pub linear struct Io {
     next: u64
     net_in: std.bytes.Bytes
     quit: bool
+}
+
+priv struct ProfileJar { profile: str, jar: Jar }
+
+/// Where the jar of `profile` is in `jars`; an empty one is made for a profile new to them.
+pub fn Io.jar_of(mut io: Io, profile: str) -> u64 {
+    for i in 0..io.jars.len() { if io.jars[i].profile == profile { return i } }
+    io.jars.push(ProfileJar { profile: net.own(profile), jar: Jar.new() })
+    io.jars.len() - 1
+}
+
+/// The jar of the profile now: where a client's commands and a page's scripts go.
+pub fn Io.current_jar(mut io: Io) -> u64 { io.jar_of(io.config.profile) }
+
+priv fn Io.replace_cookies(mut io: Io, profile: str, list: Vec<net.Cookie>) {
+    let k = io.jar_of(profile)
+    io.jars[k].jar.clear()
+    for i in 0..list.len() { io.jars[k].jar.put(list[i].clone(), io.unix) }
 }
 
 /// Random bytes from the system, taken in blocks.
@@ -155,14 +182,14 @@ pub fn Io.random4(mut io: Io) -> [u8; 4] needs { std.sys.Random } {
 /// Start the I/O thread, run `body` with the page's end of it, and join. `body` must close the
 /// handle, which the compiler checks.
 pub fn with_io<R>(config: net.Config, body: (move net.Handle) -> R) -> R
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks, std.sys.Process } {
     with_io_prepared(config, { => () }, { move io, move empty => body(move io) })
 }
 
 /// Run independent page setup on the main thread while the poller boots.
 /// The job still receives only the ordinary linear handle, after boot.
 pub fn with_io_prepared<T,R>(config: net.Config, prepare: () -> T, body: (move net.Handle,move T) -> R) -> R
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks, std.sys.Process } {
     let settings = host_paths(config)
     let cmds: std.sync.Channel<net.Cmd> = std.sync.Channel.unbounded()
     let evs: std.sync.Channel<net.Event> = std.sync.Channel.unbounded()
@@ -177,7 +204,9 @@ pub fn with_io_prepared<T,R>(config: net.Config, prepare: () -> T, body: (move n
         // Keep a second wake reference so even an early return that disposes
         // of a handle without a Quit cannot leave the worker asleep.
         let wake: Option<std.sys.Waker> = match b.waker { .Some(w) => .Some(w.share()), .None => .None }
-        let r = body(net.Handle.make(move tx, move evs, move b),move prepared)
+        let h = net.Handle.make(move tx, move evs, move b)
+        h.who = .Some(net.Identity { profile: config.profile.clone(), user_agent: config.user_agent.clone() })
+        let r = body(move h,move prepared)
         std.sync.Channel.close(cmds)
         if move wake is .Some(w) { w.wake(); w.release() }
         std.tasks.Task.join_ok(move t)
@@ -191,7 +220,7 @@ pub fn with_io_prepared<T,R>(config: net.Config, prepare: () -> T, body: (move n
 
 /// The thread's body: answer commands until `Quit`.
 pub fn run(config: net.Config, cmds: std.sync.Channel<net.Cmd>, events: std.sync.Sink<net.Event>, boot: std.sync.Channel<net.Boot>)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Process } {
     let _ = run_cycle(config, cmds, events, boot, .None)
 }
 
@@ -199,7 +228,7 @@ pub fn run(config: net.Config, cmds: std.sync.Channel<net.Cmd>, events: std.sync
 /// Report failed boot or poller shutdown to the process supervisor.
 /// `bell` is for a page that waits on a poller of its own.
 pub fn run_cycle(config: net.Config, cmds: std.sync.Channel<net.Cmd>, events: std.sync.Sink<net.Event>, boot: std.sync.Channel<net.Boot>, move bell: Option<net.Bell>) -> bool
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Process } {
     match move (try io_open(config, events, boot)) {
         .Ok(io) => {
             let left = io
@@ -256,8 +285,8 @@ priv fn io_open(config: net.Config, events: std.sync.Sink<net.Event>, boot: std.
         groups: [], group_of: std.SecureMap.with_key(sip), dirty: []
         conns: Vec.new_linear<Conn>(), free_conns: [], open: 0
         dns: blank_dns(sip), lookups: Vec.new_linear<DnsWait>()
-        roots: []
-        jar: Jar.new(), cache: Cache.new(config.cache_bytes, config.cache_dir), sockets: []
+        roots: [], root_checks: Vec.new_linear<RootCheck>()
+        cache: Cache.new(config.cache_bytes, config.cache_dir), sockets: []
         rng: move rng, now: std.sys.Clock.now(), unix: std.sys.Clock.wall().ns / 1_000_000_000, next: 0
         net_in: std.bytes.Bytes.with_capacity(65_536), quit: false
     }
@@ -288,9 +317,10 @@ priv fn refuse_all(cmds: std.sync.Channel<net.Cmd>, events: std.sync.Sink<net.Ev
     }
 }
 
-pub fn Io.close(move io: Io) needs { std.sys.Net, std.sys.Poll } {
+pub fn Io.close(move io: Io) needs { std.sys.Net, std.sys.Poll, std.sys.Process } {
     for i in 0..io.conns.len_linear() { io.conn_shut(i.to_u32(), true) }
-    let Io { events, bell, poller, conns, lookups, .. } = move io
+    let Io { events, bell, poller, conns, lookups, root_checks, .. } = move io
+    Vec.drain_with(move root_checks, { move item => { let RootCheck { child, .. } = move item; child.abort() } })
     Vec.drain_with(move conns, { move c => c.discard() })
     Vec.drain_with(move lookups, { move l => { let DnsWait { fd, .. } = move l; Vec.drain_with(move fd, { move f => std.sys.Net.close_quiet(move f) }) } })
     let _ = try std.sys.Poll.close(mut poller)
@@ -299,9 +329,10 @@ pub fn Io.close(move io: Io) needs { std.sys.Net, std.sys.Poll } {
 }
 
 priv fn io_loop(mut io: Io, cmds: std.sync.Channel<net.Cmd>)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Process } {
     let evs: Vec<std.sys.PollEvent> = []
     while true {
+        if !io.root_checks.is_empty_linear() { io.poll_roots() }
         io.settle()
         io.now = std.sys.Clock.now()
         let wait: Option<u64> = if io.next == std.u64.MAX { .None } else { .Some(if io.next > io.now { io.next - io.now } else { 0 }) }
@@ -408,19 +439,32 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             io.emit(.Cookies { id, text: move text })
         }
         .PutCookies(lines) => {
+            let k = io.current_jar()
             for i in 0..lines.len() {
-                if (try std.url.parse(lines[i].0)).ok() is .Some(u) { io.jar.set_line(u, lines[i].1, CookieFrom.Http, .Same, true, io.unix) }
+                if (try std.url.parse(lines[i].0)).ok() is .Some(u) { io.jars[k].jar.set_line(u, lines[i].1, CookieFrom.Http, .Same, true, io.unix) }
             }
+        }
+        .AnsweredCookie { who, url, line } => {
+            let k = if who is .Some(w) { io.jar_of(w.profile) } else { io.current_jar() }
+            if (try std.url.parse(url)).ok() is .Some(u) { io.jars[k].jar.set_line(u, line, CookieFrom.Http, .Same, true, io.unix) }
         }
         .RestoreHttp(text) => restore_session(mut io, text)
         .SnapshotHttp(id) => {
             let bytes = snapshot_session(io)
             io.emit(.Done { id, bytes: move bytes })
         }
-        .AllCookies(id) => { let all = io.jar.all(io.unix); io.emit(.CookieList { id, cookies: move all }) }
-        .LoadCookies(list) => { for i in 0..list.len() { io.jar.put(list[i].clone(), io.unix) } }
+        .AllCookies(id) => {
+            let k = io.current_jar()
+            let all = io.jars[k].jar.all(io.unix)
+            io.emit(.CookieList { id, cookies: move all })
+        }
+        .LoadCookies(list) => {
+            let k = io.current_jar()
+            for i in 0..list.len() { io.jars[k].jar.put(list[i].clone(), io.unix) }
+        }
+        .ReplaceCookies { profile, list } => io.replace_cookies(profile, list)
         .ClearHttp => io.cache = Cache.new(io.config.cache_bytes, io.config.cache_dir)
-        .ClearCookies => io.jar.clear()
+        .ClearCookies => { let k = io.current_jar(); io.jars[k].jar.clear() }
         .ReadFile { id, path } => {
             match move (try std.sys.Fs.read_regular_bounded(path, 268435456)) {
                 .Ok(bytes) => io.emit(.Done { id, bytes: std.bytes.Bytes.into_vec(move bytes) })
@@ -466,7 +510,7 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
                     io.conn_fail(i.to_u32(), .Aborted, "certificate policy changed")
                 }
             }
-            io.roots.clear()
+            io.forget_clients()
             io.cache = Cache.new(io.config.cache_bytes, "")
             io.config.insecure = ignore
         }

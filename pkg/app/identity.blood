@@ -15,6 +15,9 @@ priv fn profile_named(name: str) -> str fails { ApiError } {
 /// wire and as `navigator.userAgent` says it.
 priv fn wire_agent(name: str, agent: str) -> str { net.user_agent_of(net.Config { profile: base.own(name), user_agent: base.own(agent) }) }
 
+/// The Chrome version automation clients are told: the full one of the profile, as Chrome does it.
+priv fn browser_version(name: str) -> str { if profile.find(name) is .Some(p) { p.full_version() } else { "151.0.0.0" } }
+
 /// Every profile, and what "chrome" alone stands for.
 priv fn profiles_json() -> str {
     let all: Vec<str> = []

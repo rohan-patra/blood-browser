@@ -110,6 +110,7 @@ priv fn tool_validate(t: Tool, args: std.json.Value) -> str {
     for k in j_keys(args) {
         if k.ends_with("!") || !fields.contains(k) && !fields.contains("$k!") { return "Unknown argument. Check tools/list for the accepted fields." }
         let x = j_at(args,k)
+        if k == "profile" && x.is_null() { continue }
         let ty = tool_type(k)
         if ty == "integer" {
             let n = x.as_i64() ?? return "Expected integer: $k."

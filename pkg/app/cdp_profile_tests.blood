@@ -1,0 +1,406 @@
+namespace app
+
+/// Answers until asked to quit. Every page says which `User-Agent` asked for it.
+priv fn agent_server(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    loop {
+        let conn = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move conn) }
+        let got = std.bytes.Bytes.new()
+        loop {
+            if std.sys.Net.recv_upto(conn, mut got, 4096)? == 0 { break }
+            if std.text.from_utf8_lossy(got).contains("\r\n\r\n") { break }
+        }
+        let head = std.text.from_utf8_lossy(got).lower()
+        if head.starts_with("get /quit") { return }
+        let from = head.find("user-agent: ") ?? continue
+        let rest = base.own(head[from + 12..])
+        let agent = base.own(rest[..rest.find("\r\n") ?? rest.len()])
+        let reply = if head.starts_with("get /none") {
+            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+        } else {
+            let body = if head.starts_with("get /echo") { agent.clone() } else { "<!doctype html><body>$agent</body>" }
+            let kind = if head.starts_with("get /file") { "application/octet-stream" } else { "text/html" }
+            "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n$body"
+        }
+        std.sys.Net.send(conn, std.bytes.of_str(reply))?
+    }
+}
+
+/// A window on its own I/O thread, as a page process has one.
+priv fn window_of_test(move io: net.Handle, config: CdpPageConfig) -> (Cdp, web.Page) needs { std.tasks.Tasks } {
+    let p = web.Page.open(move io, web.PageOptions { scripts: true, visuals: false })
+    p.host.tools.identify(config.profile, config.user_agent)
+    p.host.io.tap.mode = .Watch
+    let c = Cdp {
+        id: "target", config: config.clone(), objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { id: "target", doc: 0, loader: "first" })
+    p.host.tools.names.insert(0, "target")
+    let _ = p.set_content("", "about:blank")
+    c.committed(p, 0)
+    (move c, move p)
+}
+
+/// Run until the navigation and what the page asked for are over.
+priv fn drive_page(mut c: Cdp, mut p: web.Page) needs { std.tasks.Tasks } {
+    let quiet: u32 = 0
+    for _ in 0..400 {
+        settle_until(mut c, mut p, true)
+        let _ = p.pump(std.perf.now_ns() + 10_000_000)
+        if c.nav.is_none() && p.host.active == 0 && p.host.io.tap.notes.is_empty() { quiet += 1 } else { quiet = 0 }
+        if quiet > 5 { break }
+    }
+}
+
+priv fn go_to(mut c: Cdp, mut p: web.Page, url: str) needs { std.tasks.Tasks } fails { CdpError } {
+    let _ = navigate(mut c, mut p, 0, url, "", 0, 0)?
+    drive_page(mut c, mut p)
+}
+
+priv fn switch_to(mut c: Cdp, name: str) fails { CdpError } {
+    let v = std.json.Value.parse("{\"profile\":${q(name)}}") ?? .Null
+    let _ = blood_command(mut c, "Blood.setProfile", v)?
+}
+
+priv fn value_of(mut p: web.Page, source: str) -> str needs { std.tasks.Tasks } {
+    let said = p.evaluate(source) ?? "threw"
+    let v = std.json.Value.parse(said) ?? return said
+    base.own(v.as_str() ?? said)
+}
+
+/// What the server sees in a request the document shown makes now.
+priv fn fetched(mut c: Cdp, mut p: web.Page) -> str needs { std.tasks.Tasks } {
+    let _ = value_of(mut p, "globalThis.got = ''; fetch('/echo?' + Math.random()).then(r => r.text()).then(t => { globalThis.got = t }); 0")
+    drive_page(mut c, mut p)
+    value_of(mut p, "globalThis.got")
+}
+
+priv fn wire_of(name: str) -> str { wire_agent(name, "").lower() }
+
+test "a navigation that keeps the old document keeps its identity" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    switch_to(mut c, "chrome_146")?
+                    for kept in ["$site/none", "$site/file", "http://127.0.0.1:1/refused"] {
+                        go_to(mut c, mut p, kept)?
+                        out.push(value_of(mut p, "navigator.userAgent").lower())
+                        out.push(fetched(mut c, mut p))
+                    }
+                    // The change is still waiting, and comes with the next document.
+                    go_to(mut c, mut p, "$site/b")?
+                    out.push(value_of(mut p, "document.body.textContent"))
+                    out.push(value_of(mut p, "navigator.userAgent").lower())
+                    out.push(fetched(mut c, mut p))
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let old = wire_of("")
+        let new = wire_of("chrome_146")
+        assert seen.len() == 9
+        assert seen[0] == old
+        assert seen[1] == old
+        assert seen[2] == old
+        assert seen[3] == old
+        assert seen[4] == old
+        assert seen[5] == old
+        assert seen[6] == new
+        assert seen[7] == new
+        assert seen[8] == new
+    }
+}
+
+test "a page from the history isn't brought back under a waiting profile" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { history_cache: true })
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "globalThis.mark = 'kept'")
+                    go_to(mut c, mut p, "$site/b")?
+                    let (_, at) = p.host.page_history(c.window)
+                    history_to(mut c, mut p, at - 1)?
+                    drive_page(mut c, mut p)
+                    // Without a change it does come back as it was.
+                    out.push(value_of(mut p, "String(globalThis.mark)"))
+                    go_to(mut c, mut p, "$site/c")?
+                    switch_to(mut c, "chrome_146")?
+                    let (_, here) = p.host.page_history(c.window)
+                    history_to(mut c, mut p, here - 1)?
+                    drive_page(mut c, mut p)
+                    out.push(value_of(mut p, "String(globalThis.mark)"))
+                    out.push(value_of(mut p, "document.body.textContent"))
+                    out.push(value_of(mut p, "navigator.userAgent").lower())
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let new = wire_of("chrome_146")
+        assert seen.len() == 4
+        assert seen[0] == "kept"
+        assert seen[1] == "undefined"
+        assert seen[2] == new
+        assert seen[3] == new
+    }
+}
+
+test "a User-Agent the user gave stays theirs across a change of profile, even if it spells ours" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config { user_agent: net.DEFAULT_USER_AGENT }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { user_agent: net.DEFAULT_USER_AGENT })
+                let out: Vec<str> = []
+                try {
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "$site/a")?
+                    out.push(value_of(mut p, "document.body.textContent"))
+                    out.push(value_of(mut p, "navigator.userAgent").lower())
+                    out.push(fetched(mut c, mut p))
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let ours = net.DEFAULT_USER_AGENT.lower()
+        assert seen.len() == 3
+        assert seen[0] == ours
+        assert seen[1] == ours
+        assert seen[2] == ours
+    }
+}
+
+priv fn test_front(args: Vec<str>) -> Front needs { std.sys.Host, std.os.Libc } fails { ApiError, cli.Usage, std.sys.IoError } {
+    Front {
+        cfg: cdp_config(args, "")?, poller: std.sys.Poll.open()?, port: 0, browser_id: "b", by_sid: Map.new(), env: [], scratch: std.bytes.Bytes.zeroed(64)
+    }
+}
+
+/// A page process that hasn't started: what it is told stays where the test can read it.
+priv fn unstarted(id: str) -> Target {
+    Target { id: base.own(id), tab: "", ctx: "c", opener: "", url: "", rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), waiting: true }
+}
+
+priv fn kept_cookie(value: str) -> str {
+    "[{\"name\":\"a\",\"value\":\"$value\",\"domain\":\"a.test\",\"path\":\"/\",\"expires\":4000000000}]"
+}
+
+test "a context keeps each profile's cookies and storage apart" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let f = test_front(["serve"])?
+        f.contexts.push(Context { id: "c", storage: Map.new() })
+        f.targets.push(unstarted("one"))
+        f.targets.push(unstarted("two"))
+        let says = [
+            "{\"op\":\"cookies\",\"profile\":\"\",\"list\":${kept_cookie("plain")}}",
+            "{\"op\":\"storage\",\"profile\":\"\",\"origin\":\"https://a.test\",\"items\":{\"k\":\"plain\"}}",
+            "{\"op\":\"profile\",\"name\":\"chrome_146\"}",
+            "{\"op\":\"cookies\",\"profile\":\"chrome_146\",\"list\":${kept_cookie("other")}}",
+        ]
+        for said in says { page_control(mut f, 0, std.bytes.of_str(said)) }
+        assert f.targets[0].profile == "chrome_146" && f.targets[1].profile == ""
+        assert f.contexts[0].cookies.contains("other") && !f.contexts[0].cookies.contains("plain")
+        assert f.contexts[0].storage.is_empty()
+        assert cookies_text(f, 0, "").contains("plain")
+        // The other page is still the first profile's, and what it says stays there.
+        page_control(mut f, 1, std.bytes.of_str("{\"op\":\"cookies\",\"profile\":\"\",\"list\":${kept_cookie("late")}}"))
+        assert cookies_text(f, 0, "").contains("late")
+        assert cookies_text(f, 0, "chrome_146").contains("other")
+        // Every frame a page is sent says whose it is.
+        let sent = std.text.from_utf8_lossy(f.targets[1].tx)
+        assert sent.contains("\"op\":\"cookies\",\"profile\":\"chrome_146\"")
+        page_control(mut f, 0, std.bytes.of_str("{\"op\":\"profile\",\"name\":\"\"}"))
+        assert f.contexts[0].cookies.contains("late")
+        assert f.contexts[0].storage.lookup("https://a.test") == .Some("{\"k\":\"plain\"}")
+    }
+}
+
+test "a saved user data directory keeps profiles apart and still loads without them" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let file = std.path.join(dir, "blood-profiles-${std.perf.now_ns()}.json")
+        defer { std.sys.Fs.remove(file) ?? () }
+        let f = test_front(["serve"])?
+        f.contexts.push(Context { id: "c", storage: Map.new() })
+        keep_cookies(mut f, 0, "", kept_cookie("plain"))
+        keep_cookies(mut f, 0, "chrome_154", kept_cookie("other"))
+        keep_storage(mut f, 0, "chrome_154", "https://a.test", "{\"k\":\"other\"}")
+        profile_save(f, file)
+        let again = Context { id: "d", storage: Map.new() }
+        profile_load(mut again, file, "chrome_154")
+        assert again.cookies.contains("other") && !again.cookies.contains("plain")
+        assert again.storage.len() == 1
+        assert again.shelf.get_view("") is .Some(s) && s.cookies.contains("plain")
+        // A snapshot from before there were profiles.
+        std.os.save_atomic(file, "{\"cookies\":${kept_cookie("old")},\"storage\":[[\"https://a.test\",{\"k\":\"v\"}]]}")?
+        let old = Context { id: "e", storage: Map.new() }
+        profile_load(mut old, file, "")
+        assert old.cookies.contains("old") && old.storage.len() == 1 && old.shelf.is_empty()
+    }
+}
+
+test "a page keeps what it is told of another profile for when it takes it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let seen: Vec<str> = net.with_io(net.Config {}, { move io =>
+            let (c, p) = window_of_test(move io, CdpPageConfig {})
+            let out: Vec<str> = []
+            let _ = p.set_content("<p>", "https://a.test/")
+            let told = [
+                "{\"op\":\"cookies\",\"profile\":\"chrome_146\",\"list\":${kept_cookie("other")}}",
+                "{\"op\":\"storage\",\"profile\":\"chrome_146\",\"origin\":\"https://a.test\",\"items\":{\"k\":\"other\"}}",
+            ]
+            for said in told { front_says(mut c, mut p, 0, std.json.Value.parse(said) ?? .Null) }
+            let read = "document.cookie + '|' + localStorage.k"
+            out.push(value_of(mut p, read))
+            take_profile(mut c, mut p, net.Identity { profile: "chrome_146" })
+            let _ = p.set_content("<p>", "https://a.test/")
+            out.push(value_of(mut p, read))
+            out.push(std.text.from_utf8_lossy(c.tx))
+            p.close()
+            out
+        })
+        assert seen[0] == "|undefined"
+        assert seen[1] == "a=other|other"
+        assert seen[2].contains("\"op\":\"profile\",\"name\":\"chrome_146\"")
+    }
+}
+
+test "an HTTP session keeps each profile's cookies" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let cfg = config(cli.matches(service_spec(), ["--workers", "1"])?)?
+        let pool = Pool.new(cfg.pool.clone())
+        let s = Server { cfg: move cfg, pool, poller: std.sys.Poll.open()?, scratch: std.bytes.Bytes.new() }
+        defer { s.pool.stop(mut s.poller); std.sys.Poll.close(mut s.poller) ?? () }
+        s.clients.push(empty_client())
+        let c = net.Cookie { name: "a", value: "plain", domain: "a.test", host_only: true }
+        let given: Vec<u64> = []
+        for name in ["", "chrome_146", ""] {
+            let r = ApiRequest { job: Job { what: .Html, profile: base.own(name) }, session: "s" }
+            begin_session(mut s, 0, mut r)?
+            let .Some(jar) = r.job.session_jar else { assert false; return }
+            given.push(jar.len())
+            let got = jar.clone()
+            if got.is_empty() { got.push(c.clone()) }
+            assert save_session(mut s, 0, Output { session_jar: .Some(move got) })
+        }
+        assert given[0] == 0 && given[1] == 0 && given[2] == 1
+    }
+}
+
+test "a cookie jar file keeps each profile's cookies and reads a plain list" {
+    let c = net.Cookie { name: "a", value: "plain", domain: "a.test", host_only: true }
+    let plain = std.json.encode<Vec<net.Cookie>>([c.clone()])
+    let lists = read_jar_file(std.bytes.of_str(plain)) ?? Map.new()
+    assert lists.get_view("") is .Some(l) && l.len() == 1
+    // Without a profile's cookies the file is the list it was.
+    assert jar_file(lists) == plain
+    c.value = "other"
+    lists.insert("chrome_146", [c.clone()])
+    let again = read_jar_file(std.bytes.of_str(jar_file(lists))) ?? Map.new()
+    assert again.get_view("") is .Some(l) && l.len() == 1 && l[0].value == "plain"
+    assert again.get_view("chrome_146") is .Some(l) && l.len() == 1 && l[0].value == "other"
+    assert read_jar_file(std.bytes.of_str("{\"nothing\":1}")) is .None
+}
+
+test "the client hints of a navigation are those of the profile it goes under" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let failed: Vec<str> = []
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { hints_server(listener, port) }
+            failed = net.with_io(net.Config { profile: "chrome_154" }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome_154" })
+                p.host.tools.identify("chrome_154", "")
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/first")?
+                    // What the origin asked of 154 is not asked of 146.
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/first")?
+                    // The page shown is 146's while 154's request goes out, and the other way round.
+                    switch_to(mut c, "chrome_154")?
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/second")?
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "http://localhost:$port/critical-versions")?
+                    // What that answer asked for is kept for 146 alone.
+                    switch_to(mut c, "chrome_154")?
+                    go_to(mut c, mut p, "http://localhost:$port/second")?
+                    switch_to(mut c, "none")?
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/second")?
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/second")?
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /stop HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            seen = std.tasks.Task.join(move server) catch { _ => assert false }
+        }
+        assert failed.is_empty()
+        let first = hints_asked(seen, "127.0.0.1", "/first")
+        let second = hints_asked(seen, "127.0.0.1", "/second")
+        let critical = hints_asked(seen, "localhost", "/critical-versions")
+        assert first.len() == 2 && second.len() == 3 && critical.len() == 2
+        assert hints_field(first[1], "sec-ch-ua").contains("v=\"146\"") && hints_field(first[1], "sec-ch-ua-full-version-list") == "-"
+        let list = "sec-ch-ua-full-version-list"
+        assert hints_field(second[0], "sec-ch-ua").contains("v=\"154\"")
+        assert hints_field(second[0], list).contains("v=\"154.") && !hints_field(second[0], list).contains("v=\"146.")
+        assert hints_field(critical[0], list) == "-"
+        assert hints_field(critical[1], list).contains("v=\"146.") && !hints_field(critical[1], list).contains("v=\"154.")
+        assert hints_field(critical[0], "sec-ch-ua").contains("v=\"146\"") && hints_field(critical[1], "sec-ch-ua").contains("v=\"146\"")
+        let other = hints_asked(seen, "localhost", "/second")
+        assert other.len() == 1 && hints_field(other[0], list) == "-"
+        assert hints_field(second[1], "sec-ch-ua") == "-" && hints_field(second[1], list) == "-"
+        // Coming from no profile, the request still has what 146 was asked for.
+        assert hints_field(second[2], list).contains("v=\"146.")
+    }
+}

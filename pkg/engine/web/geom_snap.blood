@@ -25,8 +25,8 @@ priv fn learn_snaps(mut h: Host) {
     let count = h.view.styles.pool.len()
     if h.view.snaps.epoch != h.view.styles.epoch || h.view.snaps.seen > count { h.view.snaps = SnapStyles { epoch: h.view.styles.epoch } }
     for i in h.view.snaps.seen..std.num.min(count, h.view.styles.resolved.len()) {
-        if h.view.styles.resolved[i].props.get_view(css.prop.SCROLL_SNAP_TYPE) is .Some(_) { h.view.snaps.ports.insert(i.to_u32()) }
-        if h.view.styles.resolved[i].props.get_view(css.prop.SCROLL_SNAP_ALIGN) is .Some(_) { h.view.snaps.areas.insert(i.to_u32()) }
+        if h.view.styles.resolved[i].value_view(css.prop.SCROLL_SNAP_TYPE) is .Some(_) { h.view.snaps.ports.insert(i.to_u32()) }
+        if h.view.styles.resolved[i].value_view(css.prop.SCROLL_SNAP_ALIGN) is .Some(_) { h.view.snaps.areas.insert(i.to_u32()) }
     }
     h.view.snaps.seen = count
 }

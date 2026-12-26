@@ -9,7 +9,7 @@ priv const TRIM_BASELINE:u8 = 16
 /// Trim is local to the block; the choice of text edges inherits.
 priv fn text_trim(s:css.Styles,id:u32) -> u8 {
     if id >= s.resolved.len() { return 0 }
-    let .Some(css.Val.Kw(k)) = s.resolved[id].props.get_view(css.prop.TEXT_BOX_TRIM) else { return 0 }
+    let .Some(css.Val.Kw(k)) = s.resolved[id].value_view(css.prop.TEXT_BOX_TRIM) else { return 0 }
     let trim = match k {
         css.kw.TRIM_START => TRIM_START
         css.kw.TRIM_END => TRIM_END

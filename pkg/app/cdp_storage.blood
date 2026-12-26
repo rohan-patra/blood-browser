@@ -1,15 +1,15 @@
 /// Cookies and `localStorage`, which the pages of a browser context share through the front process.
 namespace app
 
-priv fn load_storage(mut p: web.Page, origin: str, items: std.json.Value) {
+priv fn load_storage(mut p: web.Page, origin: str, items: std.json.Value, who: str) {
     let all: Vec<(str, str)> = []
     for k in j_keys(items) { all.push((k.clone(), j_str(items, k))) }
-    p.host.set_local_storage(origin, all)
+    p.host.set_local_storage(origin, all, who)
 }
 
-/// Give a context's cookies to its pages, except the one they came from.
-priv fn share_cookies(mut f: Front, ctx: u64, from: Option<u64>) needs { std.sys.Poll, Sys } {
-    let msg = "{\"op\":\"cookies\",\"list\":${f.contexts[ctx].cookies}}"
+/// Give a profile's cookies to the pages of its context, except the one they came from.
+priv fn share_cookies(mut f: Front, ctx: u64, from: Option<u64>, who: str) needs { std.sys.Poll, Sys } {
+    let msg = cookies_frame(f, ctx, who)
     let id = f.contexts[ctx].id.clone()
     for i in 0..f.targets.len() {
         if from is .Some(t) && host_of(f, t) == i { continue }
@@ -26,7 +26,7 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
     match method {
         "Storage.getCookies" | "Network.getAllCookies" => {
             let c = context_of(f, s, params)?
-            "{\"cookies\":${f.contexts[c].cookies}}"
+            "{\"cookies\":${cookies_text(f, c, session_profile(f, s, c))}}"
         }
         "Network.getCookies" => {
             let c = context_of(f, s, params)?
@@ -36,13 +36,14 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
             let target = f.sessions[s].target
             let top = if target < f.targets.len() { f.targets[target].url.clone() } else { "" }
             if !given.is_array() { urls.push(top.clone()) }
-            let all = jar_of(f, c)
+            let all = jar_for(f, c, session_profile(f, s, c))
             all.retain { x => urls.any({ u => cookie_applies(x,u,top) }) }
             "{\"cookies\":${cookies_json(all)}}"
         }
         "Storage.setCookies" | "Network.setCookies" | "Network.setCookie" => {
             let c = context_of(f, s, params)?
-            let all = jar_of(f, c)
+            let who = session_profile(f, s, c)
+            let all = jar_for(f, c, who)
             let unix = std.sys.Clock.wall().ns / 1_000_000_000
             let single = method == "Network.setCookie"
             let list = if single { params.clone() } else { j_at(params, "cookies") }
@@ -60,14 +61,15 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
                 if ck.same_site == "None" && !ck.secure { continue }
                 put_cookie(mut all, move ck, unix)
             }
-            f.contexts[c].cookies = cookies_json(all)
-            share_cookies(mut f, c, .None)
+            keep_cookies(mut f, c, who, cookies_json(all))
+            share_cookies(mut f, c, .None, who)
             if single { "{\"success\":true}" } else { "{}" }
         }
         "Storage.clearCookies" | "Network.clearBrowserCookies" => {
             let c = context_of(f, s, params)?
-            f.contexts[c].cookies = "[]"
-            share_cookies(mut f, c, .None)
+            let who = session_profile(f, s, c)
+            keep_cookies(mut f, c, who, "[]")
+            share_cookies(mut f, c, .None, who)
             "{}"
         }
         "Network.deleteCookies" => {
@@ -78,12 +80,13 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
             let path = j_str(params, "path")
             if url == "" && domain == "" { fail cdp_params("At least one of the url and domain needs to be specified") }
             if domain.starts_with(".") { domain = base.own(domain[1..]) }
-            let all = jar_of(f, c)
+            let who = session_profile(f, s, c)
+            let all = jar_for(f, c, who)
             let site = cookie_partition_param(params)?
             let ancestor = j_bool(j_at(params,"partitionKey"),"hasCrossSiteAncestor",false)
             all.retain { x => x.partition != site || x.cross_site_ancestor != ancestor || x.name != name || (path != "" && x.path != path) || !(if domain != "" { x.domain == domain } else { cookie_applies(x,url,site,ancestor) }) }
-            f.contexts[c].cookies = cookies_json(all)
-            share_cookies(mut f, c, .None)
+            keep_cookies(mut f, c, who, cookies_json(all))
+            share_cookies(mut f, c, .None, who)
             "{}"
         }
         _ => fail CdpError { code: E_METHOD, message: "'$method' wasn't found" }
@@ -91,11 +94,11 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
 }
 
 priv fn database_frame(item: web.DatabaseImage) -> str {
-    "{\"op\":\"database\",\"origin\":${q(item.origin)},\"name\":${q(item.name)},\"body\":${q(item.body)}}"
+    "{\"op\":\"database\",\"profile\":${q(item.profile)},\"origin\":${q(item.origin)},\"name\":${q(item.name)},\"body\":${q(item.body)}}"
 }
 
 priv fn database_image(v: std.json.Value) -> web.DatabaseImage {
-    web.DatabaseImage { origin: j_str(v, "origin"), name: j_str(v, "name"), body: j_str(v, "body") }
+    web.DatabaseImage { origin: j_str(v, "origin"), name: j_str(v, "name"), body: j_str(v, "body"), profile: j_str(v, "profile") }
 }
 
 priv fn publish_databases(mut c: Cdp, mut p: web.Page) {
@@ -131,6 +134,6 @@ priv fn publish_storage(mut c: Cdp, mut p: web.Page) {
     for o in changed {
         let items: Vec<str> = []
         for kv in p.host.local_storage(o) { items.push("${q(kv.0)}:${q(kv.1)}") }
-        c.tell_front("{\"op\":\"storage\",\"origin\":${q(o)},\"items\":{${std.text.join(items, ",")}}}")
+        c.tell_front("{\"op\":\"storage\",\"profile\":${q(p.host.tools.profile)},\"origin\":${q(o)},\"items\":{${std.text.join(items, ",")}}}")
     }
 }

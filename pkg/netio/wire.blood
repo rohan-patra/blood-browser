@@ -30,7 +30,7 @@ pub fn Io.conn_ready(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std
 pub fn Io.dispatch(mut io: Io, g: u32)
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } {
     let gi = g.to_u64()
-    if io.groups[gi].paused { return }
+    if io.groups[gi].paused || io.groups[gi].root_pending { return }
     while !io.groups[gi].waiting.is_empty() {
         let best: u64 = 0
         let rank: u32 = 99
@@ -40,15 +40,16 @@ pub fn Io.dispatch(mut io: Io, g: u32)
             if r < rank { rank = r; best = i }
         }
         let j = io.groups[gi].waiting[best]
+        let asker = io.who(io.jobs[j.to_u64()].req)
         let connecting: u64 = 0
         let usable: u64 = 0
         let pick = NONE
         for k in 0..io.groups[gi].conns.len() {
             let ci = io.groups[gi].conns[k]
             let c = ci.to_u64()
-            if io.conns[c].stage != .Ready { connecting += 1; usable += 1; continue }
             // A server would see the other browser's handshake under this one's headers.
-            if io.conns[c].profile != io.config.profile { continue }
+            if io.conns[c].profile != asker.profile { continue }
+            if io.conns[c].stage != .Ready { connecting += 1; usable += 1; continue }
             if !io.conns[c].h2.is_empty() {
                 if io.conns[c].h2[0].draining() { continue }
                 usable += 1
@@ -78,14 +79,17 @@ pub fn Io.dispatch(mut io: Io, g: u32)
         let limit: u64 = if io.groups[gi].proto == .H2 { 1 }
             else if io.groups[gi].proto == .Unknown && io.groups[gi].secure && io.config.http2 { 1 }
             else { std.num.max(io.config.max_per_host.to_u64(), 1) }
-        if connecting >= io.groups[gi].waiting.len() || usable >= limit { return }
+        // Only those who could use such a connection are a reason to open more.
+        let wanting: u64 = 0
+        for w in io.groups[gi].waiting { if io.who(io.jobs[w.to_u64()].req).profile == asker.profile { wanting += 1 } }
+        if connecting >= wanting || usable >= limit { return }
         if io.open >= MAX_SOCKETS {
             if !io.shut_idle() { return }
         }
         let host = io.groups[gi].host.clone()
         let secure = io.groups[gi].secure
-        if secure || (io.config.proxy_to(secure) is .Some(p) && p.scheme == "https") { io.load_roots() }
-        let _ = io.conn_open(g, host, io.groups[gi].port, secure, NONE)
+        if secure || (io.config.proxy_to(secure) is .Some(p) && p.scheme == "https") { io.load_roots(asker.profile) }
+        let _ = io.conn_open(g, host, io.groups[gi].port, secure, NONE, asker)
     }
 }
 

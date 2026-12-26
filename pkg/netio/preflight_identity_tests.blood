@@ -1,0 +1,59 @@
+namespace net
+
+/// The head of a preflight, lower-cased. It is allowed, and the request behind it answered.
+priv fn preflight_seen(listener: std.os.Fd) -> Vec<str> needs { std.sys.Net } fails { std.sys.IoError } {
+    let conn = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move conn) }
+    let seen: Vec<str> = [identity_head(conn)?]
+    std.sys.Net.send(conn, std.bytes.of_str("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: http://page.test\r\nAccess-Control-Allow-Methods: PUT\r\n\r\n"))?
+    let ok = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: http://page.test\r\nContent-Length: 2\r\n\r\nok"
+    seen.push(identity_head(conn)?)
+    std.sys.Net.send(conn, std.bytes.of_str(ok))?
+    seen
+}
+
+/// What a server sees of a cross-origin `PUT`: the preflight's head, then the request's.
+priv fn preflighted(profile_name: str, driver: Vec<Header>) -> Vec<str> needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Process, std.tasks.Tasks } {
+    let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+    let out: Vec<str> = []
+    if (try std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })) is .Ok(listener) {
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener) ?? 0
+        let url = "http://127.0.0.1:$port/"
+        scope {
+            let server = fork { preflight_seen(listener) catch { std.sys.IoError { .. } => [] } }
+            let failed = with_io(Config { profile: base.own(profile_name) }, { move h =>
+                let why = ""
+                h.send(.SetHeaders(driver.clone()))
+                let _ = h.start(Request { url: url.clone(), method: "PUT", dest: .Fetch, mode: .Cors, referrer: "http://page.test/", credentials: .Omit })
+                for _ in 0..4 {
+                    let got = h.next(3000000000)
+                    if got is .Some(.Done { .. }) { break }
+                    if got is .Some(.Failed { message, .. }) { why = message.clone(); break }
+                }
+                h.close()
+                why
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                std.sys.Net.close_quiet(move spare)
+            }
+            if std.tasks.Task.join(move server) is .Ok(seen) { out = move seen }
+            out.push(move failed)
+        }
+    }
+    out
+}
+
+test "a preflight carries the User-Agent its request does, a driver's included" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for name in ["", "chrome_146", "chrome_154"] {
+            let seen = preflighted(name, [Header { name: "User-Agent", value: "Driver/1" }])
+            assert seen.len() == 3
+            assert seen[2] == ""
+            assert seen[1].starts_with("put ")
+            assert seen[0].starts_with("options ")
+            assert seen[0].contains("\r\nuser-agent: driver/1\r\n")
+            assert seen[1].contains("\r\nuser-agent: driver/1\r\n")
+        }
+    }
+}
