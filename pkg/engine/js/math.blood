@@ -1,7 +1,7 @@
 namespace js
 
 priv fn install_math(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: math_dispatch })
+    let m = rt.add_mod(NativeMod { f: math_first })
     let obj = rt.new_object()
     rt.set_tag(obj, "Math")
     rt.define_global("Math", obj)
@@ -53,6 +53,25 @@ priv fn install_math(mut rt: Runtime) {
     ])
 }
 
+/// The first call settles the rounding, so that later ones don't ask: a page of a Chrome profile gets
+/// Chrome's last bit.
+priv fn math_first(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
+    let m = rt.heap[rt.stack[base - 2].ix() + 2] & 4095
+    rt.mods[m] = NativeMod { f: math_dispatch }
+    if rt.host.tools.browser { rt.mods[m] = NativeMod { f: math_rounded } }
+    let chosen = rt.mods[m].f
+    chosen(mut rt, id, base, argc)
+}
+
+priv fn math_rounded(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
+    if (js.num.ROUNDED >> id.to_u64()) & 1 == 0 { return math_dispatch(mut rt, id, base, argc) }
+    let a = Args { base, argc }
+    let x = rt.to_number(rt.arg(a, 0)) catch { Throw { v } => { return rt.threw(v) } }
+    let y = if id != 29 { 0.0 } else { rt.to_number(rt.arg(a, 1)) catch { Throw { v } => { return rt.threw(v) } } }
+    rt.ret = Value.num(nan_sign(id, x, js.num.rounded(id, x, y)))
+    true
+}
+
 priv fn math_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
     let n = math_call(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = Value.num(n)
@@ -96,10 +115,7 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 fails { Throw } {
         return v
     }
     let x = rt.to_number(rt.arg(a, 0))?
-    // A page of a Chrome profile gets Chrome's last bit.
-    let r = if rt.host.tools.browser && (js.num.ROUNDED >> id.to_u64()) & 1 != 0 {
-        js.num.rounded(id, x, if id == 29 { rt.to_number(rt.arg(a, 1))? } else { 0.0 })
-    } else { match id {
+    let r = match id {
         0 => x.abs()
         1 => js.num.acos(x)
         2 => js.num.acosh(x)
@@ -132,9 +148,13 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 fails { Throw } {
         29 => js.num.atan2(x, rt.to_number(rt.arg(a, 1))?)
         30 => js.num.to_int32(x).wrapping_mul(rt.to_int32(rt.arg(a, 1))?).to_f64()
         _ => js.num.pow(x, rt.to_number(rt.arg(a, 1))?)
-    } }
-    // The sign of a NaN shows in a typed array, and V8's differs from function to function.
-    // `sqrt` and `pow` have it right as they are.
+    }
+    nan_sign(id, x, r)
+}
+
+/// The sign of a NaN shows in a typed array, and V8's differs from function to function.
+/// `sqrt` and `pow` have it right as they are.
+priv fn nan_sign(id: u32, x: f64, r: f64) -> f64 {
     if r == r || id == 25 || id > 30 { return r }
     if x != x && (NAN_OF_ARGUMENT >> id.to_u64()) & 1 != 0 { x } else { js.num.NAN }
 }
