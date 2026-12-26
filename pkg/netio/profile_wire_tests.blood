@@ -1,0 +1,295 @@
+/// What a connection profile puts on the wire: the HTTP/2 opening, HPACK and the request headers.
+namespace net
+
+priv fn opening(name: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    if profile.find(name) is .Some(p) { let _ = H2.open_as(p.http2, mut out) }
+    out
+}
+
+priv fn expected(frames: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    b.push_bytes(frames)
+    b
+}
+
+priv fn same(a: [u8], b: [u8]) -> bool { std.bytes.eq(a, b) }
+
+priv fn part(b: [u8], from: u64, to: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b[from..to])
+    out
+}
+
+priv fn byte(b: [u8], i: u64) -> u8 { b[i] }
+
+test "without a profile the opening and the header block are as they were" {
+    let out = std.bytes.Bytes.new()
+    let h = H2.open(6_291_456, 15_728_640, mut out)
+    assert same(out, expected(b"\x00\x00\x12\x04\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x04\x00\x60\x00\x00\x00\x06\x00\x04\x00\x00\x00\x00\x04\x08\x00\x00\x00\x00\x00\x00\xef\x00\x01"))
+    out.clear()
+    let _ = h.request([http.H2Field.new(":method", "GET")], true, mut out)
+    let want = std.bytes.Bytes.new()
+    want.push_byte(0x20)
+    http.hpack_encode_stateless([http.H2Field.new(":method", "GET")], mut want)
+    assert byte(out, 4) == 5 && same(part(out, 9, out.len()), want)
+}
+
+test "Chrome, Firefox and Safari open as they do" {
+    // SETTINGS 1, 2, 4, 6 and the window.
+    assert same(opening("chrome_154"), expected(b"\x00\x00\x18\x04\x00\x00\x00\x00\x00\x00\x01\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x04\x00\x60\x00\x00\x00\x06\x00\x04\x00\x00\x00\x00\x04\x08\x00\x00\x00\x00\x00\x00\xef\x00\x01"))
+    // SETTINGS 1, 2, 4, 5.
+    assert same(opening("firefox_148"), expected(b"\x00\x00\x18\x04\x00\x00\x00\x00\x00\x00\x01\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x04\x00\x02\x00\x00\x00\x05\x00\x00\x40\x00\x00\x00\x04\x08\x00\x00\x00\x00\x00\x00\xbf\x00\x01"))
+    // SETTINGS 2, 3, 4, 9.
+    assert same(opening("safari_27_2"), expected(b"\x00\x00\x18\x04\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x03\x00\x00\x00\x64\x00\x04\x00\x20\x00\x00\x00\x09\x00\x00\x00\x01\x00\x00\x04\x08\x00\x00\x00\x00\x00\x00\x9f\x00\x01"))
+}
+
+/// The HEADERS frame of a first request.
+priv fn first_request(name: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    if profile.find(name) is .Some(p) {
+        let h = H2.open_as(p.http2, mut out)
+        out.clear()
+        let _ = h.request(pseudo_fields(p.http2.pseudo, "GET", "a.test", "https", "/x"), true, mut out)
+    }
+    out
+}
+
+priv fn names_in(block: [u8]) -> str {
+    let d = HpackDecoder.new(65_536)
+    let fields = d.decode(block, 100, 65_536) catch { _ => return "broken" }
+    let names: Vec<str> = []
+    for f in fields { names.push(header_text(f.name)) }
+    std.text.join(names, " ")
+}
+
+test "HEADERS carries the browser's priority and its pseudo header order" {
+    let chrome = first_request("chrome_154")
+    // END_STREAM, END_HEADERS and PRIORITY; exclusive on stream 0, weight 256.
+    assert byte(chrome, 3) == 1 && byte(chrome, 4) == 0x25 && byte(chrome, 8) == 1
+    assert same(part(chrome, 9, 14), b"\x80\x00\x00\x00\xff")
+    assert names_in(part(chrome, 14, chrome.len())) == ":method :authority :scheme :path"
+    let firefox = first_request("firefox_148")
+    assert byte(firefox, 4) == 0x25 && same(part(firefox, 9, 14), b"\x00\x00\x00\x00\x29")
+    assert names_in(part(firefox, 14, firefox.len())) == ":method :path :authority :scheme"
+    // Safari sends no priority fields.
+    let safari = first_request("safari_27_2")
+    assert byte(safari, 4) == 5
+    assert names_in(part(safari, 9, safari.len())) == ":method :scheme :authority :path"
+}
+
+test "an old Firefox sends its priority tree and starts at stream 15" {
+    let open = opening("firefox_120")
+    // Six PRIORITY frames of 14 bytes end the first write.
+    let tree = part(open, open.len() - 84, open.len())
+    assert same(part(tree, 0, 14), b"\x00\x00\x05\x02\x00\x00\x00\x00\x03\x00\x00\x00\x00\xc8")
+    assert same(part(tree, 70, 84), b"\x00\x00\x05\x02\x00\x00\x00\x00\x0d\x00\x00\x00\x00\xf0")
+    let head = first_request("firefox_120")
+    assert byte(head, 8) == 15 && same(part(head, 9, 14), b"\x00\x00\x00\x0d\x29")
+}
+
+test "the encoder writes RFC 7541's Huffman examples" {
+    let e = HpackEncoder.new()
+    let out = std.bytes.Bytes.new()
+    let fields: Vec<http.H2Field> = [
+        http.H2Field.new(":method", "GET"), http.H2Field.new(":scheme", "http"), http.H2Field.new(":path", "/")
+        http.H2Field.new(":authority", "www.example.com")
+    ]
+    e.encode(fields, mut out)
+    assert same(out, b"\x82\x86\x84\x41\x8c\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff")
+    out.clear()
+    fields.push(http.H2Field.new("cache-control", "no-cache"))
+    e.encode(fields, mut out)
+    assert same(out, b"\x82\x86\x84\xbe\x58\x86\xa8\xeb\x10\x64\x9c\xbf")
+    out.clear()
+    e.encode([
+        http.H2Field.new(":method", "GET"), http.H2Field.new(":scheme", "https"), http.H2Field.new(":path", "/index.html")
+        http.H2Field.new(":authority", "www.example.com"), http.H2Field.new("custom-key", "custom-value")
+    ], mut out)
+    assert same(out, b"\x82\x87\x85\xbf\x40\x88\x25\xa8\x49\xe9\x5b\xa9\x7d\x7f\x89\x25\xa8\x49\xe9\x5b\xb8\xe8\xb4\xbf")
+}
+
+test "every byte survives the Huffman code, and cookies go one by one" {
+    let e = HpackEncoder.new()
+    let d = HpackDecoder.new(4096)
+    for c in 0..256 {
+        // Padded with short codes so that the Huffman form is the shorter one.
+        let value: Vec<u8> = []
+        value.push(c.to_u8())
+        for _ in 0..40 { value.push('a') }
+        let out = std.bytes.Bytes.new()
+        e.encode([http.H2Field { name: std.bytes.of_str("x"), value: value.clone() }], mut out)
+        assert out.len() < 41
+        let back = d.decode(out, 10, 1000)?
+        assert back.len() == 1 && same(back[0].value.view_of(), value.view_of())
+    }
+    let out = std.bytes.Bytes.new()
+    e.encode([http.H2Field.new("cookie", "a=1; b=2")], mut out)
+    let back = d.decode(out, 10, 1000)?
+    assert back.len() == 2 && back[0].named("cookie") && same(back[1].value.view_of(), b"b=2")
+}
+
+priv fn long_value(c: u8) -> str { "$c-${"v".repeat(3000)}" }
+
+test "a server may use a table larger than 4096 when the profile advertises one" {
+    let server = HpackEncoder.new()
+    server.resize(65_536)
+    let first = std.bytes.Bytes.new()
+    server.encode([http.H2Field.new(":status", "200"), http.H2Field.new("x-a", long_value(1)), http.H2Field.new("x-b", long_value(2))], mut first)
+    // Both are still there: 6 KB of them.
+    let second = std.bytes.Bytes.new()
+    server.encode([http.H2Field.new(":status", "200"), http.H2Field.new("x-a", long_value(1))], mut second)
+    assert second.len() < 10
+    let d = HpackDecoder.new(65_536)
+    assert d.decode(first, 10, 100_000)?.len() == 3
+    let again = d.decode(second, 10, 100_000)?
+    assert again.len() == 2 && same(again[1].value.view_of(), std.bytes.of_str(long_value(1)).view_of())
+    let small = HpackDecoder.new(4096)
+    assert (try small.decode(first, 10, 100_000)) is .Err(.Compression)
+}
+
+priv fn refused(block: [u8]) -> bool {
+    let d = HpackDecoder.new(4096)
+    (try d.decode(block, 100, 65_536)) is .Err(.Compression)
+}
+
+test "a hostile block is refused, and one over the limits still counts" {
+    // Index 0, an index nobody added, a cut string, an endless integer, a late size update, a huge table.
+    assert refused(b"\x80") && refused(b"\xbe") && refused(b"\x40\x05ab") && refused(b"\xff\xff\xff\xff\xff\xff\xff")
+    assert refused(b"\x82\x20") && refused(b"\x3f\xe2\x1f") && refused(b"\x20\x20\x20")
+    // Padding that isn't EOS.
+    assert refused(b"\x40\x81\x00\x00")
+    let d = HpackDecoder.new(4096)
+    assert (try d.decode(b"\x82\x82\x40\x01x\x01y", 1, 65_536)) is .Err(.ListTooLarge)
+    // The field past the limit went into the table all the same.
+    let kept = d.decode(b"\xbe", 10, 65_536)?
+    assert kept.len() == 1 && kept[0].named("x")
+    // A table entry named again and again can't make us copy without end.
+    let e = HpackEncoder.new()
+    e.resize(65_536)
+    let big = std.bytes.Bytes.new()
+    e.encode([http.H2Field.new("x".repeat(60_000), "")], mut big)
+    for _ in 0..1000 { big.push_bytes(b"\x7e\x00") }
+    let other = HpackDecoder.new(65_536)
+    assert (try other.decode(big, 10, 65_536)) is .Err(.Compression)
+}
+
+test "a push that the settings didn't refuse is reset and passed over" {
+    let out = std.bytes.Bytes.new()
+    let .Some(p) = profile.find("firefox_120") else { assert false; return }
+    let h = H2.open_as(p.http2, mut out)
+    let server = std.bytes.Bytes.new()
+    h2_frame(mut server, 4, 0, 0, [])
+    let at: u64 = 0
+    assert (try h.receive(server, mut at, mut out)) is .Ok(.None)
+    assert h.request([http.H2Field.new(":method", "GET")], true, mut out) == .Some(15)
+    out.clear()
+    // PUSH_PROMISE of stream 2 on stream 15, its headers and body, then the answer.
+    let push = std.bytes.Bytes.new()
+    h2_frame(mut push, 5, 4, 15, b"\x00\x00\x00\x02\x82")
+    h2_frame(mut push, 1, 4, 2, b"\x88")
+    h2_frame(mut push, 0, 1, 2, b"pushed")
+    h2_frame(mut push, 1, 5, 15, b"\x88")
+    at = 0
+    let got = try h.receive(push, mut at, mut out)
+    assert got is .Ok(.Some(.Head { stream: 15, status: 200, end: true, .. }))
+    assert same(out, b"\x00\x00\x04\x03\x00\x00\x00\x00\x02\x00\x00\x00\x08")
+    // Chrome's settings say no, so there it breaks the connection.
+    let .Some(q) = profile.find("chrome_154") else { assert false; return }
+    let chrome = H2.open_as(q.http2, mut out)
+    let both = std.bytes.Bytes.new()
+    h2_frame(mut both, 4, 0, 0, [])
+    h2_frame(mut both, 5, 4, 1, b"\x00\x00\x00\x02\x82")
+    at = 0
+    assert (try chrome.receive(both, mut at, mut out)) is .Err(_)
+}
+
+priv fn sent(name: str, req: Request, method: str, origin: str, h2: bool, config: Config) -> Vec<Header> {
+    let url = std.url.parse(req.url) ?? return []
+    let page = (try std.url.parse("https://a.test/")).ok()
+    let extra: Vec<Header> = []
+    let mine = config.clone()
+    mine.profile = net.own(name)
+    request_headers(HeaderInput { url, req, method, config: mine, page, rel: .Same, origin, cookie: "k=v", h2, extra })
+}
+
+priv fn names(h: Vec<Header>) -> str {
+    let out: Vec<str> = []
+    for x in h { out.push(x.name.clone()) }
+    std.text.join(out, " ")
+}
+
+priv fn navigation() -> Request { Request { url: "https://a.test/p", mode: .Navigate, dest: .Document } }
+
+test "each family's navigation has its headers in its order" {
+    let chrome = sent("chrome_154", navigation(), "GET", "", true, Config {})
+    assert names(chrome) == "sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform upgrade-insecure-requests user-agent accept sec-fetch-site sec-fetch-mode sec-fetch-user sec-fetch-dest referer accept-encoding accept-language cookie priority"
+    assert header_all(chrome, "user-agent").contains("Chrome/154.0.0.0")
+    assert header_all(chrome, "sec-ch-ua").contains("\"Google Chrome\";v=\"154\"")
+    assert header_all(chrome, "accept-encoding") == "gzip, deflate, br, zstd"
+    assert header_all(chrome, "priority") == "u=0, i"
+    // HTTP/1.1 has no Priority.
+    assert !has_header(sent("chrome_154", navigation(), "GET", "", false, Config {}), "priority")
+    let brave = sent("brave_146", navigation(), "GET", "", true, Config {})
+    assert names(brave).contains("accept sec-gpc sec-fetch-site")
+    assert !header_all(brave, "accept").contains("signed-exchange")
+    let firefox = sent("firefox_148", navigation(), "GET", "", true, Config {})
+    assert names(firefox) == "user-agent accept accept-language accept-encoding referer cookie upgrade-insecure-requests sec-fetch-dest sec-fetch-mode sec-fetch-site sec-fetch-user priority te"
+    assert header_all(firefox, "user-agent").contains("Firefox/148.0")
+    assert names(sent("firefox_148", navigation(), "GET", "", false, Config {})).contains("referer connection cookie")
+    let safari = sent("safari_27_2", navigation(), "GET", "", true, Config {})
+    assert names(safari) == "sec-fetch-dest user-agent accept referer sec-fetch-site sec-fetch-mode accept-language priority accept-encoding cookie"
+    assert header_all(safari, "accept-encoding") == "gzip, deflate, br"
+}
+
+test "Chrome orders fetches and loads apart, and encodings follow the version" {
+    let post = Request { url: "https://a.test/p", method: "POST", dest: .Fetch, mode: .Cors, body: std.bytes.of_str("{}"), headers: [
+        Header { name: "Content-Type", value: "application/json" }
+        Header { name: "X-Mine", value: "1" }
+    ] }
+    assert names(sent("chrome_154", post, "POST", "https://a.test", true, Config {})) ==
+        "content-length x-mine sec-ch-ua-platform user-agent sec-ch-ua content-type sec-ch-ua-mobile accept origin sec-fetch-site sec-fetch-mode sec-fetch-dest referer accept-encoding accept-language cookie priority"
+    let font = Request { url: "https://a.test/f", dest: .Font, mode: .Cors }
+    assert names(sent("chrome_154", font, "GET", "https://a.test", true, Config {})).starts_with("origin sec-ch-ua-platform user-agent sec-ch-ua sec-ch-ua-mobile accept sec-fetch-site")
+    assert header_all(sent("chrome_120", font, "GET", "", true, Config {}), "accept-encoding") == "gzip, deflate, br"
+    assert !has_header(sent("chrome_120", font, "GET", "", true, Config {}), "priority")
+    let worker = Request { url: "https://a.test/w.js", dest: .Worker, mode: .SameOrigin }
+    assert names(sent("chrome_154", worker, "GET", "", true, Config {})) == "accept sec-fetch-site sec-fetch-mode sec-fetch-dest referer user-agent accept-encoding accept-language cookie priority"
+    // An origin that isn't secure learns less.
+    let plain = Request { url: "http://a.test/i", dest: .Image, mode: .NoCors }
+    assert names(sent("chrome_154", plain, "GET", "", false, Config {})) == "user-agent accept accept-encoding accept-language cookie"
+}
+
+test "the caller's User-Agent and client hints win and keep the browser's places" {
+    let config = Config { user_agent: "Mine", headers: [
+        Header { name: "Sec-CH-UA", value: "\"Own\";v=\"1\"" }
+        Header { name: "Accept-Language", value: "cs" }
+    ] }
+    let h = sent("chrome_154", navigation(), "GET", "", true, config)
+    assert names(h).starts_with("sec-ch-ua sec-ch-ua-mobile")
+    assert header_all(h, "sec-ch-ua") == "\"Own\";v=\"1\"" && header_all(h, "user-agent") == "Mine"
+    assert header_all(h, "accept-language") == "cs"
+    assert user_agent_of(Config { profile: "safari_27_2" }).contains("Version/27.2 Safari")
+    assert user_agent_of(Config {}) == DEFAULT_USER_AGENT
+    // HTTP/1.1 writes Chrome's client hints in lower case.
+    let b = std.bytes.Bytes.new()
+    let req = navigation()
+    push_http_field(mut b, Header { name: "sec-ch-ua-mobile", value: "?0" }, req, true)
+    push_http_field(mut b, Header { name: "sec-fetch-dest", value: "document" }, req, true)
+    assert b.to_str()? == "sec-ch-ua-mobile: ?0\r\nSec-Fetch-Dest: document\r\n"
+}
+
+test "a WebSocket upgrade is put in the browser's order" {
+    let head = b"GET /s HTTP/1.1\r\nHost: a.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: k\r\nSec-WebSocket-Version: 13\r\nOrigin: https://a.test\r\nUser-Agent: u\r\nPragma: no-cache\r\n\r\n"
+    let chrome = browser_of(Config { profile: "chrome_154" })
+    assert chrome.ws_arrange(head).to_str()? == "GET /s HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nPragma: no-cache\r\nUser-Agent: u\r\nUpgrade: websocket\r\nOrigin: https://a.test\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: k\r\n\r\n"
+    let firefox = browser_of(Config { profile: "firefox_148" })
+    assert firefox.ws_arrange(head).to_str()?.contains("Sec-WebSocket-Key: k\r\nConnection: keep-alive, Upgrade\r\nPragma")
+}
+
+test "another profile reuses nothing" {
+    let a = Config { profile: "chrome_154" }
+    let b = Config { profile: "firefox_148" }
+    assert reusable_policy(a, a) && !reusable_policy(a, b) && !reusable_policy(a, Config {})
+}
