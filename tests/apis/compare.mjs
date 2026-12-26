@@ -3,6 +3,7 @@
 // gives with what Chrome gave, kept beside it in *.chrome.txt.
 // usage: node tests/apis/compare.mjs path/to/blood-browser [AREA ...] [--all]     --all: also the lines that agree
 //        node tests/apis/compare.mjs --record [AREA ...]                          ask the installed Chrome again
+// A line `// flags: --profile chrome` in an area's file adds those to our command line.
 import http from 'node:http';
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -30,16 +31,18 @@ async function chrome(code) {
   const c = await open();
   try { await c.ev(`location.href=${JSON.stringify(url)}`); await new Promise(r => setTimeout(r, 700)); return await c.ev(code); } finally { c.close(); }
 }
-const ours = (code) => new Promise((ok, no) => execFile(bin, ['eval', '--script', code, url], { maxBuffer: 1 << 26, timeout: 60000 },
+const ours = (code, flags) => new Promise((ok, no) => execFile(bin, ['eval', ...flags, '--script', code, url], { maxBuffer: 1 << 26, timeout: 60000 },
   (e, out, err) => e ? no(new Error(`${e.message.slice(0, 200)}\n${err}`)) : ok(out)));
 
 let bad = 0, total = 0;
 await Promise.all(areas.map(async (area) => {
-  const lines = fs.readFileSync(`${dir}${area}.txt`, 'utf8').split('\n').filter(l => l && !l.startsWith('//'));
+  const source = fs.readFileSync(`${dir}${area}.txt`, 'utf8');
+  const lines = source.split('\n').filter(l => l && !l.startsWith('//'));
+  const flags = source.match(/^\/\/ flags: (.+)$/m)?.[1].split(' ') ?? [];
   const kept = `${dir}${area}.chrome.txt`;
   if (record) { fs.writeFileSync(kept, JSON.parse(await chrome(runner(lines))).join('\n') + '\n'); return; }
   const want = fs.readFileSync(kept, 'utf8').trimEnd().split('\n');
-  let got; try { got = JSON.parse(await ours(runner(lines))); if (typeof got === 'string') got = JSON.parse(got); } catch (e) { console.log(`${area}: ${e.message}`); bad += lines.length; total += lines.length; return; }
+  let got; try { got = JSON.parse(await ours(runner(lines), flags)); if (typeof got === 'string') got = JSON.parse(got); } catch (e) { console.log(`${area}: ${e.message}`); bad += lines.length; total += lines.length; return; }
   let text = '', n = 0;
   lines.forEach((l, i) => { if (want[i] !== got[i]) { n++; text += `  ${l}\n    chrome: ${want[i]}\n    ours:   ${got[i]}\n`; } else if (all) text += `  ${l}\n    both:   ${got[i]}\n`; });
   bad += n; total += lines.length;

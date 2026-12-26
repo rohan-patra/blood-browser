@@ -62,6 +62,7 @@ priv struct WindowState {
     priv identity_cooldown: f64 = 0.0
     priv addon_clicks: Vec<js.Root> = []
     priv rsa_slots: Vec<u32> = []
+    priv audio_hrtf: webaudio.HrtfBank = webaudio.HrtfBank.new()
     priv pbkdf: Map<u32,PbkdfJob> = Map.new()
     priv pbkdf_bytes: u64 = 0
     priv pbkdf_id: u32 = 0

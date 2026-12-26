@@ -1,0 +1,829 @@
+namespace webaudio
+
+// The audio graph and its renderer: nodes pulled from the destination and the automatic pull
+// nodes, one quantum at a time, as Chromium's AudioHandler processes them.
+
+pub const NODE_DESTINATION: u32 = 0
+pub const NODE_GAIN: u32 = 1
+pub const NODE_DELAY: u32 = 2
+pub const NODE_BIQUAD: u32 = 3
+pub const NODE_IIR: u32 = 4
+pub const NODE_COMPRESSOR: u32 = 5
+pub const NODE_OSCILLATOR: u32 = 6
+pub const NODE_CONSTANT: u32 = 7
+pub const NODE_BUFFER_SOURCE: u32 = 8
+pub const NODE_SHAPER: u32 = 9
+pub const NODE_STEREO_PANNER: u32 = 10
+pub const NODE_PANNER: u32 = 11
+pub const NODE_CONVOLVER: u32 = 12
+pub const NODE_ANALYSER: u32 = 13
+pub const NODE_SPLITTER: u32 = 14
+pub const NODE_MERGER: u32 = 15
+pub const NODE_SCRIPT: u32 = 16
+pub const NODE_WORKLET: u32 = 17
+pub const NODE_STREAM_DESTINATION: u32 = 18
+pub const NODE_STREAM_SOURCE: u32 = 19
+pub const NODE_ELEMENT_SOURCE: u32 = 20
+
+pub const COUNT_MAX: u32 = 0
+pub const COUNT_CLAMPED_MAX: u32 = 1
+pub const COUNT_EXPLICIT: u32 = 2
+pub const INTERPRETATION_SPEAKERS: u32 = 0
+pub const INTERPRETATION_DISCRETE: u32 = 1
+
+/// The most nodes, params and rendering memory one graph holds.
+pub const MAX_NODES: u64 = 65536
+pub const MAX_PARAMS: u64 = 262144
+pub const MAX_GRAPH_BYTES: u64 = 536870912
+
+/// A connection into a node: output `output` of node `node`.
+@derive(Copy)
+pub struct GraphEdge {
+    pub node: u32
+    pub output: u32
+}
+
+/// A connection leaving a node: output `output` to input `input` of node `to`, or to param `to`.
+@derive(Copy)
+pub struct GraphLink {
+    pub output: u32
+    pub to: u32
+    pub input: u32
+    pub to_param: bool
+}
+
+pub struct GraphNode {
+    pub kind: u32
+    /// The index of its state in the arena of its kind.
+    pub state: u32
+    pub inputs: Vec<Vec<GraphEdge>>
+    pub links: Vec<GraphLink>
+    pub params: Vec<u32>
+    pub channel_count: u32
+    pub count_mode: u32
+    pub interpretation: u32
+    last_non_silent: f64
+    /// Set once its source has finished and `ended` has been reported.
+    pub done: bool
+}
+
+pub struct Convolver {
+    pub reverb: Vec<Reverb>
+    pub normalize: bool
+}
+
+/// A ScriptProcessorNode's double buffer: one half fills while the other plays.
+pub struct ScriptState {
+    pub size: u64
+    pub inputs: u64
+    pub outputs: u64
+    pub input: Vec<Vec<f32>>
+    pub output: Vec<Vec<f32>>
+    index: u64
+    pair: u64
+    /// The half whose input is full and whose output the script writes next.
+    pub fired: u64
+}
+
+/// The two halves of a script node with these channel counts and buffer size.
+pub fn ScriptState.new(size: u64, inputs: u64, outputs: u64) -> ScriptState {
+    let input: Vec<Vec<f32>> = []
+    let output: Vec<Vec<f32>> = []
+    for _ in 0..2 {
+        input.push(zeros(size * inputs))
+        output.push(zeros(size * outputs))
+    }
+    ScriptState { size: size, inputs: inputs, outputs: outputs, input: input, output: output, index: 0, pair: 0, fired: 0 }
+}
+
+pub struct WorkletState {
+    pub active: bool
+    /// Whether the one output follows the one input's channel count.
+    pub follows_input: bool
+}
+
+pub struct Graph {
+    pub rate: f64
+    pub frame: u64
+    pub nodes: Vec<GraphNode>
+    pub outputs: Vec<Vec<Bus>>
+    pub mixed: Vec<Vec<Bus>>
+    pub params: Vec<GraphParam>
+    pub values: Vec<Automation>
+    pub waves: Vec<Wave>
+    pub oscillators: Vec<Oscillator>
+    pub constants: Vec<Schedule>
+    pub sources: Vec<BufferSource>
+    pub biquads: Vec<Biquad>
+    pub iirs: Vec<Iir>
+    pub compressors: Vec<Compressor>
+    pub delays: Vec<DelayLine>
+    pub shapers: Vec<WaveShaper>
+    pub panners: Vec<Panner>
+    pub convolvers: Vec<Convolver>
+    pub analysers: Vec<Analyser>
+    pub scripts: Vec<ScriptState>
+    pub worklets: Vec<WorkletState>
+    pub listener: Listener
+    pub listener_params: Vec<u32>
+    order: Vec<u32>
+    stale: bool
+    /// Where in `order` the quantum stands; 0 between quanta.
+    cursor: u64
+    steps: Vec<f32>
+    mono: Bus
+    pub bytes: u64
+    /// Some node has gone without memory it needed, so the output is not what was asked for.
+    pub refused: bool
+    /// Sources that finished since the engine last took them.
+    pub ended: Vec<u32>
+}
+
+/// A graph whose destination is node 0.
+pub fn Graph.new(rate: f64, channels: u32) -> Graph {
+    let g = Graph {
+        rate: rate
+        frame: 0
+        nodes: []
+        outputs: []
+        mixed: []
+        params: []
+        values: []
+        waves: []
+        oscillators: []
+        constants: []
+        sources: []
+        biquads: []
+        iirs: []
+        compressors: []
+        delays: []
+        shapers: []
+        panners: []
+        convolvers: []
+        analysers: []
+        scripts: []
+        worklets: []
+        listener: Listener.new()
+        listener_params: []
+        order: []
+        stale: true
+        cursor: 0
+        steps: zeros(QUANTUM)
+        mono: Bus.new(1)
+        bytes: 0
+        refused: false
+        ended: []
+    }
+    let _ = g.add_node(NODE_DESTINATION, 0, 1, 1, channels, COUNT_EXPLICIT, INTERPRETATION_SPEAKERS)
+    // Position, forward and up.
+    let defaults: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0]
+    for i in 0..9 {
+        let id = g.add_param(defaults[i], -3.40282347e38, 3.40282347e38, true)
+        g.listener_params.push(id)
+    }
+    g
+}
+
+pub fn Graph.clock(g: Graph) -> Clock { Clock { frame: g.frame, rate: g.rate } }
+
+pub fn Graph.time(g: Graph) -> f64 { g.frame.to_f64() / g.rate }
+
+/// Whether another node of this size fits.
+pub fn Graph.fits(g: Graph, bytes: u64) -> bool {
+    g.nodes.len() < MAX_NODES && g.params.len() + 16 < MAX_PARAMS && bytes <= MAX_GRAPH_BYTES - g.bytes
+}
+
+pub fn Graph.add_node(mut g: Graph, kind: u32, state: u32, inputs: u64, outputs: u64, channel_count: u32, count_mode: u32, interpretation: u32) -> u32 {
+    let id = g.nodes.len().to_u32()
+    let edges: Vec<Vec<GraphEdge>> = []
+    let mixed: Vec<Bus> = []
+    for _ in 0..inputs {
+        edges.push([])
+        mixed.push(Bus.new(1))
+    }
+    let buses: Vec<Bus> = []
+    for _ in 0..outputs { buses.push(Bus.new(1)) }
+    g.nodes.push(GraphNode {
+        kind: kind
+        state: state
+        inputs: edges
+        links: []
+        params: []
+        channel_count: channel_count
+        count_mode: count_mode
+        interpretation: interpretation
+        last_non_silent: 0.0
+        done: false
+    })
+    g.outputs.push(buses)
+    g.mixed.push(mixed)
+    g.bytes += 512 * (inputs + outputs + 1)
+    g.stale = true
+    id
+}
+
+pub fn Graph.add_param(mut g: Graph, default_value: f32, min_value: f32, max_value: f32, a_rate: bool) -> u32 {
+    let id = g.params.len().to_u32()
+    g.params.push(GraphParam.new(default_value, min_value, max_value, a_rate))
+    let values = Automation.new()
+    for i in 0..QUANTUM { values.values[i] = default_value }
+    values.a_rate = a_rate
+    g.values.push(values)
+    g.bytes += 1024
+    id
+}
+
+pub fn Graph.node_param(g: Graph, node: u32, i: u64) -> u32 { g.nodes[node.to_u64()].params[i] }
+
+priv fn same_edge(a: GraphEdge, node: u32, output: u32) -> bool { a.node == node && a.output == output }
+
+priv fn has_edge(edges: Vec<GraphEdge>, node: u32, output: u32) -> bool {
+    for i in 0..edges.len() {
+        if same_edge(edges[i], node, output) { return true }
+    }
+    false
+}
+
+priv fn remove_edge(mut edges: Vec<GraphEdge>, node: u32, output: u32) {
+    let kept: u64 = 0
+    for i in 0..edges.len() {
+        if !same_edge(edges[i], node, output) {
+            edges[kept] = edges[i]
+            kept += 1
+        }
+    }
+    edges.truncate(kept)
+}
+
+/// A second identical connection changes nothing.
+pub fn Graph.connect(mut g: Graph, from: u32, output: u32, to: u32, input: u32) {
+    let t = to.to_u64()
+    if has_edge(g.nodes[t].inputs[input.to_u64()], from, output) { return }
+    g.nodes[t].inputs[input.to_u64()].push(GraphEdge { node: from, output: output })
+    g.nodes[from.to_u64()].links.push(GraphLink { output: output, to: to, input: input, to_param: false })
+    g.stale = true
+}
+
+pub fn Graph.connect_param(mut g: Graph, from: u32, output: u32, param: u32) {
+    let p = param.to_u64()
+    if has_edge(g.params[p].inputs, from, output) { return }
+    g.params[p].inputs.push(GraphEdge { node: from, output: output })
+    g.nodes[from.to_u64()].links.push(GraphLink { output: output, to: param, input: 0, to_param: true })
+    g.stale = true
+}
+
+/// Which connections of a node `disconnect` removes; unset fields match everything.
+pub struct Matching {
+    pub output: Option<u32>
+    pub node: Option<u32>
+    pub input: Option<u32>
+    pub param: Option<u32>
+}
+
+priv fn selects(m: Matching, link: GraphLink) -> bool {
+    if m.output is .Some(o) && o != link.output { return false }
+    if m.node is .Some(n) && (link.to_param || n != link.to) { return false }
+    if m.input is .Some(i) && (link.to_param || i != link.input) { return false }
+    if m.param is .Some(p) && (!link.to_param || p != link.to) { return false }
+    true
+}
+
+/// Removes the connections that match and returns how many there were.
+pub fn Graph.disconnect(mut g: Graph, from: u32, m: Matching) -> u64 {
+    let f = from.to_u64()
+    let kept: u64 = 0
+    let total = g.nodes[f].links.len()
+    for i in 0..total {
+        let link = g.nodes[f].links[i]
+        if selects(m, link) {
+            if link.to_param {
+                remove_edge(mut g.params[link.to.to_u64()].inputs, from, link.output)
+            } else {
+                remove_edge(mut g.nodes[link.to.to_u64()].inputs[link.input.to_u64()], from, link.output)
+            }
+        } else {
+            g.nodes[f].links[kept] = link
+            kept += 1
+        }
+    }
+    g.nodes[f].links.truncate(kept)
+    g.stale = true
+    total - kept
+}
+
+priv fn Graph.drop_links(mut g: Graph, from: u32) {
+    let _ = g.disconnect(from, Matching { output: .None, node: .None, input: .None, param: .None })
+}
+
+priv fn remove_link(mut links: Vec<GraphLink>, to: u32, output: u32, to_param: bool) {
+    let kept: u64 = 0
+    for i in 0..links.len() {
+        let l = links[i]
+        if l.to != to || l.output != output || l.to_param != to_param {
+            links[kept] = l
+            kept += 1
+        }
+    }
+    links.truncate(kept)
+}
+
+/// Takes a node nobody can reach any more out of the graph, so that `reuse` can hand it out again.
+pub fn Graph.release(mut g: Graph, node: u32) {
+    g.drop_links(node)
+    let n = node.to_u64()
+    for i in 0..g.nodes[n].inputs.len() {
+        for k in 0..g.nodes[n].inputs[i].len() {
+            let e = g.nodes[n].inputs[i][k]
+            remove_link(mut g.nodes[e.node.to_u64()].links, node, e.output, false)
+        }
+        g.nodes[n].inputs[i].clear()
+    }
+    for i in 0..g.nodes[n].params.len() {
+        let id = g.nodes[n].params[i]
+        let p = id.to_u64()
+        for k in 0..g.params[p].inputs.len() {
+            let e = g.params[p].inputs[k]
+            remove_link(mut g.nodes[e.node.to_u64()].links, id, e.output, true)
+        }
+        g.params[p].inputs.clear()
+    }
+    g.stale = true
+}
+
+/// A released node of the same shape, as new. The caller resets its state and params.
+pub fn Graph.reuse(mut g: Graph, node: u32, channel_count: u32, count_mode: u32, interpretation: u32) {
+    let n = node.to_u64()
+    g.nodes[n].channel_count = channel_count
+    g.nodes[n].count_mode = count_mode
+    g.nodes[n].interpretation = interpretation
+    g.nodes[n].last_non_silent = 0.0
+    g.nodes[n].done = false
+    for i in 0..g.outputs[n].len() {
+        g.outputs[n][i].resize(1)
+        g.outputs[n][i].zero()
+    }
+}
+
+pub fn Graph.reset_param(mut g: Graph, id: u32, default_value: f32, min_value: f32, max_value: f32, a_rate: bool) {
+    let p = id.to_u64()
+    g.params[p] = GraphParam.new(default_value, min_value, max_value, a_rate)
+    let values = Automation.new()
+    for i in 0..QUANTUM { values.values[i] = default_value }
+    values.a_rate = a_rate
+    g.values[p] = values
+}
+
+/// Whether a node that no script can reach any more has nothing left to do.
+pub fn Graph.releasable(g: Graph, node: u32) -> bool {
+    let n = node.to_u64()
+    if g.nodes[n].links.len() == 0 { return true }
+    if g.schedule_of(n) is .Some(sched) {
+        return sched.state != SOURCE_SCHEDULED && sched.state != SOURCE_PLAYING
+    }
+    if g.has_inputs(node) { return false }
+    let kind = g.nodes[n].kind
+    if kind == NODE_SCRIPT || kind == NODE_WORKLET { return false }
+    g.nodes[n].last_non_silent + g.tail(n) < g.time()
+}
+
+/// Whether anything is connected to any input of `node`.
+pub fn Graph.has_inputs(g: Graph, node: u32) -> bool {
+    let n = node.to_u64()
+    for i in 0..g.nodes[n].inputs.len() {
+        if g.nodes[n].inputs[i].len() > 0 { return true }
+    }
+    false
+}
+
+priv fn Graph.dependencies(g: Graph, node: u32) -> Vec<u32> {
+    let n = node.to_u64()
+    let found: Vec<u32> = []
+    for i in 0..g.nodes[n].inputs.len() {
+        for k in 0..g.nodes[n].inputs[i].len() { found.push(g.nodes[n].inputs[i][k].node) }
+    }
+    for i in 0..g.nodes[n].params.len() {
+        let p = g.nodes[n].params[i].to_u64()
+        for k in 0..g.params[p].inputs.len() { found.push(g.params[p].inputs[k].node) }
+    }
+    found
+}
+
+priv struct GraphFrame {
+    node: u32
+    next: u64
+    dependencies: Vec<u32>
+}
+
+priv fn Graph.visit(mut g: Graph, root: u32, mut marks: Vec<bool>) {
+    if marks[root.to_u64()] { return }
+    marks[root.to_u64()] = true
+    let stack: Vec<GraphFrame> = []
+    stack.push(GraphFrame { node: root, next: 0, dependencies: g.dependencies(root) })
+    while stack.len() > 0 {
+        let top = stack.len() - 1
+        if stack[top].next < stack[top].dependencies.len() {
+            let child = stack[top].dependencies[stack[top].next]
+            stack[top].next += 1
+            // A node already on the stack closes a cycle and is read a quantum late.
+            if !marks[child.to_u64()] {
+                marks[child.to_u64()] = true
+                stack.push(GraphFrame { node: child, next: 0, dependencies: g.dependencies(child) })
+            }
+        } else {
+            g.order.push(stack[top].node)
+            stack.truncate(top)
+        }
+    }
+}
+
+priv fn Graph.sort(mut g: Graph) {
+    g.stale = false
+    g.order.clear()
+    let marks: Vec<bool> = Vec.with_capacity(g.nodes.len())
+    for _ in 0..g.nodes.len() { marks.push(false) }
+    for i in 0..g.listener_params.len() {
+        let p = g.listener_params[i].to_u64()
+        for k in 0..g.params[p].inputs.len() {
+            let from = g.params[p].inputs[k].node
+            g.visit(from, mut marks)
+        }
+    }
+    g.visit(0, mut marks)
+    for i in 0..g.nodes.len() {
+        let kind = g.nodes[i].kind
+        if (kind == NODE_ANALYSER || kind == NODE_WORKLET) && g.nodes[i].links.len() == 0 && g.has_inputs(i.to_u32()) {
+            g.visit(i.to_u32(), mut marks)
+        }
+    }
+}
+
+/// Computes one param's values for the quantum: the timeline, plus its connections mixed to mono.
+priv fn Graph.compute(mut g: Graph, param: u32, clock: Clock, every_frame: bool) {
+    let p = param.to_u64()
+    let connected = g.params[p].inputs.len() > 0
+    let timeline = g.params[p].has_timeline_values(clock)
+    let a_rate = g.params[p].a_rate
+    let accurate = a_rate && (timeline || connected || every_frame)
+    g.values[p].a_rate = a_rate
+    g.values[p].automated = timeline || connected
+    g.params[p].calculate(clock, accurate, mut g.values[p].values[0..])
+    if connected {
+        g.mono.zero()
+        for i in 0..QUANTUM { g.mono.data[i] = g.values[p].values[i] }
+        g.mono.silent = false
+        for k in 0..g.params[p].inputs.len() {
+            let e = g.params[p].inputs[k]
+            g.mono.sum_from(g.outputs[e.node.to_u64()][e.output.to_u64()], false)
+        }
+        let count: u64 = if accurate { QUANTUM } else { 1 }
+        for i in 0..count {
+            let v = g.mono.data[i]
+            g.values[p].values[i] = if v != v {
+                g.params[p].default_value
+            } else {
+                clamp32(v, g.params[p].min_value, g.params[p].max_value)
+            }
+        }
+    }
+    if !accurate {
+        let v = g.values[p].values[0]
+        for i in 1..QUANTUM { g.values[p].values[i] = v }
+    }
+}
+
+/// Mixes each input of `node` and returns whether all of them are silent.
+priv fn Graph.pull(mut g: Graph, n: u64) -> bool {
+    let silent = true
+    let mode = g.nodes[n].count_mode
+    let limit = g.nodes[n].channel_count.to_u64()
+    let discrete = g.nodes[n].interpretation == INTERPRETATION_DISCRETE
+    for i in 0..g.nodes[n].inputs.len() {
+        let count = limit
+        if mode != COUNT_EXPLICIT {
+            let most: u64 = 1
+            for k in 0..g.nodes[n].inputs[i].len() {
+                let e = g.nodes[n].inputs[i][k]
+                most = std.num.max(most, g.outputs[e.node.to_u64()][e.output.to_u64()].channels)
+            }
+            count = if mode == COUNT_MAX { most } else { std.num.min(most, limit) }
+        }
+        g.mixed[n][i].resize(count)
+        g.mixed[n][i].zero()
+        for k in 0..g.nodes[n].inputs[i].len() {
+            let e = g.nodes[n].inputs[i][k]
+            g.mixed[n][i].sum_from(g.outputs[e.node.to_u64()][e.output.to_u64()], discrete)
+        }
+        if !g.mixed[n][i].silent { silent = false }
+    }
+    silent
+}
+
+/// The tail and latency of a node that goes quiet once its inputs have, in seconds.
+priv fn Graph.tail(g: Graph, n: u64) -> f64 {
+    let s = g.nodes[n].state.to_u64()
+    let kind = g.nodes[n].kind
+    let infinity = 1.0e300
+    if kind == NODE_DELAY { return g.delays[s].max_seconds }
+    if kind == NODE_BIQUAD { return g.biquads[s].tail_seconds }
+    if kind == NODE_IIR { return g.iirs[s].tail_seconds }
+    if kind == NODE_COMPRESSOR { return g.compressors[s].tail_seconds() + g.compressors[s].latency_seconds() }
+    if kind == NODE_SHAPER {
+        if g.shapers[s].sounds_on_silence() { return infinity }
+        return g.shapers[s].latency_frames().to_f64() / g.rate
+    }
+    if kind == NODE_CONVOLVER {
+        return if g.convolvers[s].reverb.len() > 0 { g.convolvers[s].reverb[0].length.to_f64() / g.rate } else { 0.0 }
+    }
+    if kind == NODE_PANNER { return g.panners[s].tail_seconds(g.rate) + g.panners[s].latency_seconds(g.rate) }
+    if kind == NODE_ANALYSER { return MAX_FFT_SIZE.to_f64() / g.rate }
+    if kind == NODE_SCRIPT || kind == NODE_WORKLET { return infinity }
+    0.0
+}
+
+/// The schedule of a source node.
+pub fn Graph.schedule_of(g: Graph, n: u64) -> Option<Schedule> {
+    let s = g.nodes[n].state.to_u64()
+    let kind = g.nodes[n].kind
+    if kind == NODE_OSCILLATOR { return .Some(g.oscillators[s].sched) }
+    if kind == NODE_CONSTANT { return .Some(g.constants[s]) }
+    if kind == NODE_BUFFER_SOURCE { return .Some(g.sources[s].sched) }
+    .None
+}
+
+priv fn Graph.silence(mut g: Graph, n: u64) {
+    for i in 0..g.outputs[n].len() { g.outputs[n][i].zero() }
+}
+
+/// Matches the first output to `channels`.
+priv fn Graph.shape(mut g: Graph, n: u64, channels: u64) {
+    g.outputs[n][0].resize(channels)
+}
+
+/// The bytes the automation curves of all params hold.
+pub fn Graph.curve_bytes(g: Graph) -> u64 {
+    let total: u64 = 0
+    for p in 0..g.params.len() {
+        for e in 0..g.params[p].events.len() { total += g.params[p].events[e].curve.len() * 4 }
+    }
+    total
+}
+
+/// Processes one node. Returns false when the host has to act before its output is ready.
+priv fn Graph.process(mut g: Graph, n: u64, mem: [Vec<u8>], mut bank: HrtfBank) -> bool {
+    let clock = g.clock()
+    let kind = g.nodes[n].kind
+    let s = g.nodes[n].state.to_u64()
+    for i in 0..g.nodes[n].params.len() {
+        let p = g.nodes[n].params[i]
+        g.compute(p, clock, kind == NODE_DELAY)
+    }
+    if g.schedule_of(n) is .Some(sched) {
+        if sched.state != SOURCE_SCHEDULED && sched.state != SOURCE_PLAYING {
+            g.silence(n)
+            return true
+        }
+        g.render_source(n, mem, clock)
+        return true
+    }
+    if kind == NODE_STREAM_SOURCE || kind == NODE_ELEMENT_SOURCE {
+        g.silence(n)
+        return true
+    }
+    let silent = g.pull(n)
+    let now = g.time()
+    if silent && g.nodes[n].last_non_silent + g.tail(n) < now {
+        if kind == NODE_GAIN || kind == NODE_DELAY || kind == NODE_BIQUAD || kind == NODE_IIR
+            || kind == NODE_SHAPER || kind == NODE_ANALYSER
+        {
+            let channels = g.mixed[n][0].channels
+            g.shape(n, channels)
+        }
+        g.silence(n)
+        return true
+    }
+    if !silent { g.nodes[n].last_non_silent = (g.frame + QUANTUM).to_f64() / g.rate }
+    if kind == NODE_DESTINATION {
+        let channels = g.mixed[n][0].channels
+        g.shape(n, channels)
+        g.outputs[n][0].copy_from(g.mixed[n][0], false)
+    } else if kind == NODE_GAIN {
+        let channels = g.mixed[n][0].channels
+        g.shape(n, channels)
+        let p = g.nodes[n].params[0].to_u64()
+        apply_gain(g.values[p], g.mixed[n][0], mut g.outputs[n][0])
+    } else if kind == NODE_DELAY {
+        let channels = g.mixed[n][0].channels
+        g.shape(n, channels)
+        if channels <= g.delays[s].channels { g.delay(n) }
+        else if g.delays[s].refused > 0 && channels >= g.delays[s].refused { g.silence(n) }
+        // A larger ring is for the host to allow.
+        else { return false }
+    } else if kind == NODE_BIQUAD {
+        let channels = g.mixed[n][0].channels
+        g.shape(n, channels)
+        let frequency = g.nodes[n].params[0].to_u64()
+        let q = g.nodes[n].params[1].to_u64()
+        let gain = g.nodes[n].params[2].to_u64()
+        let detune = g.nodes[n].params[3].to_u64()
+        g.biquads[s].set_channels(channels)
+        g.biquads[s].update(g.rate, g.values[frequency], g.values[q], g.values[gain], g.values[detune])
+        g.biquads[s].process(g.mixed[n][0], mut g.outputs[n][0])
+    } else if kind == NODE_IIR {
+        let channels = g.mixed[n][0].channels
+        g.shape(n, channels)
+        g.iirs[s].set_channels(channels)
+        g.iirs[s].process(g.mixed[n][0], mut g.outputs[n][0])
+    } else if kind == NODE_COMPRESSOR {
+        g.shape(n, COMPRESSOR_CHANNELS)
+        let settings = CompressorSettings {
+            threshold: g.values[g.nodes[n].params[0].to_u64()].values[0]
+            knee: g.values[g.nodes[n].params[1].to_u64()].values[0]
+            ratio: g.values[g.nodes[n].params[2].to_u64()].values[0]
+            attack: g.values[g.nodes[n].params[3].to_u64()].values[0]
+            release: g.values[g.nodes[n].params[4].to_u64()].values[0]
+        }
+        g.compressors[s].process(settings, g.mixed[n][0], mut g.outputs[n][0])
+    } else if kind == NODE_SHAPER {
+        let channels = g.mixed[n][0].channels
+        g.shape(n, channels)
+        g.shapers[s].set_channels(channels)
+        g.shapers[s].process(g.mixed[n][0], mut g.outputs[n][0])
+    } else if kind == NODE_STEREO_PANNER {
+        g.shape(n, 2)
+        let p = g.nodes[n].params[0].to_u64()
+        stereo_pan(g.values[p], g.mixed[n][0], mut g.outputs[n][0])
+    } else if kind == NODE_PANNER {
+        g.shape(n, 2)
+        let database = bank.slot(g.rate)
+        let px = g.nodes[n].params[0].to_u64()
+        let py = g.nodes[n].params[1].to_u64()
+        let pz = g.nodes[n].params[2].to_u64()
+        let ox = g.nodes[n].params[3].to_u64()
+        let oy = g.nodes[n].params[4].to_u64()
+        let oz = g.nodes[n].params[5].to_u64()
+        g.panners[s].process(
+            g.values[px], g.values[py], g.values[pz], g.values[ox], g.values[oy], g.values[oz],
+            g.listener, g.rate, mut bank.databases[database], g.mixed[n][0], mut g.outputs[n][0],
+        )
+    } else if kind == NODE_CONVOLVER {
+        let input = g.mixed[n][0].channels
+        if g.convolvers[s].reverb.len() > 0 {
+            let channels = std.num.min(std.num.max(input, g.convolvers[s].reverb[0].response_channels), 2)
+            g.shape(n, channels)
+            g.convolvers[s].reverb[0].process(g.mixed[n][0], mut g.outputs[n][0])
+        } else {
+            g.shape(n, std.num.min(input, 2))
+            g.outputs[n][0].zero()
+        }
+    } else if kind == NODE_ANALYSER {
+        let channels = g.mixed[n][0].channels
+        g.shape(n, channels)
+        g.analysers[s].write(g.mixed[n][0], mut g.mono)
+        g.outputs[n][0].copy_from(g.mixed[n][0], true)
+    } else if kind == NODE_SPLITTER {
+        for i in 0..g.outputs[n].len() {
+            g.outputs[n][i].zero()
+            if i < g.mixed[n][0].channels && !g.mixed[n][0].silent {
+                for k in 0..QUANTUM { g.outputs[n][i].data[k] = g.mixed[n][0].data[i * QUANTUM + k] }
+                g.outputs[n][i].silent = false
+            }
+        }
+    } else if kind == NODE_MERGER {
+        let count = g.mixed[n].len()
+        g.shape(n, count)
+        g.outputs[n][0].zero()
+        for c in 0..count {
+            if !g.mixed[n][c].silent {
+                for k in 0..QUANTUM { g.outputs[n][0].data[c * QUANTUM + k] = g.mixed[n][c].data[k] }
+                g.outputs[n][0].silent = false
+            }
+        }
+    } else if kind == NODE_SCRIPT {
+        return !g.run_script(n)
+    } else if kind == NODE_WORKLET {
+        if !g.worklets[s].active {
+            g.silence(n)
+            return true
+        }
+        if g.worklets[s].follows_input {
+            let channels = g.mixed[n][0].channels
+            g.shape(n, channels)
+        }
+        return false
+    }
+    true
+}
+
+/// Fills one quantum of a ScriptProcessorNode; true when a full buffer is ready for the script.
+priv fn Graph.delay(mut g: Graph, n: u64) {
+    let s = g.nodes[n].state.to_u64()
+    let before = g.delays[s].bytes()
+    g.delays[s].set_channels(g.mixed[n][0].channels, g.nodes[n].interpretation == INTERPRETATION_DISCRETE)
+    g.bytes = g.bytes + g.delays[s].bytes() - before
+    let p = g.nodes[n].params[0].to_u64()
+    g.delays[s].process(g.values[p], g.mixed[n][0], mut g.outputs[n][0])
+}
+
+/// The bytes of the ring that the delay `run` stopped at needs for its input.
+pub fn Graph.ring_bytes(g: Graph, n: u64) -> u64 {
+    g.mixed[n][0].channels * g.delays[g.nodes[n].state.to_u64()].length * 4
+}
+
+/// After `run` stopped at a delay whose input gained channels: `allowed` makes the larger ring,
+/// otherwise the node is silent while its input stays that wide.
+pub fn Graph.finish_delay(mut g: Graph, n: u64, allowed: bool) {
+    if allowed { g.delay(n); return }
+    let s = g.nodes[n].state.to_u64()
+    g.delays[s].refused = g.mixed[n][0].channels
+    g.refused = true
+    g.silence(n)
+}
+
+priv fn Graph.run_script(mut g: Graph, n: u64) -> bool {
+    let s = g.nodes[n].state.to_u64()
+    let size = g.scripts[s].size
+    let inputs = g.scripts[s].inputs
+    let outputs = g.scripts[s].outputs
+    let pair = g.scripts[s].pair
+    let at = g.scripts[s].index
+    if inputs > 0 {
+        let discrete = g.nodes[n].interpretation == INTERPRETATION_DISCRETE
+        let mixed = Bus.new(inputs)
+        mixed.copy_from(g.mixed[n][0], discrete)
+        for c in 0..inputs {
+            for i in 0..QUANTUM { g.scripts[s].input[pair][c * size + at + i] = mixed.data[c * QUANTUM + i] }
+        }
+    }
+    g.shape(n, std.num.max(outputs, 1))
+    g.outputs[n][0].clear()
+    for c in 0..outputs {
+        for i in 0..QUANTUM { g.outputs[n][0].data[c * QUANTUM + i] = g.scripts[s].output[pair][c * size + at + i] }
+    }
+    g.outputs[n][0].silent = false
+    g.scripts[s].index = (at + QUANTUM) % size
+    if g.scripts[s].index != 0 { return false }
+    g.scripts[s].fired = pair
+    g.scripts[s].pair = 1 - pair
+    true
+}
+
+priv fn Graph.render_source(mut g: Graph, n: u64, mem: [Vec<u8>], clock: Clock) {
+    let kind = g.nodes[n].kind
+    let s = g.nodes[n].state.to_u64()
+    if kind == NODE_OSCILLATOR {
+        g.shape(n, 1)
+        let frequency = g.nodes[n].params[0].to_u64()
+        let detune = g.nodes[n].params[1].to_u64()
+        let w = g.oscillators[s].wave
+        g.oscillators[s].render(g.waves[w], clock, g.values[frequency], g.values[detune], mut g.steps[0..], mut g.outputs[n][0])
+    } else if kind == NODE_CONSTANT {
+        g.shape(n, 1)
+        let offset = g.nodes[n].params[0].to_u64()
+        render_constant(mut g.constants[s], clock, g.values[offset], mut g.outputs[n][0])
+    } else {
+        let channels: u64 = 1
+        if g.sources[s].clip is .Some(c) { channels = std.num.max(c.channels.len(), 1) }
+        g.shape(n, channels)
+        let playback_rate = g.values[g.nodes[n].params[0].to_u64()].values[0]
+        let detune = g.values[g.nodes[n].params[1].to_u64()].values[0]
+        g.sources[s].render(mem, clock, playback_rate, detune, mut g.outputs[n][0])
+    }
+    if g.schedule_of(n) is .Some(sched) {
+        if sched.state == SOURCE_FINISHED && !g.nodes[n].done {
+            g.nodes[n].done = true
+            g.ended.push(n.to_u32())
+        }
+    }
+}
+
+/// Whether a quantum is partly rendered.
+pub fn Graph.paused(g: Graph) -> bool { g.cursor > 0 }
+
+/// Renders the rest of the current quantum. Returns the script or worklet node that has to run
+/// first, after which the caller calls again. `None` means the quantum is complete: the
+/// destination's output holds it and `frame` has advanced.
+pub fn Graph.run(mut g: Graph, mem: [Vec<u8>], mut bank: HrtfBank) -> Option<u32> {
+    if g.cursor == 0 {
+        if g.stale { g.sort() }
+        let clock = g.clock()
+        for i in 0..g.listener_params.len() {
+            let p = g.listener_params[i]
+            g.compute(p, clock, false)
+            let value = g.values[p.to_u64()]
+            g.listener.values[i].a_rate = value.a_rate
+            g.listener.values[i].automated = value.automated
+            for k in 0..QUANTUM { g.listener.values[i].values[k] = value.values[k] }
+        }
+    }
+    while g.cursor < g.order.len() {
+        let n = g.order[g.cursor]
+        g.cursor += 1
+        if !g.process(n.to_u64(), mem, mut bank) { return .Some(n) }
+    }
+    g.cursor = 0
+    g.listener.update_state()
+    // Finished sources leave the graph, so what they fed stops counting their channels.
+    for i in 0..g.ended.len() { g.drop_links(g.ended[i]) }
+    g.frame += QUANTUM
+    .None
+}

@@ -1,0 +1,284 @@
+namespace web
+
+/// Makes `p` a page of a Chrome profile, where Web Audio exists, and runs `script` in it.
+priv fn audio_load(mut p: Page, script: str) fails { LoadError, ScriptError } {
+    p.host.tools.browser = true
+    let _ = p.set_content("<body></body>", "https://a.test/")
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(script)?
+}
+
+test "a source keeps the samples it was given after the page transfers the array" {
+    // Another array of the same size would get the freed place. Chrome plays the source's own memory, and
+    // what is written through the array it was transferred to.
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "var out = [];
+function run(how, write) {
+    const c = new OfflineAudioContext(1, 256, 44100), b = c.createBuffer(1, 256, 44100), s = c.createBufferSource();
+    b.getChannelData(0).fill(0.5); s.buffer = b; s.connect(c.destination); s.start();
+    let moved = how(b.getChannelData(0));
+    if (write) new Float32Array(moved).fill(0.25); else moved = null;
+    const other = []; for (let i = 0; i < 4; i++) other.push(new Float32Array(256).fill(-0.75));
+    return c.startRendering().then(r => { const d = r.getChannelData(0); return [d[0], d[255], b.getChannelData(0).length, other[0][0]].join(' ') });
+}
+Promise.all([
+    run(d => d.buffer.transfer(), false),
+    run(d => d.buffer.transfer(), true),
+    run(d => structuredClone(d.buffer, {transfer: [d.buffer]}), false),
+    run(d => d.buffer.transfer(16), false),
+]).then(v => out = v); 1")?
+    p.wait(.Function("out.length === 4"), 3000)?
+    assert p.evaluate("out.join(', ')")? == "\"0.5 0.5 0 -0.75, 0.25 0.25 0 -0.75, 0.5 0.5 0 -0.75, 0.5 0.5 0 -0.75\""
+}
+
+test "a delay counts its whole ring, and one too large to make fails the render" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "var out = [];
+function run(seconds, rate) {
+    const c = new OfflineAudioContext(32, 256, rate), b = c.createBuffer(32, 256, rate), s = c.createBufferSource();
+    for (let i = 0; i < 32; i++) b.getChannelData(i).fill(0.5);
+    s.buffer = b; const d = new DelayNode(c, {maxDelayTime: seconds}); s.connect(d); d.connect(c.destination); s.start();
+    return c.startRendering().then(r => 'rendered', e => e.name + ': ' + e.message);
+}
+run(1, 48000).then(v => out.push(v)).then(() => run(6, 768000)).then(v => out.push(v)); 1")?
+    p.wait(.Function("out.length === 2"), 3000)?
+    assert p.evaluate("out.join(', ')")? == "\"rendered, RangeError: Page memory limit exceeded\""
+    // 32 channels of 48,128 frames in the first graph. The second kept its one channel of 4,608,128.
+    let grown: u32 = 0
+    let kept: u32 = 0
+    for r in 0..p.runtimes.len() {
+        for i in 0..p.runtimes[r].host.slots.base_audio_context.at.len() {
+            if p.runtimes[r].host.slots.base_audio_context.at[i].graph.len() == 0 { continue }
+            let bytes = p.runtimes[r].host.slots.base_audio_context.at[i].graph[0].bytes
+            if bytes > 6160000 && bytes < 7000000 { grown += 1 }
+            if bytes > 18432000 && bytes < 19000000 { kept += 1 }
+        }
+    }
+    assert grown == 1 && kept == 1
+}
+
+test "a realtime graph too slow to keep up does not hold up the script that asks the time" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.html_api.ever_active = true
+    audio_load(mut p, "var out = '';
+const c = new AudioContext({sampleRate: 768000});
+c.suspend().then(() => {
+    const o = c.createOscillator(); let n = o;
+    for (let i = 0; i < 2000; i++) { const g = c.createGain(); n.connect(g); n = g; }
+    n.connect(c.destination); o.start();
+    return c.resume();
+}).then(() => {
+    const end = performance.now() + 500; while (performance.now() < end) {}
+    const a = performance.now(), t = c.currentTime, ms = performance.now() - a, u = c.currentTime;
+    out = [ms < 400, t >= 0.5, u >= t, Math.round(t * 768000) % 128, c.state].join(' ');
+}); 1")?
+    p.wait(.Function("out !== ''"), 20000)?
+    assert p.evaluate("out")? == "\"true true true 0 running\""
+}
+
+test "decodeAudioData stops at the page's time limit" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    // 65,536 samples at 3 kHz are 16.7 million at 768 kHz, several seconds of converting.
+    audio_load(mut p, "var done = false;
+const n = 65536, w = new Uint8Array(44 + n), v = new DataView(w.buffer);
+const tag = (at, s) => { for (let i = 0; i < 4; i++) w[at + i] = s.charCodeAt(i) };
+tag(0, 'RIFF'); v.setUint32(4, 36 + n, true); tag(8, 'WAVE'); tag(12, 'fmt '); v.setUint32(16, 16, true);
+v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 3000, true); v.setUint32(28, 3000, true);
+v.setUint16(32, 1, true); v.setUint16(34, 8, true); tag(36, 'data'); v.setUint32(40, n, true);
+setTimeout(() => new OfflineAudioContext(1, 128, 768000).decodeAudioData(w.buffer).then(() => done = true), 20); 1")?
+    let began = std.perf.now_ns()
+    p.wait(.Function("done"), 200) catch { LoadError { .. } => {} }
+    let took = (std.perf.now_ns() - began) / 1000000
+    assert p.evaluate("done")? == "false"
+    assert took < 2000
+}
+
+test "decodeAudioData stops at the time limit while it copies and reads plain PCM" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    // 32 MiB of 8-bit samples at the context's own rate: nothing to convert.
+    audio_load(mut p, "var done = false;
+const n = 1 << 25, w = new Uint8Array(44 + n), v = new DataView(w.buffer);
+const tag = (at, s) => { for (let i = 0; i < 4; i++) w[at + i] = s.charCodeAt(i) };
+tag(0, 'RIFF'); v.setUint32(4, 36 + n, true); tag(8, 'WAVE'); tag(12, 'fmt '); v.setUint32(16, 16, true);
+v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 48000, true); v.setUint32(28, 48000, true);
+v.setUint16(32, 1, true); v.setUint16(34, 8, true); tag(36, 'data'); v.setUint32(40, n, true);
+setTimeout(() => new OfflineAudioContext(1, 128, 48000).decodeAudioData(w.buffer).then(() => done = true), 20); 1")?
+    let began = std.perf.now_ns()
+    p.wait(.Function("done"), 100) catch { LoadError { .. } => {} }
+    let took = (std.perf.now_ns() - began) / 1000000
+    assert p.evaluate("done")? == "false"
+    // Reading it all first took 700 ms in a test build.
+    assert took < 350
+}
+
+test "dropped contexts are collected before the memory cap refuses a curve or an impulse" {
+    // A page's own script, as a collection can't run under `evaluate`.
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<script>new OfflineAudioContext(1, 128, 44100)</script>", "https://a.test/")
+    // The test holds most of the cap itself, so that a few curves reach it even in an unoptimized build.
+    let ballast: Vec<u8> = Vec.filled(js.PAGE_LIMIT - (std.perf.rss_bytes() ?? 0) - 134217728, 1)
+    let _ = p.set_content("<script>
+var out = [];
+const curve = new Float32Array(4 * 1024 * 1024);
+const context = () => new OfflineAudioContext(1, 128, 44100);
+const impulse = () => new AudioBuffer({length: 1 << 19, sampleRate: 44100});
+function drop(n) { for (let i = 0; i < n; i++) context().createWaveShaper().curve = curve; return n }
+function step(f) { try { out.push(f()) } catch (e) { out.push(e.message) } }
+step(() => drop(10));
+step(() => { drop(6); const c = context().createConvolver(); c.buffer = impulse(); return c.buffer.length });
+step(() => { drop(6); return new ConvolverNode(context(), {get buffer() { return impulse() }}).buffer.length });
+</script>", "https://a.test/")
+    assert p.evaluate("out.join(', ')")? == "\"10, 524288, 524288\""
+    assert ballast.len() > 0
+}
+
+test "a wave shaper's curve counts towards its context, once" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "function make(last) {
+    const c = new OfflineAudioContext(1, 128, 44100), w = c.createWaveShaper();
+    w.curve = new Float32Array(100000); w.curve = last;
+    return [c, w, c.createGain()];
+}
+var kept = [make(new Float32Array(100000)), make(null)]; 1")?
+    let most: u64 = 0
+    let least: u64 = std.u64.MAX
+    for r in 0..p.runtimes.len() {
+        for i in 0..p.runtimes[r].host.slots.base_audio_context.at.len() {
+            if p.runtimes[r].host.slots.base_audio_context.at[i].graph.len() == 0 { continue }
+            let bytes = p.runtimes[r].host.slots.base_audio_context.at[i].graph[0].bytes
+            most = std.num.max(most, bytes)
+            least = std.num.min(least, bytes)
+        }
+    }
+    assert most - least == 400000
+    // With the budget all but used, curves of both kinds are refused.
+    for r in 0..p.runtimes.len() {
+        for i in 0..p.runtimes[r].host.slots.base_audio_context.at.len() {
+            if p.runtimes[r].host.slots.base_audio_context.at[i].graph.len() == 0 { continue }
+            p.runtimes[r].host.slots.base_audio_context.at[i].graph[0].bytes = webaudio.MAX_GRAPH_BYTES - 100
+        }
+    }
+    assert p.evaluate("const [c, , gain] = kept[1], tries = [
+    () => { c.createWaveShaper().curve = new Float32Array(100) },
+    () => { gain.gain.setValueCurveAtTime(new Float32Array(100), 0, 1) }];
+tries.map(t => { try { t(); return 'set' } catch (e) { return e.name } }).join()")? == "\"NotSupportedError,RangeError\""
+}
+
+test "a curve replaced over and over doesn't fill the JavaScript heap" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "1")?
+    // Room for four curves, had every replacement been counted.
+    for r in 0..p.runtimes.len() { p.runtimes[r].set_heap_limit(p.runtimes[r].live_bytes + p.runtimes[r].debt + 20000000) }
+    assert p.evaluate("const w = new OfflineAudioContext(1, 128, 44100).createWaveShaper(), curve = new Float32Array(1000000);
+for (let i = 0; i < 20; i++) w.curve = curve;
+w.curve.length")? == "1000000"
+}
+
+test "contexts of one rate share an HRTF database, and only so many rates get one" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    // The contexts are kept: one that is dropped makes way for another rate.
+    audio_load(mut p, "var kept = [], out = [768000, 768000, 767000, 766000, 768000].map(rate => {
+    const c = new OfflineAudioContext(2, 128, rate); kept.push(c);
+    try { new PannerNode(c, {panningModel: 'HRTF'}); return 'made' }
+    catch (e) { return e.name }
+}); 1")?
+    assert p.evaluate("out.join()")? == "\"made,made,made,RangeError,made\""
+}
+
+test "a promise settled inside the call comes before its statechange, in Chrome's order" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.html_api.ever_active = true
+    audio_load(mut p, "var done = 0, all = [];
+(async () => {
+const out = [];
+const tick = () => new Promise(r => setTimeout(r, 30));
+const rt = () => new AudioContext(), off = () => new OfflineAudioContext(1, 4096, 44100);
+const susp = () => { const c = rt(); c.suspend(); return c; };
+async function run(make, act) {
+  const s = [], c = make();
+  await tick();
+  c.onstatechange = () => s.push('event:' + c.state);
+  c.oncomplete = () => s.push('complete:' + c.state);
+  const note = (p, n) => p.then(() => s.push(n + ':' + c.state), e => s.push(n + ' ' + e.name));
+  act(c, note, s);
+  s.push('sync:' + c.state);
+  queueMicrotask(() => s.push('micro'));
+  await tick(); await tick();
+  out.push(s.join(', '));
+}
+await run(rt, (c, n) => n(c.close(), 'P'));
+await run(rt, (c, n) => n(c.suspend(), 'P'));
+await run(rt, (c, n) => n(c.resume(), 'P'));
+await run(susp, (c, n) => n(c.resume(), 'P'));
+await run(rt, (c, n) => { n(c.suspend(), 'S'); n(c.resume(), 'R'); });
+await run(rt, (c, n) => { n(c.suspend(), 'S'); n(c.close(), 'C'); });
+await run(susp, (c, n) => { n(c.resume(), 'R'); n(c.suspend(), 'S'); });
+await run(susp, (c, n) => { n(c.resume(), 'R'); n(c.close(), 'C'); });
+await run(off, (c, n) => { n(c.startRendering(), 'P'); n(c.close(), 'C'); });
+await run(off, (c, n, s) => { c.suspend(2048 / 44100).then(() => { s.push('S:' + c.state); n(c.resume(), 'R'); }); n(c.startRendering(), 'P'); });
+await run(off, (c, n) => { n(c.suspend(1024 / 44100), 'S'); n(c.close(), 'C'); });
+done = out.length; all = out; })(); 1")?
+    p.wait(.Function("done === 11"), 5000)?
+    assert p.evaluate("all[0]")? == "\"sync:closed, P:closed, micro, event:closed\""
+    assert p.evaluate("all[1]")? == "\"sync:suspended, P:suspended, micro, event:suspended\""
+    assert p.evaluate("all[2]")? == "\"sync:running, P:running, micro\""
+    assert p.evaluate("all[3]")? == "\"sync:suspended, micro, P:running, event:running\""
+    assert p.evaluate("all[4]")? == "\"sync:suspended, S:suspended, micro, event:suspended, R:running, event:running\""
+    assert p.evaluate("all[5]")? == "\"sync:closed, S:closed, C:closed, micro, event:closed, event:closed\""
+    assert p.evaluate("all[6]")? == "\"sync:suspended, S:suspended, micro\""
+    assert p.evaluate("all[7]")? == "\"sync:closed, R InvalidStateError, C:closed, micro, event:closed\""
+    assert p.evaluate("all[8]")? == "\"sync:running, micro, event:running, P AbortError, C:closed, event:closed\""
+    assert p.evaluate("all[9]")? == "\"sync:running, micro, event:running, S:suspended, R:running, event:running, event:running, complete:closed, P:closed, event:closed\""
+    assert p.evaluate("all[10]")? == "\"sync:closed, S InvalidStateError, C:closed, micro, event:closed\""
+}
+
+test "an HRTF database no live context uses makes way for another" {
+    // Each of these rates takes about 126 MB, and two fit the cap. Setting the model counts it. A page's
+    // own script, as a collection can't run under `evaluate`.
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<script>
+var out = [], held = [];
+function panner(rate, keep) {
+    try {
+        const c = new OfflineAudioContext(2, 128, rate);
+        new PannerNode(c, {panningModel: 'HRTF'});
+        if (keep) held.push(c);
+        return 'built';
+    } catch (e) { return e.name }
+}
+for (const rate of [768000, 767000, 766000]) out.push(panner(rate));
+out.push(panner(765000, true));
+out.push(panner(764000, true));
+out.push(panner(763000));
+setTimeout(() => { held.length = 1; out.push(panner(762000)); }, 0);
+</script>", "https://a.test/")
+    p.wait(.Function("out.length === 7"), 5000)?
+    assert p.evaluate("out.join(', ')")? == "\"built, built, built, built, built, RangeError, built\""
+}
+
+test "frequency bins take their decibels as Chrome does" {
+    // Chrome's values for the nine bins of this graph that another rounding of log10 changes.
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "var out = '';
+const c = new OfflineAudioContext(1, 5000, 44100), o = c.createOscillator(), d = c.createDynamicsCompressor(), a = c.createAnalyser();
+o.type = 'triangle'; o.frequency.value = 10000; d.threshold.value = -50; d.knee.value = 40; d.attack.value = 0;
+o.connect(d).connect(a).connect(c.destination); o.start(0);
+c.startRendering().then(() => { const f = new Float32Array(1024); a.getFloatFrequencyData(f);
+    out = [262, 292, 313, 558, 640, 670, 743, 858, 953].map(i => f[i]).join(); }); 1")?
+    p.wait(.Function("out !== ''"), 30000)?
+    assert p.evaluate("out")? == "\"-172.9945068359375,-159.79989624023438,-156.05247497558594,-136.99203491210938,-174.5048828125,-174.22573852539062,-167.00762939453125,-176.58123779296875,-174.54994201660156\""
+}

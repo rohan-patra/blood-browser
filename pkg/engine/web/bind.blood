@@ -25,6 +25,8 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         let name = IFACES[i].name
         if i == CLS_MODEL_CONTEXT && !rt.host.platform.model_context { continue }
         if i == CLS_WEB_GL_CONTEXT_EVENT && !rt.host.tools.browser { continue }
+        // Web Audio is part of a Chrome profile. Its interfaces all come from one IDL file.
+        if !rt.host.tools.browser && IFACES[i].area == IFACES[CLS_AUDIO_NODE].area { continue }
         let key = rt.key(name)
         // Without names: there are over a thousand of these on every page, gone at the first use.
         let get = rt.new_native(m, 0x4000 | i.to_u32(), "", 0)
@@ -81,7 +83,23 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     rt.host.bindings.ctor[cls] = c
     let _ = rt.root(c)
     web.bind.members(mut rt, cls, p, c, false)
+    if IFACES[cls].area == IFACES[CLS_AUDIO_NODE].area { audio_property_order(mut rt, cls, p) }
     p
+}
+
+/// Chrome lists `constructor` after the members of a Web Audio prototype, and a few later additions
+/// after that.
+priv fn audio_property_order(mut rt: js.Runtime, cls: u16, p: js.Value) {
+    let names = ["constructor", "", "", ""]
+    if cls == CLS_BASE_AUDIO_CONTEXT { names[1] = "renderQuantumSize" }
+    if cls == CLS_AUDIO_CONTEXT { names[1] = "sinkId"; names[2] = "onsinkchange"; names[3] = "setSinkId" }
+    for name in names {
+        if name == "" { continue }
+        let key = rt.key(name)
+        let .Ok(.Some(d)) = try rt.get_own(p.ix(), key) else { continue }
+        let .Ok(_) = try rt.delete_own(p.ix(), key) else { continue }
+        let _ = rt.ordinary_define(p.ix(), key, d)
+    }
 }
 
 /// `node_class`, remembering what the names of HTML tags mean.

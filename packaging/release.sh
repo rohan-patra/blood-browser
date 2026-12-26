@@ -31,7 +31,7 @@ for pair; do
 done
 {
     cat "$here/LICENSE" "$here/THIRD-PARTY.md"
-    for file in UNICODE-LICENSE.txt pkg/fonts/OFL.txt pkg/avif/NOTICE pkg/webcrypto/LICENSE pkg/profile/LICENSE-tls-client packaging/blood-notices.md; do
+    for file in UNICODE-LICENSE.txt pkg/fonts/OFL.txt pkg/avif/NOTICE pkg/webcrypto/LICENSE pkg/profile/LICENSE-tls-client pkg/webaudio/LICENSE-chromium packaging/blood-notices.md; do
         printf '\n\n======== %s ========\n\n' "$file"
         cat "$here/$file"
     done

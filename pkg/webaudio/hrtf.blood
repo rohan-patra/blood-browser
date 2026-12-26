@@ -1,0 +1,477 @@
+namespace webaudio
+
+// Chromium's HRTF panner and database: the composite impulse responses resampled to the context
+// rate, their average group delay taken out, eight azimuths interpolated between the measured
+// ones, and a crossfaded pair of FFT convolvers. An elevation is built when first used.
+
+pub const HRTF_MAX_DELAY: f64 = 0.002
+
+const RESPONSE_FRAMES: u64 = 256
+const RAW_ELEVATIONS: u64 = 10
+const RAW_AZIMUTHS: u64 = 24
+const AZIMUTH_STEPS: u64 = 8
+const AZIMUTHS: u64 = 192
+const TWO_PI: f64 = 6.283185307179586
+
+/// The elevation each azimuth of the measurements reaches.
+const MAX_ELEVATIONS: [i64; 24] = [
+    90, 45, 60, 45, 75, 45, 60, 45, 75, 45, 60, 45,
+    75, 45, 60, 45, 75, 45, 60, 45, 75, 45, 60, 45,
+]
+
+/// The convolver's FFT size at a context rate.
+priv fn hrtf_fft_size(rate: f64) -> u64 {
+    let resampled = 256.0 * (rate.to_f32() / 44100.0).to_f64()
+    let analysis: u64 = 1
+    while (analysis * 2).to_f64() <= resampled { analysis *= 2 }
+    2 * std.num.max(analysis, 2)
+}
+
+pub fn hrtf_latency_seconds(rate: f64) -> f64 { (hrtf_fft_size(rate) / 2).to_f64() / rate.to_f32().to_f64() }
+
+priv struct Elevation {
+    built: bool
+    /// Packed spectra of `fft / 2` bins for each azimuth.
+    re_left: Vec<f32>
+    im_left: Vec<f32>
+    re_right: Vec<f32>
+    im_right: Vec<f32>
+    delay_left: Vec<f32>
+    delay_right: Vec<f32>
+}
+
+/// The kernels of one context rate.
+pub struct HrtfDatabase {
+    rate: f64
+    /// The bank has counted what all its elevations will take.
+    counted: bool
+    fft: u64
+    /// The decoded composite responses, at 44100 Hz.
+    left: Vec<f32>
+    right: Vec<f32>
+    elevations: Vec<Elevation>
+}
+
+pub fn HrtfDatabase.new(rate: f64) -> HrtfDatabase {
+    let elevations: Vec<Elevation> = Vec.with_capacity(RAW_ELEVATIONS)
+    for _ in 0..RAW_ELEVATIONS {
+        elevations.push(Elevation {
+            built: false
+            re_left: []
+            im_left: []
+            re_right: []
+            im_right: []
+            delay_left: []
+            delay_right: []
+        })
+    }
+    HrtfDatabase { rate: rate, counted: false, fft: hrtf_fft_size(rate), left: [], right: [], elevations: elevations }
+}
+
+/// What the database for a rate takes with every elevation built: 8 MB at 48 kHz, 126 MB at 768 kHz.
+pub fn hrtf_bytes(rate: f64) -> u64 {
+    let elevation = AZIMUTHS * (hrtf_fft_size(rate) / 2 * 4 + 2) * 4
+    RAW_ELEVATIONS * elevation + RESPONSE_FRAMES * RAW_AZIMUTHS * RAW_ELEVATIONS * 8
+}
+
+/// The databases that contexts share, one for each rate.
+pub struct HrtfBank {
+    pub databases: Vec<HrtfDatabase>
+    /// The bytes counted so far.
+    pub bytes: u64
+}
+
+pub fn HrtfBank.new() -> HrtfBank { HrtfBank { databases: [], bytes: 0 } }
+
+pub fn HrtfBank.slot(mut b: HrtfBank, rate: f64) -> u64 {
+    for i in 0..b.databases.len() {
+        if b.databases[i].rate == rate { return i }
+    }
+    b.databases.push(HrtfDatabase.new(rate))
+    b.databases.len() - 1
+}
+
+/// What the database for `rate` adds to the count, which is nothing once counted.
+pub fn HrtfBank.wants(mut b: HrtfBank, rate: f64) -> u64 {
+    let i = b.slot(rate)
+    if b.databases[i].counted { 0 } else { hrtf_bytes(rate) }
+}
+
+pub fn HrtfBank.count(mut b: HrtfBank, rate: f64) {
+    let i = b.slot(rate)
+    b.bytes += b.wants(rate)
+    b.databases[i].counted = true
+}
+
+/// Drops the databases of rates not in `used`, and takes them off the count. One that is asked for
+/// again is built again.
+pub fn HrtfBank.keep_only(mut b: HrtfBank, used: [f64]) {
+    let kept: Vec<HrtfDatabase> = []
+    while b.databases.len() > 0 {
+        let db = b.databases.pop() catch { std.NotFound { .. } => break }
+        let live = false
+        for rate in used { if rate == db.rate { live = true } }
+        if live {
+            kept.push(move db)
+        } else if db.counted {
+            b.bytes -= hrtf_bytes(db.rate)
+        }
+    }
+    b.databases = move kept
+}
+
+priv fn HrtfDatabase.load(mut db: HrtfDatabase) {
+    if db.left.len() > 0 { return }
+    let frames = RESPONSE_FRAMES * RAW_AZIMUTHS * RAW_ELEVATIONS
+    db.left = zeros(frames)
+    db.right = zeros(frames)
+    for i in 0..frames {
+        db.left[i] = sample16(HRTF_PCM[4 * i], HRTF_PCM[4 * i + 1])
+        db.right[i] = sample16(HRTF_PCM[4 * i + 2], HRTF_PCM[4 * i + 3])
+    }
+}
+
+priv fn sample16(low: u8, high: u8) -> f32 {
+    let bits = low.to_u64() | (high.to_u64() << 8)
+    if bits < 32768 {
+        bits.to_f32() / 32767.0
+    } else {
+        -((65536 - bits).to_f32() / 32768.0)
+    }
+}
+
+priv fn lerp32(a: f32, b: f32, t: f32) -> f32 {
+    if (a <= 0.0 && b >= 0.0) || (a >= 0.0 && b <= 0.0) { return t * b + (1.0 - t) * a }
+    if t == 1.0 { return b }
+    let x = a + t * (b - a)
+    if (t > 1.0) == (b > a) { if b > x { b } else { x } } else { if b < x { b } else { x } }
+}
+
+priv fn lerp64(a: f64, b: f64, t: f64) -> f64 {
+    if (a <= 0.0 && b >= 0.0) || (a >= 0.0 && b <= 0.0) { return t * b + (1.0 - t) * a }
+    if t == 1.0 { return b }
+    let x = a + t * (b - a)
+    if (t > 1.0) == (b > a) { if b > x { b } else { x } } else { if b < x { b } else { x } }
+}
+
+priv fn bin_magnitude(re: f64, im: f64) -> f64 { std.f64.hypot(re, im) }
+
+priv fn bin_phase(re: f64, im: f64) -> f64 { std.f64.atan2(im, re) }
+
+/// Takes the average group delay out of the start of a response and returns it in frames.
+priv fn remove_group_delay(mut response: [f32], mut fft: RealFft, size: u64) -> f32 {
+    let half = size / 2
+    let re = zeros(half)
+    let im = zeros(half)
+    fft.forward(response[0..size], mut re[0..], mut im[0..])
+    let sum = 0.0
+    let weight = 0.0
+    let last = 0.0
+    for i in 0..half {
+        let r = re[i].to_f64()
+        let m = im[i].to_f64()
+        let mag = bin_magnitude(r, m)
+        let phase = bin_phase(r, m)
+        let delta = phase - last
+        last = phase
+        if delta < -std.f64.PI { delta += TWO_PI }
+        if delta > std.f64.PI { delta -= TWO_PI }
+        sum += mag * delta
+        weight += mag
+    }
+    let step = TWO_PI / size.to_f64()
+    let delay = -(sum / weight) / step
+    if delay > 20.0 { delay -= 20.0 }
+    let adjust = delay * step
+    for i in 1..half {
+        let r = re[i].to_f64()
+        let m = im[i].to_f64()
+        let mag = bin_magnitude(r, m)
+        let phase = bin_phase(r, m) + i.to_f64() * adjust
+        re[i] = (mag * std.f64.cos(phase)).to_f32()
+        im[i] = (mag * std.f64.sin(phase)).to_f32()
+    }
+    re[0] = 0.0
+    fft.inverse(re[0..], im[0..], mut response[0..size])
+    delay.to_f32()
+}
+
+/// Scratch for building one elevation.
+priv struct HrtfBuilder {
+    analysis: RealFft
+    full: RealFft
+    resampler: Resampler
+    fft: u64
+    rate: f32
+    padded: Vec<f32>
+}
+
+/// One measured response to a kernel at `re` and `im` from `at`; returns its delay.
+priv fn HrtfBuilder.kernel(mut b: HrtfBuilder, source: [f32], mut re: Vec<f32>, mut im: Vec<f32>, at: u64) -> f32 {
+    let half = b.fft / 2
+    let length = if b.resampler.ratio == 1.0 { RESPONSE_FRAMES } else { b.resampler.output_length(RESPONSE_FRAMES) }
+    let response = zeros(std.num.max(length, half))
+    if b.resampler.ratio == 1.0 {
+        for i in 0..RESPONSE_FRAMES { response[i] = source[i] }
+    } else {
+        b.resampler.run(source, mut response[0..length])
+    }
+    let delay = remove_group_delay(mut response[0..], mut b.analysis, half)
+    let truncated = std.num.min(response.len(), half)
+    let fade: u64 = (b.rate / 4410.0).to_u64()
+    let from = truncated - std.num.min(fade, truncated)
+    for i in from..truncated {
+        let x: f32 = 1.0 - (i - from).to_f32() / fade.to_f32()
+        response[i] = response[i] * x
+    }
+    for i in 0..b.fft { b.padded[i] = if i < truncated { response[i] } else { 0.0 } }
+    b.full.forward(b.padded[0..], mut re[at..at + half], mut im[at..at + half])
+    delay
+}
+
+/// `FFTFrame::CreateInterpolatedFrame` between azimuths `from` and `to`, into `target`.
+priv fn HrtfBuilder.blend(mut b: HrtfBuilder, mut re: Vec<f32>, mut im: Vec<f32>, from: u64, to: u64, target: u64, interp: f64) {
+    let half = b.fft / 2
+    let a = from * half
+    let c = to * half
+    let t = target * half
+    let base1 = 1.0 - interp
+    let base2 = interp
+    re[t] = (base1 * re[a].to_f64() + base2 * re[c].to_f64()).to_f32()
+    im[t] = (base1 * im[a].to_f64() + base2 * im[c].to_f64()).to_f32()
+    let accumulated = 0.0
+    let last1 = 0.0
+    let last2 = 0.0
+    for i in 1..half {
+        let re1 = re[a + i].to_f64()
+        let im1 = im[a + i].to_f64()
+        let re2 = re[c + i].to_f64()
+        let im2 = im[c + i].to_f64()
+        let db1 = 20.0 * std.f64.log10(bin_magnitude(re1, im1))
+        let db2 = 20.0 * std.f64.log10(bin_magnitude(re2, im2))
+        let s1 = base1
+        let s2 = base2
+        let difference = db1 - db2
+        let threshold = if i > 16 { 5.0 } else { 2.0 }
+        if difference < -threshold && db1 < 0.0 {
+            s1 = std.f64.pow(s1, 0.75)
+            s2 = 1.0 - s1
+        } else if difference > threshold && db2 < 0.0 {
+            s2 = std.f64.pow(s2, 0.75)
+            s1 = 1.0 - s2
+        }
+        let mag = std.f64.pow(10.0, 0.05 * (s1 * db1 + s2 * db2))
+        let phase1 = bin_phase(re1, im1)
+        let phase2 = bin_phase(re2, im2)
+        let delta1 = phase1 - last1
+        let delta2 = phase2 - last2
+        last1 = phase1
+        last2 = phase2
+        if delta1 > std.f64.PI { delta1 -= TWO_PI }
+        if delta1 < -std.f64.PI { delta1 += TWO_PI }
+        if delta2 > std.f64.PI { delta2 -= TWO_PI }
+        if delta2 < -std.f64.PI { delta2 += TWO_PI }
+        let delta = if delta1 - delta2 > std.f64.PI {
+            s1 * delta1 + s2 * (TWO_PI + delta2)
+        } else if delta2 - delta1 > std.f64.PI {
+            s1 * (TWO_PI + delta1) + s2 * delta2
+        } else {
+            s1 * delta1 + s2 * delta2
+        }
+        accumulated += delta
+        if accumulated > std.f64.PI { accumulated -= TWO_PI }
+        if accumulated < -std.f64.PI { accumulated += TWO_PI }
+        re[t + i] = (mag * std.f64.cos(accumulated)).to_f32()
+        im[t + i] = (mag * std.f64.sin(accumulated)).to_f32()
+    }
+    b.full.inverse(re[t..t + half], im[t..t + half], mut b.padded[0..])
+    for i in half..b.fft { b.padded[i] = 0.0 }
+    b.full.forward(b.padded[0..], mut re[t..t + half], mut im[t..t + half])
+}
+
+priv fn HrtfDatabase.build(mut db: HrtfDatabase, index: u64) {
+    if db.elevations[index].built { return }
+    db.load()
+    let half = db.fft / 2
+    let angle: i64 = -45 + 15 * index.to_i64()
+    let builder = HrtfBuilder {
+        analysis: RealFft.new(std.num.max(half, 32))
+        full: RealFft.new(std.num.max(db.fft, 32))
+        resampler: Resampler.new(44100.0 / db.rate)
+        fft: db.fft
+        rate: db.rate.to_f32()
+        padded: zeros(db.fft)
+    }
+    let re_left = zeros(AZIMUTHS * half)
+    let im_left = zeros(AZIMUTHS * half)
+    let re_right = zeros(AZIMUTHS * half)
+    let im_right = zeros(AZIMUTHS * half)
+    let delay_left = zeros(AZIMUTHS)
+    let delay_right = zeros(AZIMUTHS)
+    for raw in 0..RAW_AZIMUTHS {
+        let actual = if angle < MAX_ELEVATIONS[raw] { angle } else { MAX_ELEVATIONS[raw] }
+        // Positive elevations 0 to 90 come first, then 315, 330 and 345.
+        let slot: u64 = if actual >= 0 { (actual / 15).to_u64() } else { ((actual + 360) / 15 - 14).to_u64() }
+        let start = (raw * RAW_ELEVATIONS + slot) * RESPONSE_FRAMES
+        let at = raw * AZIMUTH_STEPS
+        delay_left[at] = builder.kernel(db.left[start..start + RESPONSE_FRAMES], mut re_left, mut im_left, at * half)
+        delay_right[at] = builder.kernel(db.right[start..start + RESPONSE_FRAMES], mut re_right, mut im_right, at * half)
+    }
+    for raw in 0..RAW_AZIMUTHS {
+        let i = raw * AZIMUTH_STEPS
+        let j = (i + AZIMUTH_STEPS) % AZIMUTHS
+        for step in 1..AZIMUTH_STEPS {
+            let x: f32 = step.to_f32() / AZIMUTH_STEPS.to_f32()
+            delay_left[i + step] = lerp32(delay_left[i], delay_left[j], x)
+            delay_right[i + step] = lerp32(delay_right[i], delay_right[j], x)
+            builder.blend(mut re_left, mut im_left, i, j, i + step, x.to_f64())
+            builder.blend(mut re_right, mut im_right, i, j, i + step, x.to_f64())
+        }
+    }
+    db.elevations[index] = Elevation {
+        built: true
+        re_left: re_left
+        im_left: im_left
+        re_right: re_right
+        im_right: im_right
+        delay_left: delay_left
+        delay_right: delay_right
+    }
+}
+
+priv fn elevation_slot(degrees: f64) -> u64 {
+    let e = clamp64(degrees, -45.0, 90.0)
+    std.num.min(((e + 45.0) / 15.0).to_u64(), RAW_ELEVATIONS - 1)
+}
+
+/// One HRTF panner: two pairs of convolvers, crossfading when the direction moves.
+struct HrtfPanner {
+    fade: f64
+    azimuth1: u64
+    azimuth2: u64
+    elevation1: f64
+    elevation2: f64
+    started: bool
+    second: bool
+    x: f32
+    step: f32
+    delay_left: DelayLine
+    delay_right: DelayLine
+    plan: RealFft
+    convolvers: Vec<FftConvolver>
+    delayed_left: Vec<f32>
+    delayed_right: Vec<f32>
+    scratch: Vec<f32>
+}
+
+fn HrtfPanner.new(rate: f64) -> HrtfPanner {
+    let size = std.num.max(hrtf_fft_size(rate), 32)
+    let convolvers: Vec<FftConvolver> = Vec.with_capacity(4)
+    for _ in 0..4 { convolvers.push(FftConvolver.new(size)) }
+    HrtfPanner {
+        fade: if rate.to_f32() <= 48000.0 { 2048.0 } else { 4096.0 }
+        azimuth1: 0
+        azimuth2: 0
+        elevation1: 0.0
+        elevation2: 0.0
+        started: false
+        second: false
+        x: 0.0
+        step: 0.0
+        delay_left: DelayLine.new(HRTF_MAX_DELAY, rate)
+        delay_right: DelayLine.new(HRTF_MAX_DELAY, rate)
+        plan: RealFft.new(size)
+        convolvers: convolvers
+        delayed_left: zeros(QUANTUM)
+        delayed_right: zeros(QUANTUM)
+        scratch: zeros(4 * QUANTUM)
+    }
+}
+
+/// The interpolated frame delays of a slot and azimuth, `[left, right]`.
+priv fn delays(e: Elevation, azimuth: u64, blend: f64) -> [f64; 2] {
+    let next = (azimuth + 1) % AZIMUTHS
+    [
+        lerp64(e.delay_left[azimuth].to_f64(), e.delay_left[next].to_f64(), blend)
+        lerp64(e.delay_right[azimuth].to_f64(), e.delay_right[next].to_f64(), blend)
+    ]
+}
+
+/// Convolves both ears with one direction's kernels into `scratch` from `into`.
+priv fn HrtfPanner.convolve(mut p: HrtfPanner, pair: u64, e: Elevation, azimuth: u64, half: u64, into: u64) {
+    let k = azimuth * half
+    p.convolvers[2 * pair].process(mut p.plan, e.re_left[k..k + half], e.im_left[k..k + half], p.delayed_left[0..], mut p.scratch[into..into + QUANTUM])
+    p.convolvers[2 * pair + 1].process(mut p.plan, e.re_right[k..k + half], e.im_right[k..k + half], p.delayed_right[0..], mut p.scratch[into + QUANTUM..into + 2 * QUANTUM])
+}
+
+fn HrtfPanner.pan(mut p: HrtfPanner, desired_azimuth: f64, elevation: f64, mut db: HrtfDatabase, input: Bus, mut out: Bus) {
+    let azimuth = -desired_azimuth
+    if azimuth < 0.0 { azimuth += 360.0 }
+    let exact = azimuth / (360.0 / AZIMUTHS.to_f64())
+    let whole: u64 = if exact > 0.0 { exact.to_u64() } else { 0 }
+    let blend = exact - whole.to_f64()
+    let desired = std.num.min(whole, AZIMUTHS - 1)
+    if !p.started {
+        p.started = true
+        p.azimuth1 = desired
+        p.azimuth2 = desired
+        p.elevation1 = elevation
+        p.elevation2 = elevation
+    }
+    if p.x == 0.0 && !p.second && (desired != p.azimuth1 || elevation != p.elevation1) {
+        p.step = (1.0 / p.fade).to_f32()
+        p.azimuth2 = desired
+        p.elevation2 = elevation
+    }
+    if p.x == 1.0 && p.second && (desired != p.azimuth2 || elevation != p.elevation2) {
+        p.step = (-1.0 / p.fade).to_f32()
+        p.azimuth1 = desired
+        p.elevation1 = elevation
+    }
+    let slot1 = elevation_slot(p.elevation1)
+    let slot2 = elevation_slot(p.elevation2)
+    db.build(slot1)
+    db.build(slot2)
+    let d1 = delays(db.elevations[slot1], p.azimuth1, blend)
+    let d2 = delays(db.elevations[slot2], p.azimuth2, blend)
+    let fraction = p.x.to_f64()
+    let right: u64 = if input.channels > 1 { QUANTUM } else { 0 }
+    p.delay_left.process_frames(lerp64(d1[0], d2[0], fraction), input.data[0..QUANTUM], mut p.delayed_left[0..])
+    p.delay_right.process_frames(lerp64(d1[1], d2[1], fraction), input.data[right..right + QUANTUM], mut p.delayed_right[0..])
+    let half = db.fft / 2
+    let fading = p.step != 0.0
+    if !p.second || fading { p.convolve(0, db.elevations[slot1], p.azimuth1, half, 0) }
+    if p.second || fading { p.convolve(1, db.elevations[slot2], p.azimuth2, half, 2 * QUANTUM) }
+    if fading {
+        let x = p.x
+        for i in 0..QUANTUM {
+            out.data[i] = (1.0 - x) * p.scratch[i] + x * p.scratch[2 * QUANTUM + i]
+            out.data[QUANTUM + i] = (1.0 - x) * p.scratch[QUANTUM + i] + x * p.scratch[3 * QUANTUM + i]
+            x += p.step
+        }
+        p.x = x
+        if p.step > 0.0 && std.f32.abs(p.x - 1.0) < p.step {
+            p.second = true
+            p.x = 1.0
+            p.step = 0.0
+        } else if p.step < 0.0 && std.f32.abs(p.x) < -p.step {
+            p.second = false
+            p.x = 0.0
+            p.step = 0.0
+        }
+    } else {
+        let from: u64 = if p.second { 2 * QUANTUM } else { 0 }
+        for i in 0..2 * QUANTUM { out.data[i] = p.scratch[from + i] }
+    }
+    out.silent = false
+}
+test "the embedded responses give an elevation with finite kernels" {
+    let db = HrtfDatabase.new(44100.0)
+    db.load()
+    let energy: f32 = 0.0
+    for x in db.left { energy += x * x }
+    assert energy > 1.0
+    db.build(3)
+    for x in db.elevations[3].re_left { assert x == x }
+    for x in db.elevations[3].delay_left { assert x == x }
+}

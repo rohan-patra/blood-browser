@@ -1,0 +1,233 @@
+/// AudioBuffer, `decodeAudioData` and the two events that carry buffers.
+namespace web
+
+/// The most bytes `decodeAudioData` reads, and the most samples it makes.
+priv const AUDIO_MAX_ENCODED: u64 = 134217728
+priv const AUDIO_MAX_DECODED: u64 = 67108864
+/// Frames converted between polls, a few of which read the clock.
+priv const AUDIO_DECODE_CHUNK: u64 = 4096
+
+priv fn audio_buffer_outside(mut rt: js.Runtime, what: str, v: str, lo: u64, hi: u64, name: str) -> js.Throw {
+    dom_error(mut rt, name, "The $what provided ($v) is outside the range [$lo, $hi].")
+}
+
+/// A silent buffer, after Chrome's checks.
+pub fn audio_buffer_create(mut rt: js.Runtime, channels: u32, length: u64, rate: f32) -> Handle fails { js.Throw } {
+    if channels == 0 || channels > 32 { fail audio_buffer_outside(mut rt, "number of channels", "$channels", 1, 32, "NotSupportedError") }
+    let r = rate.to_f64()
+    if !(r >= 3000.0 && r <= 768000.0) { fail audio_buffer_outside(mut rt, "sample rate", audio_num(mut rt, r), 3000, 768000, "NotSupportedError") }
+    if length == 0 {
+        fail dom_error(mut rt, "NotSupportedError", "The number of frames provided (0) is less than or equal to the minimum bound (0).")
+    }
+    if length > AUDIO_MAX_FRAMES || length * channels.to_u64() > AUDIO_MAX_FRAMES {
+        fail dom_error(mut rt, "NotSupportedError", "createBuffer($channels, $length, ${audio_g(r, 6)}) failed.")
+    }
+    let arrays: Vec<js.Value> = Vec.with_capacity(channels.to_u64())
+    for _ in 0..channels { arrays.push(js.float_array(mut rt, length)?) }
+    add_audio_buffer(mut rt, AudioBuffer { rate: r, length: length, channels: arrays })
+}
+
+pub fn AudioBuffer_new(mut rt: js.Runtime, options: AudioBufferOptions) -> Handle fails { js.Throw } {
+    audio_buffer_create(mut rt, options.number_of_channels, options.length.to_u64(), options.sample_rate)?
+}
+
+pub fn AudioBuffer_sample_rate(rt: js.Runtime, this: Handle) -> f32 { rt.host.slots.audio_buffer.at[this.ix].rate.to_f32() }
+pub fn AudioBuffer_length(rt: js.Runtime, this: Handle) -> u32 { rt.host.slots.audio_buffer.at[this.ix].length.to_u32() }
+pub fn AudioBuffer_duration(rt: js.Runtime, this: Handle) -> f64 {
+    rt.host.slots.audio_buffer.at[this.ix].length.to_f64() / rt.host.slots.audio_buffer.at[this.ix].rate
+}
+pub fn AudioBuffer_number_of_channels(rt: js.Runtime, this: Handle) -> u32 { rt.host.slots.audio_buffer.at[this.ix].channels.len().to_u32() }
+
+pub fn AudioBuffer_get_channel_data(mut rt: js.Runtime, this: Handle, channel: u32) -> js.Value fails { js.Throw } {
+    let count = rt.host.slots.audio_buffer.at[this.ix].channels.len()
+    if channel.to_u64() >= count {
+        fail dom_error(mut rt, "IndexSizeError", "channel index ($channel) exceeds number of channels ($count)")
+    }
+    rt.host.slots.audio_buffer.at[this.ix].channels[channel.to_u64()]
+}
+
+/// The channel's array, for the two copy methods.
+priv fn audio_copy_channel(mut rt: js.Runtime, this: Handle, channel: u32) -> Option<js.FloatSpan> fails { js.Throw } {
+    let count = rt.host.slots.audio_buffer.at[this.ix].channels.len()
+    if channel.to_u64() >= count {
+        fail audio_buffer_outside(mut rt, "channelNumber", "$channel", 0, count - 1, "IndexSizeError")
+    }
+    js.float_span(rt, rt.host.slots.audio_buffer.at[this.ix].channels[channel.to_u64()])
+}
+
+pub fn AudioBuffer_copy_from_channel(mut rt: js.Runtime, this: Handle, destination: js.Value, channel_number: u32, buffer_offset: u32) fails { js.Throw } {
+    let source = audio_copy_channel(mut rt, this, channel_number)?
+    let off = buffer_offset.to_u64()
+    if source is .Some(from) && js.float_span(rt, destination) is .Some(to) {
+        if off >= from.len { return }
+        audio_move(mut rt, from, off, to, 0, std.num.min(to.len, from.len - off))
+    }
+}
+
+pub fn AudioBuffer_copy_to_channel(mut rt: js.Runtime, this: Handle, source: js.Value, channel_number: u32, buffer_offset: u32) fails { js.Throw } {
+    let target = audio_copy_channel(mut rt, this, channel_number)?
+    let off = buffer_offset.to_u64()
+    if target is .Some(to) && js.float_span(rt, source) is .Some(from) {
+        if off >= to.len { return }
+        audio_move(mut rt, from, 0, to, off, std.num.min(from.len, to.len - off))
+    }
+}
+
+/// Copies samples between views which may share memory: all are read before any is written.
+priv fn audio_move(mut rt: js.Runtime, from: js.FloatSpan, source: u64, to: js.FloatSpan, target: u64, n: u64) {
+    let held = Vec.with_capacity(n)
+    for i in 0..n { held.push(rt.load_float(from, source + i)) }
+    for i in 0..n { rt.store_float(to, target + i, held[i]) }
+}
+
+pub fn audio_exception(mut rt: js.Runtime, name: str, message: str) -> js.Value {
+    let h = DOMException_new(mut rt, message, name)
+    wrap_dom_exception(mut rt, h)
+}
+
+// --- decodeAudioData ---------------------------------------------------------------------------
+
+/// Takes the bytes from the page at once and decodes them in a task.
+pub fn audio_decode(mut rt: js.Runtime, context: Handle, data: js.Value, success: js.Value, error: js.Value) -> js.Value fails { js.Throw } {
+    let promise = rt.new_promise()
+    let taken: Option<(u32, u64, u64)> = js.platform_span(rt, data)
+    if taken is .None {
+        let e = audio_exception(mut rt, "DataCloneError", "Cannot decode detached ArrayBuffer")
+        if error.is_object() { let _ = call_reporting(mut rt, error, js.UNDEFINED, [e]) }
+        rt.reject(promise, e)
+        return promise
+    }
+    let copy = js.UNDEFINED
+    if taken is .Some((index, off, len)) {
+        // Too much to decode is kept as nothing, which the task refuses.
+        let kept = if len <= AUDIO_MAX_ENCODED { len } else { 0 }
+        // While the page's is still there.
+        rt.room(kept)?
+        copy = js.platform_copy_polled(mut rt, index, off, kept)?
+    }
+    js.platform_detach(mut rt, data)
+    let wrapper = wrap_base_audio_context(mut rt, context)
+    let state: [js.Value; 5] = [wrapper, copy, promise, success, error]
+    win_job(mut rt, AUDIO_JOB_DECODE, state[0..], 0)
+    promise
+}
+
+/// The decode task: PCM at the context's rate, or `EncodingError`.
+pub fn audio_decode_task(mut rt: js.Runtime, f: js.Value) fails { js.Throw } {
+    let context = unwrap(rt, rt.hidden(f, 2))
+    let promise = rt.hidden(f, 4)
+    let success = rt.hidden(f, 5)
+    let error = rt.hidden(f, 6)
+    let rate = rt.host.slots.base_audio_context.at[context.ix].graph[0].rate
+    let buffer = NO_HANDLE
+    let refused = js.UNDEFINED
+    buffer = audio_decode_buffer(mut rt, rt.hidden(f, 3), rate) catch {
+        js.Throw { v } => { refused = v; NO_HANDLE }
+    }
+    // Out of time is not an answer about the file.
+    rt.poll()?
+    if buffer.is_none() {
+        let e = if refused.is_object() { refused } else { audio_exception(mut rt, "EncodingError", "Unable to decode audio data") }
+        rt.reject(promise, e)
+        if error.is_object() { let _ = call_reporting(mut rt, error, js.UNDEFINED, [e]) }
+    } else {
+        let v = wrap_audio_buffer(mut rt, buffer)
+        rt.resolve(promise, v)
+        if success.is_object() { let _ = call_reporting(mut rt, success, js.UNDEFINED, [v]) }
+    }
+}
+
+/// Frames at `to` that `frames` at `from` become, if a buffer may hold them.
+priv fn audio_decoded_frames(frames: u64, channels: u64, from: f64, to: f64) -> Option<u64> {
+    let out = if from == to { frames } else { webaudio.frame_of(frames.to_f64() / (from / to)) }
+    if out == 0 || out > AUDIO_MAX_DECODED || out > AUDIO_MAX_FRAMES / channels { return .None }
+    .Some(out)
+}
+
+/// No buffer for a file that cannot be decoded. Fails where there is no memory or time for it.
+priv fn audio_decode_buffer(mut rt: js.Runtime, data: js.Value, rate: f64) -> Handle fails { js.Throw } {
+    rt.poll()?
+    let pcm: Option<webaudio.Pcm> = .None
+    if js.platform_span(rt, data) is .Some((index, off, len)) {
+        // The file says how much it will make, before anything is made.
+        let limit: u64 = 0
+        let bytes: u64 = 0
+        if webaudio.audio_shape(rt.buffers[index.to_u64()][off..off + len]) is .Some(shape) && shape.channels > 0 {
+            if shape.frames == 0 {
+                // A stream of unknown length gets what would still fit, four times over.
+                let used = std.perf.rss_bytes() ?? 0
+                limit = std.num.min(AUDIO_MAX_DECODED, js.PAGE_LIMIT.saturating_sub(used) / 16)
+            } else if shape.frames <= AUDIO_MAX_DECODED / shape.channels
+                && audio_decoded_frames(shape.frames, shape.channels, shape.rate.to_f64(), rate) is .Some(out)
+            {
+                limit = shape.frames * shape.channels
+                // The decoder's own samples, their planes, and the buffer.
+                bytes = (shape.frames * 2 + out) * shape.channels * 4
+            }
+        }
+        if limit > 0 {
+            rt.room(bytes)?
+            match move webaudio.wav_decode_start(rt.buffers[index.to_u64()][off..off + len], limit) {
+                .Some(started) => {
+                    let wav = move started
+                    while wav.step(rt.buffers[index.to_u64()][off..off + len], AUDIO_DECODE_CHUNK) { rt.poll()? }
+                    pcm = .Some(wav.finish())
+                }
+                .None => { pcm = webaudio.decode_audio(rt.buffers[index.to_u64()][off..off + len], limit) }
+            }
+        }
+    }
+    rt.poll()?
+    let decoded = match move pcm { .Some(d) => move d, .None => return NO_HANDLE }
+    let channels = decoded.channels.len()
+    if channels == 0 || channels > 32 || decoded.rate == 0 { return NO_HANDLE }
+    let from = decoded.rate.to_f64()
+    let frames = match audio_decoded_frames(decoded.channels[0].len(), channels, from, rate) {
+        .Some(n) => n,
+        .None => return NO_HANDLE,
+    }
+    rt.room(frames * channels * 4)?
+    let buffer = audio_buffer_create(mut rt, channels.to_u32(), frames, rate.to_f32())?
+    let resampler = webaudio.Resampler.new(from / rate)
+    let chunk: Vec<f32> = Vec.with_capacity(AUDIO_DECODE_CHUNK)
+    for _ in 0..std.num.min(frames, AUDIO_DECODE_CHUNK) { chunk.push(0.0) }
+    for c in 0..channels {
+        let state = webaudio.Resampling.new()
+        let at: u64 = 0
+        while at < frames {
+            rt.poll()?
+            let n = std.num.min(AUDIO_DECODE_CHUNK, frames - at)
+            if from != rate { resampler.step(decoded.channels[c][0..], mut state, mut chunk[0..n]) }
+            if js.float_span(rt, rt.host.slots.audio_buffer.at[buffer.ix].channels[c]) is .Some(span) {
+                for i in 0..n {
+                    let x = if from == rate { decoded.channels[c][at + i] } else { chunk[i] }
+                    rt.store_float(span, at + i, x)
+                }
+            }
+            at += n
+        }
+    }
+    buffer
+}
+
+// --- Events ------------------------------------------------------------------------------------
+
+pub fn AudioProcessingEvent_new(mut rt: js.Runtime, name: str, init: AudioProcessingEventInit) -> Handle {
+    let h = new_event(mut rt, CLS_AUDIO_PROCESSING_EVENT, name, init.base)
+    let o = event_data(mut rt, h)
+    init.fill(mut rt, o)
+    h
+}
+pub fn AudioProcessingEvent_playback_time(mut rt: js.Runtime, this: Handle) -> f64 {
+    field_or(mut rt, this, "playbackTime", js.Value.num(0.0)).as_num()
+}
+pub fn AudioProcessingEvent_input_buffer(mut rt: js.Runtime, this: Handle) -> js.Value { field_or(mut rt, this, "inputBuffer", js.NULL) }
+pub fn AudioProcessingEvent_output_buffer(mut rt: js.Runtime, this: Handle) -> js.Value { field_or(mut rt, this, "outputBuffer", js.NULL) }
+
+pub fn OfflineAudioCompletionEvent_new(mut rt: js.Runtime, name: str, init: OfflineAudioCompletionEventInit) -> Handle {
+    let h = new_event(mut rt, CLS_OFFLINE_AUDIO_COMPLETION_EVENT, name, init.base)
+    let o = event_data(mut rt, h)
+    init.fill(mut rt, o)
+    h
+}
+pub fn OfflineAudioCompletionEvent_rendered_buffer(mut rt: js.Runtime, this: Handle) -> js.Value { field_or(mut rt, this, "renderedBuffer", js.NULL) }

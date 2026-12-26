@@ -133,9 +133,11 @@ priv fn new_buffer(mut rt: Runtime, proto: Value, size: u64, max: Value, shared:
 priv fn detach_buffer(mut rt: Runtime, o: Value) {
     if detached(rt, o) { return }
     let i = rt.hidden(o, 0).ix()
-    rt.buffer_bytes -= rt.buffers[i].len()
-    rt.buffers[i] = []
-    rt.free_buffers.push(i)
+    if !rt.unshare_buffer(i) {
+        rt.buffer_bytes -= rt.buffers[i].len()
+        rt.buffers[i] = []
+        rt.free_buffers.push(i)
+    }
     rt.set_hidden(o, 0, Value.int(-1))
 }
 
@@ -262,7 +264,7 @@ priv fn buffer_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } 
     let result = new_buffer(mut rt, rt.proto(P_ARRAY_BUFFER), size, if op == 10 { max } else { UNDEFINED }, false)?
     copy_buffer(mut rt, result, o, 0)
     if op == 19 { rt.set_hidden(result, 3, TRUE) }
-    detach_buffer(mut rt, o)
+    if size != buffer_size(rt, o) || !rt.move_shared_buffer(o, result) { detach_buffer(mut rt, o) }
     result
 }
 
