@@ -341,7 +341,6 @@ priv fn retire_window(mut h: Host, context: u32) {
         if h.active > 0 { h.active -= 1 }
     }
     for d in docs { end_document(mut h, d) }
-    h.release_identity(context)
 }
 
 /// Take the documents of closed windows down. True when there were any.
@@ -364,6 +363,7 @@ pub fn Page.close_window(mut p: Page, context: u32) {
     if top_index(p.host, context) is .Some(i) { p.host.tops[i].closed = true }
     let _ = sweep_windows(mut p.host)
     tell_leaving(mut p)
+    p.host.release_closed()
 }
 
 /// Make room for the next document of the window that shows the current one, and enter it. A window
@@ -384,6 +384,7 @@ pub fn Page.fresh_document(mut p: Page, url: str) {
     v.creator = p.host.view.initiator
     if v.creator == NO_SLOT || frame_view(p.host, v.creator).retired { v.creator = NO_SLOT }
     retire_window(mut p.host, context)
+    p.host.release_identity(context)
     let ix = p.host.add_document(move v)
     if top_index(p.host, context) is .Some(i) { p.host.tops[i].doc = ix }
     p.host.enter(ix)

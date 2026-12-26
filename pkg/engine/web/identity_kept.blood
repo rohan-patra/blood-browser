@@ -11,7 +11,9 @@ pub struct Identities {
     /// window keeps another.
     priv latest: str = "",
     priv sent: str = "",
-    priv kept: Vec<Kept> = []
+    priv kept: Vec<Kept> = [],
+    /// Profiles of windows that have gone: what they wrote as they left is still to be told.
+    priv gone: Vec<str> = []
 }
 
 priv fn kept_at(h: Host, window: u32) -> Option<u64> { h.identities.kept.find_index { k => k.window == window } }
@@ -38,7 +40,7 @@ pub fn Host.show_profile(mut h: Host, name: str) {
 
 /// Take up the profile of the document that is current now.
 pub fn Host.apply_identity(mut h: Host) {
-    if h.identities.kept.is_empty() { return }
+    if h.identities.kept.is_empty() && h.identities.gone.is_empty() { return }
     let name = if kept_at(h, identity_window(h, h.at)) is .Some(i) { h.identities.kept[i].profile.clone() } else { h.identities.latest.clone() }
     h.show_profile(name)
 }
@@ -69,16 +71,30 @@ pub fn Host.keep_opened(mut h: Host, window: u32, opener: u32) {
 
 /// The document of `window` has gone, so what it kept goes with it.
 pub fn Host.release_identity(mut h: Host, window: u32) {
-    if kept_at(h, window).is_none() { return }
+    let .Some(i) = kept_at(h, window) else { return }
+    h.remember_identity(i)
     h.identities.kept.retain { k => k.window != window }
     let latest = h.identities.latest.clone()
     h.show_profile(latest)
     h.apply_identity()
 }
 
+priv fn Host.remember_identity(mut h: Host, at: u64) {
+    let name = h.identities.kept[at].profile.clone()
+    if !h.identities.gone.contains(name) { h.identities.gone.push(move name) }
+    h.tools.cookies_dirty = true
+}
+
+/// Give up what closed windows kept, once their documents have heard that they are leaving.
+fn Host.release_closed(mut h: Host) {
+    if h.identities.kept.is_empty() || h.telling { return }
+    for i in 0..h.tops.len() { if h.tops[i].closed && h.tops[i].doc == NO_SLOT { h.release_identity(h.tops[i].context) } }
+}
+
 /// Every window has gone but one, which starts over as the profile last taken.
 pub fn Host.forget_identities(mut h: Host) {
     if h.identities.kept.is_empty() { return }
+    for i in 0..h.identities.kept.len() { h.remember_identity(i) }
     h.identities.kept.clear()
     let latest = h.identities.latest.clone()
     h.show_profile(latest)
@@ -95,11 +111,12 @@ pub fn Host.profile_after(h: Host, window: u32) -> Option<str> {
     if kept_at(h, window).is_some() { .Some(h.identities.latest.clone()) } else { .None }
 }
 
-/// Every profile some window shows.
+/// Every profile some window shows, or showed until it closed.
 pub fn Host.profiles_shown(h: Host) -> Vec<str> {
     let out: Vec<str> = [h.tools.profile.clone()]
-    if h.identities.kept.is_empty() { return out }
+    if h.identities.kept.is_empty() && h.identities.gone.is_empty() { return out }
     if !out.contains(h.identities.latest) { out.push(h.identities.latest.clone()) }
     for k in h.identities.kept { if !out.contains(k.profile) { out.push(k.profile.clone()) } }
+    for name in h.identities.gone { if !out.contains(name) { out.push(name.clone()) } }
     out
 }
