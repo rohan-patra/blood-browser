@@ -89,12 +89,14 @@ doesn't change what a site permits.
 submodule. To take newer releases:
 
 ```sh
-git submodule update --remote third_party/tls-client
-tools/profiles/generate.sh        # needs Go 1.27 or later
+tools/profiles/update.sh          # needs Go 1.27 or later; --help for more
 ./install.sh build
 ```
 
-`tools/profiles/generate.sh --check` fails when the table doesn't match the
-submodule. A new release of a browser already listed needs no other change.
+It moves the submodule, regenerates the table, lists what changed and runs the
+tests; it commits nothing. A profile that needs something the browser can't do
+yet is left out, with the reason at the head of the table. See
+[tools/profiles](../tools/profiles/README.md). `tools/profiles/generate.sh
+--check` fails when the table doesn't match the submodule.
 Check the header values in `pkg/netio/browser.blood` when a browser changes
 them, since they don't come from tls-client.
