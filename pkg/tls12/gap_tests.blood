@@ -1,0 +1,208 @@
+/// What browsers offer and we may not be able to finish: it either works or says what is missing.
+namespace tls12
+
+/// RFC 5903 section 8.3: the two private keys, their public points and the shared x coordinate.
+priv const P521_I: str = "0037ade9319a89f4dabdb3ef411aaccca5123c61acab57b5393dce47608172a095aa85a30fe1c2952c6771d937ba9777f5957b2639bab072462f68c27a57382d4a52"
+priv const P521_GI: str = "040015417e84dbf28c0ad3c278713349dc7df153c897a1891bd98bab4357c9ecbee1e3bf42e00b8e380aeae57c2d107564941885942af5a7f4601723c4195d176ced3e017cae20b6641d2eeb695786d8c946146239d099e18e1d5a514c739d7cb4a10ad8a788015ac405d7799dc75e7b7d5b6cf2261a6a7f1507438bf01beb6ca3926f9582"
+priv const P521_R: str = "0145ba99a847af43793fdd0e872e7cdfa16be30fdc780f97bccc3f078380201e9c677d600b343757a3bdbf2a3163e4c2f869cca7458aa4a4effc311f5cb151685eb9"
+priv const P521_GR: str = "0400d0b3975ac4b799f5bea16d5e13e9af971d5e9b984c9f39728b5e5739735a219b97c356436adc6e95bb0352f6be64a6c2912d4ef2d0433ced2b6171640012d9460f015c68226383956e3bd066e797b623c27ce0eac2f551a10c2c724d9852077b87220b6536c5c408a1d2aebb8e86d678ae49cb57091f4732296579ab44fcd17f0fc56a"
+priv const P521_SHARED: str = "01144c7d79ae6956bc8edb8e7c787c4521cb086fa64407f97894e5e6b2d79b04d1427e73ca4baa240a34786859810c06b3c715a3a8cc3151f2bee417996d19f3ddea"
+
+/// The HelloRetryRequest that asks `c` for a share of `group`.
+priv fn retry_for(c: Conn, group: u16) -> Vec<u8> {
+    let m = std.bytes.Bytes.new()
+    m.push_byte(HS_SERVER_HELLO)
+    let body = open(mut m, 3)
+    m.push_u16_be(0x0303)
+    m.push_bytes(RETRY_RANDOM)
+    m.push_byte(32)
+    m.push_bytes(c.session_id)
+    m.push_u16_be(0x1301)
+    m.push_byte(0)
+    m.push_bytes([0, 12, 0, 43, 0, 2, 3, 4, 0, 51, 0, 2])
+    m.push_u16_be(group)
+    shut(mut m, body, 3)
+    let out = std.bytes.Bytes.new()
+    push_plain(REC_HANDSHAKE, 0x0303, m.view_of(), mut out)
+    std.slice.to_vec(out.view_of())
+}
+
+/// A ServerKeyExchange with a made-up point and signature.
+priv fn key_exchange(group: u16, code: u16) -> Vec<u8> {
+    let m = std.bytes.Bytes.new()
+    m.push_byte(HS_KEY_EXCHANGE)
+    let body = open(mut m, 3)
+    m.push_byte(3)
+    m.push_u16_be(group)
+    m.push_bytes([1, 4])
+    m.push_u16_be(code)
+    m.push_bytes([0, 1, 0])
+    shut(mut m, body, 3)
+    std.slice.to_vec(m.view_of())
+}
+
+test "a failed hybrid exchange leaves no secret behind" {
+    let seed: [u8; 32] = [5; 32]
+    let share = std.bytes.Bytes.new()
+    push_share(seed, G_HYBRID, mut share)
+    let (sealed, _) = mlkem.seal(share.view_range(0, 1184), [6; 32]) ?? { assert false; return }
+    // An X25519 half of low order, after an ML-KEM half that opens.
+    let answer = sealed.clone()
+    for _ in 0..32 { answer.push(0) }
+    let out: [u8; 66] = [0; 66]
+    assert (try agree(seed, G_HYBRID, answer, mut out)).is_err()
+    assert out == [0; 66]
+}
+
+/// Firefox offers P-521 without a share for it. A server that wants it gets one.
+test "a retry for P-521 is answered with a share" {
+    let cl = dressed("firefox_148")
+    let wire = std.bytes.Bytes.new()
+    let plain = std.bytes.Bytes.new()
+    let c = Conn.new(mut cl, T_HOST, ["h2"], [1; 32], T_NOW, mut wire)
+    wire.clear()
+    let state = c.receive(mut cl, retry_for(c, 0x0019), mut plain, mut wire)
+    assert c.error().message == ""
+    assert state is .Handshaking
+    // The second hello carries the point: its group, its length, and an uncompressed point.
+    let found = false
+    let out: [u8] = wire.view_of()
+    for i in 0..out.len - 5 { if out[i] == 0 && out[i + 1] == 0x19 && out[i + 2] == 0 && out[i + 3] == 133 && out[i + 4] == 4 { found = true } }
+    assert found
+}
+
+test "a TLS 1.2 group or signature we can't complete is named as such" {
+    for (group, code, says) in [
+        (0x0100u16, 0x0401u16, "key exchange group this browser doesn't have"),
+        (0x001du16, 0x0603u16, "algorithm this browser can't check"),
+        (0x001du16, 0x0201u16, "algorithm this browser can't check"),
+        (0x001du16, 0x0402u16, "nobody offered"),
+    ] {
+        let cl = dressed("firefox_148")
+        let wire = std.bytes.Bytes.new()
+        let c = Conn.new(mut cl, T_HOST, ["h2"], [1; 32], T_NOW, mut wire)
+        match try on_key12(mut c, key_exchange(group, code)) {
+            .Ok(_) => assert false
+            .Err(e) => assert e.message.contains(says)
+        }
+    }
+}
+
+test "a TLS 1.3 signature we can't complete is named as such" {
+    for (code, says) in [(0x0603u16, "algorithm this browser can't check"), (0x0201u16, "algorithm this browser can't check"), (0x0402u16, "nobody offered")] {
+        let cl = dressed("firefox_148")
+        let wire = std.bytes.Bytes.new()
+        let c = Conn.new(mut cl, T_HOST, ["h2"], [1; 32], T_NOW, mut wire)
+        let msg = std.bytes.Bytes.new()
+        msg.push_bytes([HS_CERTIFICATE_VERIFY, 0, 0, 5])
+        msg.push_u16_be(code)
+        msg.push_bytes([0, 1, 0])
+        match try on_verify13(mut c, msg.view_of()) {
+            .Ok(_) => assert false
+            .Err(e) => assert e.message.contains(says)
+        }
+    }
+}
+
+test "P-521 key exchange matches RFC 5903" {
+    let i = unhex(P521_I)
+    let r = unhex(P521_R)
+    let public = std.bytes.Bytes.new()
+    p521_public(i, mut public)
+    assert public.view_of() == unhex(P521_GI).view_of()
+    let other = std.bytes.Bytes.new()
+    p521_public(r, mut other)
+    assert other.view_of() == unhex(P521_GR).view_of()
+    let out: [u8; 66] = [0; 66]
+    assert p521_shared(i, other.view_of(), mut out) && out[0..66].eq(unhex(P521_SHARED))
+    assert p521_shared(r, public.view_of(), mut out) && out[0..66].eq(unhex(P521_SHARED))
+    // A point off the curve, a short one and a compressed one.
+    let bad = unhex(P521_GR)
+    bad[132] = bad[132] ^ 1
+    assert !p521_shared(i, bad, mut out)
+    assert !p521_shared(i, unhex(P521_GR).view_of()[0..132], mut out)
+    bad[0] = 2
+    assert !p521_shared(i, bad.view_of()[0..67], mut out)
+}
+
+test "our own P-521 halves agree, at full length" {
+    let ours = std.bytes.Bytes.new()
+    let theirs = std.bytes.Bytes.new()
+    push_share([3; 32], G_P521, mut ours)
+    push_share([4; 32], G_P521, mut theirs)
+    assert ours.len() == 133 && theirs.len() == 133
+    let a: [u8; 66] = [0; 66]
+    let b: [u8; 66] = [0; 66]
+    assert (try agree([3; 32], G_P521, theirs.view_of(), mut a)) is .Ok(66)
+    assert (try agree([4; 32], G_P521, ours.view_of(), mut b)) is .Ok(66)
+    assert a == b
+}
+
+priv fn hex16(code: u16) -> str {
+    let digits: [u8] = "0123456789abcdef"
+    let text: Vec<u8> = ['0', 'x']
+    for i in 0u64..4u64 { text.push(digits[((code.to_u64() >> (12 - 4 * i)) & 0xf)]) }
+    text.to_str() ?? ""
+}
+
+/// A cell of the table in docs/PROFILES.md.
+priv fn cell(codes: Vec<u16>) -> str {
+    if codes.is_empty() { return "none" }
+    let out: str = ""
+    for code in codes {
+        if !out.is_empty() { out.push(" ") }
+        out.push(hex16(code))
+    }
+    out
+}
+
+/// What `name` offers and this package can't do, as the columns of the table.
+priv fn lacks(name: str) -> str {
+    let look = (profile.find(name) ?? { assert false; return "" }).hello
+    let groups: Vec<u16> = []
+    for g in look.groups { if g != profile.GREASE && !can_share(g) && !groups.contains(g) { groups.push(g) } }
+    let signatures: Vec<u16> = []
+    for s in look.signatures {
+        if s != profile.GREASE && tls.SigScheme.from_code(s) is .None && signature12(s) is .None && !signatures.contains(s) { signatures.push(s) }
+    }
+    let suites: Vec<u16> = []
+    for s in look.suites {
+        let signal = s == profile.GREASE || s == 0x00ff || s == 0x5600
+        if !signal && suite_at(s, true) is .None && suite_at(s, false) is .None && !suites.contains(s) { suites.push(s) }
+    }
+    let delegated: Vec<u16> = []
+    for e in look.exts {
+        if e.code != EXT_DELEGATED { continue }
+        let at: u64 = 2
+        while at + 2 <= e.body.len() {
+            let s = std.bytes.load_u16_be(e.body.view_of(), at)
+            if !can_delegate(s) && !delegated.contains(s) { delegated.push(s) }
+            at += 2
+        }
+    }
+    let a = cell(groups)
+    let b = cell(signatures)
+    let c = cell(suites)
+    let d = cell(delegated)
+    "$a | $b | $c | $d |"
+}
+
+/// The generator says what we lack from its own lists (tools/profiles/main.go). This holds them to the code.
+test "docs/PROFILES.md lists exactly what each profile offers and we lack" {
+    provide { std.sys.SystemFs } {
+        let text = std.sys.Fs.read_text("docs/PROFILES.md")?
+        let after = text.split("<!-- generated by tools/profiles: begin -->")
+        assert after.len() == 2
+        for name in profile.names() {
+            let mark = "`$name`"
+            let want = lacks(name)
+            let rows: u64 = 0
+            for line in after[1].lines() {
+                if !line.starts_with("| `") || !line.contains(mark) { continue }
+                assert line.ends_with(want)
+                rows += 1
+            }
+            assert rows == 1
+        }
+    }
+}

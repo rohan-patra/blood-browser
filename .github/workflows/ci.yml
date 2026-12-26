@@ -49,5 +49,7 @@ jobs:
         with:
           go-version-file: tools/profiles/go.mod
           cache-dependency-path: tools/profiles/go.sum
+      - name: A failed profile update changes nothing
+        run: tools/profiles/update_test.sh
       - name: The profile table is what the submodule gives
         run: tools/profiles/generate.sh --check

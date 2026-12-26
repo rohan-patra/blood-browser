@@ -1,0 +1,22 @@
+// Added to crypto/tls by loopback.py, for what Go's server lacks. Not a Go file of its own.
+package tls
+
+// TestHooks makes the TLS 1.3 server do what the loopback cases need.
+var TestHooks struct {
+	// Certificate, when set, gives the whole handshake message to send instead of Certificate.
+	Certificate func(marshaled []byte) []byte
+	// Signer and SignerScheme replace the key and scheme of CertificateVerify.
+	Signer       any
+	SignerScheme SignatureScheme
+	// Corrupt flips a byte of the ML-KEM ciphertext in the server's key share.
+	Corrupt bool
+	// Settings, when not nil, are sent in ALPS to a client that offers it.
+	Settings []byte
+	// ALPS says which code was used and what the client answered.
+	ALPS func(code uint16, answer []byte)
+}
+
+type rawMessage []byte
+
+func (m rawMessage) marshal() ([]byte, error) { return m, nil }
+func (m rawMessage) unmarshal([]byte) bool     { return false }

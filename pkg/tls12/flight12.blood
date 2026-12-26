@@ -28,8 +28,9 @@ priv fn on_key12(mut c: Conn, msg: [u8]) fails { Error } {
     let sig = get_vec(mut r, msg, 2)?
     done(r)?
     if !offers_group(c, group) || group == G_HYBRID { fail broken(AL_ILLEGAL, "The server used a key exchange group nobody offered.") }
+    if !can_share(group) { fail unsupported(AL_HANDSHAKE, "The server wants a key exchange group this browser doesn't have.") }
     if !offers_signature(c, code) { fail broken(AL_ILLEGAL, "The server signed with an algorithm nobody offered.") }
-    let alg = signature12(code) ?? fail broken(AL_ILLEGAL, "The server signed with an algorithm nobody offered.")
+    let alg = signature12(code) ?? fail unsupported(AL_HANDSHAKE, "The server signed with an algorithm this browser can't check.")
     let .Some(key) = c.key else { fail broken(AL_BAD_CERT, "Missing server public key.") }
     let rsa = key is tls.PublicKey.Rsa { .. }
     if rsa == SUITES[c.suite].ecdsa { fail broken(AL_ILLEGAL, "The server's certificate doesn't fit its cipher suite.") }
