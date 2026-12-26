@@ -118,6 +118,7 @@ pub fn Runtime.trade(mut a: Runtime, mut b: Runtime) {
     swap(mut a.thrown_at, mut b.thrown_at)
     swap(mut a.random, mut b.random)
     swap(mut a.date_zone, mut b.date_zone)
+    swap(mut a.intl_zones, mut b.intl_zones)
 }
 
 /// `std.mem.swap` wants types that can be stored, which function pointers can't.
