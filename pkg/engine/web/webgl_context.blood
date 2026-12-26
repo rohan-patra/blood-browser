@@ -76,17 +76,16 @@ priv fn gl_set(mut rt: js.Runtime, o: js.Value, name: str, v: js.Value) {
 }
 priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes, antialiased: bool) -> js.Value {
     let v = rt.new_object()
-    gl_set(mut rt,v,"alpha",js.Value.bool(settings.alpha))
-    gl_set(mut rt,v,"antialias",js.Value.bool(antialiased))
-    gl_set(mut rt,v,"depth",js.Value.bool(settings.depth))
-    gl_set(mut rt,v,"desynchronized",js.Value.bool(settings.desynchronized))
-    gl_set(mut rt,v,"failIfMajorPerformanceCaveat",js.FALSE)
-    let pref = rt.str(if settings.power == 1 { "high-performance" } else if settings.power == 2 { "low-power" } else { "default" })
-    gl_set(mut rt,v,"powerPreference",pref)
-    gl_set(mut rt,v,"premultipliedAlpha",js.Value.bool(settings.premultiplied))
-    gl_set(mut rt,v,"preserveDrawingBuffer",js.Value.bool(settings.preserve))
-    gl_set(mut rt,v,"stencil",js.Value.bool(settings.stencil))
-    gl_set(mut rt,v,"xrCompatible",js.FALSE)
+    let power = rt.str(if settings.power == 1 { "high-performance" } else if settings.power == 2 { "low-power" } else { "default" })
+    let names = ["alpha","antialias","depth","desynchronized","failIfMajorPerformanceCaveat","powerPreference",
+        "premultipliedAlpha","preserveDrawingBuffer","stencil","xrCompatible"]
+    let values = [js.Value.bool(settings.alpha),js.Value.bool(antialiased),js.Value.bool(settings.depth),
+        js.Value.bool(settings.desynchronized),js.FALSE,power,js.Value.bool(settings.premultiplied),
+        js.Value.bool(settings.preserve),js.Value.bool(settings.stencil),js.FALSE]
+    // As the dictionary lists them; without a profile, in the order they have always had.
+    for i in if settings.chrome { [0u64,1,2,3,4,5,6,7,8,9] } else { [0u64,2,8,6,7,1,3,4,9,5] } {
+        gl_set(mut rt,v,names[i],values[i])
+    }
     v
 }
 
@@ -126,24 +125,27 @@ priv fn gl_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
 }
 priv fn gl_prototype(mut rt: js.Runtime, id: u32) -> js.Value {
     sync_world(mut rt)
-    if !rt.host.tools.browser { return plain_prototype(mut rt,id) }
     let key: u16 = 65000+id.to_u16()
     if rt.host.bindings.singletons.lookup(key) is .Some(proto) { return proto }
+    let browser = rt.host.tools.browser
     let name = GL_TYPES[id]
     let m = gl_module(mut rt)
-    let object = id > 0 && id != webgl.LOCATION && (id < 9 || id >= 13)
+    // Without a profile, the objects WebGL 2 added aren't `WebGLObject`s.
+    let object = id > 0 && id != webgl.LOCATION && (id < 9 || (browser && id >= 13))
     let parent = if object { gl_prototype(mut rt,0) } else { rt.proto(js.P_OBJECT) }
     let p = rt.new_object_with(parent,js.CLASS_OBJECT,0)
     let _ = rt.root(p)
     let constants = GLConstants {}
-    if id == 9 || id == 10 { gl_members(mut rt,m,id == 10,p,mut constants) }
-    else if id == 11 { for i in 0u32..3 { gl_getter(mut rt,m,p,["size","type","name"][i],1020+i,0) } }
-    else if id == 12 { for i in 0u32..3 { gl_getter(mut rt,m,p,["rangeMin","rangeMax","precision"][i],1030+i,0) } }
-    // The constructor comes after the members.
+    if browser {
+        if id == 9 || id == 10 { gl_members(mut rt,m,id == 10,p,mut constants) }
+        else if id == 11 { for i in 0u32..3 { gl_getter(mut rt,m,p,["size","type","name"][i],1020+i,0) } }
+        else if id == 12 { for i in 0u32..3 { gl_getter(mut rt,m,p,["rangeMin","rangeMax","precision"][i],1030+i,0) } }
+    }
+    // With a profile the constructor comes after the members.
     let ctor = rt.new_ctor(m,1000,name,0,p)
     let _ = rt.root(ctor)
     rt.set_tag(p,name)
-    if object {
+    if browser && object {
         let base = rt.host.bindings.singletons.lookup(65100) ?? js.UNDEFINED
         rt.change_proto(ctor.ix(),base.ix())
     }
@@ -153,6 +155,11 @@ priv fn gl_prototype(mut rt: js.Runtime, id: u32) -> js.Value {
     }
     rt.host.bindings.singletons.insert(65100+id.to_u16(),ctor)
     rt.host.bindings.singletons.insert(key,p)
+    if !browser {
+        // The context interfaces are lazy globals already; the others appear with their first object.
+        if id < 9 || id > 10 { rt.define_global(name,ctor) }
+        else { plain_members(mut rt,m,id == 10,p,ctor) }
+    }
     p
 }
 priv fn gl_info(mut rt: js.Runtime, kind: u32, values: [js.Value;3]) -> js.Value {

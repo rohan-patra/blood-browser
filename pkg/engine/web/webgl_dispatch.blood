@@ -135,7 +135,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     }
     if name == "getContextAttributes" {
         let antialiased = gl_of(rt,r).state.antialiased()
-        return if settings.chrome { gl_report(mut rt,settings,antialiased) } else { plain_report(mut rt,settings) }
+        return gl_report(mut rt,settings,antialiased)
     }
     if name == "getSupportedExtensions" {
         if !settings.chrome { return plain_names(mut rt,settings.two) }
