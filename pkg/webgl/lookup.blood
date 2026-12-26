@@ -202,29 +202,21 @@ priv fn lookup(mut m: Machine, ts: Textures, l: Lookup, dst: u32) {
     let ys = m.r[l.at+1].to_array()
     let zs = m.r[l.at+2].to_array()
     let refs = m.r[l.compare].to_array()
+    if s.aniso > 1.0 && mips && l.how != 1 && format.store != 4 && (l.slot == 0 || l.slot == 3) {
+        stretched(mut m,t,s,l,format.depth,func,dst)
+        return
+    }
     let near: f32 = 0.0
-    let aniso = s.aniso > 1.0 && mips && format.store != 4 && (l.slot == 0 || l.slot == 3)
-    let across = Footprint { lod:0.0 }
     if l.how == 0 && (mips || s.min != s.mag) {
         let dx = [xs[1]-xs[0],ys[1]-ys[0],zs[1]-zs[0]]
         let dy = [xs[2]-xs[0],ys[2]-ys[0],zs[2]-zs[0]]
-        if aniso {
-            across = footprint(t,dx,dy,s.aniso)
-            near = across.lod
-        } else { near = spread(t,l,dx,dy,[xs[0],ys[0],zs[0]]).log2()*0.5 }
+        near = spread(t,l,dx,dy,[xs[0],ys[0],zs[0]]).log2()*0.5
     }
     for lane in 0..4 {
-        let taps = if l.how == 0 { across.taps } else { 1u32 }
-        let step = across.step
         let lod = match l.how {
             0 => near+lods[lane]
             1 => lods[lane]
-            _ => if aniso {
-                let f = footprint(t,vec_at(m,l.dx,lane),vec_at(m,l.dy,lane),s.aniso)
-                taps = f.taps
-                step = f.step
-                f.lod
-            } else { spread(t,l,vec_at(m,l.dx,lane),vec_at(m,l.dy,lane),[xs[lane],ys[lane],zs[lane]]).log2()*0.5 }
+            _ => spread(t,l,vec_at(m,l.dx,lane),vec_at(m,l.dy,lane),[xs[lane],ys[lane],zs[lane]]).log2()*0.5
         }
         if lod < s.min_lod { lod = s.min_lod }
         if lod > s.max_lod { lod = s.max_lod }
@@ -235,33 +227,55 @@ priv fn lookup(mut m: Machine, ts: Textures, l: Lookup, dst: u32) {
         let face: u32 = 0
         if l.slot == 1 { face = cube(xs[lane],ys[lane],zs[lane],mut uv); uv[2] = 0.0; tap.wrap = [33071;3] }
         else if l.slot == 0 { uv[2] = 0.0 }
-        let color: [f32;4] = [0.0;4]
-        if taps == 1 { color = sampled(t,l.slot,tap,face,uv,filter,lod) }
-        else {
-            let share = 1.0/taps.to_f32()
-            for i in 0u32..taps {
-                let along = (i.to_f32()+0.5)*share-0.5
-                let one = sampled(t,l.slot,tap,face,[uv[0]+step[0]*along,uv[1]+step[1]*along,uv[2]],filter,lod)
-                for c in 0..4 { color[c] += one[c]*share }
-            }
+        let last = t.chain-1
+        let mip = if filter >= 9984 && lod > 0.0 { std.num.min(lod,last.to_f32()) } else { 0.0 }
+        let two = filter >= 9986
+        let j = if two { mip.floor().to_u32() } else { std.num.min(last,std.num.max(0.0f32,(mip+0.5).ceil()-1.0).to_u32()) }
+        let color = if l.slot == 1 { cube_level(t,t.base_level+j,tap,face,uv) } else { filtered(t.levels[t.base_level+j],tap,uv) }
+        let part = mip-mip.floor()
+        if two && part > 0.0 && j < last {
+            let next = if l.slot == 1 { cube_level(t,t.base_level+j+1,tap,face,uv) } else { filtered(t.levels[t.base_level+j+1],tap,uv) }
+            color = blend4(color,next,part)
         }
         for c in 0..4 { out[c][lane] = color[c] }
     }
     put(mut m,dst,out,false)
 }
-/// One sample of a pyramid at a level of detail.
-priv fn sampled(t: Texture, slot: u32, tap: Tap, face: u32, uv: [f32;3], filter: u32, lod: f32) -> [f32;4] {
-    let last = t.chain-1
-    let mip = if filter >= 9984 && lod > 0.0 { std.num.min(lod,last.to_f32()) } else { 0.0 }
-    let two = filter >= 9986
-    let j = if two { mip.floor().to_u32() } else { std.num.min(last,std.num.max(0.0f32,(mip+0.5).ceil()-1.0).to_u32()) }
-    let color = if slot == 1 { cube_level(t,t.base_level+j,tap,face,uv) } else { filtered(t.levels[t.base_level+j],tap,uv) }
-    let part = mip-mip.floor()
-    if two && part > 0.0 && j < last {
-        let next = if slot == 1 { cube_level(t,t.base_level+j+1,tap,face,uv) } else { filtered(t.levels[t.base_level+j+1],tap,uv) }
-        return blend4(color,next,part)
+/// `lookup` with anisotropic filtering, for a 2D texture or array with mipmaps: several samples along the longer
+/// side of each footprint, at the level of the shorter one.
+priv fn stretched(mut m: Machine, t: Texture, s: Sampler, l: Lookup, depth: u32, func: u32, dst: u32) {
+    let lods = m.r[l.lod].to_array()
+    let xs = m.r[l.at].to_array()
+    let ys = m.r[l.at+1].to_array()
+    let zs = m.r[l.at+2].to_array()
+    let refs = m.r[l.compare].to_array()
+    let one: f32 = if l.kind == FLOAT { 1.0 } else { as_bits(1) }
+    let out: [[f32;4];4] = [[0.0;4],[0.0;4],[0.0;4],[one;4]]
+    let shared = Footprint { lod:0.0 }
+    if l.how == 0 { shared = footprint(t,[xs[1]-xs[0],ys[1]-ys[0],0.0],[xs[2]-xs[0],ys[2]-ys[0],0.0],s.aniso) }
+    for lane in 0..4 {
+        let across = if l.how == 0 { shared } else { footprint(t,vec_at(m,l.dx,lane),vec_at(m,l.dy,lane),s.aniso) }
+        let lod = if l.how == 0 { across.lod+lods[lane] } else { across.lod }
+        if lod < s.min_lod { lod = s.min_lod }
+        if lod > s.max_lod { lod = s.max_lod }
+        let filter = if lod > 0.0 { s.min } else { s.mag }
+        let tap = Tap { wrap:s.wrap,linear:filter is 9729 | 9985 | 9987,volume:false,func,offset:l.offset }
+        if func != 0 { tap.value = if depth < 32 { clamp(refs[lane]) } else { refs[lane] } }
+        let last = t.chain-1
+        let mip = if filter >= 9984 && lod > 0.0 { std.num.min(lod,last.to_f32()) } else { 0.0 }
+        let two = filter >= 9986
+        let j = if two { mip.floor().to_u32() } else { std.num.min(last,std.num.max(0.0f32,(mip+0.5).ceil()-1.0).to_u32()) }
+        let part = mip-mip.floor()
+        let share = 1.0/across.taps.to_f32()
+        for i in 0u32..across.taps {
+            let along = (i.to_f32()+0.5)*share-0.5
+            let uv = [xs[lane]+across.step[0]*along,ys[lane]+across.step[1]*along,if l.slot == 0 { 0.0 } else { zs[lane] }]
+            let color = filtered(t.levels[t.base_level+j],tap,uv)
+            if two && part > 0.0 && j < last { color = blend4(color,filtered(t.levels[t.base_level+j+1],tap,uv),part) }
+            for c in 0..4 { out[c][lane] += color[c]*share }
+        }
     }
-    color
+    put(mut m,dst,out,false)
 }
 priv fn put(mut m: Machine, dst: u32, out: [[f32;4];4], dark: bool) {
     for c in 0u32..4 { m.r[dst+c] = if dark { splat(0.0) } else { std.simd.f32x4.from_array(out[c]) } }

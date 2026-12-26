@@ -92,9 +92,12 @@ priv fn write_texel(mut l: Level, i: u32, color: [f32;4], linear: bool) {
 }
 priv fn wrap_texel(x: i32, extent: u32, wrap: u32) -> u32 {
     let n = extent.to_i32()
-    if wrap == 33071 { return std.num.max(0i32,std.num.min(n-1,x)).to_u32() }
-    // Mirrored once about 0, then clamped.
-    if wrap == 34627 { return std.num.min(n-1,if x < 0 { -1-std.num.max(x,-n-1) } else { x }).to_u32() }
+    // Repeat goes past one test only: this runs for every texel read.
+    if wrap != 10497 {
+        if wrap == 33071 { return std.num.max(0i32,std.num.min(n-1,x)).to_u32() }
+        // Mirrored once about 0, then clamped.
+        if wrap == 34627 { return std.num.min(n-1,if x < 0 { -1-std.num.max(x,-n-1) } else { x }).to_u32() }
+    }
     let i = (x%(n*2)+n*2)%(n*2)
     if i < n { i.to_u32() } else if wrap == 33648 { (n*2-1-i).to_u32() } else { (i-n).to_u32() }
 }
