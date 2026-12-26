@@ -16,6 +16,7 @@ The website's landing page is built from the two lists below, so keep each item 
 - **Saved scripts.** Run JavaScript files with the page API without a model.
 - **MCP server.** Connect Claude Code, Codex or Cursor over standard I/O, or use Streamable HTTP.
 - **HTTP service.** Return several outputs from a single page load, with optional bearer authentication.
+- **Web Audio.** With a Chrome profile, pages can build audio graphs, render them offline and decode audio files; nothing plays aloud.
 
 ## Not yet
 
@@ -23,10 +24,12 @@ The website's landing page is built from the two lists below, so keep each item 
 - **All of WebDriver.** Some of the standard's own tests that Chrome passes still fail here.
 - **Live service tests.** Hosted model providers and paid search APIs were tested with local responses only.
 - **All of DevTools.** Traces contain fewer events than Chrome’s, and JavaScript coverage works by function, not by block.
-- **Audio and video.** Media is neither fetched nor decoded; pages show their player and its cover.
+- **Audio and video.** Media elements neither fetch nor decode; pages show their player and its cover.
 - **Stealth.** Pages that block automated browsers will block this one.
 - **An audit.** Blood is pre-alpha and its TLS code hasn't been audited, so don't rely on it for secrets.
 
 ## Details
 
 - **Audio and video.** `canPlayType` answers as Chrome does, so that pages show their player and its cover instead of an "unsupported" message. The element then stays without data, and `play()` is rejected.
+- **Web Audio.** It is part of a Chrome profile only. There is no AudioWorklet, `renderSizeHint` is ignored, and the media element and media stream nodes are absent. HRTF panning differs from Chrome's samples by up to 3e-7.
+- **FLAC in `decodeAudioData`.** A file with a frame whose predictor order equals its partition length decodes in Chrome and fails here. RFC 9639 forbids such frames; libFLAC accepts them.

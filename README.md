@@ -201,7 +201,7 @@ Connect to `ws://127.0.0.1:9222/?token=secret`. Pick your own token, and never o
 
 It's early, and it's moving fast. Not there yet:
 
-- **Audio and video** don't play.
+- **Audio and video** don't play. Web Audio graphs run under a Chrome profile, silently.
 - **Sites that block bots** will block this one too. It gives its own name unless you choose a [profile](docs/PROFILES.md), and it doesn't hide that it's automated.
 - **Very heavy web apps** can be slow.
 - **Windows** has no version yet. Use WSL or Docker. Intel Macs too.
