@@ -122,7 +122,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     }
     if nav && !who.safari { mine.push(net.Header { name: "upgrade-insecure-requests", value: "1" }) }
     // Chromium gives its low-entropy client hints to secure origins, though not for a worker's script.
-    if who.chromium && secure && i.req.dest != .Worker {
+    if who.chromium && secure && i.req.dest != .Worker && hints_fit(i, who) {
         mine.push(net.Header { name: "sec-ch-ua", value: who.hints.clone() })
         mine.push(net.Header { name: "sec-ch-ua-mobile", value: "?0" })
         mine.push(net.Header { name: "sec-ch-ua-platform", value: who.platform.clone() })
@@ -179,6 +179,24 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     }
     if who.named { return arrange(out, who.order(i.req, nav, secure)) }
     out
+}
+
+/// Whether the profile's client hints go with this request. Under a `User-Agent` of the caller's own
+/// they would name another browser, and Chrome sends none then. A caller who gives hints keeps the
+/// profile's places for them.
+priv fn hints_fit(i: HeaderInput, who: Browser) -> bool {
+    let agent = user_agent_of(i.config)
+    for h in i.config.headers {
+        let name = net.lower(h.name)
+        if name.starts_with("sec-ch-ua") { return true }
+        if name == "user-agent" { agent = h.value.clone() }
+    }
+    for h in i.req.headers {
+        let name = net.lower(h.name)
+        if name.starts_with("sec-ch-ua") { return true }
+        if name == "user-agent" { agent = h.value.clone() }
+    }
+    agent == who.agent
 }
 
 /// Like Chrome, the program that drives the browser may also set these two. HTTP/2 has no `Connection`.

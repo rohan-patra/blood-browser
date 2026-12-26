@@ -1,0 +1,27 @@
+namespace net
+
+priv fn hints_sent(config: Config, headers: Vec<Header>) -> str {
+    let url = std.url.parse("https://a.test/p") ?? return "bad URL"
+    let req = Request { url: "https://a.test/p", mode: .Navigate, dest: .Document, headers: headers.clone() }
+    let extra: Vec<Header> = []
+    let page: Option<std.url.Url> = .None
+    let h = request_headers(HeaderInput { url, req, method: "GET", config, page, rel: .Same, origin: "", cookie: "", h2: true, extra })
+    let out: Vec<str> = []
+    for x in h { if x.name.starts_with("sec-ch-ua") { out.push(x.name.clone()) } }
+    std.text.join(out, " ")
+}
+
+test "a User-Agent that is not the profile's goes without the profile's client hints" {
+    let all = "sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform"
+    let chrome = Config { profile: "chrome_154" }
+    assert hints_sent(chrome, []) == all
+    // The profile's own, spelled out, changes nothing.
+    assert hints_sent(Config { profile: "chrome_154", user_agent: user_agent_of(chrome) }, []) == all
+    assert hints_sent(Config { profile: "chrome_154", user_agent: "Own/1" }, []) == ""
+    // The same however the caller set it.
+    assert hints_sent(Config { profile: "chrome_154", headers: [Header { name: "User-Agent", value: "Own/1" }] }, []) == ""
+    assert hints_sent(chrome, [Header { name: "user-agent", value: "Own/1" }]) == ""
+    // Hints of the caller's own still go.
+    assert hints_sent(Config { profile: "chrome_154", user_agent: "Own/1", headers: [Header { name: "Sec-CH-UA", value: "\"Own\";v=\"1\"" }] }, []) == all
+    assert hints_sent(Config { user_agent: "Own/1" }, []) == ""
+}
