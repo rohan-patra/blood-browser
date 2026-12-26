@@ -43,7 +43,22 @@ priv fn input_profile(i: HeaderInput) -> str {
 }
 
 priv fn input_agent(i: HeaderInput) -> str {
-    if i.who is .Some(w) { user_agent_for(w.profile, w.user_agent) } else { user_agent_of(i.config) }
+    let who = if i.who is .Some(w) { w.clone() } else { net.Identity { profile: i.config.profile.clone(), user_agent: i.config.user_agent.clone() } }
+    client_agent(who, i.config.headers)
+}
+
+/// The `User-Agent` the client's requests go out with, preflights included: what its driver puts in
+/// place of it (`driver`), else the user's, else the profile's, else ours. "" when the driver says none.
+priv fn client_agent(who: net.Identity, driver: Vec<net.Header>) -> str {
+    let agent = user_agent_for(who.profile, who.user_agent)
+    for h in driver { if std.text.eq_ignore_ascii_case(h.name, "user-agent") { agent = h.value.clone() } }
+    agent
+}
+
+/// Firefox says one of these on every request, preflights included: it adds `Connection` to each
+/// HTTP/1.1 channel (`nsHttpChannel`) and `TE` to each HTTP/2 stream (its header compressor).
+priv fn firefox_connection(h2: bool) -> net.Header {
+    if h2 { net.Header { name: "te", value: "trailers" } } else { net.Header { name: "connection", value: "keep-alive" } }
 }
 
 pub fn accept_for(d: net.Dest) -> str {
@@ -164,10 +179,8 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     if !i.cookie.is_empty() { mine.push(net.Header { name: "cookie", value: net.own(i.cookie) }) }
     let p = who.priority(i.req.dest, i.h2)
     if !p.is_empty() { mine.push(net.Header { name: "priority", value: p }) }
-    if who.firefox {
-        // It says these itself, and not where Chrome does.
-        mine.push(if i.h2 { net.Header { name: "te", value: "trailers" } } else { net.Header { name: "connection", value: "keep-alive" } })
-    }
+    // It says these itself, and not where Chrome does.
+    if who.firefox { mine.push(firefox_connection(i.h2)) }
     for m in move mine {
         let over: Option<net.Header> = .None
         for k in 0..i.config.headers.len() {
@@ -197,9 +210,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
 priv fn hints_fit(i: HeaderInput, who: Browser) -> bool {
     let agent = input_agent(i)
     for h in i.config.headers {
-        let name = net.lower(h.name)
-        if name.starts_with("sec-ch-ua") { return true }
-        if name == "user-agent" { agent = h.value.clone() }
+        if net.lower(h.name).starts_with("sec-ch-ua") { return true }
     }
     for h in i.req.headers {
         let name = net.lower(h.name)

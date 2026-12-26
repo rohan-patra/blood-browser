@@ -127,8 +127,9 @@ pub fn Io.preflight_headers(io: Io, j: u64, origin: str, h2: bool = false) -> Ve
         Header { name: "access-control-request-method", value: io.jobs[j].method.clone() }
         Header { name: "origin", value: net.own(origin) }
         Header { name: "sec-fetch-mode", value: "cors" }
-        Header { name: "user-agent", value: user_agent_for(asker.profile, asker.user_agent) }
     ]
+    let agent = client_agent(asker, io.config.headers)
+    if !agent.is_empty() { h.push(Header { name: "user-agent", value: move agent }) }
     if io.jobs[j].page is .Some(page) {
         let r = request_referer(io.jobs[j].req,page,io.jobs[j].url)
         if !r.is_empty() { h.push(Header { name:"referer",value:move r }) }
@@ -146,6 +147,7 @@ pub fn Io.preflight_headers(io: Io, j: u64, origin: str, h2: bool = false) -> Ve
     if !io.config.accept_language.is_empty() { h.push(Header { name: "accept-language", value: net.own(io.config.accept_language) }) }
     let p = who.priority(.Fetch, h2)
     if !p.is_empty() { h.push(Header { name: "priority", value: p }) }
+    if who.firefox { h.push(firefox_connection(h2)) }
     arrange(h, who.preflight_order())
 }
 
