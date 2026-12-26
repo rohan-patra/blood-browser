@@ -331,7 +331,7 @@ priv fn draw(mut t: Target, s: State, p: Program, src: Source, buffers: [Buffer]
     fm.r[20] = vm.r[20]
     let a = Vertex {}
     let b = Vertex {}
-    if !s.discard { t.dirty = true }
+    if !s.discard && t.stale { t.dirty = true }
     for instance in 0u32..src.instances {
         for j in 0u32..src.count {
             if j%256 == 0 && s.until != 0 && std.perf.now_ns() >= s.until { return 1285 }

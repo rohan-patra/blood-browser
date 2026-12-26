@@ -153,7 +153,7 @@ priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0
                             if !t.more.is_empty() { planes(mut t,s,p,m,at,j) }
                         }
                     }
-                    if passed && !t.resolved.is_empty() { resolve(mut t,pix) }
+                    if passed && !t.resolved.is_empty() && writes(t,s) { resolve(mut t,pix) }
                 }
             }
             tx += 2

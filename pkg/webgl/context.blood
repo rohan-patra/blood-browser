@@ -150,6 +150,8 @@ priv struct Target {
     depth_bits: u32 = 24
     opaque: bool = false
     dirty: bool = false
+    // Set until the canvas has been given this buffer once.
+    stale: bool = true
     samples: u64 = 0
     /// Samples stored per pixel: `color`, `fp`, `depth` and `stencil` hold this many times w*h.
     multi: u32 = 1
@@ -241,7 +243,12 @@ pub fn Context.resize(mut g: Context, width: u32, height: u32) {
     g.target = move t
 }
 pub fn Context.dirty(g: Context) -> bool { g.target.dirty }
-pub fn Context.presented(mut g: Context) { g.target.dirty = false }
+pub fn Context.presented(mut g: Context) {
+    g.target.dirty = false
+    g.target.stale = false
+}
+/// The canvas has lost what it was given, so the next draw gives it the whole buffer again.
+pub fn Context.unshown(mut g: Context) { g.target.stale = true }
 pub fn Context.present(g: Context, mut pixels: [u8]) {
     let src: [u8] = if g.target.multi > 1 { g.target.resolved } else { g.target.color }
     if !g.target.dirty || pixels.len() != src.len() { return }
@@ -298,19 +305,43 @@ priv fn clear(mut t: Target, s: State, mask: u32, until: u64) {
         }
     }
     if !color { return }
-    if !t.skip { clear_color(mut t.color,mut t.fp,t.format,t.opaque,s,r,t.w,t.multi,until) }
+    let written = writes(t,s)
+    // With every channel written, all the samples are alike: one row is copied to the others.
+    let whole = written && !t.color.is_empty() && (s.rgba[3] || t.opaque) && s.rgba[0] && s.rgba[1] && s.rgba[2] &&
+        (t.opaque || t.format.channels == 4)
+    if whole {
+        let px = clear_bytes(t.format,t.opaque,s)
+        fill_rows(mut t.color,r,t.w,t.multi,px,until)
+        if !t.resolved.is_empty() { fill_rows(mut t.resolved,r,t.w,1,px,until) }
+    } else if !t.skip { clear_color(mut t.color,mut t.fp,t.format,t.opaque,s,r,t.w,t.multi,until) }
     for i in 0..t.more.len() {
         let format = t.more[i].format
         clear_color(mut t.more[i].color,mut t.more[i].fp,format,false,s,r,t.w,t.multi,until)
     }
-    if !t.color.is_empty() {
+    if !t.color.is_empty() && (written || t.stale) {
         t.dirty = true
-        if !t.resolved.is_empty() {
+        if written && !whole && !t.resolved.is_empty() {
             for y in r[1].to_u32()..r[3].to_u32() {
                 if late(until) { return }
                 for x in r[0].to_u32()..r[2].to_u32() { resolve(mut t,y*t.w+x) }
             }
         }
+    }
+}
+priv fn writes(t: Target, s: State) -> bool { !t.skip && (s.rgba[0] || s.rgba[1] || s.rgba[2] || s.rgba[3]) }
+priv fn clear_bytes(format: Format, opaque: bool, s: State) -> [u8;4] {
+    let c = s.clear
+    if format.srgb { for j in 0..3 { c[j] = to_srgb(c[j]) } }
+    [byte(c[0]),byte(c[1]),byte(c[2]),if opaque { 255 } else { byte(c[3]) }]
+}
+/// Gives every sample in `r` the same four bytes.
+priv fn fill_rows(mut out: [u8], r: [i32;4], w: u32, per: u32, px: [u8;4], until: u64) {
+    let row: Vec<u8> = Vec.filled(((r[2]-r[0]).to_u32()*per).to_u64()*4,0)
+    for i in 0..row.len() { row[i] = px[i%4] }
+    for y in r[1].to_u32()..r[3].to_u32() {
+        if late(until) { return }
+        let at = ((y*w+r[0].to_u32())*per).to_u64()*4
+        let _ = std.slice.copy_bytes(mut out[at..at+row.len()],row)
     }
 }
 priv fn clear_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, r: [i32;4], w: u32, multi: u32, until: u64) {
@@ -396,7 +427,10 @@ priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [
     if !zpass { return false }
     if s.depth && !t.depth.is_empty() && s.write_z { t.depth[at] = z }
     t.samples = t.samples.wrapping_add(1)
-    if !t.skip { write_color(mut t.color,mut t.fp,t.format,t.opaque,s,at*4,rgba) }
+    if writes(t,s) {
+        write_color(mut t.color,mut t.fp,t.format,t.opaque,s,at*4,rgba)
+        t.dirty = true
+    }
     true
 }
 priv fn write_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, i: u32, rgba: [f32;4]) {

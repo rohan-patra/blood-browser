@@ -333,3 +333,45 @@ test "with a Chrome profile, framebuffers, blits and levels are refused as in Ch
     let .Int(green) = call(mut g,"getRenderbufferParameter",[36161,36177]) else { assert false; return }
     assert green == 6 && g.error == 0
 }
+
+test "a draw or clear that writes no colour doesn't present the canvas again" {
+    let g = Context.new(Attributes { alpha:false,antialias:true },4,4)
+    g.programs[0].linked = true
+    g.programs[0].vertex = compile("void main(){gl_Position=vec4(0.,0.,0.,1.);gl_PointSize=8.;}",true)?
+    g.programs[0].fragment = compile("void main(){gl_FragColor=vec4(1.);}",false)?
+    // The first draw gives the canvas the buffer, whatever it writes.
+    g.state.rgba = [false;4]
+    let _ = call(mut g,"drawArrays",[0,0,1])
+    assert g.error == 0 && g.dirty()
+    g.presented()
+    let _ = call(mut g,"drawArrays",[0,0,1])
+    assert !g.dirty()
+    let _ = call(mut g,"clear",[16384])
+    assert !g.dirty()
+    g.state.rgba = [true;4]
+    g.state.clip = true
+    g.state.scissor = [0,0,0,0]
+    let _ = call(mut g,"drawArrays",[0,0,1])
+    assert !g.dirty()
+    g.state.scissor = [1,1,2,2]
+    let _ = call(mut g,"drawArrays",[0,0,1])
+    assert g.error == 0 && g.dirty() && g.target.color[80] == 255 && g.target.color[0] == 0
+    // A multisampled clear writes the samples and the resolved pixels of its rectangle alone.
+    g.presented()
+    g.state.clear = [0.2,0.4,0.6,0.5]
+    let _ = call(mut g,"clear",[16384])
+    assert g.dirty() && g.target.multi == 4
+    for y in 0u32..4 {
+        for x in 0u32..4 {
+            let inside = x >= 1 && x < 3 && y >= 1 && y < 3
+            let pix = (y*4+x)*4
+            if inside {
+                assert g.target.resolved[pix] == 51 && g.target.resolved[pix+1] == 102 && g.target.resolved[pix+2] == 153 && g.target.resolved[pix+3] == 255
+                for k in 0u32..4 { assert g.target.color[pix*4+k*4+2] == 153 && g.target.color[pix*4+k*4+3] == 255 }
+            } else {
+                assert g.target.resolved[pix] == 0 && g.target.resolved[pix+3] == 255
+                for k in 0u32..4 { assert g.target.color[pix*4+k*4] == 0 }
+            }
+        }
+    }
+}
