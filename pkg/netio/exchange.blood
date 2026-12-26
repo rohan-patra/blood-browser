@@ -202,7 +202,7 @@ pub fn Io.job_headers(mut io: Io, ji: u64, h2: bool) -> Vec<net.Header> {
         return safe
     }
     let origin = io.job_origin(ji)
-    if io.jobs[ji].preflight { return io.preflight_headers(ji, origin) }
+    if io.jobs[ji].preflight { return io.preflight_headers(ji, origin, h2) }
     let cookie = ""
     if io.sends_cookies(ji) {
         let rel = io.cookie_rel(ji)
@@ -265,7 +265,7 @@ priv fn Io.sent_headers(io: Io, ji: u64, protocol: str) -> Vec<Header> {
     for h in io.jobs[ji].sent {
         if protocol == "h2" { sent.push(h.clone()); continue }
         let name = std.bytes.Bytes.new()
-        let _ = push_http_name(mut name,h,io.jobs[ji].req)
+        let _ = push_http_name(mut name,h,io.jobs[ji].req,!io.config.profile.is_empty())
         sent.push(Header { name: name.to_str() ?? h.name.clone(), value: h.value.clone() })
     }
     sent

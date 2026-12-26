@@ -119,13 +119,14 @@ pub fn Io.needs_preflight(io: Io, j: u64) -> bool {
     true
 }
 
-pub fn Io.preflight_headers(io: Io, j: u64, origin: str) -> Vec<Header> {
+pub fn Io.preflight_headers(io: Io, j: u64, origin: str, h2: bool = false) -> Vec<Header> {
+    let who = browser_of(io.config)
     let h: Vec<Header> = [
         Header { name: "accept", value: "*/*" }
         Header { name: "access-control-request-method", value: io.jobs[j].method.clone() }
         Header { name: "origin", value: net.own(origin) }
         Header { name: "sec-fetch-mode", value: "cors" }
-        Header { name: "user-agent", value: if io.config.user_agent.is_empty() { DEFAULT_USER_AGENT } else { io.config.user_agent.clone() } }
+        Header { name: "user-agent", value: user_agent_of(io.config) }
     ]
     if io.jobs[j].page is .Some(page) {
         let r = request_referer(io.jobs[j].req,page,io.jobs[j].url)
@@ -133,7 +134,18 @@ pub fn Io.preflight_headers(io: Io, j: u64, origin: str) -> Vec<Header> {
     }
     let names = unsafe_names(io.jobs[j].req)
     if !names.is_empty() { h.push(Header { name: "access-control-request-headers", value: std.text.join(names, ",") }) }
-    h
+    if !who.named { return h }
+    let url = io.jobs[j].url
+    if is_trustworthy(url) {
+        let rel = io.jobs[j].rel
+        h.push(Header { name: "sec-fetch-site", value: match rel { .Same => "same-origin", .SameSite => "same-site", .Cross => "cross-site" } })
+        h.push(Header { name: "sec-fetch-dest", value: "empty" })
+    }
+    h.push(Header { name: "accept-encoding", value: if is_trustworthy(url) { who.encodings() } else { "gzip, deflate" } })
+    if !io.config.accept_language.is_empty() { h.push(Header { name: "accept-language", value: net.own(io.config.accept_language) }) }
+    let p = who.priority(.Fetch, h2)
+    if !p.is_empty() { h.push(Header { name: "priority", value: p }) }
+    arrange(h, who.preflight_order())
 }
 
 pub fn Io.preflight_answer(mut io: Io, j: u64, status: u16, h: Vec<Header>) -> Option<str> {

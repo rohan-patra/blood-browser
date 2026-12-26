@@ -1,5 +1,5 @@
-/// A client's half of HTTP/2 (RFC 9113), without any I/O. Header compression is Blood's own (`http.Hpack`); the
-/// connection there is written for servers and refuses answers that the web is full of, so this one asks no more
+/// A client's half of HTTP/2 (RFC 9113), without any I/O. Header compression is in `hpack.blood`; Blood's own
+/// connection (`http`) is written for servers and refuses answers that the web is full of, so this one asks no more
 /// of a server than Chrome does: a 204 with a length, a `connection` field, a length that isn't true or an unknown
 /// pseudo field are all fine, and RST_STREAM without an error in the middle of a body ends it.
 /// `tests/net/oddities.py` holds the cases with Chrome's answers.
@@ -55,8 +55,12 @@ priv struct H2Stream {
     answered: bool = false
 }
 
-/// A header block that isn't complete yet.
-priv struct H2Block { stream: u32, end: bool, bytes: std.bytes.Bytes }
+/// A header block that isn't complete yet. `promised` is the stream of a push that it announces.
+priv struct H2Block { stream: u32, end: bool, bytes: std.bytes.Bytes, promised: u32 = 0 }
+
+/// The priority fields that go in front of each request's header block.
+@derive(Copy)
+priv struct H2Priority { depends: u32, weight: u8 }
 
 pub struct H2 {
     /// Our windows for the server, per stream and for the connection.
@@ -71,11 +75,20 @@ pub struct H2 {
     priv draining: bool = false
     /// The next header block starts by saying that our encoder keeps no table.
     priv table_reset: bool = true
+    /// The largest frame we take and the largest header list, as advertised.
+    priv frame_max: u64 = 16_384
+    priv list_max: u64 = 262_144
+    /// Whether our settings leave the server free to push, and the last stream it promised.
+    priv pushes: bool = false
+    priv promised: u32 = 0
+    priv priority: Option<H2Priority> = .None
+    /// Only a profile's connection has one: it writes header blocks as that browser does.
+    priv encoder: Vec<HpackEncoder> = []
     priv streams: Vec<H2Stream> = []
     /// Part of a frame.
     priv held: std.bytes.Bytes
     priv block: Vec<H2Block> = []
-    priv decoder: http.Hpack
+    priv decoder: HpackDecoder
     priv idle: u64 = 0
     priv resets: u64 = 0
 }
@@ -119,7 +132,51 @@ pub fn H2.open(stream_window: u32, conn_window: u32, mut out: std.bytes.Bytes) -
     }
     h2_frame(mut out, 4, 0, 0, s)
     if conn_window > H2_FIRST_WINDOW { h2_number(mut out, 8, 0, conn_window - H2_FIRST_WINDOW) }
-    H2 { stream_window, conn_window, credit: conn_window, held: std.bytes.Bytes.new(), decoder: http.Hpack.new() }
+    H2 { stream_window, conn_window, credit: conn_window, held: std.bytes.Bytes.new(), decoder: HpackDecoder.new(HPACK_SIZE) }
+}
+
+/// Start a connection the way a browser does: its settings in its order, its window and its priority frames,
+/// and from then on we hold the server to what was advertised.
+pub fn H2.open_as(p: profile.Http2, mut out: std.bytes.Bytes) -> H2 {
+    out.push_str("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    let s = std.bytes.Bytes.new()
+    let stream_window = H2_FIRST_WINDOW
+    let frame_max = H2_FRAME
+    let list_max = H2_LIST
+    let table = HPACK_SIZE
+    let pushes = true
+    for e in p.settings {
+        let id = e.0
+        let v = e.1
+        s.push_byte((id >> 8).to_u8())
+        s.push_byte((id & 255).to_u8())
+        h2_put_u32(mut s, v)
+        match id {
+            1 => table = v.to_u64()
+            2 => pushes = v != 0
+            4 => stream_window = v
+            5 => frame_max = std.num.min(std.num.max(v.to_u64(), H2_FRAME), 16_777_215)
+            6 => list_max = std.num.min(v.to_u64(), H2_BLOCK)
+            _ => {}
+        }
+    }
+    h2_frame(mut out, 4, 0, 0, s)
+    if p.window_update > 0 { h2_number(mut out, 8, 0, p.window_update) }
+    for f in p.priorities {
+        let b = std.bytes.Bytes.new()
+        h2_put_u32(mut b, f.parent | (if f.exclusive { 0x8000_0000 } else { 0 }))
+        b.push_byte(f.weight)
+        h2_frame(mut out, 2, 0, f.stream, b)
+    }
+    // A browser that says nothing about priority has all these at zero.
+    let h = p.headers
+    let priority: Option<H2Priority> = if h.parent == 0 && !h.exclusive && h.weight == 0 { .None }
+        else { .Some(H2Priority { depends: h.parent | (if h.exclusive { 0x8000_0000 } else { 0 }), weight: h.weight }) }
+    let conn_window = H2_FIRST_WINDOW + p.window_update
+    H2 {
+        stream_window, conn_window, credit: conn_window, frame_max, list_max, pushes, priority
+        next: p.first_stream | 1, encoder: [HpackEncoder.new()], held: std.bytes.Bytes.new(), decoder: HpackDecoder.new(table)
+    }
 }
 
 /// The server takes no new streams on this connection.
@@ -141,14 +198,23 @@ pub fn H2.request(mut h: H2, fields: Vec<http.H2Field>, end: bool, mut out: std.
     let id = h.next
     h.next += 2
     let b = std.bytes.Bytes.new()
-    if h.table_reset { b.push_byte(0x20); h.table_reset = false }
-    http.hpack_encode_stateless(fields, mut b)
+    if h.encoder.is_empty() {
+        if h.table_reset { b.push_byte(0x20); h.table_reset = false }
+        http.hpack_encode_stateless(fields, mut b)
+    } else { h.encoder[0].encode(fields, mut b) }
     let at: u64 = 0
     while true {
-        let n = std.num.min(H2_FRAME, b.len() - at)
+        let lead = std.bytes.Bytes.new()
+        if at == 0 && h.priority is .Some(p) {
+            h2_put_u32(mut lead, p.depends)
+            lead.push_byte(p.weight)
+        }
+        let n = std.num.min(H2_FRAME - lead.len(), b.len() - at)
         let last = at + n == b.len()
-        let flags: u8 = (if last { 4 } else { 0 }) | (if end && at == 0 { 1 } else { 0 })
-        h2_frame(mut out, if at == 0 { 1 } else { 9 }, flags, id, b.view_range(at, at + n))
+        let flags: u8 = (if last { 4 } else { 0 }) | (if end && at == 0 { 1 } else { 0 }) | (if lead.is_empty() { 0 } else { 32 })
+        let kind: u8 = if at == 0 { 1 } else { 9 }
+        lead.push_bytes(b.view_range(at, at + n))
+        h2_frame(mut out, kind, flags, id, lead)
         at += n
         if last { break }
     }
@@ -212,7 +278,7 @@ pub fn H2.receive(mut h: H2, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -
     while at < src.len() {
         if h.held.is_empty() && src.len() - at >= 9 {
             let n = (h2_u32(src, at) >> 8).to_u64()
-            if n <= H2_FRAME && src.len() - at >= 9 + n {
+            if n <= h.frame_max && src.len() - at >= 9 + n {
                 let from = at
                 at += 9 + n
                 if h.frame(src[from..from + 9], src[from + 9..from + 9 + n], mut out)? is .Some(ev) { return .Some(ev) }
@@ -222,13 +288,13 @@ pub fn H2.receive(mut h: H2, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -
         // A frame in parts: first its head, then as much as that says.
         let want: u64 = 9
         if h.held.len() >= 9 { want += (h2_u32(h.held, 0) >> 8).to_u64() }
-        if want > 9 + H2_FRAME { fail h.fault(H2_FRAME_SIZE, "a frame is too large", mut out) }
+        if want > 9 + h.frame_max { fail h.fault(H2_FRAME_SIZE, "a frame is too large", mut out) }
         let n = std.num.min(want - h.held.len(), src.len() - at)
         h.held.push_bytes(src[at..at + n])
         at += n
         if h.held.len() < 9 { continue }
         let size = (h2_u32(h.held, 0) >> 8).to_u64()
-        if size > H2_FRAME { fail h.fault(H2_FRAME_SIZE, "a frame is too large", mut out) }
+        if size > h.frame_max { fail h.fault(H2_FRAME_SIZE, "a frame is too large", mut out) }
         if h.held.len() < 9 + size { continue }
         let whole = std.mem.replace(mut h.held, std.bytes.Bytes.new())
         if h.frame(whole.view_range(0, 9), whole.view_range(9, 9 + size), mut out)? is .Some(ev) { return .Some(ev) }
@@ -250,8 +316,8 @@ priv fn H2.frame(mut h: H2, head: [u8], p: [u8], mut out: std.bytes.Bytes) -> Op
         0 => return h.data(id, flags, p, mut out)?
         1 => {
             let .Some((a, b)) = h2_unpad(flags, p, if flags & 32 != 0 { 5 } else { 0 }) else { fail h.fault(H2_PROTOCOL, "a frame's padding is malformed", mut out) }
-            // Only streams that we opened have answers.
-            if id & 1 == 0 || id >= h.next { fail h.fault(H2_PROTOCOL, "headers for a stream that doesn't exist", mut out) }
+            // Only streams that we opened have answers. A refused push may still be on its way.
+            if !h.opened(id) { fail h.fault(H2_PROTOCOL, "headers for a stream that doesn't exist", mut out) }
             let bytes = std.bytes.Bytes.new()
             bytes.push_bytes(p[a..b])
             h.block.push(H2Block { stream: id, end: flags & 1 != 0, bytes: move bytes })
@@ -259,7 +325,7 @@ priv fn H2.frame(mut h: H2, head: [u8], p: [u8], mut out: std.bytes.Bytes) -> Op
         }
         3 => {
             if p.len() != 4 { fail h.fault(H2_FRAME_SIZE, "a frame has the wrong size", mut out) }
-            if id == 0 || id >= h.next { fail h.fault(H2_PROTOCOL, "a reset of a stream that doesn't exist", mut out) }
+            if id == 0 || (id >= h.next && !h.opened(id)) { fail h.fault(H2_PROTOCOL, "a reset of a stream that doesn't exist", mut out) }
             let .Some(i) = h.find(id) else { return .None }
             h.count_reset(mut out)?
             let code = h2_u32(p, 0)
@@ -270,7 +336,23 @@ priv fn H2.frame(mut h: H2, head: [u8], p: [u8], mut out: std.bytes.Bytes) -> Op
             return .Some(.Reset { stream: id, code })
         }
         4 => h.settings(flags, p, mut out)?
-        5 => fail h.fault(H2_PROTOCOL, "the server pushed, which we said we don't take", mut out)
+        5 => {
+            // We never want one, but only some profiles say so.
+            if !h.pushes { fail h.fault(H2_PROTOCOL, "the server pushed, which we said we don't take", mut out) }
+            let .Some((a, b)) = h2_unpad(flags, p, 4) else { fail h.fault(H2_PROTOCOL, "a frame's padding is malformed", mut out) }
+            let promised = h2_u32(p, a - 4) & 0x7fff_ffff
+            if id & 1 == 0 || id >= h.next || promised & 1 != 0 || promised <= h.promised {
+                fail h.fault(H2_PROTOCOL, "a push that can't be", mut out)
+            }
+            h.promised = promised
+            h.count_reset(mut out)?
+            h2_number(mut out, 3, promised, H2_CANCEL)
+            let bytes = std.bytes.Bytes.new()
+            bytes.push_bytes(p[a..b])
+            // Its request headers still have to go through the table.
+            h.block.push(H2Block { stream: id, end: false, bytes: move bytes, promised })
+            if flags & 4 != 0 { return h.head(mut out)? }
+        }
         6 => {
             if p.len() != 8 { fail h.fault(H2_FRAME_SIZE, "a frame has the wrong size", mut out) }
             if flags & 1 == 0 { h2_frame(mut out, 6, 1, 0, p) }
@@ -292,6 +374,11 @@ priv fn H2.frame(mut h: H2, head: [u8], p: [u8], mut out: std.bytes.Bytes) -> Op
         _ => {}
     }
     .None
+}
+
+/// One of our streams so far, or one the server promised.
+priv fn H2.opened(h: H2, id: u32) -> bool {
+    if id & 1 == 1 { id < h.next } else { id != 0 && id <= h.promised }
 }
 
 /// Where a frame's content is, between its padding and `skip` bytes of fixed fields.
@@ -327,7 +414,7 @@ priv fn H2.complete(mut h: H2, i: u64, mut out: std.bytes.Bytes) {
 
 priv fn H2.data(mut h: H2, id: u32, flags: u8, p: [u8], mut out: std.bytes.Bytes) -> Option<H2Event> fails { H2Fault } {
     let .Some((a, b)) = h2_unpad(flags, p, 0) else { fail h.fault(H2_PROTOCOL, "a frame's padding is malformed", mut out) }
-    if id & 1 == 0 || id >= h.next { fail h.fault(H2_PROTOCOL, "data for a stream that doesn't exist", mut out) }
+    if !h.opened(id) { fail h.fault(H2_PROTOCOL, "data for a stream that doesn't exist", mut out) }
     let size = p.len().to_u32()
     if size > h.credit { fail h.fault(H2_FLOW, "the server sent more than the connection's window", mut out) }
     h.credit -= size
@@ -362,7 +449,9 @@ priv fn H2.settings(mut h: H2, flags: u8, p: [u8], mut out: std.bytes.Bytes) fai
         let v = h2_u32(p, at + 2)
         at += 6
         match key {
-            1 => h.table_reset = true
+            1 => {
+                if h.encoder.is_empty() { h.table_reset = true } else { h.encoder[0].resize(v.to_u64()) }
+            }
             3 => h.peer_streams = v.to_u64()
             4 => {
                 if v.to_i64() > H2_MOST { fail h.fault(H2_FLOW, "the server's window is impossible", mut out) }
@@ -406,12 +495,13 @@ priv fn H2.head(mut h: H2, mut out: std.bytes.Bytes) -> Option<H2Event> fails { 
     let block = h.block.pop() ?? return .None
     let id = block.stream
     // The table is shared, so a block is read even when nobody waits for it.
-    let read = try h.decoder.decode_limits(block.bytes, H2_FIELDS, H2_LIST)
+    let read = try h.decoder.decode(block.bytes, H2_FIELDS, h.list_max)
     let fields: Vec<http.H2Field> = match move read {
         .Ok(f) => f
         .Err(.Compression) => fail h.fault(H2_COMPRESSION, "a header block is malformed", mut out)
-        .Err(.ListTooLarge) => return if h.find(id) is .None { .None } else { h.broken(id, H2_CANCEL, "the response headers are too large", mut out)? }
+        .Err(.ListTooLarge) => return if block.promised != 0 || h.find(id) is .None { .None } else { h.broken(id, H2_CANCEL, "the response headers are too large", mut out)? }
     }
+    if block.promised != 0 { return .None }
     let .Some(i) = h.find(id) else { return .None }
     if h.streams[i].answered {
         // Nobody asks for trailers, so whatever they hold is fine.
