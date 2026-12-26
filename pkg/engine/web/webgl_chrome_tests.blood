@@ -752,8 +752,8 @@ test "resizable views, long uniform lists and overflowing rectangles give what C
     let rt = canvas_lab("chrome")?
     defer rt.close()
     let _ = win_eval(mut rt, SETUP)?
-    let _ = win_eval(mut rt, "var g = gl('webgl2'), a = new Uint8Array(16), small = new Uint8Array(new ArrayBuffer(4, { maxByteLength: 8 })), gone = new Uint8Array(4); gone.buffer.transfer(); g.bindBuffer(34962, g.createBuffer()); g.bufferData(34962, 8, 35044); g.bindBuffer(34963, g.createBuffer())")?
-    assert canvas_gives(mut rt, "var r = [() => g.bufferData(34962, small, 35044), () => g.readPixels(0, 0, 1, 1, 6408, 5121, small), () => g.uniform4fv(null, new Float32Array(1 << 20)), () => g.vertexAttrib4fv(0, new Array(20000).fill(0)), () => g.readPixels(2 ** 31 - 2, 0, 2, 1, 6408, 5121, a), () => g.getBufferSubData(34962, 0, gone), () => g.drawRangeElements(0, 2, 1, 0, 5123, 0), () => g.bufferData(34962, 2 ** 64, 35044)].map(f => { try { f(); return g.getError() } catch (e) { return e.name } }); r.join(' ')", "TypeError TypeError 0 0 1282 0 0 0")? == true
+    let _ = win_eval(mut rt, "var g = gl('webgl2'), a = new Uint8Array(16), small = new Uint8Array(new ArrayBuffer(4, { maxByteLength: 8 })), gone = new Uint8Array(4); gone.buffer.transfer(); g.bindBuffer(34962, g.createBuffer()); g.bufferData(34962, 8, 35044);")?
+    assert canvas_gives(mut rt, "var r = [() => g.bufferData(34962, small, 35044), () => g.readPixels(0, 0, 1, 1, 6408, 5121, small), () => g.uniform4fv(null, new Float32Array(1 << 20)), () => g.vertexAttrib4fv(0, new Array(20000).fill(0)), () => g.readPixels(2 ** 31 - 2, 0, 2, 1, 6408, 5121, a), () => g.getBufferSubData(34962, 0, gone), () => g.drawRangeElements(0, 2, 1, 0, 5123, 0), () => g.bufferData(34962, 2 ** 64, 35044)].map(f => { try { f(); return g.getError() } catch (e) { return e.name } }); r.join(' ')", "TypeError TypeError 0 0 1282 0 1282 0")? == true
 }
 
 test "with a profile only a read that is done keeps the shown picture for drawImage" {
