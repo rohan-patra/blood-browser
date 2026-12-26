@@ -87,3 +87,47 @@ test "tools that open a browser take a profile, described for a model" {
     let args = std.json.Value.parse(r#"{"url":"https://example.test","profile":"firefox"}"#)?
     assert tool_validate(goto, args) == ""
 }
+
+/// The message `bloodProfile` is refused with, or the name taken.
+priv fn context_profile(params: str) -> str {
+    let v = std.json.Value.parse(params) ?? .Null
+    try { cdp_profile(v, "bloodProfile")? } catch { CdpError { message, .. } => "refused: $message" }
+}
+
+test "a profile of the wrong type is refused, and null is as good as absent, on every surface" {
+    provide { std.sys.Host, std.os.Libc } {
+        for wrong in ["42", "true", "[]", "{}", "[\"firefox\"]"] {
+            // DevTools: `createBrowserContext` and `Blood.setProfile` read it here.
+            assert context_profile("{\"bloodProfile\":$wrong}").starts_with("refused: ")
+            // WebDriver.
+            let d = Driver { id: "d", contexts: ["c"], config: cdp_config(["serve"], "")?.page.clone() }
+            assert (try wd_caps(mut d, std.json.Value.parse("{\"blood:profile\":$wrong}")?)).is_err()
+            // HTTP jobs.
+            assert (try read_request(.Text, "{\"url\":\"example.test\",\"profile\":$wrong}", "")).is_err()
+            // MCP.
+            let .Some(goto) = tool_named("goto") else { assert false; return }
+            assert tool_validate(goto, std.json.Value.parse("{\"url\":\"u\",\"profile\":$wrong}")?) != ""
+        }
+        let d = Driver { id: "d", contexts: ["c"], config: cdp_config(["serve", "--profile=chrome"], "")?.page.clone() }
+        assert wd_caps(mut d, std.json.Value.parse(r#"{"blood:profile":null}"#)?)?
+        assert d.config.profile.starts_with("chrome_")
+        assert read_request(.Text, r#"{"url":"example.test","profile":null}"#, "", "chrome_154")?.job.profile == "chrome_154"
+        let .Some(goto) = tool_named("goto") else { assert false; return }
+        assert tool_validate(goto, std.json.Value.parse(r#"{"url":"u","profile":null}"#)?) == ""
+    }
+}
+
+test "a BiDi user context takes blood:profile as a string or null" {
+    provide { std.sys.Host, std.os.Libc } {
+        let f = Front {
+            cfg: cdp_config(["serve", "--profile=chrome"], "")?, poller: std.sys.Poll.open()?, port: 0, browser_id: "b", by_sid: Map.new(), env: [], scratch: std.bytes.Bytes.zeroed(64)
+        }
+        f.drivers.push(Driver { id: "d", contexts: ["c"], config: f.cfg.page.clone() })
+        for wrong in ["42", "true", "[]", "{}"] {
+            assert (try create_driver_user(mut f, 0, std.json.Value.parse("{\"blood:profile\":$wrong}")?)).is_err()
+        }
+        assert f.drivers[0].users.is_empty()
+        let _ = create_driver_user(mut f, 0, std.json.Value.parse(r#"{"blood:profile":null}"#)?)?
+        assert f.drivers[0].users[0].config.profile.starts_with("chrome_")
+    }
+}

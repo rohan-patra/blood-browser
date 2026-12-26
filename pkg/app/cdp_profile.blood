@@ -1,14 +1,17 @@
 /// `Blood.setProfile`, and the change it makes with the next document.
 namespace app
 
+/// The profile `params[key]` names. Whoever may leave it out asks first: a null is as good as absent,
+/// here as in WebDriver, BiDi, MCP and HTTP jobs.
 priv fn cdp_profile(params: std.json.Value, key: str) -> str fails { CdpError } {
-    profile_named(j_str(params, key)) catch { e => fail cdp_params(e.message) }
+    let name = j_at(params, key)
+    let text = name.as_str() ?? fail cdp_params("Expected a profile name, or none")
+    profile_named(text) catch { e => fail cdp_params(e.message) }
 }
 
 priv fn blood_command(mut c: Cdp, method: str, v: std.json.Value) -> str fails { CdpError } {
     match method {
         "Blood.setProfile" => {
-            if !j_at(v, "profile").is_str() { fail cdp_params("Expected a profile name, or none") }
             c.next_profile = .Some(cdp_profile(v, "profile")?)
             "{}"
         }
