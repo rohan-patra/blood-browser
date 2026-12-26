@@ -489,7 +489,7 @@ priv fn write_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool
                 _ => a+b
             }
         }
-        if floats { fp[i+j] = if format.store == 2 { half(x) } else { x } }
+        if floats { fp[i+j] = if format.store == 2 { half(x) } else if format.store == 4 && !s.plain { narrowed(x,format,j) } else { x } }
         else { color[i+j] = byte(if format.srgb && j < 3 { to_srgb(x) } else { x }) }
     }
 }

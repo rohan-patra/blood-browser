@@ -185,6 +185,10 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x9243 => .Int(37444)
         0x0cf5 => .Int(g.tex.unpack.to_i32())
         0x0d05 => .Int(g.tex.pack.to_i32())
+        0x8b9b | 0x8b9a if g.settings.chrome && read_format(g).store == 4 => {
+            let pair = integer_read(read_format(g))
+            .Int((if k == 0x8b9b { pair.0 } else { pair.1 }).to_i32())
+        }
         0x8b9b => .Int(if g.target.format.store == 4 { 36249 } else { 6408 })
         0x8b9a => .Int(5121)
         0x84e0 => .Int(33984+g.tex.active.to_i32())
@@ -269,14 +273,19 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
     if u[2].to_i32() < 0 || u[3].to_i32() < 0 { return error(mut g,1281) }
     let most: u64 = if g.settings.chrome { 67108864 } else { 16777216 }
     if w > 16384 || h > 16384 || w*h > most { return error(mut g,1281) }
-    let n = channels(u[4]).to_u64()
-    let size = component_size(u[5]).to_u64()
+    // All four channels of RGB10_A2UI in one word.
+    let packed = g.settings.chrome && u[5] == 33640 && g.target.format.store == 4 && g.target.format.bits == 10
+    let n = if packed { 1 } else { channels(u[4]).to_u64() }
+    let size = if packed { 4 } else { component_size(u[5]).to_u64() }
     if n == 0 || size == 0 { return error(mut g,1280) }
     let floats = !g.target.fp.is_empty()
     if g.target.color.is_empty() && !floats { return error(mut g,1282) }
     let int = u[4] is 36244 | 33320 | 36248 | 36249
     let store = g.target.format.store
     let fits = if !floats { u[5] == 5121 && !int && n >= 3 || (n < 3 && u[5] == 5121 && !int) }
+        else if store == 4 && g.settings.chrome {
+            u[4] == 36249 && u[5] == g.target.format.kind || integer_read(g.target.format) == (u[4],u[5])
+        }
         else if store == 4 { int && u[5] == g.target.format.kind }
         else { !int && (u[5] == 5126 || u[5] == 5131) }
     if !fits { return error(mut g,1282) }
@@ -295,6 +304,12 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
             if sx < 0 || sx >= g.target.w.to_i64() { continue }
             let at = (sy.to_u64()*g.target.w.to_u64()+sx.to_u64())*4
             let to = y*pitch+x*n*size
+            if packed {
+                let raw = g.target.fp[at].to_bits() | (g.target.fp[at+1].to_bits()<<10) | (g.target.fp[at+2].to_bits()<<20) |
+                    (g.target.fp[at+3].to_bits()<<30)
+                for k in 0..size { out[to+k] = (raw>>(8*k.to_u32())).to_u8() }
+                continue
+            }
             for j in 0..n {
                 if !floats { out[to+j] = g.target.color[at+j]; continue }
                 let v = g.target.fp[at+j]
@@ -326,10 +341,17 @@ priv fn clear_buffer(mut g: Context, name: str, a: Args) -> Reply {
         if a.values.len() < 4 { return error(mut g,1281) }
         let int = name != "clearBufferfv"
         for j in 0..4 { s.clear[j] = if int { as_bits(wrapped(a.values[j])) } else { a.values[j].to_f32() } }
+        let given = s.clear
         // That draw buffer alone; nothing happens when it has no image.
         if i == 0 {
             if g.target.skip { return .Void }
             if int != (g.target.format.store == 4) { return error(mut g,1282) }
+            if int && g.settings.chrome {
+                let format = g.target.format
+                // Chrome also wants the signedness to match.
+                if (name == "clearBufferiv") != (format.kind == INT) { return error(mut g,1282) }
+                for j in 0u32..4 { s.clear[j] = as_bits(channel_value(given[j].to_bits(),format,j)) }
+            }
             let more = std.mem.take(mut g.target.more)
             clear(mut g.target,s,16384,g.deadline_ns)
             g.target.more = move more
@@ -339,6 +361,10 @@ priv fn clear_buffer(mut g: Context, name: str, a: Args) -> Reply {
                 if int != (g.target.more[n].format.store == 4) { return error(mut g,1282) }
                 let r = clip_rect(g.target,s)
                 let format = g.target.more[n].format
+                if int && g.settings.chrome {
+                    if (name == "clearBufferiv") != (format.kind == INT) { return error(mut g,1282) }
+                    for j in 0u32..4 { s.clear[j] = as_bits(channel_value(given[j].to_bits(),format,j)) }
+                }
                 let w = g.target.w
                 let multi = g.target.multi
                 clear_color(mut g.target.more[n].color,mut g.target.more[n].fp,format,false,s,r,w,multi,g.deadline_ns)
@@ -557,6 +583,11 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         }
         "clear" => {
             if (k & ~17664u32) != 0 { return error(mut g,1281) }
+            // Chrome refuses the whole call when a colour buffer that would be cleared holds integers.
+            if g.settings.chrome && (k & 16384) != 0 {
+                if !g.target.skip && g.target.format.store == 4 { return error(mut g,1282) }
+                for plane in g.target.more { if plane.format.store == 4 { return error(mut g,1282) } }
+            }
             clear(mut g.target,g.state,k,g.deadline_ns)
         }
         "drawRangeElements" => {

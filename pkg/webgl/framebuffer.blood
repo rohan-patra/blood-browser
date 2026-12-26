@@ -125,6 +125,15 @@ priv fn dimensions(g: Context, a: Attachment, plane: u32) -> (u32,u32) {
     }
     (0,0)
 }
+/// The format of the colour that `readPixels` would read.
+priv fn read_format(g: Context) -> Format {
+    let id = g.frames.read
+    if id == 0 || status(g,id) != 36053 { return g.target.format }
+    let a = read_frame(g.frames.fb[id]).color
+    if a.kind == TEXTURE && a.id != 0 { return g.tex.textures[a.id].levels[a.key].format }
+    if a.kind == RENDERBUFFER && a.id != 0 { return g.frames.rb[a.id].target.format }
+    g.target.format
+}
 priv fn color_of(f: Frame, i: u32) -> Attachment { if i == 0 { f.color } else { f.more[i-1] } }
 priv fn same_image(a: Attachment, b: Attachment) -> bool {
     a.id != 0 && a.id == b.id && a.kind == b.kind && a.key == b.key && a.layer == b.layer
