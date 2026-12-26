@@ -96,7 +96,10 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 fails { Throw } {
         return v
     }
     let x = rt.to_number(rt.arg(a, 0))?
-    let r = match id {
+    // A page of a Chrome profile gets Chrome's last bit.
+    let r = if rt.host.tools.browser && (js.num.ROUNDED >> id.to_u64()) & 1 != 0 {
+        js.num.rounded(id, x, if id == 29 { rt.to_number(rt.arg(a, 1))? } else { 0.0 })
+    } else { match id {
         0 => x.abs()
         1 => js.num.acos(x)
         2 => js.num.acosh(x)
@@ -129,7 +132,7 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 fails { Throw } {
         29 => js.num.atan2(x, rt.to_number(rt.arg(a, 1))?)
         30 => js.num.to_int32(x).wrapping_mul(rt.to_int32(rt.arg(a, 1))?).to_f64()
         _ => js.num.pow(x, rt.to_number(rt.arg(a, 1))?)
-    }
+    } }
     // The sign of a NaN shows in a typed array, and V8's differs from function to function.
     // `sqrt` and `pow` have it right as they are.
     if r == r || id == 25 || id > 30 { return r }

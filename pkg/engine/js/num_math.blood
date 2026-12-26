@@ -1,5 +1,6 @@
 /// The functions of `Math`, with V8's results to the last bit where V8 uses fdlibm (Node 24 is
-/// the reference; Chrome 151 answers differently in the last bit of about 5% of values).
+/// the reference; Chrome 159 rounds to the nearest double and differs in the last bit of some
+/// values: pages with a Chrome profile use `num_cr.blood`).
 ///
 /// The algorithms and constants are those of Sun's fdlibm as FreeBSD maintains it: "Developed at
 /// SunSoft, a Sun Microsystems, Inc. business. Permission to use, copy, modify, and distribute
