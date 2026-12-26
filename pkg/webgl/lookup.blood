@@ -35,7 +35,11 @@ priv fn tapped(l: Level, t: Tap, x: u32, y: u32, z: u32) -> [f32;4] {
     let pass = truth(compare(t.func,t.value,c[0]))
     [pass,pass,pass,1.0]
 }
-priv fn whole_part(x: f32) -> i32 { std.num.max(-1000000000.0f32,std.num.min(1000000000.0f32,x)).floor().to_i32() }
+// Compared here: `std.num.min` and `max` stayed calls, six for every sample. NaN goes to the upper bound.
+priv fn whole_part(x: f32) -> i32 {
+    let y = if x < -1000000000.0 { -1000000000.0f32 } else if x <= 1000000000.0 { x } else { 1000000000.0 }
+    y.floor().to_i32()
+}
 priv fn filtered(l: Level, t: Tap, uv: [f32;3]) -> [f32;4] {
     let bias: f32 = if t.linear { 0.5 } else { 0.0 }
     let u = uv[0]*l.w.to_f32()-bias
