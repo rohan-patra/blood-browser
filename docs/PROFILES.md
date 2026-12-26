@@ -127,8 +127,9 @@ tools/profiles/update.sh          # needs Go 1.27 or later; --help for more
 ./install.sh build
 ```
 
-It moves the submodule, regenerates the table, lists what changed and runs the
-tests; it commits nothing. A profile that needs something the browser can't do
+It regenerates the table in a copy of the checkout, lists what changed and runs
+the tests, and only then moves the submodule and replaces the files; it commits
+nothing. A profile that needs something the browser can't do
 yet is left out, with the reason at the head of the table. See
 [tools/profiles](../tools/profiles/README.md). `tools/profiles/generate.sh
 --check` fails when the table, or the list above, doesn't match the submodule.

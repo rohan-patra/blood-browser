@@ -9,6 +9,7 @@ package main
 import (
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -155,8 +156,8 @@ type entry struct {
 }
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: profiles OUT.blood PROFILES.md (the second is rewritten in place)")
+	if len(os.Args) != 4 {
+		fmt.Fprintln(os.Stderr, "usage: profiles OUT.blood PROFILES.md VERSIONS.blood (the last two are rewritten in place)")
 		os.Exit(2)
 	}
 	text, section, err := generate()
@@ -166,10 +167,43 @@ func main() {
 	if err == nil {
 		err = splice(os.Args[2], section)
 	}
+	if err == nil {
+		err = spliceVersions(os.Args[3], "chrome-versions.json")
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "profiles:", err)
 		os.Exit(1)
 	}
+}
+
+// spliceVersions makes the rows of versions.blood those of the snapshot of the Chrome for Testing index.
+func spliceVersions(path, snapshot string) error {
+	data, err := os.ReadFile(snapshot)
+	if err != nil {
+		return err
+	}
+	var builds map[int]string
+	if err := json.Unmarshal(data, &builds); err != nil {
+		return fmt.Errorf("%s: %w", snapshot, err)
+	}
+	var rows strings.Builder
+	for _, major := range slices.Sorted(maps.Keys(builds)) {
+		if !regexp.MustCompile(fmt.Sprintf(`^%d(\.\d+){3}$`, major)).MatchString(builds[major]) {
+			return fmt.Errorf("%s says %q for Chrome %d", snapshot, builds[major], major)
+		}
+		fmt.Fprintf(&rows, "        %d => %q\n", major, builds[major])
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	row := regexp.MustCompile(`(?m)^        \d+ => "[\d.]+"\n`)
+	at := row.FindIndex(text)
+	if at == nil || len(builds) == 0 {
+		return fmt.Errorf("%s or %s has no versions", path, snapshot)
+	}
+	out := string(text[:at[0]]) + rows.String() + row.ReplaceAllString(string(text[at[0]:]), "")
+	return os.WriteFile(path, []byte(out), 0o644)
 }
 
 // splice puts section where the generated part of the file at path is.

@@ -1,0 +1,136 @@
+#!/bin/sh
+# Tests that a failed or interrupted update changes nothing, and that no file is ever written in place. Uses a
+# made-up repository and stand-ins for go and blood, so it needs only Git and Python, and no network.
+#
+#   tools/profiles/update_test.sh [DIR]    DIR holds the scripts under test (default: beside this one)
+set -eu
+src=$(cd "${1:-$(dirname "$0")}" && pwd)
+base=$(mktemp -d "${TMPDIR:-/tmp}/profiles-test.XXXXXXXX")
+trap 'rm -rf "$base"' EXIT
+mkdir -p "$base/bin" "$base/tmp"
+export TMPDIR="$base/tmp" BASE="$base"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+
+# `go mod tidy` and `go run . TABLE DOC VERSIONS`. FAIL says what goes wrong.
+cat >"$base/bin/go" <<'END'
+#!/bin/sh
+case "$1 $2" in
+'mod tidy') echo '// tidied' >>go.mod ;;
+'run .')
+    rev=$(git -C ../../third_party/tls-client rev-parse HEAD)
+    printf 'priv fn chrome_150() -> Profile {\n    %s\n}\n' "$rev" >"$3"
+    test "${FAIL:-}" != generator || exit 1
+    echo "$rev" >"$4"
+    test -z "${5:-}" || cat chrome-versions.json >"$5" ;;
+esac
+END
+cat >"$base/bin/blood" <<'END'
+#!/bin/sh
+if test "$1" = test; then
+    case "${FAIL:-}" in
+    tests) exit 1 ;;
+    interrupt) kill -TERM $PPID ;;
+    kill) kill -KILL $PPID ;;
+    esac
+else
+    for out; do :; done
+    : >"$out"
+fi
+END
+# Fails, or interrupts the caller, once the second file is in place.
+real_mv=$(command -v mv)
+cat >"$base/bin/mv" <<END
+#!/bin/sh
+$real_mv "\$@" || exit
+case "\${FAIL:-}" in
+replace-*)
+    echo >>"$base/moves"
+    if test \$(wc -l <"$base/moves") -eq 2; then
+        test "\$FAIL" = replace-fails && exit 1
+        kill -TERM \$PPID
+    fi ;;
+esac
+END
+chmod +x "$base/bin/go" "$base/bin/blood" "$base/bin/mv"
+export PATH="$base/bin:$PATH"
+
+# tls-client: an old commit, which the checkout has, and a newer one.
+git init -q "$base/upstream"
+cd "$base/upstream"
+echo 'module lib' >go.mod
+git add go.mod && git commit -qm old
+old=$(git rev-parse HEAD)
+echo '// more' >>go.mod
+git commit -qam new
+new=$(git rev-parse HEAD)
+
+git init -q "$base/first"
+cd "$base/first"
+mkdir -p tools/profiles pkg/profile docs
+cp "$src"/*.sh "$src"/versions.py "$src"/changes.py tools/profiles/
+: >tools/profiles/compare.py
+echo 'module tool' >tools/profiles/go.mod
+echo sums >tools/profiles/go.sum
+printf '{\n "150": "150.0.1.1"\n}\n' >tools/profiles/chrome-versions.json
+echo 'old table' >pkg/profile/table.blood
+echo 'old versions' >pkg/profile/versions.blood
+echo 'old doc' >docs/PROFILES.md
+git -c protocol.file.allow=always submodule --quiet add "$base/upstream" third_party/tls-client
+git -C third_party/tls-client checkout -q "$old"
+git add -A && git commit -qm start
+echo '{"milestones": {"150": {"version": "150.0.2.2"}}}' >"$base/index.json"
+
+fresh() {
+    cd "$base"
+    rm -rf repo moves
+    cp -a first repo
+    cd repo
+    export CHROME_INDEX_URL="file://$base/index.json"
+}
+unchanged() {
+    state=$(git status --porcelain --untracked-files=all)
+    test -z "$state" && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" || {
+        echo "FAIL $1: the checkout changed"
+        echo "$state"
+        git -C third_party/tls-client log -1 --format='submodule at %s'
+        exit 1
+    }
+    echo "ok   $1"
+}
+run() { sh tools/profiles/update.sh "$@" >"$base/log" 2>&1; }
+wrong() { echo "FAIL $1"; cat "$base/log"; exit 1; }
+
+for fail in generator tests interrupt kill replace-fails replace-interrupted; do
+    fresh
+    if (export FAIL=$fail; run); then wrong "$fail: the update claims to have passed"; fi
+    unchanged "update: $fail"
+done
+
+fresh
+run || wrong 'update: the update failed'
+test "$(git -C third_party/tls-client rev-parse HEAD)" = "$new" || wrong 'update: the submodule did not move'
+grep -q "$new" pkg/profile/table.blood && grep -q 150.0.2.2 tools/profiles/chrome-versions.json &&
+    grep -q 150.0.2.2 pkg/profile/versions.blood && grep -q tidied tools/profiles/go.mod || wrong 'update: a file is missing'
+test -z "$(git ls-files --others --exclude-standard)" || wrong 'update: left files behind'
+echo 'ok   update: passes, and moves everything'
+
+fresh
+export CHROME_INDEX_URL="file://$base/no-such-file"
+run "$new" || wrong 'a given commit: the update asked for the index'
+git diff --quiet -- tools/profiles/chrome-versions.json || wrong 'a given commit: the build numbers changed'
+echo 'ok   a given commit: the build numbers in the repository are used'
+
+for fail in generator replace-fails replace-interrupted; do
+    fresh
+    if (export FAIL=$fail; sh tools/profiles/generate.sh >"$base/log" 2>&1); then wrong "generate, $fail: passed"; fi
+    unchanged "generate: $fail"
+done
+
+# A second name for the old file keeps the old text only if the file was replaced and not written over.
+fresh
+ln pkg/profile/table.blood "$base/repo.table"
+sh tools/profiles/generate.sh >"$base/log" 2>&1 || wrong 'generate: failed'
+test "$(cat "$base/repo.table")" = 'old table' || wrong 'generate: wrote over the table in place'
+rm "$base/repo.table"
+echo 'ok   generate: files are renamed into place'
