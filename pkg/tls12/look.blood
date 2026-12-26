@@ -336,13 +336,14 @@ priv fn take_credential(mut c: Conn, msg: [u8], body: Reader) fails { Error } {
     let bad = "The server's delegated credential isn't valid."
     let .Some(key) = c.key else { fail broken(AL_BAD_CERT, bad) }
     let cert = try { tls.Cert.parse_anchor(c.leaf)? } catch { tls.CertRejected { .. } => fail broken(AL_BAD_CERT, bad) }
-    // The certificate must say that it may delegate (DelegationUsage).
+    // The certificate must say that it may delegate (DelegationUsage) and that its key may sign (RFC 9345 §4.2).
+    let signs = if cert.key_usage is .Some(u) { u.digital_signature } else { false }
     let leaf = c.leaf.view_of()
     let may = if peek(leaf, Reader { at: 0, end: leaf.len }) is .Some(p) {
         extension(leaf, p, [0x2b, 6, 1, 4, 1, 0x82, 0xda, 0x4b, 0x2c]) is .Some(_)
     } else { false }
     let until = cert.not_before + valid
-    if !may || until <= c.now || until - c.now > CREDENTIAL_LIFE || until > cert.not_after { fail broken(AL_ILLEGAL, bad) }
+    if !may || !signs || until <= c.now || until - c.now > CREDENTIAL_LIFE || until > cert.not_after { fail broken(AL_ILLEGAL, bad) }
     let how = tls.SigScheme.from_code(code) ?? fail broken(AL_ILLEGAL, bad)
     if !offers_signature(c, code) || !how.takes(key) { fail broken(AL_ILLEGAL, bad) }
     let signed = std.bytes.Bytes.with_capacity(256 + leaf.len + end - start)
