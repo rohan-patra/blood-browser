@@ -24,3 +24,26 @@ test "canvas JS: prune empty contours but keep real stroke caps and returning cu
           painted(23,5) && painted(30,15)
         ""","canvas")? == js.TRUE
 }
+
+test "canvas JS: an arc of whole turns against its direction is a full circle, as in Chrome" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    let _ = canvas_test_element(mut rt)
+    assert rt.eval_script("""
+        const ctx = canvas.getContext("2d");
+        const turn = 2 * Math.PI;
+        // What is filled left and right of a circle around (20,20).
+        const drawn = (start, end, ccw) => {
+            const p = new Path2D();
+            p.arc(20, 20, 15, start, end, ccw);
+            return ["10,18", "30,18", "20,10", "20,30"].map(s => ctx.isPointInPath(p, ...s.split(",").map(Number)) ? 1 : 0).join("");
+        };
+        // ellipse() has no such shortcut for equal angles, and an angle too large for a float draws nothing.
+        const oval = new Path2D(); oval.ellipse(20, 20, 15, 15, 0, -3 * turn, -3 * turn, false);
+        const far = new Path2D(); far.arc(20, 20, 15, 0, 1e39);
+        [drawn(0, turn, true), drawn(turn, 0, false), drawn(1, 1 + turn, true), drawn(0, -turn, false),
+         drawn(0, 3 * turn, true), drawn(0, 1.5 * turn, true), drawn(0, 0, true), drawn(0, turn, false),
+         drawn(-3 * turn, -3 * turn, false), +ctx.isPointInPath(oval, 20, 20), +ctx.isPointInPath(far, 20, 20)].join()
+        === "1111,1111,1111,1111,0000,1110,0000,1111,0000,1,0"
+        ""","canvas")? == js.TRUE
+}
