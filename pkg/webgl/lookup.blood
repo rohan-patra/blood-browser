@@ -249,8 +249,8 @@ priv fn stretched(mut m: Machine, t: Texture, s: Sampler, l: Lookup, depth: u32,
     let ys = m.r[l.at+1].to_array()
     let zs = m.r[l.at+2].to_array()
     let refs = m.r[l.compare].to_array()
-    let one: f32 = if l.kind == FLOAT { 1.0 } else { as_bits(1) }
-    let out: [[f32;4];4] = [[0.0;4],[0.0;4],[0.0;4],[one;4]]
+    // Every channel, alpha too, is the average of its samples.
+    let out: [[f32;4];4] = [[0.0;4];4]
     let shared = Footprint { lod:0.0 }
     if l.how == 0 { shared = footprint(t,[xs[1]-xs[0],ys[1]-ys[0],0.0],[xs[2]-xs[0],ys[2]-ys[0],0.0],s.aniso) }
     for lane in 0..4 {

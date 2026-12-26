@@ -42,6 +42,8 @@ priv struct Textures {
     formats: Vec<u32> = []
     /// The context has no Chrome profile.
     plain: bool = false
+    /// Chrome's WebGL1, whose depth textures read as gray.
+    gray: bool = false
     /// The deadline of the call being made, for `late`.
     until: u64 = 0
     /// The most the context's `bytes` may come to, for this call.
@@ -77,7 +79,10 @@ priv fn texel(l: Level, x: u32, y: u32, z: u32) -> [f32;4] {
         if l.format.srgb { return [LINEAR[v&255],LINEAR[(v>>8)&255],LINEAR[(v>>16)&255],a] }
         return [(v&255).to_f32()/255.0,((v>>8)&255).to_f32()/255.0,((v>>16)&255).to_f32()/255.0,a]
     }
-    if l.format.store == 3 { return [if i < l.depth.len() { l.depth[i] } else { 0.0 },0.0,0.0,1.0] }
+    if l.format.store == 3 {
+        let d: f32 = if i < l.depth.len() { l.depth[i] } else { 0.0 }
+        return if l.format.gray { [d,d,d,1.0] } else { [d,0.0,0.0,1.0] }
+    }
     if j+3 >= l.fp.len() { return [0.0,0.0,0.0,1.0] }
     [l.fp[j],l.fp[j+1],l.fp[j+2],l.fp[j+3]]
 }
@@ -174,6 +179,7 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
         while key >= st.textures[i].levels.len() { st.textures[i].levels.push(Level {}) }
         if st.formats.contains(u[2]) { return 1282 }
         let .Some(format) = format_of(u[2],kind) else { return 1280 }
+        if st.gray && format.store == 3 { format.gray = true }
         // Integers go with integers and depth with depth.
         if (format.store == 4) != (fmt is 36244 | 33320 | 36248 | 36249) || (format.store == 3) != (fmt == 6402 || fmt == 34041) { return 1282 }
         if !allocate(mut st.textures[i].levels[key],w,h,d,format,mut bytes,st.plain,st.limit) { return 1285 }

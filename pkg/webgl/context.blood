@@ -178,6 +178,7 @@ pub fn Context.new(settings: Attributes, w: u32, h: u32) -> Context {
         g.state.back.write = 255
         g.tex.plain = true
     }
+    g.tex.gray = g.settings.chrome && !g.settings.two
     g.resize(w,h)
     g.state.viewport = [0,0,g.target.w.to_i32(),g.target.h.to_i32()]
     g.state.scissor = g.state.viewport

@@ -12,6 +12,8 @@ priv struct Format {
     kind: u32 = FLOAT
     depth: u32 = 0
     stencil: bool = false
+    /// Depth that reads as (d,d,d,1), not (d,0,0,1).
+    gray: bool = false
     /// The compressed format it was uploaded as. Its texels are kept unpacked.
     compressed: u32 = 0
 }
