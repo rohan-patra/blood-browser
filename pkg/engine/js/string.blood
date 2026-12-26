@@ -132,8 +132,7 @@ priv fn string_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } 
     if id <= 6 {
         if receiver.is_string() { return receiver }
         if rt.class_of(receiver) == CLASS_STRING { return rt.hidden(receiver, 0) }
-        let m = rt.method_name(a)
-        fail rt.type_error("String.prototype.$m requires that 'this' be a String")
+        fail rt.wrong_this("String", a)
     }
     if receiver.is_nullish() {
         let m = rt.method_name(a)

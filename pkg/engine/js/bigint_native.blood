@@ -108,10 +108,7 @@ priv fn big_symbol_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
     }
     if id < 30 {
         let v = if rt.class_of(receiver) == CLASS_BIGINT { rt.hidden(receiver, 0) } else { receiver }
-        if !v.is_bigint() {
-        let m = rt.method_name(a)
-        fail rt.type_error("BigInt.prototype.$m requires that 'this' be a BigInt")
-    }
+        if !v.is_bigint() { fail rt.wrong_this("BigInt", a) }
         if id == 23 { return v }
         let r = if id == 24 { radix_arg(mut rt, arg)? } else { 10 }
         let text = js.big.to_text(runtime_big(rt, v), r)
@@ -130,10 +127,7 @@ priv fn big_symbol_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
         return if rt.symbol_registry.contains(arg) { rt.val(arg.ix() + 1) } else { UNDEFINED }
     }
     let v = if rt.class_of(receiver) == CLASS_SYMBOL { rt.hidden(receiver, 0) } else { receiver }
-    if !v.is_symbol() {
-        let m = rt.method_name(a)
-        fail rt.type_error("Symbol.prototype.$m requires that 'this' be a Symbol")
-    }
+    if !v.is_symbol() { fail rt.wrong_this("Symbol", a) }
     if id == 34 { return describe_symbol(mut rt, v)? }
     if id == 35 { return rt.val(v.ix() + 1) }
     v

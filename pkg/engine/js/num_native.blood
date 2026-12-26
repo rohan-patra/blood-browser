@@ -105,10 +105,7 @@ priv fn numeric_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
     }
     let receiver = rt.this(a)
     let v = if rt.class_of(receiver) == CLASS_NUMBER { rt.hidden(receiver, 0) } else { receiver }
-    if !v.is_number() {
-        let m = rt.method_name(a)
-        fail rt.type_error("Number.prototype.$m requires that 'this' be a Number")
-    }
+    if !v.is_number() { fail rt.wrong_this("Number", a) }
     if id == 1 { return v }
     let x = v.as_num()
     if id == 2 {

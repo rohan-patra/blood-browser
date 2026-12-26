@@ -144,10 +144,7 @@ pub fn Runtime.call_rooted(mut rt: Runtime, f: Value, this: Value, args: [Value]
 }
 
 pub fn Runtime.construct(mut rt: Runtime, f: Value, args: [Value]) -> Value fails { Throw } {
-    if !rt.is_constructor(f) {
-        let s = rt.shown(f)
-        fail rt.type_error("$s is not a constructor")
-    }
+    if !rt.is_constructor(f) { fail rt.not_constructor(f) }
     apply(mut rt, f, UNDEFINED, args, f)?
 }
 
@@ -351,10 +348,7 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
             fail rt.range_error("Maximum call stack size exceeded")
         }
         if target.is_object() {
-            if !rt.is_constructor(f) {
-        let s = rt.shown(f)
-        fail rt.type_error("$s is not a constructor")
-    }
+            if !rt.is_constructor(f) { fail rt.not_constructor(f) }
             rt.stack[base - 1] = UNDEFINED
         }
         rt.depth += 1

@@ -11,14 +11,14 @@ priv fn make_class(mut rt: Runtime, unit: u32, id: u32, parent: Value, env: Valu
         if parent.is_null() { proto = NULL }
         else {
             if !rt.is_constructor(parent) {
-        let s = rt.shown(parent)
-        fail rt.type_error("Class extends value $s is not a constructor or null")
-    }
+                let s = rt.shown(parent)
+                fail rt.type_error("Class extends value $s is not a constructor or null")
+            }
             proto = rt.get(parent, js.sym.PROTOTYPE)?
             if !proto.is_null() && !proto.is_object() {
-            let s = rt.shown(proto)
-            fail rt.type_error("Class extends value does not have valid prototype property $s")
-        }
+                let s = rt.shown(proto)
+                fail rt.type_error("Class extends value does not have valid prototype property $s")
+            }
             base = parent
         }
     }

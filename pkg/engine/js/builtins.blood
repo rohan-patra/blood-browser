@@ -89,10 +89,7 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     if id == 2 { return object_string(mut rt, this)? }
     if id == 10 { return Value.bool(rt.same_value(x, y)) }
     if id == 14 {
-        if !x.is_object() && !x.is_null() {
-                let s = rt.shown(x)
-                fail rt.type_error("Object prototype may only be an Object or null: $s")
-            }
+        if !x.is_object() && !x.is_null() { fail bad_prototype(mut rt, x) }
         let o = rt.new_object_with(x, CLASS_OBJECT, 0)
         if !y.is_undefined() { define_properties(mut rt, o, y)? }
         return o
@@ -103,9 +100,9 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
         while rt.step(entries)? is .Some(pair) {
             try {
                 if !pair.is_object() {
-                let s = rt.shown(pair)
-                fail rt.type_error("Iterator value $s is not an entry object")
-            }
+                    let s = rt.shown(pair)
+                    fail rt.type_error("Iterator value $s is not an entry object")
+                }
                 let name = rt.get(pair, Key.index(0))?
                 let value = rt.get(pair, Key.index(1))?
                 let key = rt.to_key(name)?
@@ -143,8 +140,7 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
             let proto = if id == 8 { x } else { y }
             if !proto.is_null() && !proto.is_object() {
                 if id == 8 { return UNDEFINED }
-                let s = rt.shown(proto)
-                fail rt.type_error("Object prototype may only be an Object or null: $s")
+                fail bad_prototype(mut rt, proto)
             }
             let obj = if id == 8 { this } else { x }
             if obj.is_object() && !rt.set_proto_of(obj.ix(), proto)? { fail rt.proto_refused(obj) }
@@ -375,10 +371,7 @@ priv fn function_builtin(mut rt: Runtime, id: u32, a: Args, this: Value, x: Valu
         }
         41 | 42 => {
             let v = if rt.class_of(this) == CLASS_BOOLEAN { rt.hidden(this, 0) } else { this }
-            if !v.is_bool() {
-        let m = rt.method_name(a)
-        fail rt.type_error("Boolean.prototype.$m requires that 'this' be a Boolean")
-    }
+            if !v.is_bool() { fail rt.wrong_this("Boolean", a) }
             if id == 41 { v } else { rt.to_string(v)? }
         }
         43 => {
@@ -405,11 +398,16 @@ priv fn function_builtin(mut rt: Runtime, id: u32, a: Args, this: Value, x: Valu
 }
 
 /// `Function.prototype`'s methods on something that can't be called.
-priv fn not_called(mut rt: Runtime, id: u32, this: Value) -> Throw {
+pub fn not_called(mut rt: Runtime, id: u32, this: Value) -> Throw {
     if id == 35 { return rt.type_error("Bind must be called on a function") }
     if id == 36 { return rt.type_error("Function.prototype.toString requires that 'this' be a Function") }
     let name = if id == 33 { "call" } else { "apply" }
     let s = rt.shown(this)
     let kind = if this.is_nullish() { "undefined" } else if this.is_number() { "a number" } else if this.is_string() { "a string" } else if this.is_bool() { "a boolean" } else { "an object" }
     rt.type_error("Function.prototype.$name was called on $s, which is $kind and not a function")
+}
+
+priv fn bad_prototype(mut rt: Runtime, v: Value) -> Throw {
+    let s = rt.shown(v)
+    rt.type_error("Object prototype may only be an Object or null: $s")
 }

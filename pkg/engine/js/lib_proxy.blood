@@ -51,11 +51,8 @@ priv fn reflect_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
     if id == 0 && rt.new_target.is_undefined() { fail rt.type_error("Constructor Proxy requires 'new'") }
     if !x.is_object() {
         if id <= 1 { fail rt.type_error("Cannot create proxy with a non-object as target or handler") }
-        if id == 3 { fail not_reflected(mut rt, x) }
-        if id == 4 {
-            let s = rt.shown(x)
-            fail rt.type_error("$s is not a constructor")
-        }
+        if id == 3 { fail not_called(mut rt, 34, x) }
+        if id == 4 { fail rt.not_constructor(x) }
         let m = rt.method_name(a)
         fail rt.type_error("Reflect.$m called on non-object")
     }
@@ -348,7 +345,6 @@ priv fn proxy_keys(mut rt: Runtime, o: u32) -> Vec<Key> fails { Throw } {
     if p.far { return move out }
     let extend = rt.is_extensible(p.t.ix())?
     let target_keys = rt.own_keys(p.t.ix())?
-    let invalid = !extend && target_keys.len() != n
     for k in target_keys {
         let d = rt.get_own(p.t.ix(), k)?
         let fixed = d is .Some(desc) && desc.flags & CONFIGURABLE == 0
@@ -357,18 +353,11 @@ priv fn proxy_keys(mut rt: Runtime, o: u32) -> Vec<Key> fails { Throw } {
             fail rt.type_error("'ownKeys' on proxy: trap result did not include '$name'")
         }
     }
-    if invalid { fail rt.type_error("'ownKeys' on proxy: trap returned extra keys but proxy target is non-extensible") }
+    if !extend && target_keys.len() != n { fail rt.type_error("'ownKeys' on proxy: trap returned extra keys but proxy target is non-extensible") }
     move out
 }
 
 @inline
 priv fn proxy_visible(rt: Runtime, k: Key) -> bool {
     !k.is_symbol() || rt.heap[k.ix()] & HF_PRIVATE == 0
-}
-
-/// `Reflect.apply` of something that can't be called.
-priv fn not_reflected(mut rt: Runtime, x: Value) -> Throw {
-    let s = rt.shown(x)
-    let kind = if x.is_nullish() { "undefined" } else if x.is_number() { "a number" } else if x.is_string() { "a string" } else if x.is_bool() { "a boolean" } else { "an object" }
-    rt.type_error("Function.prototype.apply was called on $s, which is $kind and not a function")
 }

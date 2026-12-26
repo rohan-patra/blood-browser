@@ -456,13 +456,18 @@ priv fn async_promise(rt: Runtime, g: Value) -> Value {
     if head.is_cell() { rt.list_get(head.ix(), 0) } else { UNDEFINED }
 }
 
+/// Which of the promise module's own functions `f` is; 0 if none.
+priv fn promise_function(rt: Runtime, f: Value) -> u64 {
+    if rt.class_of(f) != CLASS_NATIVE { return 0 }
+    let raw = rt.heap[f.ix() + 2]
+    if (raw & 4095).to_u32() == rt.promise_mod { (raw >> 12) & 65535 } else { 0 }
+}
+
 /// "Promise.all (index 0)" and the promise that waits for all, when `f` is what a combinator
 /// attached to one of its inputs.
 priv fn combinator_frame(mut rt: Runtime, f: Value) -> Option<(str, Value)> {
-    if rt.class_of(f) != CLASS_NATIVE { return .None }
-    let raw = rt.heap[f.ix() + 2]
-    let id = (raw >> 12) & 65535
-    if (raw & 4095).to_u32() != rt.promise_mod || (id != 20 && id != 21) { return .None }
+    let id = promise_function(rt, f)
+    if id != 20 && id != 21 { return .None }
     let record = rt.list_get(rt.hidden(f, 2).ix(), 0)
     if !record.is_cell() { return .None }
     let name = match rt.list_get(record.ix(), 3).ix() {
@@ -478,10 +483,8 @@ priv fn combinator_frame(mut rt: Runtime, f: Value) -> Option<(str, Value)> {
 
 /// The promise that `f` settles, when it is a promise's own resolving function.
 priv fn let_through(rt: Runtime, f: Value) -> Option<Value> {
-    if rt.class_of(f) != CLASS_NATIVE { return .None }
-    let raw = rt.heap[f.ix() + 2]
-    let id = (raw >> 12) & 65535
-    if (raw & 4095).to_u32() != rt.promise_mod || (id != 1 && id != 2) { return .None }
+    let id = promise_function(rt, f)
+    if id != 1 && id != 2 { return .None }
     let p = rt.list_get(rt.hidden(f, 2).ix(), 0)
     if p.is_object() { .Some(p) } else { .None }
 }
@@ -615,6 +618,17 @@ pub fn Runtime.method_name(mut rt: Runtime, a: Args) -> str {
     let f = rt.callee(a)
     if rt.class_of(f) != CLASS_NATIVE { return "" }
     rt.to_utf8(rt.hidden(f, 1))
+}
+
+/// A method of a wrapper type on a value of another type.
+pub fn Runtime.wrong_this(mut rt: Runtime, kind: str, a: Args) -> Throw {
+    let m = rt.method_name(a)
+    rt.type_error("$kind.prototype.$m requires that 'this' be a $kind")
+}
+
+pub fn Runtime.not_constructor(mut rt: Runtime, v: Value) -> Throw {
+    let s = rt.shown(v)
+    rt.type_error("$s is not a constructor")
 }
 
 pub fn Runtime.not_function(mut rt: Runtime, v: Value) -> Throw {
