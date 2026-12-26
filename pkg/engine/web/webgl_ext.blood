@@ -61,6 +61,8 @@ priv fn gl_enable(mut rt: js.Runtime, r: Ref, name: str) {
 }
 /// The data of a compressed upload: a view, of which an offset and a length in bytes may name a part, or in WebGL 2
 /// a size and an offset into the unpack buffer. False when the part is outside the view.
+/// The IDL counts in elements of the view, but Chrome 159 counts both in bytes whatever the view, and takes them
+/// modulo 2^32. So does this.
 priv fn gl_block_data(mut rt: js.Runtime, a: js.Args, name: str, two: bool, mut args: webgl.Args) -> bool fails { js.Throw } {
     let sub = name.starts_with("compressedTexSub")
     let three = name.ends_with("3D")
