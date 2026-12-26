@@ -57,7 +57,10 @@ priv struct DriverCall {
     opening: str = ""
     classic_navigation: bool = false
     prompt_close: bool = false
+    /// One command to several pages: the answer goes out with the last of theirs.
     batch: i64 = 0
+    /// Of a batch for whatever tabs there are: the answer if they close before theirs.
+    closed: str = ""
     raw: bool = false
     input: bool = false
     peer: u64, tag: u64, target: u32, seq: i64, client: i64, deadline: u64, timeout: str
