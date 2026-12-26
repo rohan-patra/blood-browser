@@ -61,10 +61,12 @@ pub fn Runtime.transfer_view(mut rt: Runtime, v: Value, bytes: u64, as_u8: bool)
     let proto = rt.proto(if data { P_DATA_VIEW } else { P_INT8_ARRAY+kind })
     let b = new_buffer(mut rt,rt.proto(P_ARRAY_BUFFER),0,UNDEFINED,false)?
     let dst = rt.hidden(b,0).ix()
-    // detach_buffer subtracts zero after the swap: these bytes still count
-    // towards the runtime heap limit.
-    rt.buffers.swap(dst.to_u64(),s.index.to_u64())
-    detach_buffer(mut rt,original)
+    if !rt.move_shared_buffer(original,b) {
+        // detach_buffer subtracts zero after the swap: these bytes still count
+        // towards the runtime heap limit.
+        rt.buffers.swap(dst.to_u64(),s.index.to_u64())
+        detach_buffer(mut rt,original)
+    }
     new_view(mut rt,proto,b,s.off,Value.uint(bytes),kind,data)?
 }
 

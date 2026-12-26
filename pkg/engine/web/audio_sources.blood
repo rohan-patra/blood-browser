@@ -302,7 +302,15 @@ priv fn audio_set_source_buffer(mut rt: js.Runtime, this: Handle, buffer: Handle
     let value = wrap_audio_buffer(mut rt, buffer)
     rt.host.slots.audio_node.at[this.ix].buffer = value
     rt.host.slots.audio_node.at[this.ix].buffer_set = true
-    rt.host.slots.base_audio_context.at[c].held[id] = value
+    // The samples are read from where they are now, also after the page transfers its arrays.
+    rt.no_gc += 1
+    defer { rt.no_gc -= 1 }
+    let keep: Vec<js.Value> = [value]
+    for i in 0..rt.host.slots.audio_buffer.at[buffer.ix].channels.len() {
+        let shared = rt.share_buffer(rt.host.slots.audio_buffer.at[buffer.ix].channels[i])
+        keep.push(shared)
+    }
+    rt.host.slots.base_audio_context.at[c].held[id] = rt.new_array(keep[0..])
 }
 
 pub fn AudioBufferSourceNode_new(mut rt: js.Runtime, context: Handle, options: AudioBufferSourceOptions) -> Handle fails { js.Throw } {

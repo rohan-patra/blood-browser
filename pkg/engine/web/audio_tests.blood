@@ -1,0 +1,33 @@
+namespace web
+
+/// Makes `p` a page of a Chrome profile, where Web Audio exists, and runs `script` in it.
+priv fn audio_load(mut p: Page, script: str) fails { LoadError, ScriptError } {
+    p.host.tools.browser = true
+    let _ = p.set_content("<body></body>", "https://a.test/")
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(script)?
+}
+
+test "a source keeps the samples it was given after the page transfers the array" {
+    // Another array of the same size would get the freed place. Chrome plays the source's own memory, and
+    // what is written through the array it was transferred to.
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "var out = [];
+function run(how, write) {
+    const c = new OfflineAudioContext(1, 256, 44100), b = c.createBuffer(1, 256, 44100), s = c.createBufferSource();
+    b.getChannelData(0).fill(0.5); s.buffer = b; s.connect(c.destination); s.start();
+    let moved = how(b.getChannelData(0));
+    if (write) new Float32Array(moved).fill(0.25); else moved = null;
+    const other = []; for (let i = 0; i < 4; i++) other.push(new Float32Array(256).fill(-0.75));
+    return c.startRendering().then(r => { const d = r.getChannelData(0); return [d[0], d[255], b.getChannelData(0).length, other[0][0]].join(' ') });
+}
+Promise.all([
+    run(d => d.buffer.transfer(), false),
+    run(d => d.buffer.transfer(), true),
+    run(d => structuredClone(d.buffer, {transfer: [d.buffer]}), false),
+    run(d => d.buffer.transfer(16), false),
+]).then(v => out = v); 1")?
+    p.wait(.Function("out.length === 4"), 3000)?
+    assert p.evaluate("out.join(', ')")? == "\"0.5 0.5 0 -0.75, 0.25 0.25 0 -0.75, 0.5 0.5 0 -0.75, 0.5 0.5 0 -0.75\""
+}

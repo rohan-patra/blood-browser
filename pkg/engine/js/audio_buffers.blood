@@ -7,6 +7,50 @@ pub fn float_array(mut rt: Runtime, len: u64) -> Value fails { Throw } {
     typed_alloc(mut rt, rt.proto(P_INT8_ARRAY + FLOAT32_KIND), FLOAT32_KIND, len)?
 }
 
+/// A second ArrayBuffer on the memory of `array`, for an AudioBufferSourceNode to keep: Chrome's sources
+/// hold the memory they were given, whatever the page then does with its array. While this object lives
+/// the place in `buffers` is not freed or reused, so it may be read across turns. `undefined` if detached.
+pub fn Runtime.share_buffer(mut rt: Runtime, array: Value) -> Value {
+    if rt.class_of(array) != CLASS_TYPED_ARRAY { return UNDEFINED }
+    let buffer = rt.hidden(array, 0)
+    if rt.hidden(buffer, 0).as_int() < 0 { return UNDEFINED }
+    let i = rt.hidden(buffer, 0).ix()
+    let o = rt.new_object_with(rt.proto(P_ARRAY_BUFFER), CLASS_ARRAY_BUFFER, 4)
+    rt.set_hidden(o, 0, Value.int(i.to_i32()))
+    rt.set_hidden(o, 1, UNDEFINED)
+    rt.set_hidden(o, 2, FALSE)
+    rt.set_hidden(o, 3, UNDEFINED)
+    let more = rt.shared_buffers.get(i) ?? 0
+    let _ = rt.shared_buffers.insert(i, more + 1)
+    o
+}
+
+/// One of the ArrayBuffers on place `i` is done with it. False if it was the only one, which frees it.
+pub fn Runtime.unshare_buffer(mut rt: Runtime, i: u32) -> bool {
+    let more = rt.shared_buffers.get(i) ?? 0
+    if more == 0 { return false }
+    if more > 1 {
+        let _ = rt.shared_buffers.insert(i, more - 1)
+    } else {
+        let _ = rt.shared_buffers.remove(i)
+    }
+    true
+}
+
+/// A transfer of `from` into the fresh `to`: if `from`'s memory is shared, `to` takes over the very place,
+/// so writes through it are still heard, and `from` is detached. False leaves both as they were.
+pub fn Runtime.move_shared_buffer(mut rt: Runtime, from: Value, to: Value) -> bool {
+    let i = rt.hidden(from, 0).ix()
+    if (rt.shared_buffers.get(i) ?? 0) == 0 { return false }
+    let fresh = rt.hidden(to, 0).ix()
+    rt.buffer_bytes -= std.num.min(rt.buffer_bytes, rt.buffers[fresh].len())
+    rt.buffers[fresh] = []
+    rt.free_buffers.push(fresh)
+    rt.set_hidden(to, 0, Value.int(i.to_i32()))
+    rt.set_hidden(from, 0, Value.int(-1))
+    true
+}
+
 /// Where the elements of a Float32Array are, or nothing for a detached one.
 @derive(Copy)
 pub struct FloatSpan { pub index: u32, pub off: u64, pub len: u64 }
