@@ -13,14 +13,14 @@ The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. 
 | Public Suffix List | `pkg/netio/suffixes.blood` | [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/); that file stays under it |
 | Blood's standard library and packages, and cryptography adapted from its TLS package | the compiled program, `pkg/webcrypto` | MIT, copyright 2026 Anomaly ([text](pkg/webcrypto/LICENSE)); [Blood's own third-party notices](packaging/blood-notices.md) |
 | MinGW-w64 runtime | Windows executable | Public domain and ZPL-2.1 (notice below) |
-| Elementary functions after Sun's fdlibm | `pkg/engine/js/num_math.blood` | Free to use, with the notice kept in the file |
-| `pow` after Arm's optimized-routines | `pkg/engine/js/num_pow.blood` | MIT, copyright 2018 Arm Limited |
+| Elementary functions after Sun's fdlibm | `pkg/engine/js/num_math.blood` | Free to use, with the notice kept in the file ([text](#fdlibm)) |
+| `pow` after Arm's optimized-routines | `pkg/engine/js/num_pow.blood` | MIT, copyright 2018 Arm Limited ([text](#arm-optimized-routines)) |
 | Numeric tables of the AV1 specification | `pkg/avif` | [Notice of the Alliance for Open Media](pkg/avif/NOTICE) |
 | WebGL names | `pkg/engine/web/webgl_names.blood` | Khronos Group, notice in the file |
 | Encoding tables and named characters of the WHATWG standards | `pkg/html/encoding_tables.blood`, `entities_table.blood` | BSD 3-Clause, copyright WHATWG (Apple, Google, Mozilla, Microsoft) |
 | Head related impulse responses: Chromium's `Composite.flac`, made from the LISTEN HRTF database of IRCAM and AKG | `pkg/webaudio/hrtf_data.blood` | BSD 3-Clause as distributed by Chromium ([text and source](pkg/webaudio/LICENSE-chromium)) |
 | Audio processing after Chromium's source | `pkg/webaudio` | BSD 3-Clause, copyright The Chromium Authors and Google Inc. ([text](pkg/webaudio/LICENSE-chromium)) |
-| `log10f` after Sun's fdlibm and `logf` after Arm's optimized-routines | `pkg/webaudio/math.blood` | Notice in the file; MIT, copyright 2017-2018 Arm Limited |
+| `log10f` after Sun's fdlibm and `logf` after Arm's optimized-routines (commit 6798b50) | `pkg/webaudio/math.blood` | [Sun's notice](#fdlibm); MIT, copyright 2017-2019 Arm Limited ([text](#arm-optimized-routines)) |
 | Interface definitions of the web standards, from web-platform-tests | `tools/idl/*.idl` and the bindings generated from them | BSD 3-Clause, copyright web-platform-tests contributors; W3C and WHATWG specification terms |
 
 The font code is ours. Its fitting and shaping rules follow the behaviour of FreeType and HarfBuzz.
@@ -120,3 +120,42 @@ BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
 WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## Arm optimized-routines
+
+`pkg/engine/js/num_pow.blood` and the `logf` of `pkg/webaudio/math.blood` follow
+[optimized-routines](https://github.com/ARM-software/optimized-routines), `math/` at commit
+6798b507248ad22a289d40668848fc49b2ca5c29 (v21.02).
+
+MIT License
+
+Copyright (c) 1999-2019, Arm Limited.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## fdlibm
+
+`pkg/engine/js/num_math.blood` and the `log10f` of `pkg/webaudio/math.blood` follow Sun's fdlibm.
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
