@@ -112,38 +112,40 @@ pub fn chrome_nesting_members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.V
 pub fn chrome_hide_intrinsics(mut rt: js.Runtime) {
     if !rt.host.tools.browser { return }
     let g = rt.global()
-    chrome_delete(mut rt, g, "ShadowRealm")
-    if !WindowOrWorkerGlobalScope_cross_origin_isolated() { chrome_delete(mut rt, g, "SharedArrayBuffer") }
-    for n in ["allKeyed", "allSettledKeyed"] { chrome_delete_in(mut rt, "Promise", false, n) }
-    for n in ["chunks", "windows"] { chrome_delete_in(mut rt, "Iterator", true, n) }
-    for n in ["immutable", "sliceToImmutable", "transferToImmutable"] { chrome_delete_in(mut rt, "ArrayBuffer", true, n) }
-    chrome_show_trace_limit(mut rt)
+    let _ = chrome_delete(mut rt, g, "ShadowRealm")
+    if !WindowOrWorkerGlobalScope_cross_origin_isolated() { let _ = chrome_delete(mut rt, g, "SharedArrayBuffer") }
+    for n in ["allKeyed", "allSettledKeyed"] { let _ = chrome_delete_in(mut rt, "Promise", false, n) }
+    for n in ["chunks", "windows"] { let _ = chrome_delete_in(mut rt, "Iterator", true, n) }
+    for n in ["immutable", "sliceToImmutable", "transferToImmutable"] { let _ = chrome_delete_in(mut rt, "ArrayBuffer", true, n) }
+    let _ = chrome_show_trace_limit(mut rt)
 }
 
 /// `Object.keys(Error)` names `stackTraceLimit` in Chrome.
-priv fn chrome_show_trace_limit(mut rt: js.Runtime) {
+priv fn chrome_show_trace_limit(mut rt: js.Runtime) -> bool {
     try {
         let error = rt.get_str(rt.global(), "Error")?
         let key = rt.key("stackTraceLimit")
         let limit = rt.get(error, key) ?? js.UNDEFINED
-        if !error.is_object() || limit == js.UNDEFINED { return }
-        chrome_delete(mut rt, error, "stackTraceLimit")
+        if !error.is_object() || limit == js.UNDEFINED { return false }
+        if !chrome_delete(mut rt, error, "stackTraceLimit") { return false }
         rt.define_flags(error, key, limit, js.ENUMERABLE | js.WRITABLE | js.CONFIGURABLE)
-    } catch { js.Throw { v: _ } => {} }
+        true
+    } catch { js.Throw { v: _ } => false }
 }
 
-priv fn chrome_delete(mut rt: js.Runtime, o: js.Value, name: str) {
+/// Whether the name is gone.
+priv fn chrome_delete(mut rt: js.Runtime, o: js.Value, name: str) -> bool {
     let key = rt.key(name)
-    try { let _ = rt.delete(o, key)? } catch { js.Throw { v: _ } => {} }
+    try { rt.delete(o, key)? } catch { js.Throw { v: _ } => false }
 }
 
 /// Delete `name` from the global `owner`, or from its prototype.
-priv fn chrome_delete_in(mut rt: js.Runtime, owner: str, proto: bool, name: str) {
+priv fn chrome_delete_in(mut rt: js.Runtime, owner: str, proto: bool, name: str) -> bool {
     try {
         let o = rt.get_str(rt.global(), owner)?
         if proto { o = rt.get_str(o, "prototype")? }
-        if o.is_object() { chrome_delete(mut rt, o, name) }
-    } catch { js.Throw { v: _ } => {} }
+        o.is_object() && chrome_delete(mut rt, o, name)
+    } catch { js.Throw { v: _ } => false }
 }
 
 /// Chrome's timer functions are enumerable, the `clear` ones take no argument for certain, and a
@@ -161,7 +163,7 @@ pub fn chrome_timers(mut rt: js.Runtime) {
             rt.define_flags(f, length, js.Value.uint(0), js.CONFIGURABLE)
         }
         // Defining over a property keeps its flags.
-        chrome_delete(mut rt, g, name)
+        let _ = chrome_delete(mut rt, g, name)
         rt.define_flags(to, key, f, js.ENUMERABLE | js.WRITABLE | js.CONFIGURABLE)
     }
 }

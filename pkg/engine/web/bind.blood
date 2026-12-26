@@ -281,8 +281,8 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
             // A setlike's `keys` answers as `values` does, under its own name.
             if d.get >> 16 == 3 && d.name == "values" && d.flags & 4 != 0 {
                 let keys = rt.key("keys")
-                let own = native(mut rt, d.get, "keys", d.len)
-                rt.define(dest, keys, own)
+                let listed = native(mut rt, d.get, "keys", d.len)
+                rt.define(dest, keys, listed)
             }
             rt.define_flags(dest, key, f, if fixed { flags } else { js.PLAIN })
             if d.flags & 4 != 0 { rt.define_flags(dest, js.sym.AT_ITERATOR, f, js.HIDDEN) }
