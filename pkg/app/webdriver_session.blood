@@ -94,6 +94,7 @@ priv fn wd_caps(mut d: Driver, caps: std.json.Value) -> bool fails { DriverError
                             let cfg = cdp_config(["--window-size=${val[1]}"], "") ?? fail invalid_arg("window-size")
                             d.config.width = cfg.page.width
                             d.config.height = cfg.page.height
+                            d.config.window_named = true
                         }
                         "--user-agent" | "user-agent" => d.config.user_agent = val[1].clone()
                         "--user-data-dir" | "user-data-dir" => {

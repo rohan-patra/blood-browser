@@ -5,6 +5,7 @@ priv const WINDOW_READS: str = "[navigator.webdriver, screen.width, screen.heigh
 priv const POINTER_WATCH: str = "onpointermove = e => { const a = e.getCoalescedEvents(), b = e.getCoalescedEvents(), c = a[0]; globalThis.got = [e.screenX - e.clientX, e.screenY - e.clientY, a.length, c === b[0] && c !== e, c.type, c.isTrusted, c.bubbles, c.screenY === e.screenY, c.getCoalescedEvents().length].join(' ') }; 0"
 priv const UNTRUSTED: str = "const x = new PointerEvent('pointermove'), y = new PointerEvent('pointermove', {coalescedEvents: [x]}); [y.getCoalescedEvents()[0] === x, x.getCoalescedEvents().length].join(' ')"
 priv const TIMING: str = "(w => { const e = w.performance.getEntriesByType('navigation'), n = e[0]; return [e.length, n && n.requestStart < n.responseStart && n.responseEnd <= n.domInteractive && n.domInteractive <= n.loadEventEnd && n.duration > 0].join(' ') })"
+priv const WINDOW_AT: str = "[innerWidth, innerHeight, outerWidth, outerHeight, screenX, screenY, screen.width, screen.height].join(' ')"
 priv const LANGUAGES: str = "[navigator.language, navigator.languages.join('+'), Intl.NumberFormat().resolvedOptions().locale].join(' ')"
 
 /// Nothing a page hands to the console may run its code while a client listens.
@@ -51,6 +52,13 @@ priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs {
         out.push(value_of(mut p, CONSOLE_TRAPS))
         drive_page(mut c, mut p)
         out.push(if std.text.from_utf8_lossy(c.tx).contains("Runtime.consoleAPICalled") { "said" } else { "unsaid" })
+        apply_desktop(mut c, mut p, std.json.Value.parse("{\"bounds\":{\"left\":40,\"top\":50,\"width\":1280,\"height\":800,\"windowState\":\"normal\"}}") ?? .Null)
+        out.push(value_of(mut p, WINDOW_AT))
+        for (method, params) in [("setDeviceMetricsOverride", "{\"width\":1920,\"height\":1080}"), ("clearDeviceMetricsOverride", "{}"),
+                ("setDeviceMetricsOverride", "{\"width\":390,\"height\":844,\"mobile\":true}"), ("clearDeviceMetricsOverride", "{}")] {
+            let _ = emulation_command(mut c, mut p, 1, "Emulation.$method", std.json.Value.parse(params) ?? .Null)?
+            out.push(value_of(mut p, WINDOW_AT))
+        }
     } catch { e => out.push("failed: ${e.message}") }
     p.close()
     out
@@ -73,13 +81,31 @@ priv fn driven_as(profile: str) -> Vec<str> needs { std.sys.Host, std.tasks.Task
     seen
 }
 
+test "a window nobody sized is eval's with a profile, and 800x600 without one" {
+    let own = first_window(0, CdpPageConfig {}, "chrome_154")
+    assert own.width == 1280 && own.height == 807 && own.x == 10 && own.y == 10
+    let plain = first_window(0, CdpPageConfig {}, "")
+    assert plain.width == 800 && plain.height == 600 && plain.x == 0 && plain.y == 0
+    // `--window-size` is the window, as in Chrome.
+    let named = first_window(0, CdpPageConfig { width: 640, height: 480, window_named: true }, "chrome_154")
+    assert named.width == 640 && named.height == 480 && named.x == 10
+    let window = base.Size { w: 1280.0, h: 800.0 }
+    assert web.viewport_in(window, true, "maximized").h == 713.0 && web.viewport_in(window, true, "fullscreen").h == 800.0
+}
+
 test "a controlled window of a Chrome profile reads as Chrome's own" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let chrome = driven_as("chrome_154")?
         let none = driven_as("")?
-        assert chrome.len() == 15 && none.len() == 15
+        assert chrome.len() == 20 && none.len() == 20
+        // A window a client sizes and places is that size outside, around the toolbar.
+        assert chrome[15] == "1280 713 1280 800 40 50 1920 1080" && none[15] == "1280 800 1280 800 40 50 800 600"
+        // A viewport too big for it has a window that holds it. Mobile emulation puts a profile's at 0,0.
+        assert chrome[16] == "1920 1080 1920 1167 40 50 2560 1440" && chrome[17] == chrome[15]
+        assert chrome[18].ends_with(" 390 844 0 0 390 844") && chrome[19] == chrome[15]
+        assert none[16] == "1920 1080 1280 800 40 50 800 600" && none[17] == none[15] && none[19] == none[15]
         assert chrome[0] == "false 1920 1080 0 87"
-        assert chrome[1] == "0 87 1 true pointermove true false true 0"
+        assert chrome[1] == "10 97 1 true pointermove true false true 0"
         // Without one the window is the viewport, on a screen of its size.
         assert none[0] == "true 1280 720 0 0"
         assert none[1] == "0 0 1 true pointermove true false true 0"
@@ -91,7 +117,7 @@ test "a controlled window of a Chrome profile reads as Chrome's own" {
             assert seen[13] == "0" && seen[14] == "said"
         }
         // In a frame the offset of the frame counts too.
-        assert chrome[7] == "10 20 110 157"
+        assert chrome[7] == "10 20 120 167"
         assert none[7] == "10 20 110 70"
     }
 }

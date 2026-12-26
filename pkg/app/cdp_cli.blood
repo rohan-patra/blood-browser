@@ -70,6 +70,7 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
                 if d.len() != 2 { fail bad("write --window-size as WIDTH,HEIGHT") }
                 c.page.width = number_in(name, d[0], 65_535)?.to_u32()
                 c.page.height = number_in(name, d[1], 65_535)?.to_u32()
+                c.page.window_named = true
             }
             "--user-agent" => c.page.user_agent = value
             "--profile" => c.page.profile = profile_named(value)?

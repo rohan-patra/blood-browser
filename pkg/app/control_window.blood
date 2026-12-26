@@ -9,9 +9,23 @@ priv struct ClientWindow {
     width: u32, height: u32
 }
 
+/// The window a page opens in: what `--window-size` names, else with a profile `eval`'s, where Chrome puts it.
+priv fn first_window(t: u32, page: CdpPageConfig, profile: str) -> ClientWindow {
+    let win = ClientWindow { t, width: page.width, height: page.height }
+    if profile == "" { return win }
+    if !page.window_named {
+        let own = web.PageOptions {}
+        win.width = own.width.to_u32()
+        win.height = (own.height + web.CHROME_BARS).to_u32()
+    }
+    win.x = web.CHROME_AT
+    win.y = web.CHROME_AT
+    win
+}
+
 priv fn client_window(f: Front, d: u64, t: u32) -> ClientWindow {
     for win in f.drivers[d].windows { if win.t == t { return win.clone() } }
-    ClientWindow { t, width: f.drivers[d].config.width, height: f.drivers[d].config.height }
+    first_window(t, f.drivers[d].config, f.targets[t].profile)
 }
 
 priv fn window_rect(win: ClientWindow, extra: str) -> str {
@@ -65,10 +79,18 @@ priv fn driver_resize(mut c: Cdp, mut p: web.Page, v: std.json.Value) {
     c.driver.minimized = j_str(v,"state") == "minimized"
     c.actual_screen = .Some(base.Size { w: 1920.0, h: 1080.0 })
     if !c.override_screen { let screen = c.actual_screen.clone(); set_desktop(mut c, mut p, screen) }
-    p.host.tools.window_x = j_num(v,"x",0.0).to_i32()
-    p.host.tools.window_y = j_num(v,"y",0.0).to_i32()
+    p.host.tools.window_x = .Some(j_num(v,"x",0.0).to_i32())
+    p.host.tools.window_y = .Some(j_num(v,"y",0.0).to_i32())
     let scale = p.host.o.scale
-    resize(mut c,mut p,j_num(v,"width",800.0).to_f32(),j_num(v,"height",600.0).to_f32(),scale)
+    let window = base.Size { w: j_num(v,"width",800.0).to_f32(), h: j_num(v,"height",600.0).to_f32() }
+    let view = web.viewport_in(window,p.host.tools.browser,j_str(v,"state"))
+    // A profile's page sees this window, and a cleared viewport override returns to its viewport.
+    if p.host.tools.browser {
+        p.host.tools.outer_size = .Some(window)
+        c.config.width = view.w.to_u32()
+        c.config.height = view.h.to_u32()
+    }
+    resize(mut c,mut p,view.w,view.h,scale)
     driver_visibility(c,mut p)
 }
 

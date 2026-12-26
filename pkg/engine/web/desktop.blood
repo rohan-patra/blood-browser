@@ -3,27 +3,49 @@
 namespace web
 
 /// What Chrome's tab strip and toolbar add to the height of the viewport, without an infobar.
-priv const CHROME_BARS: f32 = 87.0
+pub const CHROME_BARS: f32 = 87.0
+/// Chrome opens a window that nothing has placed at 10,10.
+pub const CHROME_AT: i32 = 10
 
-priv fn desktop_chrome(h: Host) -> bool { h.tools.browser && !h.tools.mobile && !h.o.phone }
+priv fn desktop_chrome(h: Host) -> bool { h.tools.browser && !h.tools.mobile }
 
-/// The window around the viewport: what a driver set, else Chrome's.
+/// The viewport of a window this big: a profile's Chrome has its toolbar in it unless it fills the screen.
+pub fn viewport_in(window: base.Size, chrome: bool, state: str = "") -> base.Size {
+    if !chrome || state == "fullscreen" { return window }
+    base.Size { w: window.w, h: std.num.max(window.h - CHROME_BARS, 1.0) }
+}
+
+/// The window around the viewport: what a driver set, else Chrome's. A profile's window is never
+/// smaller than what is in it.
 pub fn outer_window(h: Host) -> base.Size {
-    if !h.tools.mobile && h.tools.outer_size is .Some(size) { return size }
-    base.Size { w: h.o.width, h: h.o.height + if desktop_chrome(h) { CHROME_BARS } else { 0.0 } }
+    let own = desktop_chrome(h)
+    if !h.tools.mobile && h.tools.outer_size is .Some(size) && (!own || h.o.width <= size.w && h.o.height <= size.h) { return size }
+    base.Size { w: h.o.width, h: h.o.height + if own { CHROME_BARS } else { 0.0 } }
+}
+
+/// Where the window is on the screen: where a driver put it, else where Chrome does.
+pub fn Host.window_at(h: Host) -> base.Point {
+    // Chrome's mobile emulation has the window at 0,0, wherever it was put.
+    if h.tools.browser && h.tools.mobile { return base.Point { x: 0.0, y: 0.0 } }
+    let home = if desktop_chrome(h) { CHROME_AT } else { 0 }
+    base.Point { x: (h.tools.window_x ?? home).to_f32(), y: (h.tools.window_y ?? home).to_f32() }
 }
 
 /// Where the page's viewport is on the screen: below the window's toolbar.
 pub fn Host.screen_origin(h: Host) -> base.Point {
-    let bars = std.num.max(outer_window(h).h - h.o.height, 0.0)
-    base.Point { x: h.tools.window_x.to_f32(), y: h.tools.window_y.to_f32() + bars }
+    let at = h.window_at()
+    base.Point { x: at.x, y: at.y + std.num.max(outer_window(h).h - h.o.height, 0.0) }
 }
 
 /// The screen: what a driver set, else the smallest common monitor that holds the window.
 pub fn screen_of(h: Host) -> base.Size {
     if h.tools.desktop is .Some(size) { return size }
     if !desktop_chrome(h) { return base.Size { w: h.o.width, h: h.o.height } }
-    let window = outer_window(h)
+    screen_holding(outer_window(h))
+}
+
+/// The smallest common monitor that holds `window`.
+pub fn screen_holding(window: base.Size) -> base.Size {
     for size in [base.Size { w: 1920.0, h: 1080.0 }, base.Size { w: 2560.0, h: 1440.0 }, base.Size { w: 3840.0, h: 2160.0 }] {
         if window.w <= size.w && window.h <= size.h { return size }
     }

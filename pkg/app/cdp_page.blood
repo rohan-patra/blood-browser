@@ -315,7 +315,7 @@ priv fn take_turn(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut page: web
     let _ = page.pump(by)
 }
 
-priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed) -> (u64, bool) needs { std.sys.Env, std.tasks.Tasks, Replies } {
+priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed) -> (u64, bool) needs { std.sys.Env, std.tasks.Tasks, Replies } {
     if j_str(open,"op") == "install" {
         let handle = move io
         let result = app_install(mut handle,open) ?? "{}"
@@ -327,9 +327,13 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     }
     let seed = std.bytes.load_u64_le(io.seed, 0)
     let events = io.rx.sink()
+    // The front names the window; the page has what a profile's toolbar leaves of it.
+    let outer = base.Size { w: config.width.to_f32(), h: config.height.to_f32() }
+    config.height = web.viewport_in(outer, config.profile != "").h.to_u32()
     let page = web.Page.open(move io, page_options_of(config))
     // Before the first realm: what `navigator` and `window` have depends on the browser.
     page.host.tools.identify(config.profile, config.user_agent)
+    if config.profile != "" { page.host.tools.outer_size = .Some(outer) }
     page.host.adopt_screen()
     set_locale(mut page, config.language)
     start_zone(mut page, std.sys.Env.var("TZ") ?? "")

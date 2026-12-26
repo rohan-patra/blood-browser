@@ -102,8 +102,10 @@ network identity: a change in one of them changes it for all.
   shown, so a page that embeds one instead of linking it shows nothing. Without
   a profile there is no viewer.
 - **Under automation:** `navigator.webdriver` is `false` under CDP, WebDriver
-  and BiDi. A window nobody sized has Chrome's toolbar height and sits on a
-  1920x1080 screen. `TZ` names the time zone at startup, as in Chrome; unset or
+  and BiDi. A window nobody sized is 1280x807 at 10,10 on a 1920x1080 screen,
+  and a size a client names (`--window-size`, window bounds, a window rect) is
+  the outer one, with Chrome's 87-pixel toolbar inside it unless it is
+  fullscreen; a viewport you set is exact, and the window reported around one that doesn't fit grows to hold it. `TZ` names the time zone at startup, as in Chrome; unset or
   unknown is UTC.
 
 TLS and HTTP/2 come from

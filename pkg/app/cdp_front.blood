@@ -151,6 +151,8 @@ priv struct CdpPageConfig {
     sandbox_targets: bool = false
     width: u32 = 800
     height: u32 = 600
+    /// `--window-size` named the window; else a profile's page has `eval`'s.
+    window_named: bool = false
     user_agent: str = ""
     /// The browser the pages look like, "" for our own. A `user_agent` wins over its name.
     profile: str = ""

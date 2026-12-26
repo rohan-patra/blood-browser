@@ -56,7 +56,11 @@ priv fn display_json(d:Display, extended:bool) -> str {
 }
 
 priv fn primary_display(f:Front) -> Display {
-    Display { id:"0",width:std.num.max(f.cfg.page.width,1),height:std.num.max(f.cfg.page.height,1) }
+    let win = first_window(0,f.cfg.page,f.cfg.page.profile)
+    let size = base.Size { w:std.num.max(win.width,1).to_f32(), h:std.num.max(win.height,1).to_f32() }
+    // With a profile the screen is the one its pages see.
+    if f.cfg.page.profile != "" { size = web.screen_holding(size) }
+    Display { id:"0",width:size.w.to_u32(),height:size.h.to_u32() }
 }
 
 priv fn display_at(f:Front, home:u64, win:ClientWindow) -> Display {
@@ -204,6 +208,8 @@ priv fn desktop_command(mut f:Front,s:u32,method:str,v:std.json.Value) -> str ne
     }
     let bounds = if method=="Browser.setContentsSize" { v.clone() } else { j_at(v,"bounds") }
     let win = parse_bounds(bounds,w)?
+    // Contents are what is under the toolbar: the window is that much taller.
+    if method=="Browser.setContentsSize" && f.targets[t].profile != "" && j_has(v,"height") { win.height += web.CHROME_BARS.to_u32() }
     for i in 0..f.targets.len() {
         if f.targets[i].live && f.targets[i].desktop_window.t==win.t && sees(f,peer,f.targets[i].ctx) {
             f.targets[i].desktop_window = win.clone()
@@ -218,20 +224,18 @@ priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
     let hidden = j_bool(v,"hidden",false)
     let changed = p.host.tools.minimized != hidden
     p.host.tools.minimized = hidden
-    p.host.tools.window_x = j_num(w,"left",0.0).to_i32()
-    p.host.tools.window_y = j_num(w,"top",0.0).to_i32()
+    p.host.tools.window_x = .Some(j_num(w,"left",0.0).to_i32())
+    p.host.tools.window_y = .Some(j_num(w,"top",0.0).to_i32())
     // A desktop Chrome's own screen and window (desktop.blood) hold until a client names others.
     let own = p.host.tools.browser
     c.actual_screen = if own && !j_bool(v,"added",false) { .None }
         else { .Some(base.Size { w:j_num(v,"screenWidth",800.0).to_f32(), h:j_num(v,"screenHeight",600.0).to_f32() }) }
     if !c.override_screen { let screen = c.actual_screen.clone(); set_desktop(mut c, mut p, screen) }
-    let width = j_num(w,"width",800.0).to_u32()
-    let height = j_num(w,"height",600.0).to_u32()
-    let named = !own || p.host.tools.outer_size.is_some() || width != c.config.width || height != c.config.height ||
-        p.host.tools.window_x != 0 || p.host.tools.window_y != 0
-    c.config.width = width
-    c.config.height = height
-    if named { p.host.tools.outer_size = .Some(base.Size { w:width.to_f32(),h:height.to_f32() }) }
+    let window = base.Size { w:j_num(w,"width",800.0).to_f32(), h:j_num(w,"height",600.0).to_f32() }
+    let view = web.viewport_in(window,own,j_str(w,"windowState"))
+    c.config.width = view.w.to_u32()
+    c.config.height = view.h.to_u32()
+    p.host.tools.outer_size = .Some(window)
     if !c.override_size {
         let scale = p.host.o.scale
         resize(mut c,mut p,c.config.width.to_f32(),c.config.height.to_f32(),scale)

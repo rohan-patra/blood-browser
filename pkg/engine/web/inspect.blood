@@ -57,8 +57,8 @@ pub linear struct Tools {
     /// Virtual desktop supplied by a headless client window, if any.
     pub desktop: Option<base.Size> = .None
     pub outer_size: Option<base.Size> = .None
-    pub window_x: i32 = 0
-    pub window_y: i32 = 0
+    pub window_x: Option<i32> = .None
+    pub window_y: Option<i32> = .None
     pub minimized: bool = false
     pub force_focus: bool = false
     /// Emulated delay in ms and bytes per second down, for `navigator.connection`. 0 is no limit.

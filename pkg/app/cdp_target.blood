@@ -89,6 +89,9 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
     if inherit is .Some(name) { page.profile = name.clone() }
     let mine = page.profile.clone()
     f.targets[t].profile = mine.clone()
+    let win = first_window(0,page,mine)
+    page.width = win.width
+    page.height = win.height
     // A context none of whose pages shows the profile it last took starts over with this one's.
     let shown = shown_of(f, c)
     let held = false
@@ -108,7 +111,8 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
     control(mut f, t, "{\"op\":\"open\"$extra,\"id\":\"$id\",\"context\":\"${f.contexts[c].id}\",\"url\":${q(url)},\"config\":${std.json.encode<CdpPageConfig>(page)},\"cookies\":${cookies_text(f, c, mine)},\"storage\":[${std.text.join(stores, ",")}],\"downloads\":${f.contexts[c].downloads},\"grants\":${f.contexts[c].grants}}")
     if inspected == "" && !addon.background && !sole {
         f.tab_serial = f.tab_serial.wrapping_add(1)
-        f.targets[t].desktop_window = ClientWindow { t:f.tab_serial,width:page.width,height:page.height }
+        win.t = f.tab_serial
+        f.targets[t].desktop_window = move win
         f.targets[t].tab_order = f.tab_serial
         f.targets[t].display_owner = f.contexts[c].id.clone()
     }
@@ -519,7 +523,7 @@ priv fn front_command(mut f: Front, s: u32, method: str, params: std.json.Value)
         "Target.createTarget" => {
             let c = need_context(f, s, params)?
             let id = f.contexts[c].id.clone()
-            let initial = ClientWindow { t:0,width:f.cfg.page.width,height:f.cfg.page.height }
+            let initial = first_window(0,f.cfg.page,f.contexts[c].profile ?? f.cfg.page.profile)
             let win = parse_bounds(params,initial)?
             let home = f.peers[f.sessions[s].peer].home.clone()
             let separate = j_bool(params,"newWindow",false) || j_has(params,"width") || j_has(params,"height") || j_has(params,"windowState") || j_has(params,"left") || j_has(params,"top")

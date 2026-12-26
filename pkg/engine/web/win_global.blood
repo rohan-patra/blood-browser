@@ -112,10 +112,10 @@ pub fn Window_inner_height(mut rt: js.Runtime) -> i32 {
 }
 pub fn Window_outer_width(rt: js.Runtime) -> i32 { outer_window(rt.host).w.to_i32() }
 pub fn Window_outer_height(rt: js.Runtime) -> i32 { outer_window(rt.host).h.to_i32() }
-pub fn Window_screen_x(rt: js.Runtime) -> i32 { rt.host.tools.window_x }
-pub fn Window_screen_y(rt: js.Runtime) -> i32 { rt.host.tools.window_y }
-pub fn Window_screen_left(rt: js.Runtime) -> i32 { rt.host.tools.window_x }
-pub fn Window_screen_top(rt: js.Runtime) -> i32 { rt.host.tools.window_y }
+pub fn Window_screen_x(rt: js.Runtime) -> i32 { rt.host.window_at().x.to_i32() }
+pub fn Window_screen_y(rt: js.Runtime) -> i32 { rt.host.window_at().y.to_i32() }
+pub fn Window_screen_left(rt: js.Runtime) -> i32 { rt.host.window_at().x.to_i32() }
+pub fn Window_screen_top(rt: js.Runtime) -> i32 { rt.host.window_at().y.to_i32() }
 pub fn Window_device_pixel_ratio(rt: js.Runtime) -> f64 { rt.host.o.scale.to_f64() }
 /// A layout can move or cut an offset, but not make one.
 priv fn page_offset(mut h: Host) -> base.Point {
