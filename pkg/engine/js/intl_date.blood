@@ -173,9 +173,11 @@ priv fn ic_persian(mut p: js.date.Parts, ms: i64) {
 }
 
 /// Milliseconds to add to `t` for the wall clock of `c`'s zone. The emulated zone goes by the data
-/// `Date` reads, which has the years before 1970 too.
+/// `Date` reads, which has the years before 1970 too. A `_zone` under 2000 is a fixed offset, among
+/// them the 0 of Temporal plain values, whose fields are wall time already.
 priv fn ic_shift(rt: Runtime, c: IC, t: i64) -> i64 {
-    if ic_zone_target(ic(c,"timeZone")) != ic_zone_target(rt.date_zone.name) { return ic_offset(ic_num(c,"_zone"),t)*60000 }
+    let zone = ic_num(c,"_zone")
+    if zone < 2000 || ic_zone_target(ic(c,"timeZone")) != ic_zone_target(rt.date_zone.name) { return ic_offset(zone,t)*60000 }
     rt.date_zone.offset_at((t.to_f64()/1000.0).floor().to_i64()).to_i64()*1000
 }
 
