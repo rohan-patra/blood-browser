@@ -1,0 +1,191 @@
+/// Arithmetic in Z_q[X]/(X^256 + 1) and the byte encodings of FIPS 203. Coefficients stay in
+/// [0, q). Nothing here branches, indexes or divides on a coefficient.
+namespace mlkem
+
+priv const Q: u32 = 3329
+
+/// 17^BitRev7(i) mod q.
+priv const ZETAS: [u32; 128] = [
+    1, 1729, 2580, 3289, 2642, 630, 1897, 848, 1062, 1919, 193, 797, 2786, 3260, 569, 1746,
+    296, 2447, 1339, 1476, 3046, 56, 2240, 1333, 1426, 2094, 535, 2882, 2393, 2879, 1974, 821,
+    289, 331, 3253, 1756, 1197, 2304, 2277, 2055, 650, 1977, 2513, 632, 2865, 33, 1320, 1915,
+    2319, 1435, 807, 452, 1438, 2868, 1534, 2402, 2647, 2617, 1481, 648, 2474, 3110, 1227, 910,
+    17, 2761, 583, 2649, 1637, 723, 2288, 1100, 1409, 2662, 3281, 233, 756, 2156, 3015, 3050,
+    1703, 1651, 2789, 1789, 1847, 952, 1461, 2687, 939, 2308, 2437, 2388, 733, 2337, 268, 641,
+    1584, 2298, 2037, 3220, 375, 2549, 2090, 1645, 1063, 319, 2773, 757, 2099, 561, 2466, 2594,
+    2804, 1092, 403, 1026, 1143, 2150, 2775, 886, 1722, 1212, 1874, 1029, 2110, 2935, 885, 2154,
+]
+
+/// x mod q for x in [0, 2q).
+priv fn reduce_once(x: u32) -> u32 {
+    let d = x.wrapping_sub(Q)
+    d.wrapping_add(Q & 0u32.wrapping_sub(d >> 31))
+}
+
+/// Barrett reduction of any u32: the estimated quotient is at most one short.
+priv fn reduce(x: u32) -> u32 {
+    // floor(2^32 / q)
+    let t = ((x.to_u64() * 1290167) >> 32).to_u32()
+    reduce_once(x - t * Q)
+}
+
+priv fn add_q(a: u32, b: u32) -> u32 { reduce_once(a + b) }
+priv fn sub_q(a: u32, b: u32) -> u32 { reduce_once(a + Q - b) }
+
+priv fn ntt(mut f: [u32; 256]) {
+    let k: u64 = 1
+    let len: u64 = 128
+    while len >= 2 {
+        let start: u64 = 0
+        while start < 256 {
+            let z = ZETAS[k]
+            k += 1
+            for j in start..start + len {
+                let t = reduce(z * f[j + len])
+                f[j + len] = sub_q(f[j], t)
+                f[j] = add_q(f[j], t)
+            }
+            start += 2 * len
+        }
+        len >>= 1
+    }
+}
+
+priv fn inverse_ntt(mut f: [u32; 256]) {
+    let k: u64 = 127
+    let len: u64 = 2
+    while len <= 128 {
+        let start: u64 = 0
+        while start < 256 {
+            let z = ZETAS[k]
+            k -= 1
+            for j in start..start + len {
+                let t = f[j]
+                f[j] = add_q(t, f[j + len])
+                f[j + len] = reduce(z * sub_q(f[j + len], t))
+            }
+            start += 2 * len
+        }
+        len <<= 1
+    }
+    // 128^-1 mod q
+    for j in 0u64..256 { f[j] = reduce(f[j] * 3303) }
+}
+
+/// h += f * g, all three in the NTT domain: 128 products modulo X^2 - gamma, where each pair of
+/// gammas is plus and minus one zeta.
+priv fn mul_add(mut h: [u32; 256], f: [u32; 256], g: [u32; 256]) {
+    for i in 0u64..128 {
+        let z = ZETAS[64 + i / 2]
+        let gamma = if i % 2 == 0 { z } else { Q - z }
+        let a0 = f[2 * i]
+        let a1 = f[2 * i + 1]
+        let b0 = g[2 * i]
+        let b1 = g[2 * i + 1]
+        h[2 * i] = reduce(h[2 * i] + a0 * b0 + reduce(a1 * b1) * gamma)
+        h[2 * i + 1] = reduce(h[2 * i + 1] + a0 * b1 + a1 * b0)
+    }
+}
+
+priv fn poly_add(mut f: [u32; 256], g: [u32; 256]) {
+    for i in 0u64..256 { f[i] = add_q(f[i], g[i]) }
+}
+
+priv fn poly_sub(mut f: [u32; 256], g: [u32; 256]) {
+    for i in 0u64..256 { f[i] = sub_q(f[i], g[i]) }
+}
+
+/// round(2^d / q * x) mod 2^d, for d <= 12. The division is a multiplication by a rounded-up
+/// reciprocal, exact for every numerator below 2^24: a divide instruction takes a time that
+/// depends on its operands.
+priv fn compress(x: u32, d: u32) -> u32 {
+    let n = (x.to_u64() << d.to_u64()) + 1664
+    // floor(2^36 / q) + 1
+    let quotient = ((n * 20642679) >> 36).to_u32()
+    quotient & ((1u32 << d) - 1)
+}
+
+/// round(q / 2^d * y).
+priv fn decompress(y: u32, d: u32) -> u32 { (y * Q + (1u32 << (d - 1))) >> d }
+
+/// ByteEncode_d after Compress_d, into 32 * d bytes. With d = 12 nothing is compressed.
+priv fn encode(f: [u32; 256], d: u32, mut out: [u8]) {
+    let acc: u32 = 0
+    let bits: u32 = 0
+    let at: u64 = 0
+    for i in 0u64..256 {
+        let x = if d == 12 { f[i] } else { compress(f[i], d) }
+        acc |= x << bits
+        bits += d
+        while bits >= 8 {
+            out[at] = (acc & 255).to_u8()
+            at += 1
+            acc >>= 8
+            bits -= 8
+        }
+    }
+}
+
+/// ByteDecode_d then Decompress_d, from 32 * d bytes. With d = 12 the values are reduced mod q.
+/// The black box keeps the compiler from turning a one-bit message coefficient into a branch.
+priv fn decode(data: [u8], d: u32, mut f: [u32; 256]) {
+    let acc: u32 = 0
+    let bits: u32 = 0
+    let at: u64 = 0
+    for i in 0u64..256 {
+        while bits < d {
+            acc |= data[at].to_u32() << bits
+            at += 1
+            bits += 8
+        }
+        let y = std.u32.black_box(acc & ((1u32 << d) - 1))
+        acc >>= d
+        bits -= d
+        f[i] = if d == 12 { reduce(y) } else { decompress(y, d) }
+    }
+}
+
+/// SampleNTT: rejection sampling from SHAKE128(rho || j || i). rho is public, so is the time.
+priv fn sample_ntt(rho: [u8], j: u8, i: u8, mut f: [u32; 256]) {
+    let xof = std.crypto.Shake128.new()
+    xof.update(rho)
+    let index: [u8; 2] = [j, i]
+    xof.update(index[0..2])
+    let block: [u8; 168] = [0; 168]
+    let n: u64 = 0
+    while n < 256 {
+        xof.squeeze(mut block[0..168])
+        let at: u64 = 0
+        while at < 168 && n < 256 {
+            let d1 = block[at].to_u32() | ((block[at + 1].to_u32() & 15) << 8)
+            let d2 = (block[at + 1].to_u32() >> 4) | (block[at + 2].to_u32() << 4)
+            at += 3
+            if d1 < Q {
+                f[n] = d1
+                n += 1
+            }
+            if d2 < Q && n < 256 {
+                f[n] = d2
+                n += 1
+            }
+        }
+    }
+}
+
+/// SamplePolyCBD_2 of PRF(seed, nonce), the only eta ML-KEM-768 uses.
+priv fn sample_noise(seed: [u8], nonce: u8, mut f: [u32; 256]) {
+    let prf = std.crypto.Shake256.new()
+    prf.update(seed)
+    let counter: [u8; 1] = [nonce]
+    prf.update(counter[0..1])
+    let buf: [u8; 128] = [0; 128]
+    prf.squeeze(mut buf[0..128])
+    for i in 0u64..256 {
+        let nibble = (buf[i / 2].to_u32() >> (4 * (i % 2)).to_u32()) & 15
+        let x = (nibble & 1) + ((nibble >> 1) & 1)
+        let y = ((nibble >> 2) & 1) + (nibble >> 3)
+        f[i] = sub_q(x, y)
+    }
+    prf.wipe()
+    std.mem.volatile_zero(mut buf[0..128])
+}
