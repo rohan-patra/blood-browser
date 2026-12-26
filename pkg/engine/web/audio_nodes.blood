@@ -1114,7 +1114,6 @@ priv fn audio_count_hrtf(mut rt: js.Runtime, c: u32) fails { js.Throw } {
     if bytes == 0 { return }
     if rt.host.platform.realm.audio_hrtf.bytes + bytes > AUDIO_MAX_HRTF { fail rt.range_error("Page memory limit exceeded") }
     rt.room(bytes)?
-    rt.charge(bytes)
     rt.host.platform.realm.audio_hrtf.count(rate)
 }
 

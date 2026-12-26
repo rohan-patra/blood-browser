@@ -148,8 +148,13 @@ pub fn audio_grant(mut rt: js.Runtime, c: u32, bytes: u64) -> bool {
     true
 }
 
+/// Asks for room for something a context may later replace. It isn't charged to the JavaScript heap:
+/// a loop that only replaces it would add up to the limit before any collection, though it holds no more.
 pub fn audio_claim(mut rt: js.Runtime, c: u32, bytes: u64) fails { js.Throw } {
-    if !audio_grant(mut rt, c, bytes) { fail rt.range_error("Page memory limit exceeded") }
+    if rt.host.slots.base_audio_context.at[c].graph[0].bytes.saturating_add(bytes) > webaudio.MAX_GRAPH_BYTES {
+        fail rt.range_error("Page memory limit exceeded")
+    }
+    rt.room(bytes)?
 }
 
 /// Sources that ended in the last quantum no longer need to be kept, but must still be told.

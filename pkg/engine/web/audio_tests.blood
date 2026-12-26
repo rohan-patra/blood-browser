@@ -130,6 +130,17 @@ var kept = [make(new Float32Array(100000)), make(null)]; 1")?
 tries.map(t => { try { t(); return 'set' } catch (e) { return e.name } }).join()")? == "\"NotSupportedError,RangeError\""
 }
 
+test "a curve replaced over and over doesn't fill the JavaScript heap" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "1")?
+    // Room for four curves, had every replacement been counted.
+    for r in 0..p.runtimes.len() { p.runtimes[r].set_heap_limit(p.runtimes[r].live_bytes + p.runtimes[r].debt + 20000000) }
+    assert p.evaluate("const w = new OfflineAudioContext(1, 128, 44100).createWaveShaper(), curve = new Float32Array(1000000);
+for (let i = 0; i < 20; i++) w.curve = curve;
+w.curve.length")? == "1000000"
+}
+
 test "contexts of one rate share an HRTF database, and only so many rates get one" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()

@@ -143,7 +143,6 @@ pub fn AudioParam_set_value_curve_at_time(mut rt: js.Runtime, this: Handle, move
         fail rt.range_error("Page memory limit exceeded")
     }
     rt.room(bytes)?
-    rt.charge(bytes)
     let at = std.f64.max(time, param_clock(rt, c).time())
     let last = values[values.len() - 1]
     insert_event(mut rt, c, id, webaudio.ParamEvent.curve(move values, at, duration))?
