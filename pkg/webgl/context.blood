@@ -420,6 +420,8 @@ priv fn stencil_op(op: u32, old: u32, ref_value: u32) -> u32 {
 }
 /// Tests and writes one sample. Gives whether it passed. `rgba` as the shader wrote it: each format clamps for
 /// itself.
+// `pixel`, `write_color` and `shade` run for every sample: as calls they cost a tenth of a draw.
+@inline(always)
 priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [f32;4]) -> bool {
     let z = if t.depth_bits == 32 { depth } else { depth_kept(depth,t.depth_bits) }
     let zpass = !s.depth || t.depth.is_empty() || compare(s.compare,z,t.depth[at])
@@ -441,6 +443,7 @@ priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [
     }
     true
 }
+@inline(always)
 priv fn write_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, i: u32, rgba: [f32;4]) {
     let floats = !fp.is_empty()
     if color.is_empty() && !floats { return }

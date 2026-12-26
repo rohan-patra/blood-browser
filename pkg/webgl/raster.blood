@@ -213,6 +213,7 @@ priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex,
     true
 }
 /// Interpolates for the four pixels of a quad and runs the fragment shader on them.
+@inline(always)
 priv fn shade(mut m: Machine, s: State, p: Program, tex: Textures, mut fuel: i64, a: Vertex, b: Vertex, c: Vertex,
     ea: simd<f32,4>, eb: simd<f32,4>, ec: simd<f32,4>, x: simd<f32,4>, y: simd<f32,4>, inv: simd<f32,4>, slope: f32) -> bool {
     let z = (ea*splat(a.z)+eb*splat(b.z)+ec*splat(c.z))*inv+splat(slope)
