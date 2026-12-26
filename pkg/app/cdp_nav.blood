@@ -131,7 +131,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     req.cache = c.net.reload
     req.who = who.clone()
     let id = p.host.start_control_navigation(move req)
-    c.nav = .Some(Nav { req: id.raw, frame, url: target, referrer: base.own(referrer), loader, session, cmd, who: move who })
+    c.nav = .Some(Nav { req: id.raw, at: std.perf.now_ns(), frame, url: target, referrer: base.own(referrer), loader, session, cmd, who: move who })
     .None
 }
 
@@ -201,7 +201,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
                 redirect_upload(mut req, previous.req, head.status)
             }
             let id = p.host.start_control_navigation(move req)
-            c.nav = .Some(Nav { req: id.raw, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, who: nav.who.clone() })
+            c.nav = .Some(Nav { req: id.raw, at: nav.at, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, who: nav.who.clone() })
             return
         }
         nav_failed(mut c, mut p, "net::ERR_TOO_MANY_REDIRECTS")
@@ -235,7 +235,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     p.host.view.phase = .Requested
     p.host.view.referrer = nav.referrer.clone()
     p.host.doc.url = nav.url.clone()
-    p.host.commit_control_navigation(nav.req)
+    p.host.commit_control_navigation(nav.req, nav.at)
     p.host.loads.insert(nav.req, web.Pending { doc: p.top, what: .Document })
     p.host.active += 1
     let waiting = backlog.any({ e => match e { .Head { id, .. } => id.raw == nav.req, _ => false } })
@@ -276,6 +276,8 @@ priv struct Steps { commit: bool = false, dom: bool = false, load: bool = false,
 /// A navigation whose response hasn't come.
 priv struct Nav {
     req: u64
+    /// When it was asked for.
+    at: u64
     frame: u32
     url: str
     referrer: str

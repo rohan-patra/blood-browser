@@ -307,6 +307,7 @@ pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, mo
     p.host.loads.insert(id.raw, Pending { doc: made, what: .Document })
     p.host.active += 1
     head.wire = .None
+    p.host.time_navigation(id.raw)
     p.host.on_event(.Head { id, head: move head })
     p.host.enter(back)
     made

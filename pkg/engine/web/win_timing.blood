@@ -65,6 +65,14 @@ priv fn timing_start(mut h: Host, id: u64, move clock: ResourceClock) {
     if clock.initiator == "navigation" { h.platform.realm.timing.nav = clock.clone() }
     h.platform.realm.timing.loading.insert(id, move clock)
 }
+/// A control navigation isn't a request of the loader: its clock starts with the new document, whose time
+/// origin then moves back to `since`, when the page was asked for, so the wait for the answer counts.
+pub fn Host.time_navigation(mut h: Host, id: u64, since: u64 = 0) {
+    if !h.platform.realm.timing.nav.url.is_empty() { return }
+    let clock = timing_request(h, net.Request { url: h.doc.url.clone(), dest: .Document })
+    if since != 0 { h.scheduler.epoch = since }
+    timing_start(mut h, id, move clock)
+}
 priv fn timing_event(mut h: Host, id: u64, doc: u32, event: net.Event) {
     if !h.o.scripts { return }
     let old = h.at
