@@ -46,7 +46,7 @@ priv fn take_profile(mut c: Cdp, mut p: web.Page, who: net.Identity) {
     // What a window was opened with is its own: that changes nothing for the others.
     if asked || !p.host.opening(c.window) { p.host.keep_identities(who.profile, who.user_agent) }
     p.host.tools.identify(who.profile, c.agent())
-    p.host.adopt_features()
+    p.host.adopt_screen()
     p.host.io.set_profile(who.profile, who.user_agent)
     send_headers(c, p)
     // What a synchronous request goes by was taken down with the profile before.

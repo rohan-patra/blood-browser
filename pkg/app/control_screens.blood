@@ -113,7 +113,7 @@ priv fn sync_window(mut f:Front,t:u32) needs { std.sys.Poll, Sys } {
     let d = display_at(f,home,target.desktop_window)
     let w = placed(target.desktop_window,d)
     let hidden = !target.active_tab || w.state=="minimized"
-    let text = "{\"op\":\"desktop\",\"bounds\":${browser_bounds(w)},\"hidden\":$hidden,\"screenWidth\":${d.width},\"screenHeight\":${d.height}}"
+    let text = "{\"op\":\"desktop\",\"added\":${d.id != "0"},\"bounds\":${browser_bounds(w)},\"hidden\":$hidden,\"screenWidth\":${d.width},\"screenHeight\":${d.height}}"
     control(mut f,t.to_u64(),text)
 }
 
@@ -220,11 +220,18 @@ priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
     p.host.tools.minimized = hidden
     p.host.tools.window_x = j_num(w,"left",0.0).to_i32()
     p.host.tools.window_y = j_num(w,"top",0.0).to_i32()
-    c.actual_screen = .Some(base.Size { w:j_num(v,"screenWidth",800.0).to_f32(), h:j_num(v,"screenHeight",600.0).to_f32() })
+    // A desktop Chrome's own screen and window (desktop.blood) hold until a client names others.
+    let own = p.host.tools.browser
+    c.actual_screen = if own && !j_bool(v,"added",false) { .None }
+        else { .Some(base.Size { w:j_num(v,"screenWidth",800.0).to_f32(), h:j_num(v,"screenHeight",600.0).to_f32() }) }
     if !c.override_screen { let screen = c.actual_screen.clone(); set_desktop(mut c, mut p, screen) }
-    c.config.width = j_num(w,"width",800.0).to_u32()
-    c.config.height = j_num(w,"height",600.0).to_u32()
-    p.host.tools.outer_size = .Some(base.Size { w:c.config.width.to_f32(),h:c.config.height.to_f32() })
+    let width = j_num(w,"width",800.0).to_u32()
+    let height = j_num(w,"height",600.0).to_u32()
+    let named = !own || p.host.tools.outer_size.is_some() || width != c.config.width || height != c.config.height ||
+        p.host.tools.window_x != 0 || p.host.tools.window_y != 0
+    c.config.width = width
+    c.config.height = height
+    if named { p.host.tools.outer_size = .Some(base.Size { w:width.to_f32(),h:height.to_f32() }) }
     if !c.override_size {
         let scale = p.host.o.scale
         resize(mut c,mut p,c.config.width.to_f32(),c.config.height.to_f32(),scale)
