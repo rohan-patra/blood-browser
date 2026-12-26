@@ -1013,8 +1013,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         OBJECT => { out = rt.new_object() }
         SPREAD => {
             let v = rt.stack[base + b]
-            iterable_syntax(mut rt, v)?
-            let it = rt.iterate(v)?
+            let it = rt.iterate(v, true)?
             while rt.step(it)? is .Some(item) { rt.array_push(x, item) }
             return
         }
@@ -1265,8 +1264,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         }
         ITER => {
             let src = rt.stack[base + b]
-            iterable_syntax(mut rt, src)?
-            let it = rt.iterate(src)?
+            let it = rt.iterate(src, true)?
             out = rt.new_state_object(NULL, 0, [it.object, it.next, FALSE])
         }
         NEXT | CLOSE_ITER => {
@@ -1398,13 +1396,6 @@ priv fn enumerate(mut rt: Runtime, src: Value) -> Value fails { Throw } {
         o = rt.proto_of(o.ix())?
     }
     result
-}
-
-/// `for of`, spread and array patterns word a primitive without its type.
-priv fn iterable_syntax(mut rt: Runtime, v: Value) fails { Throw } {
-    if v.is_object() || v.is_string() { return }
-    let s = rt.shown(v)
-    fail rt.type_error("$s is not iterable")
 }
 
 /// `const {a} = null`, and `null.a += 1`. `b` is the pattern's first name (plus one) or, with `c`, the

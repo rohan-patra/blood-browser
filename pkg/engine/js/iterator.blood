@@ -4,10 +4,13 @@ namespace js
 @derive(Copy)
 pub struct Iter { pub object: Value, pub next: Value }
 
-pub fn Runtime.iterate(mut rt: Runtime, v: Value) -> Iter fails { Throw } {
-    if v.is_nullish() { fail rt.not_iterable(v) }
-    let f = rt.get_method(v, js.sym.AT_ITERATOR)?
-    if f.is_undefined() { fail rt.not_iterable(v) }
+/// `syntax` is `for of`, spread or an array pattern, which word a primitive without its type.
+pub fn Runtime.iterate(mut rt: Runtime, v: Value, syntax: bool = false) -> Iter fails { Throw } {
+    let f = if v.is_nullish() { UNDEFINED } else { rt.get_method(v, js.sym.AT_ITERATOR)? }
+    if f.is_undefined() {
+        if syntax && !v.is_object() && !v.is_string() { let s = rt.shown(v); fail rt.type_error("$s is not iterable") }
+        fail rt.not_iterable(v)
+    }
     let object = rt.call(f, v, [])?
     if !object.is_object() { fail rt.type_error("Iterator is not an object") }
     Iter { object, next: rt.get(object, js.sym.NEXT)? }
