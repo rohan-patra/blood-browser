@@ -25,12 +25,18 @@ A profile that `pkg/tls12` couldn't carry through is left out; the others still 
 | key share, cipher suite or compression that is lacking | Implement it in `pkg/tls12`, then add it to the list in `main.go`. |
 | ClientProfile has a new field | This stops the generator, as it may concern every profile. The message says what to do. |
 
+What only a server's choice would need (a group it asks for in a retry, a signature, a TLS 1.2 suite) doesn't
+leave a profile out: the hello stays the browser's, and a server that picks it gets a clear error. The generator
+lists these in [docs/PROFILES.md](../../docs/PROFILES.md). When `pkg/tls12` learns one, add it to the lists in
+`main.go`; `pkg/tls12/gap_tests.blood` fails when the two disagree.
+
 `User-Agent` and `Sec-CH-UA` follow from the version. The order and values of the other request headers don't come from
 tls-client: they are in `pkg/netio/browser.blood`, and need a look when a browser changes them.
 
 ## Files
 
 - `update.sh`: all of the above.
-- `generate.sh`: only writes the table. `--check` fails when it is out of date; CI runs that.
+- `generate.sh`: only writes the table and the list of what's unsupported. `--check` fails when one is out of
+  date; CI runs that.
 - `versions.py`: Chrome's build numbers, from the Chrome for Testing index.
 - `compare.py`: our hellos against tls-client's.

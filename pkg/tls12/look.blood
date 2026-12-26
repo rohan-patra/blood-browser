@@ -318,6 +318,9 @@ priv const SPKI_P384: [u8; 23] = [
 /// A credential lives a week at most (RFC 9345 4.1.3).
 priv const CREDENTIAL_LIFE: i64 = 604800
 
+/// The keys a delegated credential may have here.
+priv fn can_delegate(scheme: u16) -> bool { scheme == 0x0403 || scheme == 0x0503 }
+
 /// A delegated credential (RFC 9345): a short-lived key the certificate signed, which signs the handshake in its place.
 /// The certificate has been checked by now, and its key is in `c.key`.
 priv fn take_credential(mut c: Conn, msg: [u8], body: Reader) fails { Error } {
@@ -354,7 +357,7 @@ priv fn take_credential(mut c: Conn, msg: [u8], body: Reader) fails { Error } {
         .P256 { point: std.bytes.Span { off: 26, len: 65 } }
     } else if scheme == 0x0503 && info.len == 120 && std.bytes.starts_with(info, SPKI_P384) {
         .P384 { point: std.bytes.Span { off: 23, len: 97 } }
-    } else if delegates(c, scheme) {
+    } else if delegates(c, scheme) && !can_delegate(scheme) {
         fail unsupported(AL_HANDSHAKE, "The server's delegated credential has a kind of key this browser can't check.")
     } else { fail broken(AL_ILLEGAL, bad) }
     // Only for the schemes the extension offered.
