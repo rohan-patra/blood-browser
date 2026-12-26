@@ -22,7 +22,12 @@ awk '
     if (match(s, /[_.][0-9a-f]+$/) && RLENGTH > 20) s = substr(s, 1, RSTART - 1)
     return s
   }
-  NR == FNR { place[$1] = ++n; plain[n] = bare($1); next }
+  NR == FNR {
+    name = $1
+    # The existing profile names the parser before its namespace changed.
+    sub(/^blood\$html_html\./, "blood$webhtml_webhtml.", name)
+    place[name] = ++n; plain[n] = bare(name); next
+  }
   match($0, /\(\.text\.[^)]*\)$/) {
     name = substr($0, RSTART + 7, RLENGTH - 8); sub(/^(hot|unlikely|startup|split)\./, "", name)
     known = name; sub(/\.llvm\.[0-9]+$/, "", known)

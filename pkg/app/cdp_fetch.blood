@@ -173,7 +173,7 @@ priv fn fetch_command(mut c: Cdp, mut p: web.Page, session: u32, cmd: i64, metho
             if phrase == "" { phrase = reason(status.to_u16()) }
             finish_pause(mut c, raw)
             for i in 0..list.len() {
-                if list[i].name == "set-cookie" && can_auth(req) { p.host.io.send(.PutCookies([(req.url.clone(), list[i].value.clone())])) }
+                if list[i].name == "set-cookie" && can_auth(req) { p.host.io.send(.AnsweredCookie { who: req.who.clone(), url: req.url.clone(), line: list[i].value.clone() }) }
             }
             let reply = net.Head { status: status.to_u16(), status_text: phrase, url: req.url.clone(), redirected: req.chain.hops != 0, headers: move list, protocol: "http/1.1" }
             answer_with(mut p, id, req, move reply, move body)

@@ -105,8 +105,14 @@ pub linear struct Io {
     open: u64
     dns: Dns
     lookups: Vec<DnsWait>
+    /// One TLS client for each profile that connected, and their names in the same order.
     roots: Vec<tls12.Client>
-    jar: Jar
+    client_names: Vec<str> = []
+    /// Certificates fetched from issuers, for clients made later.
+    intermediates: Vec<Vec<u8>> = []
+    /// Cookies are kept by profile: a change of identity must not take them along to link the
+    /// two. One entry for each profile that had any to do with cookies.
+    jars: Vec<ProfileJar> = []
     cache: Cache
     /// What each origin's `Accept-CH` asked for, the least recently said first.
     hint_prefs: Vec<(str, u64)> = []
@@ -121,6 +127,24 @@ pub linear struct Io {
     next: u64
     net_in: std.bytes.Bytes
     quit: bool
+}
+
+priv struct ProfileJar { profile: str, jar: Jar }
+
+/// Where the jar of `profile` is in `jars`; an empty one is made for a profile new to them.
+pub fn Io.jar_of(mut io: Io, profile: str) -> u64 {
+    for i in 0..io.jars.len() { if io.jars[i].profile == profile { return i } }
+    io.jars.push(ProfileJar { profile: net.own(profile), jar: Jar.new() })
+    io.jars.len() - 1
+}
+
+/// The jar of the profile now: where a client's commands and a page's scripts go.
+pub fn Io.current_jar(mut io: Io) -> u64 { io.jar_of(io.config.profile) }
+
+priv fn Io.replace_cookies(mut io: Io, profile: str, list: Vec<net.Cookie>) {
+    let k = io.jar_of(profile)
+    io.jars[k].jar.clear()
+    for i in 0..list.len() { io.jars[k].jar.put(list[i].clone(), io.unix) }
 }
 
 /// Random bytes from the system, taken in blocks.
@@ -177,7 +201,9 @@ pub fn with_io_prepared<T,R>(config: net.Config, prepare: () -> T, body: (move n
         // Keep a second wake reference so even an early return that disposes
         // of a handle without a Quit cannot leave the worker asleep.
         let wake: Option<std.sys.Waker> = match b.waker { .Some(w) => .Some(w.share()), .None => .None }
-        let r = body(net.Handle.make(move tx, move evs, move b),move prepared)
+        let h = net.Handle.make(move tx, move evs, move b)
+        h.who = .Some(net.Identity { profile: config.profile.clone(), user_agent: config.user_agent.clone() })
+        let r = body(move h,move prepared)
         std.sync.Channel.close(cmds)
         if move wake is .Some(w) { w.wake(); w.release() }
         std.tasks.Task.join_ok(move t)
@@ -257,7 +283,7 @@ priv fn io_open(config: net.Config, events: std.sync.Sink<net.Event>, boot: std.
         conns: Vec.new_linear<Conn>(), free_conns: [], open: 0
         dns: blank_dns(sip), lookups: Vec.new_linear<DnsWait>()
         roots: []
-        jar: Jar.new(), cache: Cache.new(config.cache_bytes, config.cache_dir), sockets: []
+        cache: Cache.new(config.cache_bytes, config.cache_dir), sockets: []
         rng: move rng, now: std.sys.Clock.now(), unix: std.sys.Clock.wall().ns / 1_000_000_000, next: 0
         net_in: std.bytes.Bytes.with_capacity(65_536), quit: false
     }
@@ -408,19 +434,32 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             io.emit(.Cookies { id, text: move text })
         }
         .PutCookies(lines) => {
+            let k = io.current_jar()
             for i in 0..lines.len() {
-                if (try std.url.parse(lines[i].0)).ok() is .Some(u) { io.jar.set_line(u, lines[i].1, CookieFrom.Http, .Same, true, io.unix) }
+                if (try std.url.parse(lines[i].0)).ok() is .Some(u) { io.jars[k].jar.set_line(u, lines[i].1, CookieFrom.Http, .Same, true, io.unix) }
             }
+        }
+        .AnsweredCookie { who, url, line } => {
+            let k = if who is .Some(w) { io.jar_of(w.profile) } else { io.current_jar() }
+            if (try std.url.parse(url)).ok() is .Some(u) { io.jars[k].jar.set_line(u, line, CookieFrom.Http, .Same, true, io.unix) }
         }
         .RestoreHttp(text) => restore_session(mut io, text)
         .SnapshotHttp(id) => {
             let bytes = snapshot_session(io)
             io.emit(.Done { id, bytes: move bytes })
         }
-        .AllCookies(id) => { let all = io.jar.all(io.unix); io.emit(.CookieList { id, cookies: move all }) }
-        .LoadCookies(list) => { for i in 0..list.len() { io.jar.put(list[i].clone(), io.unix) } }
+        .AllCookies(id) => {
+            let k = io.current_jar()
+            let all = io.jars[k].jar.all(io.unix)
+            io.emit(.CookieList { id, cookies: move all })
+        }
+        .LoadCookies(list) => {
+            let k = io.current_jar()
+            for i in 0..list.len() { io.jars[k].jar.put(list[i].clone(), io.unix) }
+        }
+        .ReplaceCookies { profile, list } => io.replace_cookies(profile, list)
         .ClearHttp => io.cache = Cache.new(io.config.cache_bytes, io.config.cache_dir)
-        .ClearCookies => io.jar.clear()
+        .ClearCookies => { let k = io.current_jar(); io.jars[k].jar.clear() }
         .ReadFile { id, path } => {
             match move (try std.sys.Fs.read_regular_bounded(path, 268435456)) {
                 .Ok(bytes) => io.emit(.Done { id, bytes: std.bytes.Bytes.into_vec(move bytes) })
@@ -466,7 +505,7 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
                     io.conn_fail(i.to_u32(), .Aborted, "certificate policy changed")
                 }
             }
-            io.roots.clear()
+            io.forget_clients()
             io.cache = Cache.new(io.config.cache_bytes, "")
             io.config.insecure = ignore
         }

@@ -84,7 +84,7 @@ priv fn resume_paused(mut c: Cdp, mut p: web.Page, id: net.ReqId, v: std.json.Va
         if c.net.reqs.get_view(id.raw) is .Some(rec) && can_auth(rec.req) {
             for field in h.headers {
                 if field.name == "set-cookie" && !r.head.headers.any({ old => old.name == field.name && old.value == field.value }) {
-                    p.host.io.send(.PutCookies([(rec.req.url.clone(), field.value.clone())]))
+                    p.host.io.send(.AnsweredCookie { who: rec.req.who.clone(), url: rec.req.url.clone(), line: field.value.clone() })
                     p.host.tools.cookies_dirty = true
                 }
             }

@@ -1,7 +1,7 @@
 # ECMAScript regular expressions
 
-Run from the root with Blood 0.0.21 on PATH and Node 24 (measurements:
-v24.22.1, Unicode 17). No Node or host calls in the matcher. The standalone
+Run from the root with Blood 0.0.23 on PATH and Node 24 (measurements:
+Blood 0.0.21, Node v24.22.1, Unicode 17). No Node or host calls in the matcher. The standalone
 driver builds just the pure regexp files and base under out/regexp.
 
 - `blood test --release --engine native pkg/engine -k regexp`: parser, matcher,

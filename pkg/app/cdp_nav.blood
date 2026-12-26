@@ -79,7 +79,10 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         request_failed(mut c, id, "net::ERR_ABORTED", true)
         if who != 0 { c.answer(who, old_cmd, .Ok("{\"frameId\":\"$fid\",\"loaderId\":\"$old_loader\",\"errorText\":\"net::ERR_ABORTED\"}")) }
     }
-    if p.host.view.arrival is .Traverse && c.config.history_cache && !c.wanted(.Fetch) {
+    // A waiting profile is for this navigation, and becomes the page's when its document does.
+    let who = pending_identity(c)
+    let changing = who is .Some(w) && w.profile != c.config.profile
+    if p.host.view.arrival is .Traverse && c.config.history_cache && !changing && !c.wanted(.Fetch) {
         let saved = p.host.cached_loader()
         if !saved.is_empty() && p.can_restore(saved) {
             c.start_loading(0)
@@ -107,11 +110,10 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         return .Some("{\"frameId\":\"$fid\"}")
     }
     if !said { c.started(0, target, loader) }
-    take_profile(mut c, mut p)
     c.frames[0].loading = false
     c.start_loading(0)
     if target.starts_with("about:") {
-        replace_document(mut c, mut p, target, loader)
+        replace_document(mut c, mut p, target, loader, who.clone())
         let _ = p.host.set_content("", target)
         c.committed(p, 0)
         return .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$loader\"}")
@@ -127,15 +129,18 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         take_body(mut req, f)
     }
     req.cache = c.net.reload
+    req.who = who.clone()
     let id = p.host.start_control_navigation(move req)
-    c.nav = .Some(Nav { req: id.raw, frame, url: target, referrer: base.own(referrer), loader, session, cmd })
+    c.nav = .Some(Nav { req: id.raw, frame, url: target, referrer: base.own(referrer), loader, session, cmd, who: move who })
     .None
 }
 
-/// The old documents of the page go; `loader` names the new one.
-priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str) {
-    let spare = c.config.history_cache && !(p.host.view.arrival is .Reload | .Replace) && c.frames[0].loader != loader && c.parkable && !c.wanted(.Fetch) && p.can_park()
-    if c.config.history_cache && c.frames[0].loader != loader {
+/// The old documents of the page go; `loader` names the new one, and `who` it is shown to, if not as before.
+priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str, who: Option<net.Identity> = .None) {
+    let changing = who is .Some(w) && w.profile != c.config.profile
+    let spare = c.config.history_cache && !(p.host.view.arrival is .Reload | .Replace) && c.frames[0].loader != loader && c.parkable && !changing && !c.wanted(.Fetch) && p.can_park()
+    // With another identity coming, the old document has to say its last words first.
+    if c.config.history_cache && c.frames[0].loader != loader || changing {
         if spare { p.transition("pagehide", true) } else { p.depart() }
         runtime_events(mut c, mut p)
         publish_storage(mut c, mut p)
@@ -153,6 +158,7 @@ priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str) {
     c.emit(.Runtime, "Runtime.executionContextsCleared", "{}")
     c.frames.truncate(1)
     p.host.enter(p.top)
+    if who is .Some(w) { take_profile(mut c, mut p, w.clone()) }
     let old = c.frames[0].loader.clone()
     let keep = spare && p.can_park()
     if c.restoring {
@@ -190,11 +196,12 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
             }
             p.host.io.send(.Cancel(net.ReqId { raw: nav.req }))
             let req = net.Request { url: to.clone(), dest: .Document, mode: .Navigate, stream: true, referrer: nav.referrer.clone(), redirect: .Manual }
+            req.who = nav.who.clone()
             if c.net.reqs.get_view(nav.req) is .Some(previous) {
                 redirect_upload(mut req, previous.req, head.status)
             }
             let id = p.host.start_control_navigation(move req)
-            c.nav = .Some(Nav { req: id.raw, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd })
+            c.nav = .Some(Nav { req: id.raw, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, who: nav.who.clone() })
             return
         }
         nav_failed(mut c, mut p, "net::ERR_TOO_MANY_REDIRECTS")
@@ -223,7 +230,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     // Events of this response that wait in the backlog must survive the change of documents.
     let backlog = std.mem.take(mut p.host.backlog)
     let get = c.net.reqs.get_view(nav.req) is .Some(r) && r.req.method == "GET"
-    replace_document(mut c, mut p, nav.url, nav.loader)
+    replace_document(mut c, mut p, nav.url, nav.loader, nav.who.clone())
     c.parkable = get && head.status == 200 && (nav.url.starts_with("https://") || nav.url.starts_with("http://"))
     p.host.view.phase = .Requested
     p.host.view.referrer = nav.referrer.clone()
@@ -277,6 +284,8 @@ priv struct Nav {
     session: u32
     cmd: i64
     hops: u32 = 0
+    /// The identity it is asked with, when that is about to change.
+    who: Option<net.Identity> = .None
 }
 
 pub fn Cdp.lifecycle(mut c: Cdp, frame: u32, name: str) {
@@ -426,7 +435,7 @@ priv fn share_page_storage(mut c:Cdp,mut p:web.Page) {
     if p.host.tools.cookies_dirty {
         p.host.tools.cookies_dirty = false
         let all = p.all_cookies()
-        c.tell_front("{\"op\":\"cookies\",\"list\":${cookies_json(all)}}")
+        c.tell_front("{\"op\":\"cookies\",\"profile\":${q(p.host.tools.profile)},\"list\":${cookies_json(all)}}")
     }
 
 }

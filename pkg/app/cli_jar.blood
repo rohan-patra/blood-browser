@@ -1,0 +1,35 @@
+/// The file of `--cookie-jar`. The cookies of no profile are a list, as before there were profiles;
+/// a file that also has a profile's is an object with that list and each profile's by name.
+namespace app
+
+priv fn jar_list(v: std.json.Value) -> Option<Vec<net.Cookie>> {
+    if !v.is_array() { return .None }
+    let .Ok(list) = try std.json.decode_bytes<Vec<net.Cookie>>(std.bytes.of_str(v.encode())) else { return .None }
+    .Some(move list)
+}
+
+/// Each profile's cookies, "" being none.
+priv fn read_jar_file(bytes: Vec<u8>) -> Option<Map<str, Vec<net.Cookie>>> {
+    let v = std.json.decode_value_bytes(bytes, 32) ?? return .None
+    let out: Map<str, Vec<net.Cookie>> = Map.new()
+    if v.is_array() {
+        out.insert("", jar_list(v)?)
+        return .Some(move out)
+    }
+    if !v.is_object() { return .None }
+    let named = j_at(v, "profiles")
+    if !named.is_object() { return .None }
+    for name in j_keys(named) { out.insert(name.clone(), jar_list(j_at(named, name))?) }
+    out.insert("", jar_list(j_at(v, "cookies"))?)
+    .Some(move out)
+}
+
+priv fn jar_file(lists: Map<str, Vec<net.Cookie>>) -> str {
+    let plain: Vec<net.Cookie> = []
+    if lists.get_view("") is .Some(list) { plain = list.to_owned() }
+    let none = std.json.encode<Vec<net.Cookie>>(plain)
+    let named: Vec<str> = []
+    lists.for_each { name, list => if !name.is_empty() && !list.is_empty() { named.push("${q(name)}:${std.json.encode<Vec<net.Cookie>>(list.clone())}") } }
+    if named.is_empty() { return none }
+    "{\"cookies\":$none,\"profiles\":{${std.text.join(named, ",")}}}"
+}

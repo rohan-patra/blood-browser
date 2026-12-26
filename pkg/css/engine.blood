@@ -27,6 +27,14 @@ pub struct Resolved {
     priv vars: Map<str,Option<str>>
     priv tainted:Set<str> = Set.new()
 }
+
+@inline
+pub fn Resolved.value_view(r: Resolved, p: u16) -> Option<view Val> from { r } { r.props.get_view(p) }
+
+pub fn Resolved.keys_view(r: Resolved) -> [u16] { r.props.keys_view() }
+
+pub fn Resolved.parent_id(r: Resolved) -> u32 { r.parent }
+
 pub struct Engine {
     /// Only the extractors will read these styles: no script, layout or paint may, now or later. See reader.blood.
     pub reader: bool = false

@@ -490,6 +490,7 @@ priv fn H2.head(mut h: H2, mut out: std.bytes.Bytes) -> Option<H2Event> fails { 
     let fields: Vec<http.H2Field> = match move read {
         .Ok(f) => f
         .Err(.Compression) => fail h.fault(H2_COMPRESSION, "a header block is malformed", mut out)
+        .Err(.WorkLimit) => fail h.fault(H2_CALM, "a header block takes too much work", mut out)
         .Err(.ListTooLarge) => return if block.promised != 0 || h.find(id) is .None { .None } else { h.broken(id, H2_CANCEL, "the response headers are too large", mut out)? }
     }
     if block.promised != 0 { return .None }

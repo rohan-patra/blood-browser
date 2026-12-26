@@ -34,7 +34,7 @@ priv fn create_driver_user(mut f: Front, d: u64, v: std.json.Value) -> str needs
             fail wd_error("unsupported operation","Remote clients cannot override the configured proxy")
         }
     }
-    if v.get_view("blood:profile").is_some() { page.profile = driver_profile_name(j_at(v,"blood:profile"))? }
+    if j_has(v,"blood:profile") { page.profile = driver_profile_name(j_at(v,"blood:profile"))? }
     if f.drivers[d].contexts.len() >= 32 { fail wd_error("unknown error","Context limit") }
     let id = hex_id()
     if id == "" { fail wd_error("unknown error","Random source unavailable") }

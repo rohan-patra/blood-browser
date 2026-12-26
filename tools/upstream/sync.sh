@@ -49,6 +49,7 @@ if test -n "$left"; then
     echo "$left" | sed 's/^/  /' >&2
     exit 1
 fi
+python3 tools/upstream/rename_html.py
 python3 tools/idl/gen.py
 if command -v go >/dev/null && test -f third_party/tls-client/go.mod; then tools/profiles/generate.sh
 else echo 'Profiles not regenerated: that needs Go and the tls-client submodule.' >&2; fi
