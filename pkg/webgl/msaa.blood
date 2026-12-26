@@ -44,9 +44,15 @@ priv fn snapped(v: f32) -> i64 { (std.num.max(-4194304.0f32,std.num.min(4194304.
 /// Which of the four samples of a pixel `alpha` and the sample coverage setting leave.
 priv fn sample_mask(s: State, alpha: f32) -> u32 {
     let mask: u32 = 15
-    if s.alpha_coverage { mask = (1u32 << (clamp(alpha)*4.0+0.5).to_u32())-1 }
+    // SwiftShader takes one more sample at each of these alphas.
+    if s.alpha_coverage {
+        let n: u32 = 0
+        for step in [0.2f32,0.4,0.6,0.8] { if alpha >= step { n += 1 } }
+        mask = (1u32 << n)-1
+    }
+    // A sample coverage counts whole samples only.
     if s.sample_coverage {
-        let first = (1u32 << (s.coverage*4.0+0.5).to_u32())-1
+        let first = (1u32 << (s.coverage*4.0).floor().to_u32())-1
         mask &= if s.invert { 15 & ~first } else { first }
     }
     mask

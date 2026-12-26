@@ -220,3 +220,15 @@ test "a call past the deadline stops before the work is done" {
     let .Bytes(px) = execute(mut g,"readPixels",read) else { assert false; return }
     assert px[0] == 0
 }
+
+test "sample coverage and alpha to coverage leave the samples Chrome's do" {
+    let covered = State { sample_coverage:true,coverage:0.15 }
+    assert sample_mask(covered,1.0) == 0
+    covered.invert = true
+    assert sample_mask(covered,1.0) == 15
+    covered.coverage = 0.74
+    assert sample_mask(covered,1.0) == 12
+    let alpha = State { alpha_coverage:true }
+    assert sample_mask(alpha,0.15) == 0 && sample_mask(alpha,0.2) == 1 && sample_mask(alpha,0.4) == 3
+    assert sample_mask(alpha,0.6) == 7 && sample_mask(alpha,0.79) == 7 && sample_mask(alpha,0.8) == 15
+}
