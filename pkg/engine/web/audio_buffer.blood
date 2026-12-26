@@ -97,17 +97,14 @@ pub fn audio_decode(mut rt: js.Runtime, context: Handle, data: js.Value, success
         rt.reject(promise, e)
         return promise
     }
-    let bytes: Vec<u8> = []
+    let copy = js.UNDEFINED
     if taken is .Some((index, off, len)) {
-        if len <= AUDIO_MAX_ENCODED {
-            // The copy and its own buffer, while the page's is still there.
-            rt.room(len * 2)?
-            rt.charge(len)
-            bytes = Vec.with_capacity(len)
-            for i in 0..len { bytes.push(rt.buffers[index.to_u64()][off + i]) }
-        }
+        // Too much to decode is kept as nothing, which the task refuses.
+        let kept = if len <= AUDIO_MAX_ENCODED { len } else { 0 }
+        // While the page's is still there.
+        rt.room(kept)?
+        copy = js.platform_copy_polled(mut rt, index, off, kept)?
     }
-    let copy = js.platform_buffer(mut rt, bytes[0..])?
     js.platform_detach(mut rt, data)
     let wrapper = wrap_base_audio_context(mut rt, context)
     let state: [js.Value; 5] = [wrapper, copy, promise, success, error]
@@ -170,7 +167,14 @@ priv fn audio_decode_buffer(mut rt: js.Runtime, data: js.Value, rate: f64) -> Ha
         }
         if limit > 0 {
             rt.room(bytes)?
-            pcm = webaudio.decode_audio(rt.buffers[index.to_u64()][off..off + len], limit)
+            match move webaudio.wav_decode_start(rt.buffers[index.to_u64()][off..off + len], limit) {
+                .Some(started) => {
+                    let wav = move started
+                    while wav.step(rt.buffers[index.to_u64()][off..off + len], AUDIO_DECODE_CHUNK) { rt.poll()? }
+                    pcm = .Some(wav.finish())
+                }
+                .None => { pcm = webaudio.decode_audio(rt.buffers[index.to_u64()][off..off + len], limit) }
+            }
         }
     }
     rt.poll()?

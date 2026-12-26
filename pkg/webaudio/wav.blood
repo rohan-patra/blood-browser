@@ -123,33 +123,69 @@ priv fn wav_layout(data: [u8]) -> Option<WavLayout> {
     .None
 }
 
-priv fn decode_wav(data: [u8], max_samples: u64) -> Option<Pcm> {
+/// A WAV file decoded a piece at a time, so that the caller can look at the clock between pieces.
+pub struct WavDecode {
+    body: u64,
+    float: bool,
+    bits: u64,
+    channels: u64,
+    frames: u64,
+    rate: u32,
+    planes: Vec<Vec<f32>> = [],
+}
+
+/// `None` as `decode_audio` gives it, or for a file that isn't WAV.
+pub fn wav_decode_start(data: [u8], max_samples: u64) -> Option<WavDecode> {
+    if data.len() < 12 || !tag(data, 0, b"RIFF") || !tag(data, 8, b"WAVE") { return .None }
     let w = match wav_layout(data) { .Some(w) => w, .None => return .None }
     let channels = w.channels
-    let bits = w.bits
-    let width = bits / 8
-    let frames = w.have / (width * channels)
+    let frames = w.have / (w.bits / 8 * channels)
     if frames == 0 || frames > max_samples / channels { return .None }
-    let planes = empty(channels, frames)
-    for c in 0..channels {
-        for i in 0..frames {
-            let p = w.body + (i * channels + c) * width
-            planes[c][i] = if w.float && bits == 32 {
-                std.f32.from_bits(std.bytes.load_u32_le(data, p))
-            } else if w.float {
-                std.f64.from_bits(std.bytes.load_u64_le(data, p)).to_f32()
-            } else if bits == 8 {
-                from_u8(data[p].to_u64())
-            } else if bits == 16 {
-                from_s16(signed(le16(data, p), 16))
-            } else if bits == 24 {
-                from_s32(signed((data[p].to_u64() << 8) | (le16(data, p + 1) << 16), 32))
-            } else {
-                from_s32(signed(le32(data, p), 32))
-            }
-        }
+    .Some(WavDecode { body: w.body, float: w.float, bits: w.bits, channels, frames, rate: w.rate.to_u32() })
+}
+
+/// Decodes up to `n` more samples of one channel of `data`, the file it was started on. False once
+/// they are all there.
+pub fn WavDecode.step(mut d: WavDecode, data: [u8], n: u64) -> bool {
+    let c = d.planes.len()
+    if c == 0 || d.planes[c - 1].len() == d.frames {
+        if c == d.channels { return false }
+        d.planes.push(Vec.with_capacity(d.frames))
+        c += 1
     }
-    .Some(Pcm { rate: w.rate.to_u32(), channels: planes })
+    let width = d.bits / 8
+    let from = d.planes[c - 1].len()
+    for i in from..from + std.num.min(n, d.frames - from) {
+        let p = d.body + (i * d.channels + c - 1) * width
+        let x = if d.float && d.bits == 32 {
+            std.f32.from_bits(std.bytes.load_u32_le(data, p))
+        } else if d.float {
+            std.f64.from_bits(std.bytes.load_u64_le(data, p)).to_f32()
+        } else if d.bits == 8 {
+            from_u8(data[p].to_u64())
+        } else if d.bits == 16 {
+            from_s16(signed(le16(data, p), 16))
+        } else if d.bits == 24 {
+            from_s32(signed((data[p].to_u64() << 8) | (le16(data, p + 1) << 16), 32))
+        } else {
+            from_s32(signed(le32(data, p), 32))
+        }
+        d.planes[c - 1].push(x)
+    }
+    true
+}
+
+pub fn WavDecode.finish(move d: WavDecode) -> Pcm { Pcm { rate: d.rate, channels: move d.planes } }
+
+priv fn decode_wav(data: [u8], max_samples: u64) -> Option<Pcm> {
+    match move wav_decode_start(data, max_samples) {
+        .Some(started) => {
+            let wav = move started
+            while wav.step(data, 65536) {}
+            .Some(wav.finish())
+        }
+        .None => .None,
+    }
 }
 
 priv fn decode_flac(data: [u8], max_samples: u64) -> Option<Pcm> {

@@ -1,0 +1,20 @@
+namespace js
+
+priv const COPY_STEP: u64 = 65536
+
+/// An ArrayBuffer holding a copy of `len` bytes of backing store `from`. A large one takes long
+/// enough that the time limit is looked at on the way.
+pub fn platform_copy_polled(mut rt: Runtime, from: u32, off: u64, len: u64) -> Value fails { Throw } {
+    let buf = new_buffer(mut rt, rt.proto(P_ARRAY_BUFFER), len, UNDEFINED, false)?
+    let to = rt.hidden(buf, 0).ix()
+    let at: u64 = 0
+    while at < len {
+        rt.poll()?
+        let n = std.num.min(COPY_STEP, len - at)
+        let into = std.mem.take(mut rt.buffers[to])
+        into.copy_from_slice(at, rt.buffers[from.to_u64()], off + at, n)
+        rt.buffers[to] = move into
+        at += n
+    }
+    buf
+}

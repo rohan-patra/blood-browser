@@ -97,6 +97,25 @@ setTimeout(() => new OfflineAudioContext(1, 128, 768000).decodeAudioData(w.buffe
     assert took < 2000
 }
 
+test "decodeAudioData stops at the time limit while it copies and reads plain PCM" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    // 32 MiB of 8-bit samples at the context's own rate: nothing to convert.
+    audio_load(mut p, "var done = false;
+const n = 1 << 25, w = new Uint8Array(44 + n), v = new DataView(w.buffer);
+const tag = (at, s) => { for (let i = 0; i < 4; i++) w[at + i] = s.charCodeAt(i) };
+tag(0, 'RIFF'); v.setUint32(4, 36 + n, true); tag(8, 'WAVE'); tag(12, 'fmt '); v.setUint32(16, 16, true);
+v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 48000, true); v.setUint32(28, 48000, true);
+v.setUint16(32, 1, true); v.setUint16(34, 8, true); tag(36, 'data'); v.setUint32(40, n, true);
+setTimeout(() => new OfflineAudioContext(1, 128, 48000).decodeAudioData(w.buffer).then(() => done = true), 20); 1")?
+    let began = std.perf.now_ns()
+    p.wait(.Function("done"), 100) catch { LoadError { .. } => {} }
+    let took = (std.perf.now_ns() - began) / 1000000
+    assert p.evaluate("done")? == "false"
+    // Reading it all first took 700 ms in a test build.
+    assert took < 350
+}
+
 test "a wave shaper's curve counts towards its context, once" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
