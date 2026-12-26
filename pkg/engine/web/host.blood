@@ -442,6 +442,8 @@ pub linear struct Host {
     /// How agent clusters of each origin are keyed in this group: the first document decides.
     pub clusters: Map<str, bool> = Map.new()
     pub loads: Map<u64, Pending>
+    /// The icon asked for, by request and address, until the page asks its server for more.
+    pub icon: Option<(u64, str)> = .None
     /// Requests still running, and when that number last changed, for network idle.
     pub active: u32
     pub quiet_since: u64

@@ -327,6 +327,24 @@ test "a profile asks for the page's icon once it has loaded" {
     assert icons_asked(false, "<p>x")?.is_empty()
 }
 
+test "a profile's page asks for its icon after what a pageshow handler asks for, and gives way to more" {
+    let asked = icons_asked(true, "<script>onpageshow = () => fetch('/shown')</script>")?
+    assert asked == "https://a.test/shown https://a.test/favicon.ico "
+}
+
+test "a profile's page gives up a pending icon when it asks the same server for more" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<p>x", "https://a.test/")
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate("fetch('https://b.test/elsewhere'); 1")?
+    assert p.host.icon is .Some(_)
+    let _ = p.evaluate("fetch('/more'); 1")?
+    assert p.host.icon is .None
+}
+
 test "a profile's decodingInfo answers as Chrome does where canPlayType agrees" {
     let script = "var out; var ask = (type, contentType) => navigator.mediaCapabilities.decodingInfo({ type, [contentType.slice(0, 5)]: { contentType, width: 640, height: 360, bitrate: 1, framerate: 30 } }).then(i => [i.supported, i.smooth, i.powerEfficient].map(Number).join('')); Promise.all([ask('file', 'audio/mpeg'), ask('file', 'video/webm; codecs=vp8'), ask('media-source', 'video/mp4; codecs=avc1.42E01E'), ask('media-source', 'audio/mpeg'), ask('file', 'audio/ogg; codecs=vorbis'), ask('media-source', 'audio/ogg; codecs=vorbis'), ask('file', 'video/mp4'), ask('file', 'video/webm; codecs=vp9'), ask('file', 'video/webm; codecs=opus'), ask('file', 'video/ogg; codecs=theora'), ask('webrtc', 'audio/mpeg')]).then(a => out = a.join())"
     assert profile_page(true, script)? == "\"111,110,110,111,111,000,000,000,000,000,000\""

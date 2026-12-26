@@ -289,7 +289,7 @@ pub fn Window_set_opener(mut rt: js.Runtime, v: js.Value) {
     rt.define(rt.global(), k, v)
 }
 
-priv fn same_origin_url(a: str, b: str) -> bool {
+fn same_origin_url(a: str, b: str) -> bool {
     let x = std.url.parse(a) catch { std.Malformed { .. } => return false }
     let y = std.url.parse(b) catch { std.Malformed { .. } => return false }
     x.origin() == y.origin()

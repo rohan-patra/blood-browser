@@ -315,7 +315,6 @@ priv fn script_tasks(mut p: Page) -> bool {
                 p.host.platform.realm.timing.load_end = elapsed_ms(p.host)
                 if p.host.platform.realm.timing.largest_wanted { p.host.request_frame(0.0) }
                 if p.host.o.timings && p.host.at == 0 { p.host.scheduler.load_stamp = now() }
-                ask_for_icon(mut p.host)
             }
             if p.host.view.parent != NO_SLOT {
                 let child = p.host.at
@@ -329,6 +328,8 @@ priv fn script_tasks(mut p: Page) -> bool {
             // and the frame element's load, before releasing the parent.
             if !p.host.view.retired && p.host.view.scripts.opens == opens {
                 fire(mut p, "pageshow", base.NO_NODE)
+                // After what the page asks for there, as in Chrome.
+                ask_for_icon(mut p.host)
             }
             if p.host.view.parent != NO_SLOT { left_frame(mut p.host) }
             changed = true
