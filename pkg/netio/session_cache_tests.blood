@@ -22,6 +22,10 @@ test "request hints reorder queued work but not the document" {
     let high = Request { url: "https://example.test/y", dest: .Image, priority: .High }
     assert request_rank(low) > request_rank(high)
     assert request_rank(high) > request_rank(Request { url: "https://example.test/", dest: .Document })
+    // Chrome gives a fetch and a hurried one the same urgency, so the earlier goes first.
+    let who = Option.Some(Identity { profile: "chrome" })
+    assert request_rank(Request { url: "https://example.test/", dest: .Fetch, who: who.clone() }) ==
+        request_rank(Request { url: "https://example.test/", dest: .Fetch, priority: .High, who: move who })
 }
 
 test "debugger fulfillment retains only exposed script headers" {

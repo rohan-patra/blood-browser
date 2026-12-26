@@ -200,7 +200,7 @@ priv fn ask_for_icon(mut h: Host) {
     h.stamp_security(mut req)
     h.stamp_hints(mut req)
     // Not one of `h.loads`: the loader drops events it doesn't know.
-    let _ = h.io.start(move req)
+    h.view.icon = .Some(h.io.start(move req))
 }
 
 /// A resource hint starts network work but doesn't itself delay load.

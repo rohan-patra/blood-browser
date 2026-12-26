@@ -191,17 +191,16 @@ pub fn H2.request(mut h: H2, urgency: u8, fields: Vec<http.H2Field>, end: bool, 
         http.hpack_encode_stateless(fields, mut b)
     } else { h.encoder[0].encode(fields, mut b) }
     let weight = H2_WEIGHTS[std.num.min(urgency, 4).to_u64()]
-    // Exclusive, on stream 0 unless another is at least as urgent.
-    let ranked = !h.encoder.is_empty()
-    let depends = 0x8000_0000u32
-    let least = 255u8
-    for s in h.streams {
-        if s.weight >= weight && s.weight <= least { depends = s.id | 0x8000_0000; least = s.weight }
-    }
     let at: u64 = 0
     while true {
         let lead = std.bytes.Bytes.new()
-        if at == 0 && ranked {
+        if at == 0 && !h.encoder.is_empty() {
+            // Exclusive, on stream 0 unless another is at least as urgent.
+            let depends = 0x8000_0000u32
+            let least = 255u8
+            for s in h.streams {
+                if s.weight >= weight && s.weight <= least { depends = s.id | 0x8000_0000; least = s.weight }
+            }
             h2_put_u32(mut lead, depends)
             lead.push_byte(weight)
         }

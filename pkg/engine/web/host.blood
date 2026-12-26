@@ -222,6 +222,8 @@ pub struct View {
     pub no_popups: bool = false
     pub free_popups: bool = false
     pub retired: bool = false
+    /// The request for its icon, cancelled when it goes.
+    pub icon: Option<net.ReqId> = .None
     pub redirects: u32 = 0
     pub depth: u32 = 0
     /// Client hints: client_hints.blood.

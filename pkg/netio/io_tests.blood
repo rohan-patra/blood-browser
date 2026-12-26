@@ -92,6 +92,25 @@ test "an HTTP/2 connection with no stream to spare gives the one an icon holds t
                 io.groups[0].proto = .H2
                 io.dispatch(0)
                 assert io.ids.get_cloned(1) is .Some(icon) && io.jobs[icon].phase == .Sent
+                // Another icon waits its turn.
+                io.job_start(net.ReqId { raw: 3 }, net.Request { url: url.clone(), yields: true })
+                io.dispatch(0)
+                assert io.ids.get_cloned(1) is .Some(_)
+                // Another profile's connection is out of streams: the icon's would be no use to it.
+                let other = net.Identity { profile: "other" }
+                io.job_start(net.ReqId { raw: 4 }, net.Request { url: url.clone(), who: .Some(other.clone()) })
+                io.dispatch(0)
+                let second = H2.open(65_535, 65_535, mut out)
+                at = 0
+                let _ = try second.receive(b"\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x01", mut at, mut out)
+                io.conns[1].h2.push(move second)
+                io.conns[1].stage = .Ready
+                io.dispatch(0)
+                io.job_start(net.ReqId { raw: 5 }, net.Request { url: url.clone(), who: .Some(move other) })
+                io.dispatch(0)
+                assert io.ids.get_cloned(1) is .Some(_) && io.ids.get_cloned(4) is .Some(_)
+                assert io.ids.get_cloned(5) is .Some(queued) && io.jobs[queued].phase != .Sent
+                if io.ids.get_cloned(5) is .Some(waiting) { io.job_fail(waiting, .Aborted, "cancelled") }
                 io.job_start(net.ReqId { raw: 2 }, net.Request { url: url.clone() })
                 io.dispatch(0)
                 assert io.ids.get_cloned(1) is .None

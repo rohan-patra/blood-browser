@@ -83,6 +83,7 @@ pub fn Page.park_history(mut p: Page, loader: str, url: str) -> bool {
     let how = p.host.view.arrival
     let from = p.host.doc.url.clone()
     mark_cached(mut p.host, loader)
+    if p.host.view.icon is .Some(id) { p.host.io.cancel(id) }
     switch_host(mut p.host, mut fresh)
     p.host.journals = fresh.journals.clone()
     journal_reset(mut p.host, 0, 0)

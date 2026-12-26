@@ -327,6 +327,20 @@ test "a profile asks for the page's icon once it has loaded" {
     assert icons_asked(false, "<p>x")?.is_empty()
 }
 
+test "a page's icon request goes when its document does" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    p.host.io.tap.mode = .Hold
+    for keep in [false, true] {
+        let _ = p.set_content("<p>x", "https://a.test/page")
+        p.wait(.Load, 1000)?
+        assert p.host.io.tap.held.len() == 1
+        if keep { assert p.park_history("first", "https://a.test/next") } else { p.fresh_document("https://a.test/next") }
+        assert p.host.io.tap.held.is_empty()
+    }
+}
+
 test "a profile's page asks for its icon after what a pageshow handler asks for" {
     let asked = icons_asked(true, "<script>onpageshow = () => fetch('/shown')</script>")?
     assert asked == "https://a.test/shown https://a.test/favicon.ico "
