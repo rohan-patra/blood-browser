@@ -325,7 +325,8 @@ priv fn network_idle(mut p: Page, until: u64, limit: u32) fails { LoadError } {
 priv fn timer_burst(h: Host, at: u64) -> bool {
     if !h.view.scripts.loaded || h.unsettled { return false }
     for a in h.scheduler.alarms {
-        if a.doc == h.at && a.kind is .Timer && a.at <= at { return true }
+        // A chain of zero timers is held to 4 ms apart, and is a burst all the same.
+        if a.doc == h.at && a.kind is .Timer && a.at <= at + 4_000_000 { return true }
     }
     false
 }

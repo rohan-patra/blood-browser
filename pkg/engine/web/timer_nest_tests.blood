@@ -1,0 +1,37 @@
+namespace web
+
+// Which of two timers fires first tells whether the second was held: set a 3 ms one and then a
+// zero one, and the zero one wins ("yx") unless both wait 4 ms ("xy"). No clock is read.
+test "a timer more than five timers deep waits 4 ms at the least" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("""
+        <!doctype html><script>
+        const probe = () => new Promise(done => {
+            let s = ''; setTimeout(() => { s += 'x'; if (s.length == 2) done(s) }, 3)
+            setTimeout(() => { s += 'y'; if (s.length == 2) done(s) }, 0)
+        })
+        // `run` is called in the task of the `depth`th timer of a chain.
+        const at = (depth, run) => new Promise(done => {
+            const step = n => n == depth ? run().then(done) : setTimeout(step, 0, n + 1)
+            step(0)
+        })
+        const posted = () => new Promise(done => {
+            onmessage = () => probe().then(done); postMessage(0, '*')
+        })
+        const rounds = n => new Promise(done => {
+            let i = 0; const h = setInterval(() => { if (++i == n) { clearInterval(h); probe().then(done) } }, 0)
+        })
+        </script>
+        """, "https://example.test/")
+    // Each call starts from no timer at all.
+    for (code, want) in [("probe()", "yx"), ("at(5,probe)", "yx"), ("at(6,probe)", "xy"), ("at(9,probe)", "xy"),
+        // Microtasks stay at their task's depth; a message starts again from nothing.
+        ("at(8,()=>Promise.resolve().then(probe))", "xy"), ("at(8,posted)", "yx"),
+        // Every round of an interval is one deeper.
+        ("rounds(5)", "yx"), ("rounds(8)", "xy")] {
+        assert p.evaluate(code)? == "\"$want\""
+    }
+    // And a deep interval's own rounds are held apart.
+    assert p.evaluate("new Promise(done=>{const t=[]; const h=setInterval(()=>{t.push(performance.now()); if(t.length==12){clearInterval(h); done(t.slice(6).every((v,i)=>v-t[5+i]>3.5))}},0)})")? == "true"
+}

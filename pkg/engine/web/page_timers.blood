@@ -1,7 +1,7 @@
 /// The JS function and arguments of a timer stay rooted across tasks.
 namespace web
 
-pub struct Timer { pub ours: bool = false, pub timeout: u64 = std.u64.MAX, pub fn_root: js.Root, pub args: Vec<js.Root>, pub repeat: bool, pub kind: Callback }
+pub struct Timer { pub ours: bool = false, priv level: u32 = 0, pub timeout: u64 = std.u64.MAX, pub fn_root: js.Root, pub args: Vec<js.Root>, pub repeat: bool, pub kind: Callback }
 priv fn install_loop(mut rt: js.Runtime, doc: js.Value) {
     let m = rt.add_mod(js.NativeMod { f: loop_call })
     let g = rt.global()
@@ -48,6 +48,9 @@ priv fn loop_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails {
         f = rt.str(text)
     }
     let delay = if kind is .Timer && a.argc > 1 { rt.to_number(rt.arg(a, 1))?.to_u32() } else { 0 }
+    // HTML's rule, as Chrome has it: a timer set more than five timers deep waits 4 ms at the least.
+    let level = rt.host.scheduler.level
+    if kind is .Timer && level > NEST_FREE && delay < 4 { delay = 4 }
     let args: Vec<js.Root> = []
     if kind is .Timer && a.argc > 2 {
         for i in 2..a.argc { args.push(rt.root(rt.arg(a, i))) }
@@ -56,7 +59,7 @@ priv fn loop_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails {
     rt.host.scheduler.next = rt.host.scheduler.next.wrapping_add(1)
     let handle = rt.host.scheduler.next
     let repeat = id == 2
-    rt.host.view.scripts.callbacks.insert(handle, Timer { fn_root, args, repeat, kind })
+    rt.host.view.scripts.callbacks.insert(handle, Timer { level: std.num.min(level, NEST_FREE) + 1, fn_root, args, repeat, kind })
     rt.host.schedule(kind, handle, delay, repeat)
     js.Value.num(handle.to_f64())
 }
@@ -69,6 +72,9 @@ pub fn run_later(mut rt: js.Runtime, f: js.Value) {
     rt.host.view.scripts.callbacks.insert(handle, Timer { ours: true, fn_root, args: [], repeat: false, kind: .Timer })
     rt.host.schedule(.Timer, handle, 0, false)
 }
+
+/// How deep timers may set timers before the shortest ones are held to 4 ms.
+const NEST_FREE: u32 = 5
 
 priv fn release_timer(mut rt: js.Runtime, handle: u32) {
     if rt.host.view.scripts.callbacks.remove(handle) is .Some(t) {
@@ -83,7 +89,16 @@ priv fn timer_call(mut rt: js.Runtime, kind: Callback, handle: u32, stamp: f64) 
     let f = rt.rooted(t.fn_root)
     let args: Vec<js.Value> = []
     for arg in t.args { args.push(rt.rooted(arg)) }
-    if !t.repeat { release_timer(mut rt, handle) }
+    let repeat = t.repeat
+    let level = t.level
+    // What this task and its microtasks set is one level further down. Each round of an interval is too.
+    if kind is .Timer && !t.ours {
+        rt.host.scheduler.level = level
+        if repeat && level <= NEST_FREE && rt.host.view.scripts.callbacks.index_of_opt(handle) is .Some(i) {
+            rt.host.view.scripts.callbacks.with_value_mut(i, { mut again => again.level += 1 })
+        }
+    }
+    if !repeat { release_timer(mut rt, handle) }
     // While a client keeps scripts off, intervals go on without being called, and a timeout is lost.
     // Those of a client's own world still run.
     if rt.host.tools.scripts_off && (!rt.worlds || !rt.is_callable(f) || js.target_realm(mut rt, f)? == 0) { return }

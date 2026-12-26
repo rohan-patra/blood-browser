@@ -56,6 +56,8 @@ pub struct Scheduler {
     /// When the last frame of a document ended and what the engine's own part of it took, in ns.
     priv frames: Map<u32,(u64,u64)> = Map.new()
     priv checking: bool = false
+    /// The timer nesting level of the task that runs, 0 for one that no timer is behind.
+    priv level: u32 = 0
     priv turn: u64 = 0
     priv network_burst: bool = false
     priv data_activity: u64 = 0
@@ -237,6 +239,7 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
     }
     tell_leaving(mut p)
     checkpoint(mut p)
+    if !p.host.scheduler.checking { p.host.scheduler.level = 0 }
     success
 }
 
@@ -342,6 +345,7 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         return 0
     }
     if a.interval > 0 {
+        if a.interval < 4_000_000 && p.host.view.scripts.callbacks.get_view(handle) is .Some(c) && c.level > NEST_FREE { a.interval = 4_000_000 }
         a.at = t + a.interval
         a.rank = 0
         p.host.scheduler.alarms.push(move a)
