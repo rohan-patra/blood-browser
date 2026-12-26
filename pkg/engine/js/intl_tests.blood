@@ -172,3 +172,8 @@ test "Intl keeps changing the clocks after its built-in history ends" {
     let f = "(z,y,m)=>Intl.DateTimeFormat('en-GB',{timeZone:z,hour:'2-digit',minute:'2-digit'}).format(Date.UTC(y,m,15,12))"
     verify_script("let f=$f; ['America/New_York','Europe/Dublin','Australia/Lord_Howe'].map(z=>f(z,2050,0)+' '+f(z,2100,6)).join()","07:00 08:00,12:00 13:00,23:00 22:30")?
 }
+
+test "time zone names resolve as in Chrome" {
+    assert (zone_identifier("US/Eastern") ?? "") == "America/New_York" && (zone_identifier("Asia/Kolkata") ?? "") == "Asia/Calcutta"
+    for bad in ["america/new_york","US/pacific","posixrules","localtime","Etc/GMT+15","Not/A/Zone"] { assert zone_identifier(bad).is_none() }
+}

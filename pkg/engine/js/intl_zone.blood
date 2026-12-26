@@ -78,6 +78,22 @@ pub fn zone_spellings(name: str) -> Vec<str> {
     out
 }
 
+/// The identifier Chrome goes by for `name`, a link standing for its zone, or `None` for a name it
+/// refuses. Unlike `Intl`'s own `timeZone` option, case matters here.
+pub fn zone_identifier(name: str) -> Option<str> {
+    // These go by their own names, not their zones'.
+    if name == "UTC" || name == "GMT" || name == "EST5EDT" || name == "CST6CDT" || name == "MST7MDT" || name == "PST8PDT" { return .Some(base.own(name)) }
+    if name.starts_with("Etc/GMT+") || name.starts_with("Etc/GMT-") {
+        let n = std.num.parse_i64(name[8..]) ?? 99
+        if n > 0 && n <= (if name.byte(7) == '+' { 12 } else { 14 }) && name[8..] == "$n" { return .Some(base.own(name)) }
+    }
+    if ic_zone_link(std.text.ascii_lower_str(name)) is .Some(pair) {
+        return if pair.0 == name { .Some(pair.1.clone()) } else { .None }
+    }
+    if name.len() <= 80 { for t in IC_TIMEZONE.split(" ") { if t == name { return .Some(base.own(name)) } } }
+    .None
+}
+
 /// Minutes east of UTC that `GMT+10:00` and the like say, `None` for anything else.
 pub fn zone_offset(name: str) -> Option<i64> {
     if !name.starts_with("GMT") && !name.starts_with("UTC") && !name.starts_with("+") && !name.starts_with("-") { return .None }

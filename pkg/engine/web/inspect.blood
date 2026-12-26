@@ -333,7 +333,8 @@ priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
     .None
 }
 
-/// Use the time zone `name` from now on, "" for UTC. False when the system doesn't know it.
+/// Use the time zone `name` from now on, "" for UTC. False when there is no such zone. A link's name
+/// stands for its zone, as in Chrome.
 pub fn Page.set_zone(mut p: Page, name: str) -> bool {
     let zone = js.date.Zone.utc()
     let label = base.own(name)
@@ -346,10 +347,12 @@ pub fn Page.set_zone(mut p: Page, name: str) -> bool {
             label = "${if m < 0 { "-" } else { "+" }}${far / 600}${far / 60 % 10}:${far % 60 / 10}${far % 10}"
             zone = js.date.Zone.fixed(label, m)
         } else {
+            let id = js.zone_identifier(name) ?? return false
+            label = id.clone()
             let found = zone_file(mut p, name)
             if found is .None { for other in js.zone_spellings(name) { if found is .None { found = p.read_file("/usr/share/zoneinfo/$other") } } }
             let bytes = found ?? return false
-            let .Some(z) = js.date.Zone.parse(name, bytes) else { return false }
+            let .Some(z) = js.date.Zone.parse(id, bytes) else { return false }
             zone = z.clone()
         }
     }

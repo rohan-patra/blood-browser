@@ -73,7 +73,7 @@ def exercise(driver):
         for name, minutes in [('+03:30', -210), ('-07:42', 462), ('America/Buenos_Aires', 180), (None, 0)]:
             send('emulation.setTimezoneOverride', contexts=[main], timezone=name)
             assert evaluate(main, 'new Date(1577836800000).getTimezoneOffset()') == minutes
-        for bad in ['GMT+03:30', 'GMT-24:00', '+10:60', 'Not/A/Zone']:
+        for bad in ['GMT+03:30', 'GMT-24:00', '+10:60', 'Not/A/Zone', 'america/new_york', 'posixrules']:
             send('emulation.setTimezoneOverride', contexts=[main], timezone=bad, error='invalid argument')
             assert evaluate(main, 'new Date().getTimezoneOffset()') == 0
         send('emulation.setTimezoneOverride', contexts=[main], timezone=None)
