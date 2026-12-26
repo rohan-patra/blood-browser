@@ -345,13 +345,15 @@ priv fn proxy_keys(mut rt: Runtime, o: u32) -> Vec<Key> fails { Throw } {
     if p.far { return move out }
     let extend = rt.is_extensible(p.t.ix())?
     let target_keys = rt.own_keys(p.t.ix())?
+    let missing: Option<Key> = .None
     for k in target_keys {
         let d = rt.get_own(p.t.ix(), k)?
         let fixed = d is .Some(desc) && desc.flags & CONFIGURABLE == 0
-        if (fixed || !extend) && !seen.contains(k.bits) {
-            let name = rt.key_text(k)
-            fail rt.type_error("'ownKeys' on proxy: trap result did not include '$name'")
-        }
+        if missing is .None && (fixed || !extend) && !seen.contains(k.bits) { missing = .Some(k) }
+    }
+    if missing is .Some(k) {
+        let name = rt.key_text(k)
+        fail rt.type_error("'ownKeys' on proxy: trap result did not include '$name'")
     }
     if !extend && target_keys.len() != n { fail rt.type_error("'ownKeys' on proxy: trap returned extra keys but proxy target is non-extensible") }
     move out

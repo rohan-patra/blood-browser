@@ -124,7 +124,7 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
         1 => o
         5 => {
             let p = x
-            for _ in 0..100_000 {
+            for _ in 0..MAX_PROTO_WALK {
                 if !p.is_object() { return FALSE }
                 p = rt.proto_of(p.ix())?
                 if p == o { return TRUE }

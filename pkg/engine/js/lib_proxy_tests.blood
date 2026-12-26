@@ -20,4 +20,8 @@ test "proxy descriptor, call and key-list traps" {
     assert b.is_err()
     let c = try rt.eval_script("Reflect.defineProperty(new Proxy({}, {defineProperty(){return true}}),'x',{configurable:false})", "define.js")
     assert c.is_err()
+    // Every target key is described before a missing one throws.
+    assert rt.eval_script("var seen=[];try{Reflect.ownKeys(new Proxy(new Proxy(Object.freeze({a:1,b:2}),{getOwnPropertyDescriptor(t,k){seen.push(k);return Reflect.getOwnPropertyDescriptor(t,k)}}),{ownKeys:()=>[]}))}catch{}seen.join()==='a,b'", "missing.js")? == TRUE
+    // A chain of 100001 `getPrototypeOf` calls is within V8's limit.
+    assert rt.eval_script("var n=0,q=new Proxy({},{getPrototypeOf(){return ++n<100001?q:Object.prototype}});var a=q instanceof Object;n=0;a&&Object.prototype.isPrototypeOf(q)", "chain.js")? == TRUE
 }

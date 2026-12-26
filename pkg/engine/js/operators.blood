@@ -109,7 +109,7 @@ priv fn ordinary_instance(mut rt: Runtime, ctor: Value, x: Value, as_builtin: bo
     }
     let at = x
     // A proxy's `getPrototypeOf` can lead round for ever. V8 gives up with a RangeError.
-    for _ in 0..100_000 {
+    for _ in 0..MAX_PROTO_WALK {
         if !at.is_object() { return FALSE }
         at = rt.proto_of(at.ix())?
         if at == p { return TRUE }

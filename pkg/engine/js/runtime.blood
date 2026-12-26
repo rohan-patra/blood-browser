@@ -151,6 +151,8 @@ pub const FRAME_ENTRY: u32 = 1
 pub const FRAME_CONSTRUCT: u32 = 2
 /// Nesting that `JSON` and `structuredClone` follow.
 pub const MAX_DATA_NESTING: u32 = 1500
+/// How far `instanceof` and `isPrototypeOf` follow a chain: V8 gives up on a proxy's after 100 * 1024.
+pub const MAX_PROTO_WALK: u32 = 102_400
 
 /// The frame belongs to a generator or async function; `Frame.new_target` holds its object.
 pub const FRAME_RESUMED: u32 = 4
