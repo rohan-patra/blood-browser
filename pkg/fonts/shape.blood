@@ -57,7 +57,7 @@ priv fn shape_uncached(mut db:FontDb,text:str,f:FaceId,o:ShapeOptions,ok:bool) -
         let file = db.faces[i].file.to_u64()
         run.synth_bold = db.faces[i].synth_bold
         run.synth_italic = db.faces[i].synth_italic
-        shape_text(db.files[file].data, mut db.faces[i], mut db.buf, b, o, db.whole, mut run.glyphs)
+        shape_text(db.files[file].data, mut db.faces[i], mut db.buf, b, o, mut run.glyphs)
     } else {
         let i: u64 = 0
         while i < b.len() {
@@ -99,7 +99,7 @@ priv fn plan_for(d: [u8], mut face: Face, script: u32, lang: u32, o: ShapeOption
 }
 
 /// Glyphs of `text` in logical order, in px.
-priv fn shape_text(d: [u8], mut face: Face, mut buf: Buf, text: [u8], o: ShapeOptions, whole: bool, mut out: Vec<Glyph>) {
+priv fn shape_text(d: [u8], mut face: Face, mut buf: Buf, text: [u8], o: ShapeOptions, mut out: Vec<Glyph>) {
     if !face.font.shapeable {
         face.font.classes = read_classes(d, face.font)
         face.font.shapeable = true
@@ -114,7 +114,7 @@ priv fn shape_text(d: [u8], mut face: Face, mut buf: Buf, text: [u8], o: ShapeOp
         let p = plan_for(d, mut face, SC_LATN, lang, o, opts)
         if face.plans[p].ascii == .Unknown { study_ascii(d, mut face, mut buf, p) }
         if face.plans[p].ascii == .Yes {
-            if ascii_run(d, mut face, mut buf, p, text, k, design, whole, mut out) { return }
+            if ascii_run(d, mut face, mut buf, p, text, k, design, mut out) { return }
             out.clear()
         }
     }
@@ -125,7 +125,7 @@ priv fn shape_text(d: [u8], mut face: Face, mut buf: Buf, text: [u8], o: ShapeOp
         for i in 0..buf.items.len() {
             let g = buf.items[i]
             let q = buf.places[i]
-            let adv: f32 = if q.adv == 0.0 { 0.0 } else { whole_advance(scale_advance(q.nominal, k), scale_advance(q.adv - q.nominal, design), whole) }
+            let adv: f32 = if q.adv == 0.0 { 0.0 } else { scale_advance(q.nominal, k) + scale_advance(q.adv - q.nominal, design) }
             out.push(Glyph { id: g.id, cluster: g.cluster, advance: adv, dx: q.dx * design, dy: q.dy * design })
         }
         from = to
@@ -153,7 +153,7 @@ priv fn kin(a: u32, b: u32) -> bool {
 }
 
 /// The fast path. False when the text needs the long way after all.
-priv fn ascii_run(d: [u8], mut face: Face, mut buf: Buf, p: u64, text: [u8], k: f32, design: f32, whole: bool, mut out: Vec<Glyph>) -> bool {
+priv fn ascii_run(d: [u8], mut face: Face, mut buf: Buf, p: u64, text: [u8], k: f32, design: f32, mut out: Vec<Glyph>) -> bool {
     let n = text.len()
     if n == 0 { return true }
     let c = text[0].to_u64()
@@ -163,7 +163,6 @@ priv fn ascii_run(d: [u8], mut face: Face, mut buf: Buf, p: u64, text: [u8], k: 
         if next >= 128 { return false }
         let id = face.plans[p].table.glyph[c]
         let adv = scale_advance(face.plans[p].table.adv[c], k)
-        let kern: f32 = 0.0
         if id == SLOW_GLYPH { return false }
         if i + 1 < n {
             let e = face.plans[p].table.pair[c * 128 + next]
@@ -171,9 +170,9 @@ priv fn ascii_run(d: [u8], mut face: Face, mut buf: Buf, p: u64, text: [u8], k: 
                 if e == PAIR_NEW { e = learn_pair(d, mut face, mut buf, p, c, next) }
                 if e == PAIR_SLOW { return false }
             }
-            kern = scale_advance(e.to_f32(), design)
+            adv += scale_advance(e.to_f32(), design)
         }
-        out.push(Glyph { id: id.to_u32(), cluster: i.to_u32(), advance: whole_advance(adv, kern, whole), dx: 0.0, dy: 0.0 })
+        out.push(Glyph { id: id.to_u32(), cluster: i.to_u32(), advance: adv, dx: 0.0, dy: 0.0 })
         c = next
     }
     true

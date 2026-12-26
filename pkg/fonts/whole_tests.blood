@@ -1,8 +1,0 @@
-namespace fonts
-
-/// Widths as retail Chrome 159 on Linux gives them for Liberation Sans at 16px.
-test "whole advances are rounded before and after kerning" {
-    assert whole_advance(10.672, -1.1875, true) == 10.0
-    assert whole_advance(9.7708, -1.7813, true) == 8.0
-    assert whole_advance(10.672, -1.1875, false) == 10.672 - 1.1875
-}

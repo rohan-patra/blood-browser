@@ -116,7 +116,6 @@ pub fn Host.fonts_listed(mut h: Host, move files: Vec<net.FontFile>, move watch:
     if move (try h.font.previous.pop()) is .Ok(cached) {
         if hit {
             h.db = move cached.db
-            h.font_pixels()
             h.db.enter_document(h.at)
             h.db.set_fixed_family(h.o.fixed_font)
             h.font.files = move files
@@ -168,7 +167,6 @@ priv fn save_fonts(mut h: Host) {
     let db = fonts.FontDb.new()
     let _ = db.load_index(bytes, now)
     h.db = move db
-    h.font_pixels()
     h.db.enter_document(h.at)
     h.db.set_fixed_family(h.o.fixed_font)
     h.io.send(.SaveCache { name: FONT_CACHE, bytes: move bytes })
@@ -405,7 +403,6 @@ priv fn clear_web_fonts(mut h: Host) {
     for f in h.font.files { files.insert(f.path.clone(), (f.size, f.mtime)) }
     h.db = fonts.FontDb.new()
     let _ = h.db.load_index(bytes, files)
-    h.font_pixels()
     h.db.enter_document(h.at)
     h.db.set_fixed_family(h.o.fixed_font)
 }

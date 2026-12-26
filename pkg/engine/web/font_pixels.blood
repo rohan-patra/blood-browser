@@ -1,7 +1,0 @@
-namespace web
-
-/// Whether text is measured in whole pixels, as `fonts.FontDb.set_whole_advances` says. Again each
-/// time the page takes another font database.
-pub fn Host.font_pixels(mut h: Host) {
-    h.db.set_whole_advances(h.tools.browser && h.o.scale == 1.0)
-}
