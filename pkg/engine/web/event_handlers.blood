@@ -3,7 +3,7 @@ namespace web
 /// Body handler content attributes for window events have a Window receiver.
 priv fn window_handler(name: str) -> bool {
     match name {
-        "afterprint" | "beforeprint" | "beforeunload" | "blur" | "error" | "focus" | "hashchange" | "languagechange" |
+        "afterprint" | "beforeprint" | "beforeunload" | "blur" | "error" | "focus" | "gamepadconnected" | "gamepaddisconnected" | "hashchange" | "languagechange" |
         "load" | "message" | "messageerror" | "offline" | "online" | "pagehide" | "pagereveal" | "pageshow" | "pageswap" | "popstate" |
         "rejectionhandled" | "resize" | "scroll" | "storage" | "unhandledrejection" | "unload" => true
         _ => false
@@ -44,6 +44,8 @@ priv fn handler_source(h: Host, r: Ref, name: str, a: base.Atom) -> base.NodeId 
 /// original listener position across edits and .onclick assignments.
 priv fn sync_handler(mut rt: js.Runtime, r: Ref, name: str) {
     if rt.host.events.input.silent { return }
+    // Without a Chrome profile there are no gamepad handlers.
+    if !rt.host.tools.browser && name.starts_with("gamepad") { return }
     if name.is_empty() || name.len() > 64 || handler_target(rt.host.doc, r, name) != r { return }
     let key = "on$name"
     let .Some(a) = rt.host.doc.atoms.find(key) else { return }

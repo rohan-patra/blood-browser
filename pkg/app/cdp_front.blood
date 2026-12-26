@@ -61,6 +61,8 @@ priv struct Context {
 priv struct Target {
     /// Who its page is shown to, as the page last told: the opener's for a popup.
     profile: str = ""
+    /// The request of a navigation that brings another profile, and that profile.
+    arriving: Option<(str, str)> = .None
     /// Events of the blank document it began with that BiDi clients aren't told: 2 before its content is loaded, 1 after.
     begins: u8 = 0
     discard: bool = false
@@ -664,6 +666,21 @@ priv fn answered(mut s: Sess, body: [u8]) {
     if s.asked.find_index({ x => x == id }) is .Some(at) { let _ = try s.asked.remove(at) }
 }
 
+/// A message of a page process's own, from its window number `session`.
+priv fn page_said(mut f: Front, t: u64, session: u32, body: [u8]) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+    if f.targets.find_index({ x => x.live && (x.host ?? std.u64.MAX) == t && x.win == session }) is .Some(w) { page_control(mut f, w, body) }
+    else if session == 0 && f.targets[t].live { page_control(mut f, t, body) }
+    // What a window wrote as it closed is its context's all the same.
+    else if keeps_state(body) { page_control(mut f, t, body) }
+    else if session != 0 { window_came(mut f, t, session, body) }
+}
+
+/// Whether a message of a page process is about what its context keeps.
+priv fn keeps_state(body: [u8]) -> bool {
+    let v = std.json.decode_value_bytes(body, 32) catch { std.json.Bad { .. } => return false }
+    j_str(v, "op") is "cookies" | "storage" | "database"
+}
+
 priv fn page_event(mut f: Front, t: u64, ev: std.sys.PollEvent) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     if ev.writable { flush_page(mut f, t) }
     if !(ev.readable || ev.hangup || ev.error) { return }
@@ -700,9 +717,7 @@ priv fn page_event(mut f: Front, t: u64, ev: std.sys.PollEvent) needs { std.sys.
             let body = std.slice.to_vec(f.targets[t].rx.view_range(from, end))
             f.targets[t].rx.consume(end)
             at = 0
-            if f.targets.find_index({ x => x.live && (x.host ?? std.u64.MAX) == t && x.win == session }) is .Some(w) { page_control(mut f, w, body) }
-            else if session != 0 { window_came(mut f, t, session, body) }
-            else if f.targets[t].live { page_control(mut f, t, body) }
+            page_said(mut f, t, session, body)
             continue
         }
         let s = session.to_u64()

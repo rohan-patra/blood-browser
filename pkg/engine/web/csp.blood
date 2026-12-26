@@ -340,6 +340,7 @@ priv fn security_parent(h: Host, doc: u32) -> u32 {
 
 pub fn Host.stamp_security(h: Host, mut req: net.Request) {
     if req.dest is .Document || !h.tools.browser { return }
+    req.from_worker = h.is_worker(h.at)
     // A frame's navigation is judged by the pages around the frame.
     let at = if req.dest is .Frame { frame_view(h, h.at).parent } else { h.at }
     for _i in 0..MAX_FRAME_DEPTH + 20 {

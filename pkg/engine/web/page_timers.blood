@@ -9,6 +9,7 @@ priv fn install_loop(mut rt: js.Runtime, doc: js.Value) {
         js.Def { name: "setTimeout", id: 1, len: 1 }, js.Def { name: "setInterval", id: 2, len: 1 }
         js.Def { name: "clearTimeout", id: 3, len: 1 }, js.Def { name: "clearInterval", id: 3, len: 1 }
     ])
+    chrome_timers(mut rt)
     if !doc.is_object() { return }
     // Leave generated members in charge once the corresponding IDL handlers land.
     let ready = rt.key("readyState")

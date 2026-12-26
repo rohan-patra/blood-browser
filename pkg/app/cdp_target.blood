@@ -226,10 +226,11 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
             changed(mut f, t.to_u32(), .Tab)
             changed(mut f, t.to_u32(), .Page)
         }
+        "arriving" => f.targets[t].arriving = .Some((j_str(v, "id"), j_str(v, "profile")))
         "profile" => {
             let name = j_str(v, "name")
-            // The one whose process it is may be closed: windows yet to open take theirs from it.
-            for i in 0..f.targets.len() { if host_of(f, i) == host_of(f, t) { f.targets[i].profile = name.clone() } }
+            // Only this window's: the others of its process keep theirs.
+            f.targets[t].profile = name.clone()
             show_profile(mut f, ctx, name)
         }
         "cookies" => {
@@ -608,7 +609,7 @@ priv fn window_came(mut f: Front, at: u64, win: u32, body: [u8]) needs { std.sys
     let n = f.targets.len()
     f.targets.push(Target {
         id: j_str(v, "id"), tab: hex_id(), ctx: f.targets[at].ctx.clone(), opener: j_str(v, "opener"), url: if j_bool(v,"pending",false) { "" } else { "about:blank" }
-        rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), host: .Some(at), win, profile: f.targets[at].profile.clone()
+        rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), host: .Some(at), win, profile: j_str(v, "profile")
     })
     announce(mut f, n)
 }

@@ -814,6 +814,7 @@ priv fn finish(mut c: Ctx, mut p: Prep, s: css.Styles, mut db: fonts.FontDb, b: 
                 // 1 for full size, 2 for small capitals.
                 let cased: u8 = 0
                 let j = i.to_u64()
+                let before: u32 = 0
                 while j < it.to {
                     if needs_bidi && levels[j] != lv { break }
                     let ch = bytes[j].to_u32()
@@ -831,7 +832,7 @@ priv fn finish(mut c: Ctx, mut p: Prep, s: css.Styles, mut db: fonts.FontDb, b: 
                         let now: u8 = if every || has_capital(ch) { 2 } else { 1 }
                         if cased == 0 { cased = now } else if now != cased { break }
                     }
-                    if !sticks(ch) {
+                    if !sticks(ch) || db.strays(fonts.FaceId { ix: if face == NONE { c.ts[it.tx].face.ix } else { face } }, before, ch) {
                         let g = if ch < 0x250 && group < p.faces.len() && !p.faces[group].is_empty() && p.faces[group][ch] != NONE { p.faces[group][ch] } else { face_for(mut c, mut p, s, mut db, group, ch) }
                         // Keep selectors, keycaps and ZWJ sequences with their base.
                         // A following non-ASCII byte can change text presentation.
@@ -844,6 +845,7 @@ priv fn finish(mut c: Ctx, mut p: Prep, s: css.Styles, mut db: fonts.FontDb, b: 
                         }
                         if face == NONE { face = g } else if g != face { break }
                     }
+                    before = ch
                     j += step
                 }
                 let f = if face == NONE { c.ts[it.tx].face } else { fonts.FaceId { ix: face } }
@@ -1022,9 +1024,10 @@ priv fn label_size(mut c:Ctx,mut p:Prep,s:css.Styles,mut db:fonts.FontDb,tx:u32,
     while at < label.len() {
         let start = at
         let face = c.ts[tx].face
+        let before: u32 = 0
         while at < label.len() {
             let d = std.text.decode_char(label,at)
-            if !sticks(d.c) {
+            if !sticks(d.c) || db.strays(face,before,0u32 + d.c) {
                 let id = face_for(mut c,mut p,s,mut db,tx,d.c)
                 let len = if d.c >= 0x231A || at + d.len < label.len() && label.byte(at + d.len) >= 128 { fonts.emoji_len(label[at..]) } else { 0 }
                 if len != 0 { id = db.emoji_in(fonts.FaceId { ix:id },d.c,text_at(c,s,tx).families,len > d.len,text_at(c,s,tx).slant).ix }
@@ -1032,6 +1035,7 @@ priv fn label_size(mut c:Ctx,mut p:Prep,s:css.Styles,mut db:fonts.FontDb,tx:u32,
                 face = fonts.FaceId { ix:id }
                 if len != 0 { at += len; continue }
             }
+            before = 0u32 + d.c
             at += d.len
         }
         let part:view str = label[start..at]

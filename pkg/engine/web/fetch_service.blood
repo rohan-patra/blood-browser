@@ -186,7 +186,7 @@ priv fn service_ask(mut h: Host, reg:u32) {
     if owner >= h.documents() { return }
     let back = h.at
     h.enter(owner)
-    let req = net.Request {url:h.services.registrations[reg].url.clone(),dest:.Worker,mode:.SameOrigin,credentials:.SameOrigin,redirect:.Error,
+    let req = net.Request {url:h.services.registrations[reg].url.clone(),dest:.Worker,fetch_dest:"serviceworker",mode:.SameOrigin,credentials:.SameOrigin,redirect:.Error,
         cache:.NoCache,referrer:h.doc.url.clone(),headers:[net.Header {name:"service-worker",value:"script"}]}
     let _ = h.fetch(move req,API_SERVICE,reg)
     h.enter(back)
@@ -275,7 +275,7 @@ priv fn service_error(mut rt: js.Runtime, reg:u32, why:str, security:bool) {
 }
 priv fn service_boot(mut h: Host, reg:u32) -> bool {
     if h.services.registrations[reg].doc < h.documents() { return true }
-    if h.crowded() || h.platform.workers.len() >= 32 { return false }
+    if h.crowded() || running(h) >= 32 { return false }
     let url = h.services.registrations[reg].url.clone()
     let module = h.services.registrations[reg].module
     let source = h.services.registrations[reg].source.clone()
@@ -290,7 +290,7 @@ priv fn service_boot(mut h: Host, reg:u32) -> bool {
     // enqueue startup ahead of the request they will handle.
     let paused = h.platform.pause_workers && h.services.registrations[reg].phase == "checking"
     h.platform.workers.push(WorkerInfo {service:reg,serial:h.platform.next_worker,paused,started:true,fetched:!paused,doc,owner,endpoint:NO_SLOT,url:url.clone(),origin:move origin,name:"",shared:false,module,
-        credentials:.SameOrigin,extended:false,source:.Some(move source)})
+        credentials:.SameOrigin,extended:false,source:.Some(move source),profile:h.services.registrations[reg].profile.clone()})
     h.services.registrations[reg].doc = doc
     h.services.registrations[reg].worker = ix
     let policies = if h.tools.no_policies { [] } else { h.services.registrations[reg].csp.clone() }

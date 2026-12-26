@@ -4,8 +4,8 @@ Written by `tools/idl/gen.py`: members of `tools/idl/*.idl` with no Blood functi
 
 ## cssom
 
-- **CSSCounterStyleRule**: name (setter), system, symbols, additiveSymbols, negative, prefix, suffix, range, pad, speakAs, fallback
-- **CSSPageRule**: selectorText (setter), style
+- **CSSCounterStyleRule**: name (setter), system (setter), symbols (setter), additiveSymbols (setter), negative (setter), prefix (setter), suffix (setter), range (setter), pad (setter), speakAs (setter), fallback (setter)
+- **CSSPageRule**: selectorText (setter)
 - **CSSPageDescriptors**: margin, marginTop, marginRight, marginBottom, marginLeft, margin-top, margin-right, margin-bottom, margin-left, size, pageOrientation, page-orientation, marks, bleed
 - **ContentVisibilityAutoStateChangeEvent**: constructor(), skipped
 - **FontFace**: features, variations, palettes

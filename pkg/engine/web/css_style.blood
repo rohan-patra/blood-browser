@@ -70,7 +70,7 @@ priv fn fresh(mut h: Host, ix: u32) {
             let same = if h.doc.attr(n, base.atom.STYLE) is .Some(t) { t == old } else { old.is_empty() }
             if same { return }
             let text = match h.doc.attr(n, base.atom.STYLE) { .Some(t) => base.own(t), .None => "" }
-            h.slots.css_style_declaration.at[ix].decls = css.Decls.parse(text)
+            h.slots.css_style_declaration.at[ix].decls = if h.tools.browser { css.Decls.parse_paged(text) } else { css.Decls.parse(text) }
             h.slots.css_style_declaration.at[ix].text = move text
         }
         .Rule(r) => rule_decls(mut h, ix, r)
@@ -129,7 +129,11 @@ pub fn CSSStyleDeclaration_css_text(mut rt: js.Runtime, this: Handle) -> str {
 }
 pub fn CSSStyleDeclaration_set_css_text(mut rt: js.Runtime, this: Handle, text: str) fails { js.Throw } {
     writable(mut rt, this.ix)?
-    rt.host.slots.css_style_declaration.at[this.ix].decls = css.Decls.parse(text)
+    let paged = rt.host.tools.browser && !face_style(rt, this.ix)
+    let decls = if paged { css.Decls.parse_paged(text) } else { css.Decls.parse(text) }
+    // Set by a script, Chrome sorts however short the block is.
+    if paged { decls.important_last() }
+    rt.host.slots.css_style_declaration.at[this.ix].decls = move decls
     store(mut rt, this.ix)
 }
 pub fn CSSStyleDeclaration_length(mut rt: js.Runtime, this: Handle) -> u32 {
@@ -163,6 +167,14 @@ pub fn CSSStyleDeclaration_indexed_get(mut rt: js.Runtime, this: Handle, i: u32)
     if i >= CSSStyleDeclaration_length(mut rt, this) { return .None }
     .Some(rt.host.slots.css_style_declaration.at[this.ix].decls.item(i))
 }
+/// `property` as the block keeps it, when it is `size` or `page-orientation` under a Chrome profile.
+priv fn paged_name(rt: js.Runtime, ix: u32, property: str) -> Option<str> {
+    if !rt.host.tools.browser || face_style(rt, ix) { return .None }
+    // Without making text of the name: every other name passes here.
+    if same_ascii(property, "size") { return .Some("size") }
+    if same_ascii(property, "page-orientation") { return .Some("page-orientation") }
+    .None
+}
 pub fn CSSStyleDeclaration_get_property_value(mut rt: js.Runtime, this: Handle, property: str) -> str {
     if property.starts_with("--") {
         match rt.host.slots.css_style_declaration.at[this.ix].of {
@@ -177,23 +189,44 @@ pub fn CSSStyleDeclaration_get_property_value(mut rt: js.Runtime, this: Handle, 
         fresh(mut rt.host, this.ix)
         return rt.host.slots.css_style_declaration.at[this.ix].decls.get(property)
     }
-    style_get(mut rt.host, this.ix, css.prop_find(property))
+    // A property is no descriptor, so outside `@font-face` its name needs no second look.
+    let p = css.prop_find(property)
+    if p == 0 || face_style(rt, this.ix) {
+        if names_descriptor(rt, this.ix, property) { return descriptor_get(mut rt, this.ix, property) }
+        if paged_name(rt, this.ix, property) is .Some(name) { return descriptor_get(mut rt, this.ix, name) }
+    }
+    if chrome_unknown(rt, property) { return "" }
+    style_get(mut rt.host, this.ix, p)
 }
 pub fn CSSStyleDeclaration_get_property_priority(mut rt: js.Runtime, this: Handle, property: str) -> str {
     if rt.host.slots.css_style_declaration.at[this.ix].of is .Computed { .. } | .Nothing { return "" }
     fresh(mut rt.host, this.ix)
-    if rt.host.slots.css_style_declaration.at[this.ix].decls.important(property) { "important" } else { "" }
+    let paged = paged_name(rt, this.ix, property)
+    let d = rt.host.slots.css_style_declaration.at[this.ix].decls
+    let important = if paged is .Some(name) { d.paged_important(name) } else { d.important(property) }
+    if important { "important" } else { "" }
 }
 pub fn CSSStyleDeclaration_set_property(mut rt: js.Runtime, this: Handle, property: str, value: str, priority: str) fails { js.Throw } {
     writable(mut rt, this.ix)?
-    if !property.starts_with("--") && css.prop_find(property) == 0 { return }
+    if chrome_unknown(rt, property) { return }
     let important = same_ascii(priority, "important")
+    let p = css.prop_find(property)
+    if p == 0 || face_style(rt, this.ix) {
+        if paged_name(rt, this.ix, property) is .Some(name) {
+            if important || priority.is_empty() { descriptor_set(mut rt, this.ix, name, value, important)? }
+            return
+        }
+        if names_descriptor(rt, this.ix, property) && priority.is_empty() { return descriptor_set(mut rt, this.ix, property, value)? }
+        if p == 0 && !property.starts_with("--") { return }
+    }
     if !priority.is_empty() && !important { return }
     style_set(mut rt, this.ix, property, value, important)?
 }
 pub fn CSSStyleDeclaration_remove_property(mut rt: js.Runtime, this: Handle, property: str) -> str fails { js.Throw } {
     writable(mut rt, this.ix)?
     let old = CSSStyleDeclaration_get_property_value(mut rt, this, property)
+    if names_descriptor(rt, this.ix, property) { descriptor_set(mut rt, this.ix, property, "")? }
+    else if paged_name(rt, this.ix, property) is .Some(name) { descriptor_set(mut rt, this.ix, name, "")? }
     fresh(mut rt.host, this.ix)
     if rt.host.slots.css_style_declaration.at[this.ix].decls.remove(property) { store(mut rt, this.ix) }
     old
@@ -244,15 +277,24 @@ pub fn script_name(name: str) -> str {
 }
 
 pub fn CSSStyleProperties_named_get(mut rt: js.Runtime, this: Handle, name: str) -> Option<str> {
+    if chrome_unknown(rt, name) { return .None }
     let p = style_name(name)
-    if p == 0 { return .None }
+    if p == 0 {
+        if chrome_descriptor(rt, name) is .Some(d) { return .Some(descriptor_get(mut rt, this.ix, d)) }
+        return .None
+    }
+    if face_style(rt, this.ix) { return .Some(descriptor_get(mut rt, this.ix, css.prop_name(p))) }
     .Some(style_get(mut rt.host, this.ix, p))
 }
 pub fn CSSStyleProperties_named_set(mut rt: js.Runtime, this: Handle, name: str, value: str) fails { js.Throw } {
+    if chrome_unknown(rt, name) { return }
     let p = style_name(name)
-    if p != 0 { style_set(mut rt, this.ix, css.prop_name(p), value, false)? }
+    if p != 0 && face_style(rt, this.ix) { descriptor_set(mut rt, this.ix, css.prop_name(p), value)? }
+    else if p != 0 { style_set(mut rt, this.ix, css.prop_name(p), value, false)? }
+    else if chrome_descriptor(rt, name) is .Some(d) { descriptor_set(mut rt, this.ix, d, value)? }
 }
-pub fn CSSStyleProperties_named_keys(this: Handle) -> Vec<str> {
+pub fn CSSStyleProperties_named_keys(rt: js.Runtime, this: Handle) -> Vec<str> {
+    if rt.host.tools.browser { return chrome_style_names() }
     let out: Vec<str> = []
     for i in 1..css.PROP_NAMES.len() { out.push(script_name(css.PROP_NAMES[i])) }
     out
@@ -262,7 +304,7 @@ pub fn CSSStyleProperties_named_keys(this: Handle) -> Vec<str> {
 /// is rooted, so its number can't come to mean another name.
 priv fn style_key(mut rt: js.Runtime, key: js.Key) -> u16 {
     if rt.host.bindings.style_names.get_view(key.bits) is .Some(p) { return p.to_owned() }
-    let p = style_name(rt.key_text(key))
+    let p = if chrome_unknown(rt, rt.key_text(key)) { 0 } else { style_name(rt.key_text(key)) }
     if p != 0 || rt.host.bindings.style_names.len() < 4096 {
         let _ = rt.root(rt.key_value(key))
         rt.host.bindings.style_names.insert(key.bits, p)
@@ -274,7 +316,8 @@ priv fn style_key(mut rt: js.Runtime, key: js.Key) -> u16 {
 pub fn style_exotic(mut rt: js.Runtime, op: u32, ix: u32, key: js.Key, v: js.Value) -> bool fails { js.Throw } {
     if op != js.EXOTIC_GET && op != js.EXOTIC_DEFINE || !key.is_string() { return false }
     let p = style_key(mut rt, key)
-    if p == 0 { return false }
+    // The properties of `@font-face` are its descriptors: the named properties below read those.
+    if p == 0 || face_style(rt, ix) { return false }
     if op == js.EXOTIC_GET {
         let t = style_get(mut rt.host, ix, p)
         let s = rt.str(t)
@@ -291,7 +334,11 @@ pub fn style_exotic(mut rt: js.Runtime, op: u32, ix: u32, key: js.Key, v: js.Val
 // -- `CSS` ------------------------------------------------------------------------------------------
 
 pub fn CSS_escape(ident: str) -> str { css.escape(ident) }
-pub fn CSS_supports(property: str, value: str) -> bool { css.supports_value(property, value) }
-pub fn CSS_supports_2(condition_text: str) -> bool {
-    css.supports(condition_text) || css.supports("($condition_text)")
+pub fn CSS_supports(rt: js.Runtime, property: str, value: str) -> bool {
+    if rt.host.tools.browser && css.is_paged(lower(property)) { return css.paged_value(lower(property), value).is_some() }
+    !chrome_unknown(rt, property) && css.supports_value(property, value)
+}
+pub fn CSS_supports_2(rt: js.Runtime, condition_text: str) -> bool {
+    let chrome = rt.host.tools.browser
+    css.supports(condition_text, chrome) || css.supports("($condition_text)", chrome)
 }

@@ -141,7 +141,7 @@ priv fn image_available(h:Host,url:str) -> bool {
     if url.starts_with("data:") { return true }
     if h.view.ready_images.is_empty() && h.view.spec.entries.is_empty() { return false }
     let .Some(u) = h.resolve(url) else { return false }
-    if h.image_ix.get_view(u) is .Some(ix) && h.view.ready_images.contains(ix) { return true }
+    if h.image_ix.get_view(image_name(h, u)) is .Some(ix) && h.view.ready_images.contains(ix) { return true }
     for e in h.view.spec.entries {
         if e.available && e.url == u { return true }
     }
@@ -233,6 +233,13 @@ priv fn picture_key(h: Host, n: base.NodeId, url: str) -> str {
     "$url $who $reader"
 }
 
+/// What the windows' common list of pictures calls `name` for the current document. Each profile
+/// has pictures of its own, as it has its own HTTP cache.
+priv fn image_name(h: Host, name: str) -> str {
+    let profile = h.state_profile()
+    if profile.is_empty() { base.own(name) } else { "$profile\n$name" }
+}
+
 /// `referrerpolicy`, "" when it says nothing that counts.
 priv fn referrer_rule(d: dom.Document, n: base.NodeId) -> str {
     let rule = lower(attr_or_empty(d, n, base.atom.REFERRERPOLICY))
@@ -294,7 +301,8 @@ priv fn readable_picture(mut h: Host, url: str, priority: net.Priority, credenti
 }
 
 priv fn want_picture(mut h: Host, url: str, priority: net.Priority, mode: net.Mode = .NoCors, credentials: net.Credentials = .Include, reader: str = "", key: str = "", rule: str = "", move hints: Option<net.Hints> = .None) -> u32 {
-    let name = if key.is_empty() { url } else { key }
+    let plain = if key.is_empty() { url } else { key }
+    let name = image_name(h, plain)
     if h.image_ix.get_view(name) is .Some(known) {
         let ix = known.to_owned()
         if h.images[ix].state is .Done { h.view.ready_images.insert(ix) }
@@ -307,8 +315,8 @@ priv fn want_picture(mut h: Host, url: str, priority: net.Priority, mode: net.Mo
         return ix
     }
     let ix = h.images.len().to_u32()
-    h.images.push(ImageSlot { url: base.own(url), key: base.own(key), reader: base.own(reader), state: .Loading, w: 0.0, h: 0.0, ratio: 0.0, svg: false, users: [h.at] })
-    h.image_ix.insert(base.own(name), ix)
+    h.images.push(ImageSlot { url: base.own(url), key: if name == url { "" } else { name.clone() }, reader: base.own(reader), state: .Loading, w: 0.0, h: 0.0, ratio: 0.0, svg: false, users: [h.at] })
+    h.image_ix.insert(move name, ix)
     h.view.pending += 1
     let referrer = h.doc.url.clone()
     let _ = h.request(net.Request { url: base.own(url), dest: .Image, priority, mode, credentials, referrer: move referrer, referer_policy: base.own(rule), hints: move hints }, .Image(ix))

@@ -209,7 +209,7 @@ priv fn script_tasks(mut p: Page) -> bool {
     if !p.host.bound.is_empty() && pump_network(mut p) { return true }
     if !p.host.o.scripts { return false }
     let changed = !p.host.tops.is_empty() && sweep_windows(mut p.host)
-    if changed { tell_leaving(mut p) }
+    if changed { tell_leaving(mut p); p.host.release_closed() }
     if run_travels(mut p) { changed = true }
     let back = p.host.at
     let doc: u32 = 0

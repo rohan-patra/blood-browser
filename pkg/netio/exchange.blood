@@ -731,7 +731,8 @@ pub fn mixed_verdict(url: std.url.Url, req: net.Request) -> Mixed {
     let named = host_ip(url.host) is .None
     // Chrome leaves a `.local` name on plain http, having no certificate to expect there.
     if upgrade || passive && named && !near_host(url.host) { return .Upgrade(https_address(url)) }
-    if near_host(url.host) && (passive || near_host(client_host(top))) { .Pass } else { .Block }
+    // Chrome lets a near page reach a near address, and no worker.
+    if near_host(url.host) && !req.from_worker && (passive || near_host(client_host(top))) { .Pass } else { .Block }
 }
 
 pub fn https_address(u: std.url.Url) -> str {

@@ -1,0 +1,95 @@
+/// `size` and `page-orientation`, which Chrome keeps in declaration blocks like any property. The
+/// cascade here has no use for them, so only scripts' blocks are read this way.
+namespace css
+
+/// The declarations of a block, those two among them.
+pub fn Decls.parse_paged(text: str) -> Decls {
+    if text.is_empty() { return Decls {} }
+    let s = tokenize(text)
+    s.paged = true
+    let block = block_of(s)
+    let read: u64 = 0
+    for x in block.declarations { read += longhands(x).len() }
+    let d = Decls.from_block(block)
+    // Chrome sorts a parsed block only past two longhands.
+    if read > 2 { d.important_last() }
+    d
+}
+
+/// Chrome's order for a block that was sorted: what is important comes after the rest.
+pub fn Decls.important_last(mut d: Decls) {
+    let items = std.mem.take(mut d.items)
+    for x in items { if !x.important { d.items.push(x.clone()) } }
+    for x in items { if x.important { d.items.push(x.clone()) } }
+}
+
+/// The value as the block keeps it, `None` when the property doesn't take it. `name` in lower case.
+pub fn paged_value(name: str, value: str) -> Option<str> {
+    let text = value.trim()
+    // What a border's width makes of `var()` and `env()` is what any value here makes of them.
+    if parse_property("border-top-width", text) is .Some(x) && x.dynamic { return .Some(base.own(text)) }
+    let low = to_lower(text)
+    if is_wide(kw_find(low)) { return .Some(low) }
+    match name {
+        "size" => page_size(text)
+        "page-orientation" => if low == "upright" || low == "rotate-left" || low == "rotate-right" { .Some(low) } else { .None }
+        _ => .None
+    }
+}
+
+/// The priority of one of the two, which `Decls.important` doesn't find by name.
+pub fn Decls.paged_important(d: Decls, name: str) -> bool {
+    for x in d.items { if x.id == 0 && x.name == name { return x.important } }
+    false
+}
+
+pub fn is_paged(name: str) -> bool { name == "size" || name == "page-orientation" }
+
+/// `size` as Chrome takes it: `auto`, one or two lengths, or a paper and which way up.
+priv fn page_size(text: str) -> Option<str> {
+    let s = tokenize(text)
+    let z = end_of(s)
+    let parts: Vec<str> = []
+    let i: u32 = 0
+    while i < z {
+        if s.toks[i].kind is .Ws { i += 1; continue }
+        let next = skip_one(s, i, z)
+        parts.push(span_text(s, i, next))
+        i = next
+    }
+    if parts.len() == 1 {
+        let p = to_lower(parts[0])
+        if p == "auto" || page_paper(p) || page_way(p) { return .Some(p) }
+        return page_length(parts[0])
+    }
+    if parts.len() != 2 { return .None }
+    if page_length(parts[0]) is .Some(a) {
+        let b = page_length(parts[1])?
+        return .Some("$a $b")
+    }
+    let a = to_lower(parts[0])
+    let b = to_lower(parts[1])
+    let (sheet, way) = if page_paper(a) { (a, b) } else { (b, a) }
+    if !page_paper(sheet) || !page_way(way) { return .None }
+    // Upright is what a paper is unless told otherwise.
+    .Some(if way == "portrait" { sheet } else { "$sheet $way" })
+}
+
+priv fn page_paper(word: str) -> bool {
+    match word {
+        "a5" | "a4" | "a3" | "b5" | "b4" | "jis-b5" | "jis-b4" | "letter" | "legal" | "ledger" => true
+        _ => false
+    }
+}
+
+priv fn page_way(word: str) -> bool { word == "portrait" || word == "landscape" }
+
+/// One side of the page as the block keeps it. Chrome takes what a border's width takes, bar the words.
+priv fn page_length(part: str) -> Option<str> {
+    let d = Decls {}
+    if !d.set("border-top-width", part, false) { return .None }
+    let value = d.get("border-top-width")
+    let low = to_lower(value)
+    if low == "thin" || low == "medium" || low == "thick" || is_wide(kw_find(low)) { return .None }
+    .Some(value)
+}

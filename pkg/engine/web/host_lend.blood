@@ -53,6 +53,7 @@ priv fn lend_host(mut a: Host, mut b: Host) {
     std.mem.swap(mut a.awaited, mut b.awaited)
     std.mem.swap(mut a.scheduler, mut b.scheduler)
     std.mem.swap(mut a.tools, mut b.tools)
+    std.mem.swap(mut a.identities, mut b.identities)
     std.mem.swap(mut a.deadline, mut b.deadline)
     std.mem.swap(mut a.settle_until, mut b.settle_until)
     std.mem.swap(mut a.settling, mut b.settling)

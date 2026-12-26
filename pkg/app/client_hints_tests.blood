@@ -15,6 +15,7 @@ priv fn hints_head(conn: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys
 priv fn hints_response(path: str, port: u16) -> str {
     let other = "http://localhost:$port"
     let fields = ""
+    let kind = "text/html"
     let body = "<!doctype html><title>t</title>"
     if path == "/first" {
         fields = "Accept-CH: $ASKED\r\nPermissions-Policy: ch-ua-arch=(self \"$other\")\r\n"
@@ -24,12 +25,47 @@ priv fn hints_response(path: str, port: u16) -> str {
         fields = "Accept-CH: Sec-CH-UA-Arch\r\nCritical-CH: Sec-CH-UA-Arch\r\n"
     } else if path == "/critical-versions" {
         fields = "Accept-CH: Sec-CH-UA-Full-Version-List\r\nCritical-CH: Sec-CH-UA-Full-Version-List\r\n"
+    } else if path == "/allow" || path == "/allowed" {
+        fields = "Accept-CH: Sec-CH-UA-Arch, Sec-CH-UA-Model\r\n"
+        if path == "/allowed" { fields = "${fields}Permissions-Policy: ch-ua-arch=(self), ch-ua-model=(\"$other\")\r\n" }
+        body = if path == "/allow" {
+            "<!doctype html><iframe src='$other/f0'></iframe><iframe allow='ch-ua-arch' src='$other/f1'></iframe><iframe allow=\"ch-ua-arch 'none'\" src=/f2></iframe>"
+        } else {
+            "<!doctype html><iframe allow='ch-ua-arch' src='$other/f3'></iframe><iframe allow=\"ch-ua-mobile 'none'; ch-ua-arch\" src='$other/f4'></iframe>"
+        }
+    } else if path.starts_with("/f") {
+        let own = path.replace("/f", "/own")
+        body = "<!doctype html><script>fetch('$own')</script>"
+    } else if path == "/change" {
+        fields = "Accept-CH: Sec-CH-UA-Arch\r\n"
+        let none = "ch-ua-arch 'none'"
+        body = "<!doctype html><script>var n = 0; onmessage = () => n++</script><iframe id=l src='$other/kid?loose' allow=\"$none\"></iframe><iframe id=t src='$other/kid?tight' allow=ch-ua-arch></iframe><iframe id=no src='$other/outer?deep-tight' allow=ch-ua-arch></iframe><iframe id=nl src='$other/outer?deep-loose' allow=\"$none\"></iframe>"
+    } else if path.starts_with("/outer?") {
+        body = "<!doctype html><iframe src='http://c.localhost:$port/kid?${path[7..]}' allow=ch-ua-arch></iframe><script>onmessage = () => frames[0].postMessage(1, '*')</script>"
+    } else if path.starts_with("/kid?") {
+        body = "<!doctype html><script>onmessage = () => fetch('/after?${path[5..]}').then(() => top.postMessage(1, '*'))</script>"
+    } else if path == "/redirects" {
+        fields = "Accept-CH: Sec-CH-UA-Arch\r\n"
+        let c = "http://c.localhost:$port"
+        body = "<!doctype html><iframe src='$other/go?star' allow='ch-ua-arch *'></iframe><iframe src='$other/go?first' allow='ch-ua-arch $other'></iframe><iframe src='$other/go?last' allow='ch-ua-arch $c'></iframe><iframe src='$other/go?both' allow='ch-ua-arch $other $c'></iframe><iframe src='$other/go?src' allow='ch-ua-arch'></iframe><iframe src='$other/go?bare'></iframe>"
+    } else if path.starts_with("/go?") {
+        return "HTTP/1.1 302 Found\r\nLocation: http://c.localhost:$port/land?${path[4..]}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    } else if path.starts_with("/land?") {
+        body = "<!doctype html><script>fetch('/own?${path[6..]}')</script>"
     } else if path == "/clear" {
         fields = "Clear-Site-Data: \"cookies\"\r\n"
+    } else if path == "/sw.js" {
+        kind = "text/javascript"
+        body = "oninstall = () => skipWaiting(); onactivate = e => e.waitUntil(clients.claim()); onfetch = e => { const u = e.request.url; if (u.includes('/kept')) e.respondWith(fetch(e.request)); else if (u.includes('/own')) e.respondWith(fetch(e.request, {cache: 'no-store'})) }"
+    } else if path.ends_with(".js") {
+        kind = "text/javascript"
+        if path == "/module.js" { body = "import './dep.js'; postMessage(1)" }
+        else if path == "/shared.js" { body = "onconnect = e => e.ports[0].postMessage(1)" }
+        else { body = "" }
     } else if path == "/meta" {
         body = "<!doctype html><meta http-equiv=accept-ch content='sec-ch-ua-bitness, width'><img src=/pic sizes=100px>"
     }
-    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n$fields\r\n$body"
+    "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n$fields\r\n$body"
 }
 
 /// Answers one request a connection until it is asked to stop. What it was asked, in order.
@@ -193,5 +229,97 @@ test "client hints: no profile sends none" {
             let low = head.lower()
             assert !low.contains("\r\nsec-ch-") && !low.contains("\r\ndpr:") && !low.contains("\r\nrtt:") && !low.contains("\r\ndevice-memory:")
         }
+    }
+}
+
+test "client hints: a request a service worker passes on keeps the page's, and each worker names its kind" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (said, seen) = hints_run("chrome_154", "", [
+            "{a}/first"
+            "=navigator.serviceWorker.register('/sw.js'); 1"
+            "~navigator.serviceWorker.controller"
+            "=var i = new Image(); i.onload = i.onerror = () => window.image = 1; i.src = '/kept.png'; Promise.all([fetch('/kept'), fetch('/own')]).then(() => window.fetched = 1); 1"
+            "~window.image && window.fetched"
+            "=new Worker('/module.js', {type: 'module'}).onmessage = () => window.module = 1; new SharedWorker('/shared.js').port.onmessage = () => window.shared = 1; 1"
+            "~window.module && window.shared"
+            "{a}/kept-page"
+        ])
+        for line in said { assert !line.starts_with("never") && !line.starts_with("no page") }
+        for path in ["/kept.png", "/kept", "/kept-page"] {
+            let got = hints_asked(seen, "127.0.0.1", path)
+            assert got.len() == 1
+            assert hints_field(got[0], "sec-ch-ua-arch") == "\"x86\"" && hints_field(got[0], "sec-fetch-dest") == "empty"
+        }
+        assert hints_field(hints_asked(seen, "127.0.0.1", "/kept.png")[0], "accept").starts_with("image/")
+        let page = hints_asked(seen, "127.0.0.1", "/kept-page")[0].clone()
+        assert hints_field(page, "sec-fetch-mode") == "navigate" && hints_field(page, "upgrade-insecure-requests") == "1"
+        assert hints_field(page, "accept").starts_with("text/html")
+        // With an init of the worker's own it is the worker's request.
+        let own = hints_asked(seen, "127.0.0.1", "/own")[0].clone()
+        assert hints_field(own, "sec-ch-ua") == "-" && hints_field(own, "referer").ends_with("/sw.js")
+        for (path, dest) in [("/sw.js", "serviceworker"), ("/shared.js", "sharedworker"), ("/module.js", "worker"), ("/dep.js", "worker")] {
+            assert hints_field(hints_asked(seen, "127.0.0.1", path)[0], "sec-fetch-dest") == dest
+        }
+    }
+}
+
+test "an iframe's allow attribute gives and takes client hints" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (_, seen) = hints_run("chrome", "", ["{a}/allow", "{a}/allowed"])
+        // Which of arch, model and mobile each frame's address, and then its own request, came with.
+        let got: str = ""
+        for path in ["/f0", "/own0", "/f1", "/own1", "/f2", "/own2", "/f3", "/own3", "/f4", "/own4"] {
+            for head in seen {
+                if !head.starts_with("GET $path ") { continue }
+                let arch = if hints_field(head, "sec-ch-ua-arch") != "-" { "a" } else { "" }
+                let model = if hints_field(head, "sec-ch-ua-model") != "-" { "d" } else { "" }
+                let mobile = if hints_field(head, "sec-ch-ua-mobile") != "-" { "m" } else { "" }
+                got = "$got$path $arch$model$mobile, "
+                break
+            }
+        }
+        // As retail Chrome 159 sends them.
+        assert got == "/f0 m, /own0 m, /f1 am, /own1 am, /f2 dm, /own2 dm, /f3 adm, /own3 m, /f4 ad, /own4 , "
+    }
+}
+
+test "a frame's allow holds from its navigation to the next one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (said, seen) = hints_run("chrome", "", [
+            "{a}/change"
+            "=l.allow = 'ch-ua-arch'; nl.allow = 'ch-ua-arch'; t.allow = no.allow = \"ch-ua-arch 'none'\"; for (const f of [l, t, no, nl]) f.contentWindow.postMessage(1, '*'); 1"
+            "~window.n == 4"
+            // The next navigation reads it again.
+            "=l.src = '{b}/kid?again'; t.src = '{b}/kid?again-tight'; 1"
+            "~window.frames.length == 4"
+        ])
+        assert said == ["1", "1"]
+        let got: Vec<str> = []
+        for path in ["/after?loose", "/after?tight", "/after?deep-tight", "/after?deep-loose", "/kid?again", "/kid?again-tight"] {
+            for head in seen {
+                if head.starts_with("GET $path ") { got.push("$path ${hints_field(head, "sec-ch-ua-arch") != "-"}"); break }
+            }
+        }
+        // As retail Chrome 159 sends them.
+        assert got == ["/after?loose false", "/after?tight true", "/after?deep-tight true", "/after?deep-loose false", "/kid?again true", "/kid?again-tight false"]
+    }
+}
+
+test "every address a frame's navigation is redirected to is judged by its own origin" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (_, seen) = hints_run("chrome", "", ["{a}/redirects"])
+        let got: Vec<str> = []
+        for tag in ["star", "first", "last", "both", "src", "bare"] {
+            for path in ["/land?$tag", "/own?$tag"] {
+                for head in seen {
+                    if head.starts_with("GET $path ") { got.push("$path ${hints_field(head, "sec-ch-ua-arch") != "-"}"); break }
+                }
+            }
+        }
+        // As retail Chrome 159 sends them.
+        assert got == [
+            "/land?star true", "/own?star true", "/land?first false", "/own?first false", "/land?last true", "/own?last true",
+            "/land?both true", "/own?both true", "/land?src false", "/own?src false", "/land?bare false", "/own?bare false",
+        ]
     }
 }

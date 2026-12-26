@@ -45,6 +45,10 @@ pub struct Hints {
     pub disabled: u64 = 0
     /// `<meta http-equiv=delegate-ch>`: a set of hints and an origin that gets them.
     pub delegated: Vec<(u64, str)> = []
+    /// For the navigation of a frame: the hints its `allow` names, and the origins that get them,
+    /// `*` for any. Redirects are judged one by one.
+    pub framed: u64 = 0
+    pub framed_to: Vec<(u64, str)> = []
     pub policy: Vec<HintRule> = []
     /// The document's origin.
     pub origin: str = ""
@@ -76,7 +80,11 @@ pub fn Hints.allowed(h: Hints, set: u64, origin: str) -> u64 {
             let r: view HintRule = h.policy[k]
             r.all || r.own && origin == h.origin || r.origins.any({ p => origin_listed(p, origin) })
         } else { (HINT_OPEN & bit) != 0 || origin == h.origin }
-        if yes || given { out |= bit }
+        // What `allow` names goes where it says, or where the header of the embedder does.
+        let passed = if (h.framed & bit) == 0 { yes || given } else {
+            h.framed_to.any({ d => (d.0 & bit) != 0 && (d.1 == "*" || d.1 == origin) }) || rule.is_some() && (yes || given)
+        }
+        if passed { out |= bit }
     }
     out
 }

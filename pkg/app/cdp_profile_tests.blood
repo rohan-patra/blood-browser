@@ -1,16 +1,21 @@
 namespace app
 
+/// The head of the request on `conn`, in lower case.
+priv fn request_head(conn: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Net.recv_upto(conn, mut got, 4096)? == 0 { break }
+        if std.text.from_utf8_lossy(got).contains("\r\n\r\n") { break }
+    }
+    std.text.from_utf8_lossy(got).lower()
+}
+
 /// Answers until asked to quit. Every page says which `User-Agent` asked for it.
 priv fn agent_server(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
     loop {
         let conn = std.sys.Net.accept(listener)?
         defer { std.sys.Net.close_quiet(move conn) }
-        let got = std.bytes.Bytes.new()
-        loop {
-            if std.sys.Net.recv_upto(conn, mut got, 4096)? == 0 { break }
-            if std.text.from_utf8_lossy(got).contains("\r\n\r\n") { break }
-        }
-        let head = std.text.from_utf8_lossy(got).lower()
+        let head = request_head(conn)?
         if head.starts_with("get /quit") { return }
         let from = head.find("user-agent: ") ?? continue
         let rest = base.own(head[from + 12..])
@@ -49,8 +54,9 @@ priv fn drive_page(mut c: Cdp, mut p: web.Page) needs { std.tasks.Tasks } {
     for _ in 0..400 {
         settle_until(mut c, mut p, true)
         let _ = p.pump(std.perf.now_ns() + 10_000_000)
-        if c.nav.is_none() && p.host.active == 0 && p.host.io.tap.notes.is_empty() { quiet += 1 } else { quiet = 0 }
-        if quiet > 5 { break }
+        if c.nav.is_none() && p.host.active == 0 { quiet += 1 } else { quiet = 0 }
+        // Other windows' notes, an icon's among them, stay for their own `Cdp`: wait for those half a second.
+        if quiet > 5 && p.host.io.tap.notes.is_empty() || quiet > 50 { break }
     }
 }
 
@@ -402,5 +408,594 @@ test "the client hints of a navigation are those of the profile it goes under" {
         assert hints_field(second[1], "sec-ch-ua") == "-" && hints_field(second[1], list) == "-"
         // Coming from no profile, the request still has what 146 was asked for.
         assert hints_field(second[2], list).contains("v=\"146.")
+    }
+}
+
+/// Who a document says it is, what its jar holds and who its next request is from.
+priv fn who_is(mut c: Cdp, mut p: web.Page, mut out: Vec<str>) needs { std.tasks.Tasks } {
+    use_tab(mut c, mut p)
+    out.push(value_of(mut p, "navigator.vendor + '|' + typeof window.chrome + '|' + document.cookie + '|' + localStorage.k"))
+    out.push(value_of(mut p, "navigator.userAgent").lower())
+    use_tab(mut c, mut p)
+    out.push(fetched(mut c, mut p))
+}
+
+test "a window keeps the profile it loaded with while another of its group takes one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config { profile: "chrome_146" }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome_146" })
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.other = window.open('$site/popup'); 0")
+                    drive_page(mut c, mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    use_tab(mut tabs[1], mut p)
+                    drive_page(mut tabs[1], mut p)
+                    let _ = value_of(mut p, "document.cookie = 'k=popup'; localStorage.k = 'popup'")
+
+                    use_tab(mut tabs[0], mut p)
+                    switch_to(mut tabs[0], "none")?
+                    go_to(mut tabs[0], mut p, "$site/b")?
+                    who_is(mut tabs[0], mut p, mut out)
+                    who_is(mut tabs[1], mut p, mut out)
+                    // Its own next document takes the profile of the others.
+                    use_tab(mut tabs[1], mut p)
+                    go_to(mut tabs[1], mut p, "$site/c")?
+                    who_is(mut tabs[1], mut p, mut out)
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let ours = wire_of("")
+        let chrome = wire_of("chrome_146")
+        assert seen.len() == 9
+        assert seen[0] == "|undefined||undefined"
+        assert seen[1] == ours && seen[2] == ours
+        assert seen[3] == "Google Inc.|object|k=popup|popup"
+        assert seen[4] == chrome && seen[5] == chrome
+        assert seen[6] == "|undefined||undefined"
+        assert seen[7] == ours && seen[8] == ours
+    }
+}
+
+test "cookie commands work on the profile of the window they are about" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let f = test_front(["serve"])?
+        f.contexts.push(Context { id: "c", storage: Map.new(), names: Map.new() })
+        f.targets.push(unstarted("one"))
+        f.targets.push(unstarted("two"))
+        f.targets[1].host = .Some(0)
+        f.targets[1].win = 1
+        f.targets[1].url = "https://a.test/"
+        keep_cookies(mut f, 0, "", kept_cookie("plain"))
+        page_control(mut f, 0, std.bytes.of_str("{\"op\":\"profile\",\"name\":\"chrome_146\"}"))
+        keep_cookies(mut f, 0, "chrome_146", kept_cookie("other"))
+        // The popup still shows the document it had, whoever's process it shares.
+        assert f.targets[1].profile == ""
+        // A window says what it shows when it is announced, though its host shows another.
+        window_came(mut f, 0, 2, std.bytes.of_str("{\"op\":\"window\",\"id\":\"three\",\"opener\":\"two\",\"pending\":false,\"profile\":\"\"}"))
+        assert f.targets[2].profile == ""
+        f.drivers.push(Driver { id: "d", contexts: ["c"], config: f.cfg.page.clone(), current: "two" })
+        let classic = driver_cookies(mut f, 0, "GET cookie", .Null)?
+        assert classic.contains("plain") && !classic.contains("other")
+        let asked = std.json.Value.parse("{\"partition\":{\"type\":\"context\",\"context\":\"two\"}}") ?? .Null
+        let bidi = driver_cookies(mut f, 0, "storage.getCookies", asked)?
+        assert bidi.contains("plain") && !bidi.contains("other")
+        let browser = ToolBrowser { context: "c", tab: "two" }
+        let clear = std.json.Value.parse("{\"action\":\"clear\"}") ?? .Null
+        assert tools_call(mut f, mut browser, 1, "cookies", clear) is .Some(_)
+        assert cookies_text(f, 0, "") == "[]"
+        assert cookies_text(f, 0, "chrome_146").contains("other")
+    }
+}
+
+test "what a window wrote as it closed reaches the context" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let f = test_front(["serve"])?
+        f.contexts.push(Context { id: "c", storage: Map.new(), names: Map.new() })
+        f.targets.push(unstarted("one"))
+        f.targets.push(unstarted("two"))
+        f.targets[1].host = .Some(0)
+        f.targets[1].win = 1
+        f.targets[1].live = false
+        page_said(mut f, 0, 1, std.bytes.of_str("{\"op\":\"cookies\",\"profile\":\"chrome_146\",\"list\":${kept_cookie("late")}}"))
+        page_said(mut f, 0, 1, std.bytes.of_str("{\"op\":\"storage\",\"profile\":\"chrome_146\",\"origin\":\"https://a.test\",\"items\":{\"k\":\"late\"}}"))
+        assert cookies_text(f, 0, "chrome_146").contains("late")
+        assert stores_of(f, 0, "chrome_146").len() == 1
+    }
+}
+
+test "a closing popup says its last words under its own profile" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config { profile: "chrome_146" }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome_146" })
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.other = window.open('$site/popup'); 0")
+                    drive_page(mut c, mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    use_tab(mut tabs[1], mut p)
+                    drive_page(mut tabs[1], mut p)
+                    let _ = value_of(mut p, "onunload = () => { document.cookie = 'bye=cookie; Max-Age=3600'; localStorage.bye = 'storage' }; 0")
+                    use_tab(mut tabs[0], mut p)
+                    switch_to(mut tabs[0], "none")?
+                    go_to(mut tabs[0], mut p, "$site/b")?
+                    tabs[0].tx.clear()
+                    p.close_window(tabs[1].window)
+                    use_tab(mut tabs[0], mut p)
+                    drive_page(mut tabs[0], mut p)
+                    out.push(value_of(mut p, "document.cookie + '|' + localStorage.bye"))
+                    let told = std.text.from_utf8_lossy(tabs[0].tx)
+                    out.push("${told.contains("\"op\":\"cookies\",\"profile\":\"chrome_146\"") && told.contains("bye")}")
+                    out.push("${p.host.local_storage(site, "chrome_146").any({ kv => kv.0 == "bye" })}")
+                    p.host.show_profile("chrome_146")
+                    out.push("${p.all_cookies().any({ k => k.name == "bye" })}")
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen.len() == 4
+        assert seen[0] == "|undefined"
+        assert seen[1] == "true" && seen[2] == "true" && seen[3] == "true"
+    }
+}
+
+test "a paused navigation shows the cookies of the profile it goes under" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: str = ""
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out: str = ""
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "document.cookie = 'jar=old'")
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "$site/b")?
+                    let _ = value_of(mut p, "document.cookie = 'jar=new'")
+                    switch_to(mut c, "none")?
+                    go_to(mut c, mut p, "$site/c")?
+                    c.sess.push(PageSess { ix: 1, sid: "s", network: true })
+                    let _ = fetch_command(mut c, mut p, 1, 0, "Fetch.enable", .Null)?
+                    switch_to(mut c, "chrome_146")?
+                    c.tx.clear()
+                    let _ = navigate(mut c, mut p, 0, "$site/d", "", 0, 0)?
+                    drive_page(mut c, mut p)
+                    out = base.own(std.text.from_utf8_lossy(c.tx))
+                } catch { e => out = "failed: ${e.message}" }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen.contains("Fetch.requestPaused")
+        assert seen.contains("jar=new") && !seen.contains("jar=old")
+        // Whoever reads the front's jars for it is told which one that is.
+        assert seen.contains("\"op\":\"arriving\"")
+    }
+}
+
+/// Let a new window go, as the front process does, and run it.
+priv fn run_tab(mut c: Cdp, mut p: web.Page) needs { std.tasks.Tasks } {
+    use_tab(mut c, mut p)
+    front_says(mut c, mut p, 0, std.json.Value.parse("{\"op\":\"run\"}") ?? .Null)
+    drive_page(mut c, mut p)
+}
+
+/// With a client attached a popup's own `Cdp` sends it on its way, not the page's loop.
+priv fn with_client(mut p: web.Page) {
+    let heard = std.sync.Channel.unbounded<Vec<u8>>()
+    p.host.tools.connect(heard.sink(), .None)
+    heard.release()
+}
+
+test "a window opened at an address takes its opener's profile for that document" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config { profile: "chrome_146" }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome_146" })
+                let out: Vec<str> = []
+                let paths = ""
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.other = window.open('$site/popup'); 0")
+                    with_client(mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    // The opener takes another profile before the popup's document has come.
+                    use_tab(mut tabs[0], mut p)
+                    switch_to(mut tabs[0], "none")?
+                    go_to(mut tabs[0], mut p, "$site/b")?
+                    run_tab(mut tabs[1], mut p)
+                    paths = "$paths${value_of(mut p, "location.pathname")}"
+                    who_is(mut tabs[1], mut p, mut out)
+
+                    use_tab(mut tabs[1], mut p)
+                    // Nobody here would answer the window that waits for its client to set up.
+                    p.host.tools.on = false
+                    let _ = value_of(mut p, "document.cookie = 'k=popup'; localStorage.k = 'popup'; window.inner = window.open('$site/inner'); 0")
+                    with_client(mut p)
+                    let _ = new_windows(mut tabs, mut p)
+                    run_tab(mut tabs[2], mut p)
+                    paths = "$paths${value_of(mut p, "location.pathname")}"
+                    who_is(mut tabs[2], mut p, mut out)
+                    use_tab(mut tabs[2], mut p)
+                    go_to(mut tabs[2], mut p, "$site/next")?
+                    who_is(mut tabs[2], mut p, mut out)
+
+                    use_tab(mut tabs[1], mut p)
+                    p.host.tools.on = false
+                    let _ = value_of(mut p, "window.asked = window.open('$site/asked'); 0")
+                    with_client(mut p)
+                    let _ = new_windows(mut tabs, mut p)
+                    switch_to(mut tabs[3], "none")?
+                    run_tab(mut tabs[3], mut p)
+                    paths = "$paths${value_of(mut p, "location.pathname")}"
+                    who_is(mut tabs[3], mut p, mut out)
+                } catch { e => out.push("failed: ${e.message}") }
+                out.push(move paths)
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let ours = wire_of("")
+        let chrome = wire_of("chrome_146")
+        assert seen.len() == 13
+        assert seen[12] == "/popup/inner/asked"
+        assert seen[0] == "Google Inc.|object||undefined"
+        assert seen[1] == chrome && seen[2] == chrome
+        assert seen[3] == "Google Inc.|object|k=popup|popup"
+        assert seen[4] == chrome && seen[5] == chrome
+        assert seen[6] == "|undefined||undefined"
+        assert seen[7] == ours && seen[8] == ours
+        assert seen[9] == "|undefined||undefined"
+        assert seen[10] == ours && seen[11] == ours
+    }
+}
+
+test "synchronous requests go by the profile their window has taken" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: str = ""
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out: str = ""
+                try {
+                    c.sess.push(PageSess { ix: 1, sid: "s", network: true })
+                    net_modes(mut c, mut p)
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "$site/a")?
+                    out = if p.host.tools.sync_net.windows.get_view(c.window) is .Some(s) { base.own(s.profile) } else { "none" }
+                } catch { e => out = "failed: ${e.message}" }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == "chrome_146"
+    }
+}
+
+/// What a shared worker answers: who it is, and who its request came from.
+priv const WHO_WORKER: str = "onconnect = e => { const p = e.ports[0]; p.onmessage = () => fetch('/echo?w' + Math.random()).then(r => r.text()).then(t => p.postMessage(navigator.userAgent.toLowerCase() + '|' + t)) }"
+
+/// Answers until asked to quit. A picture is 2 wide for Chrome 146, else 1.
+priv fn share_server(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    loop {
+        let conn = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move conn) }
+        let head = request_head(conn)?
+        if head.starts_with("get /quit") { return }
+        let from = head.find("user-agent: ") ?? continue
+        let rest = base.own(head[from + 12..])
+        let agent = base.own(rest[..rest.find("\r\n") ?? rest.len()])
+        let kind = if head.starts_with("get /worker") { "text/javascript" }
+            else if head.starts_with("get /pic") { "image/svg+xml" }
+            else if head.starts_with("get /echo") { "text/plain" }
+            else { "text/html" }
+        let body = if head.starts_with("get /worker") { base.own(WHO_WORKER) }
+            else if head.starts_with("get /pic") { "<svg xmlns='http://www.w3.org/2000/svg' width='${if agent.contains("chrome/146") { "2" } else { "1" }}' height='1'/>" }
+            else if head.starts_with("get /echo") { agent.clone() }
+            else { "<!doctype html><body>$agent</body>" }
+        let reply = "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n$body"
+        std.sys.Net.send(conn, std.bytes.of_str(reply))?
+    }
+}
+
+/// Listen for what another window of the origin might say.
+priv const LISTEN: str = "window.said = []; window.heard = []; window.bc = new BroadcastChannel('x'); bc.onmessage = e => said.push(e.data); onstorage = e => heard.push(e.newValue); 0"
+priv const CONNECT: str = "window.reply = ''; const s = new SharedWorker('/worker', 'same'); s.port.onmessage = e => { reply = e.data }; s.port.postMessage(1); 0"
+priv const PICTURE: str = "window.img = new Image(); img.src = '/pic'; 0"
+
+priv fn in_tab(mut tabs: Vec<Cdp>, mut p: web.Page, i: u64, source: str) -> str needs { std.tasks.Tasks } {
+    use_tab(mut tabs[i], mut p)
+    let said = value_of(mut p, source)
+    drive_page(mut tabs[i], mut p)
+    said
+}
+
+test "windows of two profiles share nothing that either could tell the other by" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { share_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config { profile: "chrome_146" }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome_146" })
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.first = window.open('$site/one'); window.second = window.open('$site/two'); 0")
+                    drive_page(mut c, mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    for i in 1..3 {
+                        use_tab(mut tabs[i], mut p)
+                        drive_page(mut tabs[i], mut p)
+                    }
+                    use_tab(mut tabs[0], mut p)
+                    switch_to(mut tabs[0], "none")?
+                    go_to(mut tabs[0], mut p, "$site/b")?
+
+                    // The popup of the old profile is first at everything.
+                    let _ = in_tab(mut tabs, mut p, 1, LISTEN)
+                    let _ = in_tab(mut tabs, mut p, 1, CONNECT)
+                    let _ = in_tab(mut tabs, mut p, 1, PICTURE)
+                    let blob = in_tab(mut tabs, mut p, 1, "window.url = URL.createObjectURL(new Blob(['old'])); url")
+                    let _ = in_tab(mut tabs, mut p, 0, LISTEN)
+                    let _ = in_tab(mut tabs, mut p, 0, CONNECT)
+                    let _ = in_tab(mut tabs, mut p, 0, PICTURE)
+                    let _ = in_tab(mut tabs, mut p, 0, "window.got = ''; fetch('$blob').then(r => r.text()).then(t => { got = t }, () => { got = 'refused' }); bc.postMessage('from opener'); localStorage.s = 'opener'; 0")
+                    let _ = in_tab(mut tabs, mut p, 2, "bc = new BroadcastChannel('x'); bc.postMessage('from second'); localStorage.t = 'second'; 0")
+                    out.push(in_tab(mut tabs, mut p, 1, "reply"))
+                    out.push(in_tab(mut tabs, mut p, 0, "reply"))
+                    out.push(in_tab(mut tabs, mut p, 1, "said.join() + '|' + heard.join() + '|' + img.naturalWidth"))
+                    out.push(in_tab(mut tabs, mut p, 0, "said.join() + '|' + heard.join() + '|' + img.naturalWidth + '|' + got"))
+
+                    // The worker keeps its profile when the window that started it has gone.
+                    p.close_window(tabs[1].window)
+                    let _ = in_tab(mut tabs, mut p, 0, "0")
+                    let _ = in_tab(mut tabs, mut p, 2, CONNECT)
+                    out.push(in_tab(mut tabs, mut p, 2, "reply"))
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let ours = wire_of("")
+        let chrome = wire_of("chrome_146")
+        assert seen == ["$chrome|$chrome", "$ours|$ours", "from second|second|2", "||1|refused", "$chrome|$chrome"]
+    }
+}
+
+/// Answers until asked to quit: a service worker that passes `/echo` on, a shared worker that answers, and pages.
+priv fn keep_server(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    loop {
+        let conn = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move conn) }
+        let head = request_head(conn)?
+        if head.starts_with("get /quit") { return }
+        let kind = if head.starts_with("get /sw") || head.starts_with("get /shared") || head.starts_with("get /counted") { "text/javascript" }
+            else if head.starts_with("get /echo") { "text/plain" }
+            else { "text/html" }
+        let body = if head.starts_with("get /sw") { "oninstall = () => skipWaiting(); onactivate = e => e.waitUntil(clients.claim()); onfetch = e => { if (e.request.url.includes('/echo')) e.respondWith(fetch(e.request).then(r => r.text()).then(t => new Response('through ' + t))); if (e.request.url.includes('/held')) e.respondWith(new Promise(f => self.release = f)) }; onmessage = () => release(new Response('answered'))" }
+            else if head.starts_with("get /shared") { "onconnect = e => { const p = e.ports[0]; p.onmessage = m => p.postMessage(m.data) }" }
+            else if head.starts_with("get /counted") { "let n = 0; onconnect = e => { const p = e.ports[0]; p.onmessage = () => p.postMessage(++n) }" }
+            else if head.starts_with("get /echo") { "heard" }
+            else { "<!doctype html><body>page</body>" }
+        let reply = "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n$body"
+        std.sys.Net.send(conn, std.bytes.of_str(reply))?
+    }
+}
+
+test "workers that outlive a window stay when it goes to other documents" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { keep_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "navigator.serviceWorker.register('/sw.js'); window.popup = window.open('$site/one'); 0")
+                    drive_page(mut c, mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    use_tab(mut tabs[1], mut p)
+                    drive_page(mut tabs[1], mut p)
+                    let _ = value_of(mut p, "window.said = ''; window.shared = new SharedWorker('/shared'); shared.port.onmessage = e => { said += e.data }; shared.port.postMessage('here'); 0")
+                    drive_page(mut tabs[1], mut p)
+                    out.push(value_of(mut p, "said + '|' + !!navigator.serviceWorker.controller"))
+
+                    // The page that started the service worker leaves while the worker still holds a request.
+                    let _ = value_of(mut p, "window.held = ''; fetch('/held').then(r => r.text()).then(t => { held = t }); 0")
+                    drive_page(mut tabs[1], mut p)
+                    use_tab(mut tabs[0], mut p)
+                    go_to(mut tabs[0], mut p, "$site/next")?
+                    use_tab(mut tabs[1], mut p)
+                    let _ = value_of(mut p, "navigator.serviceWorker.controller.postMessage(1); 0")
+                    drive_page(mut tabs[1], mut p)
+                    out.push(value_of(mut p, "held"))
+
+                    // Enough documents for the ones left behind to be given up.
+                    for i in 0..24 {
+                        use_tab(mut tabs[0], mut p)
+                        go_to(mut tabs[0], mut p, "$site/next$i")?
+                    }
+
+                    use_tab(mut tabs[1], mut p)
+                    let _ = value_of(mut p, "said = ''; window.got = ''; shared.port.postMessage('still'); fetch('/echo').then(r => r.text()).then(t => { got = t }); 0")
+                    drive_page(mut tabs[1], mut p)
+                    out.push(value_of(mut p, "said + '|' + got"))
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == ["here|true", "answered", "still|through heard"]
+    }
+}
+
+/// Connect to a shared worker that counts what it's sent, from `scope`, and keep its answer in `said`.
+priv fn count_of(scope: str, name: str) -> str {
+    "window.said = ''; window.shared = new $scope.SharedWorker('/counted?$name'); shared.port.onmessage = e => { said = String(e.data) }; shared.port.postMessage(1); 0"
+}
+
+/// The ids clients know the workers at addresses with `part` by.
+priv fn ids_of(tabs: Vec<Cdp>, part: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    for c in tabs { for f in c.frames { if f.live && f.worker != 0 && f.url.contains(part) { ids.push(f.id.clone()) } } }
+    ids
+}
+
+test "a shared or service worker ends with its last client and makes room for the next" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { keep_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.popup = window.open('$site/one'); 0")
+                    drive_page(mut c, mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    let _ = in_tab(mut tabs, mut p, 0, count_of("window", "kept"))
+                    let _ = in_tab(mut tabs, mut p, 1, count_of("window", "kept"))
+                    let second = ""
+                    for _ in 0..50 { second = in_tab(mut tabs, mut p, 1, "said"); if second == "2" { break } }
+                    out.push(move second)
+                    let known = ids_of(tabs, "?kept")
+
+                    // A frame that's taken out was a client too.
+                    let _ = in_tab(mut tabs, mut p, 0, "document.body.append(document.createElement('iframe')); 0")
+                    let _ = in_tab(mut tabs, mut p, 0, count_of("frames[0]", "framed"))
+                    let _ = in_tab(mut tabs, mut p, 0, "document.querySelector('iframe').remove(); 0")
+                    out.push("${p.host.running_workers().len()}")
+
+                    use_tab(mut tabs[0], mut p)
+                    go_to(mut tabs[0], mut p, "$site/controlled/first")?
+                    let _ = in_tab(mut tabs, mut p, 0, "navigator.serviceWorker.register('/sw.js', { scope: '/controlled/' }); 0")
+                    let answered: u32 = 0
+                    let counted: u32 = 0
+                    // Each starts two workers: past the limits of 16 shared ones and 32 in all.
+                    for i in 0..20 {
+                        use_tab(mut tabs[0], mut p)
+                        go_to(mut tabs[0], mut p, "$site/outside$i")?
+                        go_to(mut tabs[0], mut p, "$site/controlled/$i")?
+                        let _ = in_tab(mut tabs, mut p, 0, count_of("window", "$i"))
+                        let _ = in_tab(mut tabs, mut p, 0, "window.got = ''; fetch('/echo').then(r => r.text()).then(t => { got = t }); 0")
+                        // Nothing says when a worker has answered: its script may still be on the way.
+                        for _ in 0..50 { if in_tab(mut tabs, mut p, 0, "said") == "1" { counted += 1; break } }
+                        if in_tab(mut tabs, mut p, 0, "got") == "through heard" { answered += 1 }
+                    }
+                    out.push("$counted $answered")
+                    use_tab(mut tabs[0], mut p)
+                    go_to(mut tabs[0], mut p, "$site/last")?
+                    out.push("${p.host.running_workers().len()}")
+                    let _ = in_tab(mut tabs, mut p, 1, "said = ''; shared.port.postMessage(1); 0")
+                    out.push(in_tab(mut tabs, mut p, 1, "said"))
+                    // The tab that made it left, and clients still know it by the one id.
+                    out.push("${known.len()} ${ids_of(tabs, "?kept") == known}")
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == ["2", "1", "20 20", "1", "3", "1 true"]
     }
 }

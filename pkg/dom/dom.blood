@@ -179,6 +179,9 @@ pub struct Document {
     pub unstyled: Set<u32> = Set.new()
 }
 
+/// What's left of a document that no script can reach.
+pub fn Document.gone() -> Document { Document { nodes: [Node { kind: .Document }], atoms: base.Atoms.none(), root: base.NodeId { ix: 0 } } }
+
 /// An HTML document with only its document node.
 pub fn Document.new() -> Document {
     let d = Document { nodes: Vec.with_capacity(256), atoms: base.Atoms.new(), root: base.NodeId { ix: 0 } }

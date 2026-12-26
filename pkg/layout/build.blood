@@ -481,6 +481,7 @@ priv fn make(mut c: Ctx, doc: dom.Document, s: css.Styles, parent: u32, n: base.
         let rtl = s.texts[l.text].direction is .Rtl
         c.t.boxes[x].gutter_l = if rtl { edges.1 } else { edges.0 }
         c.t.boxes[x].gutter_r = if rtl { edges.0 } else { edges.1 }
+        if (edges.0 != 0.0 || edges.1 != 0.0) && s.gutter_is_styled_bar(n) { c.w[x].flags |= W_STYLED_BAR }
     }
     if oof {
         let top = p is .None && doc.at(n).flags & dom.F_TOP != 0

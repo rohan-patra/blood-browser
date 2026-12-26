@@ -13,6 +13,10 @@ priv struct WorkerInfo {
     fetched: bool = false
     doc: u32
     owner: u32
+    /// The documents that connected to a shared worker. It ends with the last of them.
+    clients: Vec<u32> = []
+    /// The window tools are told it is in.
+    home: u32 = NO_SLOT
     endpoint: u32
     url: str
     origin: str
@@ -26,6 +30,8 @@ priv struct WorkerInfo {
     /// Its script is here and starts to run.
     loaded: bool = false
     source: Option<str> = .None
+    /// The profile it was started under, which it keeps: `identity_kept.blood`.
+    profile: str = ""
 }
 priv enum MailKind { Start, Message, Connect, Error, Broadcast, Routed, Stream(StreamFlight) }
 priv struct WorkerMail {
@@ -74,18 +80,20 @@ priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, modu
     if !own && !script.starts_with("data:") && (fetch_origin(script) != origin || origin == "null") {
         fail win_error(mut rt, "SecurityError", "Script at '$script' cannot be accessed from origin '$origin'.")
     }
+    // Windows of two profiles never have a worker in common.
+    let profile = rt.host.state_profile()
     if shared {
         for i in 0..rt.host.platform.workers.len() {
             let w: view WorkerInfo = rt.host.platform.workers[i]
-            if !w.stopped && w.shared && w.creator_origin == origin && (origin != "null" || w.owner == rt.host.at) && w.url == script && w.name == name {
+            if !w.stopped && w.shared && w.creator_origin == origin && (origin != "null" || w.owner == rt.host.at) && w.url == script && w.name == name && w.profile == profile {
                 if w.module != module || w.credentials != credentials || w.extended != extended { return NO_SLOT }
+                let client = rt.host.at
+                if !w.clients.contains(client) { rt.host.platform.workers[i].clients.push(client) }
                 return i.to_u32()
             }
         }
     }
-    let active: u32 = 0
-    for worker in rt.host.platform.workers { if !worker.stopped { active += 1 } }
-    if active >= 16 || rt.host.crowded() {
+    if running(rt.host) >= 16 || rt.host.crowded() {
         fail win_error(mut rt, "QuotaExceededError", "Too many workers")
     }
     let owner = rt.host.at
@@ -105,7 +113,8 @@ priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, modu
     // A data: worker has its own opaque global. Only matching a shared
     // worker uses the constructor's origin; nested fetches must not.
     let principal = if script.starts_with("data:") { "null" } else { origin.clone() }
-    rt.host.platform.workers.push(WorkerInfo { serial, paused, doc, owner, endpoint, url: script.clone(), origin:move principal, creator_origin:move origin, name: base.own(name), shared, module, credentials, extended, source: move source })
+    let clients: Vec<u32> = if shared { [owner] } else { [] }
+    rt.host.platform.workers.push(WorkerInfo { serial, paused, doc, owner, clients: move clients, endpoint, url: script.clone(), origin:move principal, creator_origin:move origin, name: base.own(name), shared, module, credentials, extended, source: move source, profile: move profile })
     // One without an address of its own has the policies of who makes it; `worker_load.blood` reads the others.
     let policies = if script.starts_with("blob:") || script.starts_with("data:") { rt.host.view.csp.clone() } else { [] }
     rt.host.enter(doc)
@@ -223,25 +232,55 @@ pub fn Host.running_workers(h: Host) -> Vec<WorkerView> {
     }
     out
 }
-/// The window whose documents made it, through other workers or not.
-pub fn Host.worker_window(h: Host, ix: u32) -> u32 {
+/// The window whose documents made it, through other workers or not; and from then on that one, while it is
+/// open. Who owns a shared or service worker changes, and Chrome keeps one target for its life.
+pub fn Host.worker_window(mut h: Host, ix: u32) -> u32 {
+    if h.window_doc(h.platform.workers[ix].home) != NO_SLOT { return h.platform.workers[ix].home }
     let owner = h.platform.workers[ix].owner
     for _i in 0..h.platform.workers.len() {
         if h.platform.workers.find_index({ w => w.doc == owner }) is .Some(j) { owner = h.platform.workers[j].owner } else { break }
     }
-    h.window_of(owner)
+    h.platform.workers[ix].home = h.window_of(owner)
+    h.platform.workers[ix].home
 }
 /// Whether document `doc` is a worker's.
 pub fn Host.is_worker(h: Host, doc: u32) -> bool { h.platform.workers.any({ w => w.doc == doc }) }
 pub fn Host.worker_url(h: Host, ix: u32) -> str { h.platform.workers[ix].url.clone() }
 pub fn Host.worker_name(h: Host, ix: u32) -> str { h.platform.workers[ix].name.clone() }
 
-/// Dedicated workers go with the document that made them, and take theirs along.
+/// Stopped ones keep their places in the list, so that nothing late of theirs finds another: the limits count these.
+priv fn running(h: Host) -> u32 {
+    let n: u32 = 0
+    for w in h.platform.workers { if !w.stopped { n += 1 } }
+    n
+}
+
+/// Dedicated workers go with the document that made them, and take theirs along. A shared worker ends with its
+/// last client. A service worker was only started by its owner: it passes to another page it controls, if any.
 priv fn stop_workers_of(mut h: Host, doc: u32) {
     for i in 0..h.platform.workers.len() {
-        if h.platform.workers[i].stopped || h.platform.workers[i].shared || h.platform.workers[i].owner != doc { continue }
-        retire_worker(mut h, i.to_u32())
+        if h.platform.workers[i].stopped { continue }
+        let heir: Option<u32> = if h.platform.workers[i].shared {
+            let clients = std.mem.take(mut h.platform.workers[i].clients)
+            // One that connected from a frame already taken out is gone too.
+            clients.retain { c => c != doc && !frame_view(h, c).retired }
+            let next: Option<u32> = if clients.is_empty() { .None } else { .Some(clients[0]) }
+            h.platform.workers[i].clients = move clients
+            next
+        } else if h.platform.workers[i].owner == doc { other_client(h, h.platform.workers[i].service, doc) }
+        else { continue }
+        if heir is .Some(c) {
+            // The root its errors went to is in the heap of the one that left.
+            if h.platform.workers[i].owner != c { h.platform.workers[i].endpoint = NO_SLOT }
+            h.platform.workers[i].owner = c
+        } else { retire_worker(mut h, i.to_u32()) }
     }
+}
+priv fn other_client(h: Host, reg: u32, doc: u32) -> Option<u32> {
+    if reg == NO_SLOT { return .None }
+    // A worker's own document may be in the scope, but it's no page to keep this one for.
+    for d in 0..h.documents() { if d != doc && !frame_view(h, d).retired && h.services.control.lookup(d) == .Some(reg) && !h.is_worker(d) { return .Some(d) } }
+    .None
 }
 
 priv fn install_worker(mut rt: js.Runtime) {
@@ -259,7 +298,8 @@ priv fn install_worker(mut rt: js.Runtime) {
         let dedicated = rt.key("DedicatedWorkerGlobalScope")
         let _ = try rt.delete(g,dedicated)
     }
-    web.bind.members(mut rt, CLS_WORKER_GLOBAL_SCOPE, g, js.UNDEFINED, true)
+    let scope = chrome_worker_scope(mut rt)
+    web.bind.members(mut rt, CLS_WORKER_GLOBAL_SCOPE, scope, js.UNDEFINED, true)
     web.bind.members(mut rt, cls, g, js.UNDEFINED, true)
     // XMLHttpRequest is available in workers but its document-valued
     // attribute is [Exposed=Window] (member exposure isn't generated).

@@ -128,7 +128,10 @@ priv fn header_reserved(name: str) -> bool {
 /// Every header after `Host`, names in lower case.
 pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     let out: Vec<net.Header> = []
-    let nav = i.req.mode == .Navigate || i.req.dest == .Document || i.req.dest == .Frame
+    let was = i.req.passed ?? i.req.dest
+    // A navigation passed on unchanged still reads as one.
+    let kept = i.req.passed is .Some(.Document | .Frame) && i.req.hints is .Some(h) && !h.none
+    let nav = kept || navigates(i.req)
     let secure = is_trustworthy(i.url)
     let who = browser_as(input_profile(i))
     // What the caller sets replaces what we would have sent, and keeps our place for it.
@@ -158,9 +161,10 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     if secure {
         let site = if i.page is .None { "none" } else { match i.rel { .Same => "same-origin", .SameSite => "same-site", .Cross => "cross-site" } }
         mine.push(net.Header { name: "sec-fetch-site", value: site })
-        mine.push(net.Header { name: "sec-fetch-mode", value: fetch_mode(i.req.mode, i.req.dest) })
+        let mode: net.Mode = if kept { .Navigate } else { i.req.mode }
+        mine.push(net.Header { name: "sec-fetch-mode", value: fetch_mode(mode, i.req.dest) })
         if i.req.dest == .Document { mine.push(net.Header { name: "sec-fetch-user", value: "?1" }) }
-        mine.push(net.Header { name: "sec-fetch-dest", value: fetch_dest(i.req.dest) })
+        mine.push(net.Header { name: "sec-fetch-dest", value: if i.req.fetch_dest.is_empty() { fetch_dest(i.req.dest) } else { i.req.fetch_dest.clone() } })
     }
     if i.page is .Some(p) {
         let r = request_referer(i.req,p,i.url)
@@ -168,7 +172,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     }
     // Brotli and Zstandard only over TLS, where no old middlebox can mangle them. Without a
     // browser to be like, a stream a script reads asks for gzip, the one decoded most cheaply.
-    let live = !who.named && i.req.stream && (i.req.dest == .Fetch || i.req.dest == .Xhr)
+    let live = !who.named && i.req.stream && (was == .Fetch || was == .Xhr)
     let ranged = i.req.headers.any({ h => std.text.eq_ignore_ascii_case(h.name,"range") })
     mine.push(net.Header { name: "accept-encoding", value: if ranged { "identity" } else if secure && !live { who.encodings() } else if live { "gzip" } else { "gzip, deflate" } })
     if !i.config.accept_language.is_empty() { mine.push(net.Header { name: "accept-language", value: net.own(i.config.accept_language) }) }

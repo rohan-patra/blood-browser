@@ -3251,6 +3251,25 @@ pub fn DeviceOrientationEventInit.fill(d: DeviceOrientationEventInit, mut rt: js
     }
 }
 
+@derive(Copy, Eq, Show)
+pub enum DevicePostureType { Continuous, Folded }
+
+pub fn DevicePostureType.text(e: DevicePostureType) -> view str {
+    match e { .Continuous => "continuous", .Folded => "folded" }
+}
+
+pub fn DevicePostureType.parse(s: str) -> Option<DevicePostureType> {
+    if s == "continuous" { return .Some(.Continuous) }
+    if s == "folded" { return .Some(.Folded) }
+    .None
+}
+
+pub fn DevicePostureType.from_js(mut rt: js.Runtime, v: js.Value) -> DevicePostureType fails { js.Throw } {
+    let s = web.bind.to_text(mut rt, v)?
+    if DevicePostureType.parse(s) is .Some(e) { return e }
+    fail web.bind.bad_enum(mut rt, s, "DevicePostureType")
+}
+
 pub struct DeviceRotationInit {
     pub alpha: Option<f64> = .None
     pub beta: Option<f64> = .None

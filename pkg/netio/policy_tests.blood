@@ -71,6 +71,7 @@ test "mixed content: blocked, upgraded and let through as Chrome does" {
     // A private address is open only to a page that is near itself.
     assert verdict("http://192.168.1.2/x.js", script) == "block"
     assert verdict("http://192.168.1.2/x.js", net.Request { url: "", dest: .Script, referrer: "https://10.0.0.1/" }) == "pass"
+    assert verdict("http://192.168.1.2/x.js", net.Request { url: "", dest: .Script, referrer: "https://10.0.0.1/", from_worker: true }) == "block"
     let picture = net.Request { url: "", dest: .Image, referrer: page.clone() }
     assert verdict("http://b.test:80/i.png?q=1#f", picture) == "https://b.test/i.png?q=1#f"
     // Chrome 159: a public address in figures is blocked, a near one and a `.local` name are not touched.

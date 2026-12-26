@@ -37,7 +37,7 @@ fn Browser.encodings(b: Browser) -> str {
 /// HEADERS frame follows it.
 fn urgency(req: net.Request) -> u8 {
     let low = req.priority is .Low
-    match req.dest {
+    match req.passed ?? req.dest {
         .Document | .Frame | .Font => 0
         .Style => if low { 4 } else { 0 }
         .Script => if low { 3 } else { 1 }
@@ -60,16 +60,19 @@ priv fn prefetch(req: net.Request) -> bool {
 /// The `Priority` header, "" for none.
 fn Browser.priority(b: Browser, req: net.Request, h2: bool) -> str {
     if !h2 || b.named && b.major < 124 { return "" }
+    // Passed on by a service worker, a request keeps the urgency of what it was for.
+    let was = req.passed ?? req.dest
     if !b.named {
-        return match req.dest {
+        return match was {
             .Document | .Frame => "u=0, i", .Style => "u=0", .Script | .Font => "u=1"
             .Image => "u=2, i", .Fetch | .Xhr => "u=1, i"
             .Worker | .Media | .Other | .WebSocket => ""
         }
     }
-    if req.dest is .WebSocket || req.dest is .Other && !prefetch(req) { return "" }
+    if was is .WebSocket || was is .Other && !prefetch(req) { return "" }
     let u = urgency(req)
-    let incremental = !(req.dest is .Style | .Script | .Font)
+    // And is read in pieces, like all a worker fetches.
+    let incremental = req.passed.is_some() || !(was is .Style | .Script | .Font)
     // 3 is what the header means when it says nothing.
     if u == 3 { return if incremental { "i" } else { "" } }
     if incremental { "u=$u, i" } else { "u=$u" }

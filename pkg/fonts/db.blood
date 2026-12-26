@@ -422,6 +422,15 @@ pub fn FontDb.has_glyph(db: FontDb, f: FaceId, c: u32) -> bool {
     db.entries[face.entry.to_u64()].info.covers(c)
 }
 
+/// Whether `f` must draw the combining mark `c`, which follows `base` (0 for none), from another font: one that
+/// has it, where it takes no room, and not as the box a missing character gets. Only the marks that are no
+/// script's own.
+pub fn FontDb.strays(db: FontDb, f: FaceId, base: u32, c: u32) -> bool {
+    if !(c >= 0x300 && c < 0x370 || c >= 0x20D0 && c < 0x2100) || db.has_glyph(f, c) { return false }
+    let both = compose(base, c)
+    both == 0 || !db.has_glyph(f, both)
+}
+
 /// Width of a row of input columns, reserving room for one wide character.
 /// The average advance and the font-wide bounding box are both in design
 /// units. Neither the width of "M" nor a fixed fraction of an em works

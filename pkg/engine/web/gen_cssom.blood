@@ -35,6 +35,66 @@ pub fn call_cssom(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 let r = web.CSSCounterStyleRule_name(rt, this)
                 rt.ret = web.bind.text(mut rt, r)
             }
+            // CSSCounterStyleRule.system
+            10 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_system(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // CSSCounterStyleRule.symbols
+            12 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_symbols(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // CSSCounterStyleRule.additiveSymbols
+            14 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_additive_symbols(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // CSSCounterStyleRule.negative
+            16 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_negative(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // CSSCounterStyleRule.prefix
+            18 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_prefix(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // CSSCounterStyleRule.suffix
+            20 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_suffix(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // CSSCounterStyleRule.range
+            22 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_range(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // CSSCounterStyleRule.pad
+            24 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_pad(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // CSSCounterStyleRule.speakAs
+            26 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_speak_as(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // CSSCounterStyleRule.fallback
+            28 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_COUNTER_STYLE_RULE, web.CLS_CSS_COUNTER_STYLE_RULE)?
+                let r = web.CSSCounterStyleRule_fallback(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
             30 => cssom_30(mut rt, a)?
             31 => cssom_31(mut rt, a)?
             32 => cssom_32(mut rt, a)?
@@ -82,6 +142,8 @@ pub fn call_cssom(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 let r = web.CSSPageRule_selector_text(rt, this)
                 rt.ret = web.bind.text(mut rt, r)
             }
+            52 => cssom_52(mut rt, a)?
+            53 => cssom_53(mut rt, a)?
             // CSSScopeRule.start
             54 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_SCOPE_RULE, web.CLS_CSS_SCOPE_RULE)?
@@ -1062,6 +1124,23 @@ priv fn cssom_43(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.put_forwards(mut rt, a, "media", "mediaText")?
 }
 
+/// CSSPageRule.style
+@inline(never)
+priv fn cssom_52(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_PAGE_RULE, web.CLS_CSS_PAGE_RULE)?
+    if web.bind.cached(mut rt, a, web.MOD_CSSOM | 52) { return }
+    let r = web.CSSPageRule_style(mut rt, this)
+    rt.ret = web.wrap_css_style_declaration(mut rt, r)
+    web.bind.cache(mut rt, a, web.MOD_CSSOM | 52)
+}
+
+/// set CSSPageRule.style
+@inline(never)
+priv fn cssom_53(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let _ = web.bind.this_ref(mut rt, a, web.CLS_CSS_PAGE_RULE, web.CLS_CSS_PAGE_RULE)?
+    web.bind.put_forwards(mut rt, a, "style", "cssText")?
+}
+
 /// set CSSStyleRule.selectorText
 @inline(never)
 priv fn cssom_59(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
@@ -1848,11 +1927,11 @@ priv fn cssom_329(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
         let x0: str = web.bind.to_text(mut rt, v0)?
         let v1 = web.bind.arg(rt, a, 1)
         let x1: str = web.bind.to_text(mut rt, v1)?
-        rt.ret = web.bind.boolean(web.CSS_supports(x0, x1))
+        rt.ret = web.bind.boolean(web.CSS_supports(rt, x0, x1))
     } else {
         let v0 = web.bind.arg(rt, a, 0)
         let x0: str = web.bind.to_text(mut rt, v0)?
-        rt.ret = web.bind.boolean(web.CSS_supports_2(x0))
+        rt.ret = web.bind.boolean(web.CSS_supports_2(rt, x0))
     }
 }
 
