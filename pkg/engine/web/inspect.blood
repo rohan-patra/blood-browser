@@ -92,6 +92,11 @@ pub linear struct Tools {
     pub language: str = ""
     pub platform: str = ""
     pub client_hints: std.json.Value = .Null
+    /// The browser whose names `navigator` gives, none for our own. Set by `identify`.
+    pub browser: Option<profile.Family> = .None
+    pub vendor: str = ""
+    /// The profile's `navigator.platform`. Kept apart from `platform`, which automation overrides.
+    pub own_platform: str = ""
     pub offline: bool = false
     pub zone: Option<js.date.Zone> = .None
     pub zone_name: str = ""

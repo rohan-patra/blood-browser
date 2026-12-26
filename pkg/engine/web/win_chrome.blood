@@ -1,0 +1,92 @@
+/// `window.chrome` as headful Chrome and Brave give it to an ordinary page. Scripts take its absence
+/// for a headless or a different browser.
+namespace web
+
+priv const CHROME_DETAILS: u32 = 0
+priv const CHROME_IS_INSTALLED: u32 = 1
+priv const CHROME_INSTALL_STATE: u32 = 2
+priv const CHROME_RUNNING_STATE: u32 = 3
+priv const CHROME_CSI: u32 = 4
+priv const CHROME_LOAD_TIMES: u32 = 5
+
+priv fn install_chrome(mut rt: js.Runtime) {
+    let m = rt.add_mod(js.NativeMod { f: chrome_call })
+    let chrome = rt.new_object()
+    let app = rt.new_object()
+    win_put(mut rt, app, "isInstalled", js.FALSE)
+    chrome_names(mut rt, app, "InstallState", ["disabled", "installed", "not_installed"])
+    chrome_names(mut rt, app, "RunningState", ["cannot_run", "ready_to_run", "running"])
+    for f in [("getDetails", CHROME_DETAILS), ("getIsInstalled", CHROME_IS_INSTALLED),
+              ("installState", CHROME_INSTALL_STATE), ("runningState", CHROME_RUNNING_STATE)] {
+        chrome_method(mut rt, app, m, f.0, f.1)
+    }
+    chrome_method(mut rt, chrome, m, "loadTimes", CHROME_LOAD_TIMES)
+    chrome_method(mut rt, chrome, m, "csi", CHROME_CSI)
+    win_put(mut rt, chrome, "app", app)
+    let key = rt.key("chrome")
+    let g = rt.global()
+    rt.define_flags(g, key, chrome, js.ENUMERABLE | js.WRITABLE)
+}
+
+priv fn chrome_method(mut rt: js.Runtime, o: js.Value, m: u32, name: str, id: u32) {
+    let f = rt.new_native(m, id, name, 0)
+    win_put(mut rt, o, name, f)
+}
+
+/// An enum object: `CANNOT_RUN: "cannot_run"`.
+priv fn chrome_names(mut rt: js.Runtime, o: js.Value, name: str, values: [str; 3]) {
+    let names = rt.new_object()
+    for v in values { win_text(mut rt, names, v.upper(), v) }
+    win_put(mut rt, o, name, names)
+}
+
+priv fn chrome_number(mut rt: js.Runtime, o: js.Value, name: str, value: f64) {
+    win_put(mut rt, o, name, js.Value.num(value))
+}
+
+priv fn chrome_call(mut rt: js.Runtime, id: u32, _base: u32, _argc: u32) -> bool {
+    rt.ret = match id {
+        CHROME_DETAILS => js.NULL
+        CHROME_IS_INSTALLED => js.FALSE
+        CHROME_RUNNING_STATE => rt.str("cannot_run")
+        CHROME_CSI => chrome_csi(mut rt)
+        CHROME_LOAD_TIMES => chrome_load_times(mut rt)
+        _ => js.UNDEFINED
+    }
+    true
+}
+
+priv fn chrome_csi(mut rt: js.Runtime) -> js.Value {
+    let start = Performance_time_origin(rt).floor()
+    let t = rt.host.platform.realm.timing
+    let o = rt.new_object()
+    chrome_number(mut rt, o, "onloadT", start + t.load_end.floor())
+    chrome_number(mut rt, o, "startE", start)
+    chrome_number(mut rt, o, "pageT", Performance_now(rt))
+    chrome_number(mut rt, o, "tran", 15.0)
+    o
+}
+
+/// Times in seconds since 1970.
+priv fn chrome_load_times(mut rt: js.Runtime) -> js.Value {
+    let start = Performance_time_origin(rt) / 1000.0
+    let parsed = start + rt.host.platform.realm.timing.content_end / 1000.0
+    let loaded = start + rt.host.platform.realm.timing.load_end / 1000.0
+    let protocol = rt.host.platform.realm.timing.nav.protocol.clone()
+    let h2 = protocol == "h2"
+    let o = rt.new_object()
+    chrome_number(mut rt, o, "requestTime", start)
+    chrome_number(mut rt, o, "startLoadTime", start)
+    chrome_number(mut rt, o, "commitLoadTime", start)
+    chrome_number(mut rt, o, "finishDocumentLoadTime", parsed)
+    chrome_number(mut rt, o, "finishLoadTime", loaded)
+    chrome_number(mut rt, o, "firstPaintTime", parsed)
+    chrome_number(mut rt, o, "firstPaintAfterLoadTime", 0.0)
+    win_text(mut rt, o, "navigationType", "Other")
+    win_put(mut rt, o, "wasFetchedViaSpdy", if h2 { js.TRUE } else { js.FALSE })
+    win_put(mut rt, o, "wasNpnNegotiated", if h2 { js.TRUE } else { js.FALSE })
+    win_text(mut rt, o, "npnNegotiatedProtocol", if h2 { "h2" } else { "unknown" })
+    win_put(mut rt, o, "wasAlternateProtocolAvailable", js.FALSE)
+    win_text(mut rt, o, "connectionInfo", if h2 { "h2" } else { "http/1.1" })
+    o
+}

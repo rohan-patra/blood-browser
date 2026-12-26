@@ -1,0 +1,32 @@
+/// Who the page is told it runs in.
+namespace web
+
+/// Take on the names of the profile `name`; "" or an unknown one means our own. `agent` is what the
+/// user set, "" for none, and wins over the profile's `User-Agent`.
+pub fn Tools.identify(mut t: Tools, name: str, agent: str) {
+    t.agent = base.own(agent)
+    t.browser = .None
+    t.vendor = ""
+    t.own_platform = ""
+    t.client_hints = .Null
+    if profile.find(name) is .Some(p) {
+        t.browser = .Some(p.family)
+        if agent.is_empty() { t.agent = p.user_agent() }
+        t.vendor = p.vendor()
+        t.own_platform = p.platform()
+        if p.is_chromium() { t.client_hints = std.json.Value.parse(p.client_hints()) ?? .Null }
+    }
+}
+
+priv fn chromium(h: Host) -> bool { h.tools.browser == .Some(.Chrome) || h.tools.browser == .Some(.Brave) }
+priv fn firefox(h: Host) -> bool { h.tools.browser == .Some(.Firefox) }
+
+/// Whether the chosen browser lacks this member or interface. Scripts tell browsers apart by what
+/// exists, so it must be absent, not merely empty. Without a profile nothing changes.
+pub fn foreign(h: Host, name: str) -> bool {
+    // `buildID` is Firefox's alone, so our own browser doesn't have it either.
+    if name == "buildID" { return !firefox(h) }
+    if h.tools.browser.is_none() { return false }
+    if name == "userAgentData" || name == "NavigatorUAData" { return !chromium(h) }
+    name == "oscpu" && !firefox(h)
+}
