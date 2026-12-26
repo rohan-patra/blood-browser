@@ -41,6 +41,19 @@ priv fn key_exchange(group: u16, code: u16) -> Vec<u8> {
     std.slice.to_vec(m.view_of())
 }
 
+test "a failed hybrid exchange leaves no secret behind" {
+    let seed: [u8; 32] = [5; 32]
+    let share = std.bytes.Bytes.new()
+    push_share(seed, G_HYBRID, mut share)
+    let (sealed, _) = mlkem.seal(share.view_range(0, 1184), [6; 32]) ?? { assert false; return }
+    // An X25519 half of low order, after an ML-KEM half that opens.
+    let answer = sealed.clone()
+    for _ in 0..32 { answer.push(0) }
+    let out: [u8; 66] = [0; 66]
+    assert (try agree(seed, G_HYBRID, answer, mut out)).is_err()
+    assert out == [0; 66]
+}
+
 /// Firefox offers P-521 without a share for it. A server that wants it gets one.
 test "a retry for P-521 is answered with a share" {
     let cl = dressed("firefox_148")

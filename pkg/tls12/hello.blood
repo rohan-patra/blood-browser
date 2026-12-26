@@ -56,13 +56,22 @@ priv fn p521_shared(secret: [u8], peer: [u8], mut out: [u8; 66]) -> bool {
     ok
 }
 
-priv fn hybrid_key(seed: [u8; 32]) -> mlkem.Key {
+/// The ML-KEM key pair of a hello. Linear, so that the compiler refuses any path that drops it without
+/// `wipe`, the failing ones included.
+priv linear struct Hybrid { priv key: mlkem.Key }
+
+priv fn Hybrid.wipe(move h: Hybrid) {
+    let Hybrid { key } = h
+    key.wipe()
+}
+
+priv fn hybrid_key(seed: [u8; 32]) -> Hybrid {
     let d = expand(seed, "mlkem d")
     let z = expand(seed, "mlkem z")
     let key = mlkem.generate(d, z)
     wipe(mut d)
     wipe(mut z)
-    key
+    Hybrid { key }
 }
 
 /// Append our public key for `group`.
@@ -73,7 +82,8 @@ priv fn push_share(seed: [u8; 32], group: u16, mut out: std.bytes.Bytes) {
         wipe(mut k)
     } else if group == G_HYBRID {
         let key = hybrid_key(seed)
-        out.push_bytes(key.public())
+        out.push_bytes(key.key.public())
+        key.wipe()
         let k = expand(seed, "hybrid x25519")
         out.push_bytes(std.crypto.x25519_public(k))
         wipe(mut k)
@@ -147,9 +157,14 @@ priv fn agree_hybrid(seed: [u8; 32], peer: [u8], mut out: [u8; 66]) -> u64 fails
     let bad = "The server sent a key exchange value that isn't valid."
     if peer.len != 1120 { fail broken(AL_ILLEGAL, bad) }
     let key = hybrid_key(seed)
-    let first = key.open(peer[0..1088]) ?? fail broken(AL_ILLEGAL, bad)
-    for i in 0u64..32u64 { out[i] = first[i] }
-    wipe(mut first)
+    let opened = if key.key.open(peer[0..1088]) is .Some(first) {
+        let copy = first
+        for i in 0u64..32u64 { out[i] = copy[i] }
+        wipe(mut copy)
+        true
+    } else { false }
+    key.wipe()
+    if !opened { fail broken(AL_ILLEGAL, bad) }
     let k = expand(seed, "hybrid x25519")
     let ok = try {
         let s = std.crypto.x25519_shared(k, tls.array32(peer[1088..1120]))?
@@ -158,7 +173,11 @@ priv fn agree_hybrid(seed: [u8; 32], peer: [u8], mut out: [u8; 66]) -> u64 fails
         true
     } catch { std.crypto.X25519Error.LowOrderPoint => false }
     wipe(mut k)
-    if !ok { fail broken(AL_ILLEGAL, bad) }
+    if !ok {
+        // The ML-KEM half is already in `out`.
+        wipe(mut out)
+        fail broken(AL_ILLEGAL, bad)
+    }
     64
 }
 
