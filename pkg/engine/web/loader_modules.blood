@@ -179,6 +179,9 @@ priv fn eval_module(mut rt: js.Runtime, ix: u32) fails { js.Throw } {
     if importing { rt.finish_imports(ix, name, true); return }
     let tree = rt.host.view.scripts.items[ix].program.pop() catch { NotFound {} => { return } }
     let inline = !rt.host.view.scripts.items[ix].external
+    // Stacks give an inline module's lines as the document's, like a classic script's.
+    rt.origin_row = rt.host.view.scripts.items[ix].row
+    rt.origin_column = rt.host.view.scripts.items[ix].column
     let run = rt.run_module_program(move tree, name, inline)?
     // What it threw right away is an uncaught error; nobody can handle the promise of a script element.
     if rt.class_of(run) == js.CLASS_PROMISE && rt.hidden(run, 0).bits == 2 {
