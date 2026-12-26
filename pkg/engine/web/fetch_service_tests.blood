@@ -263,7 +263,7 @@ test "unregister removes future scope lookup without dropping a live controller"
         """)?
     serve_script(mut p,"self.onactivate=e=>e.waitUntil(clients.claim());self.onfetch=e=>e.respondWith(new Response('yes'))")
     assert worker_wait(mut p,"log==='truefalseundefinedactivatedyes'")
-    assert scope_match(p.host,"https://a.test/p",true) == NO_SLOT
+    assert scope_match(p.host,"https://a.test/p",true,"") == NO_SLOT
 }
 
 test "control clears the shared origin cache registry even after a navigation" {

@@ -28,10 +28,15 @@ BLOOD_PROFILE=chrome_133 blood-browser serve --cdp
 ```
 
 What a request, session or context asks for wins over the server's default.
+Wherever a name is given (`profile`, `bloodProfile`, `blood:profile`) it is a
+string; `null` is the same as leaving it out, and anything else is an error.
 
-- `Blood.setProfile` takes effect at the page's **next navigation**, because
-  the document shown has already seen the old names. It applies to that page.
-  Its popups get the browser context's profile, and its history is dropped.
+- `Blood.setProfile` takes effect when the page's **next document** replaces the
+  one shown, because that one has already seen the old names. The request for
+  the new document is already made as the new profile. A navigation that keeps
+  the old document (204, a download, a failure) keeps its profile, and the
+  change waits. It applies to that page, and its history is dropped. Popups get
+  their opener's profile.
 - An MCP or agent tool call can set the profile only while the browser has no
   tab, usually on the first call. One browser doesn't mix identities that a
   site could link.
@@ -40,6 +45,43 @@ What a request, session or context asks for wins over the server's default.
   and HTTP/2 behaviour stays the profile's. The profile's client hints are not
   sent with another agent, so the two don't contradict each other; give your
   own client hints if you want some.
+
+## State is kept per profile
+
+A site that sets a cookie under one name and reads it under another knows they
+are the same visitor. So each profile of a browser context, named HTTP session,
+`--cookie-jar` file or user data directory has its own:
+
+- cookies;
+- HTTP cache and CORS preflight permissions;
+- open connections and TLS session tickets;
+- what origins asked for with `Accept-CH`;
+- `localStorage`, `sessionStorage`, IndexedDB, Cache Storage and service
+  workers.
+
+Switching back to an earlier profile finds what it left. **After a switch you
+are logged out** wherever the new profile wasn't logged in before: log in
+again. To carry cookies over on purpose, read them before the switch and set
+them once the new document is there.
+
+Cookies a client sets, reads or clears are those of the profile current at
+that moment: the page's for a command to a page, and for one to the browser
+the profile a page of the context last took. Clearing clears that profile
+only. State saved before there were profiles loads as that of no profile, also
+when the server now runs with `--profile`. A family name such as `chrome`
+means a newer release after an update, which starts empty: pin the full name
+to keep a login.
+
+Not kept apart, so a site can still link two profiles by them:
+
+- the DNS cache and fetched intermediate certificates;
+- `window.name` and the session history of a popup (addresses and
+  `history.state`);
+- headers and other overrides a client set on the page;
+- what you carry over yourself.
+
+Windows that share their opener's process (`window.open`) also share its
+network identity: a change in one of them changes it for all.
 
 ## What it covers
 
@@ -81,9 +123,12 @@ Headers, order and rules were measured on Chrome 159 on Linux.
 - **Values:** what the page's scripts read, from the same place:
   `userAgentData`, the viewport, `devicePixelRatio`, `deviceMemory`,
   `navigator.connection` and the `prefers-*` media features. `Width` is sent
-  for images with `sizes`.
+  for images with `sizes`. They are those of the profile the request is made
+  under, also for the navigation that brings the next profile and for its
+  `Critical-CH` repeat.
 - **Remembered for:** as long as the page's I/O thread lives, like its HTTP
-  cache. Service sessions carry it to their next job.
+  cache, and by each profile for itself. Service sessions carry it to their
+  next job.
 
 Where this differs from Chrome:
 

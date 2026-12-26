@@ -81,6 +81,7 @@ priv fn tool_profile(mut f: Front, ctx: str, name: str) -> str {
         let shown = if current == "" { "our own" } else { current.clone() }
         return "This browser's profile is $shown. Choose one with the first call: close every tab or start a new browser."
     }
+    show_profile(mut f, c, wanted)
     f.contexts[c].profile = .Some(wanted)
     ""
 }
@@ -105,7 +106,7 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
         let c = find_context(f,ctx) ?? return .Some(tool_bad("Browser closed. Open a new one."))
         if action == "clear" {
             f.contexts[c].cookies = "[]"
-            share_cookies(mut f,c,.None)
+            share_cookies(mut f,c,.None,shown_of(f,c))
             return .Some(ToolResult { text:"Cookies cleared." })
         } else {
             let text = ""

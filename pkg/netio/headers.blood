@@ -34,12 +34,31 @@ pub struct HeaderInput {
     pub h2: bool
     /// Validators and `Cache-Control` for a cached copy.
     pub extra: view Vec<net.Header>
+    /// Who asks, if not whom `config` names.
+    pub who: Option<net.Identity> = .None
     /// The hints the target's origin asked for, for a navigation of the top window.
     pub stored: u64 = 0
     /// Redirects behind this request.
     pub hops: u32 = 0
     /// The navigation is the second attempt that `Critical-CH` asks for.
     pub restarted: bool = false
+}
+
+priv fn input_profile(i: HeaderInput) -> str {
+    if i.who is .Some(w) { w.profile.clone() } else { i.config.profile.clone() }
+}
+
+priv fn input_agent(i: HeaderInput) -> str {
+    let who = if i.who is .Some(w) { w.clone() } else { net.Identity { profile: i.config.profile.clone(), user_agent: i.config.user_agent.clone() } }
+    client_agent(who, i.config.headers)
+}
+
+/// The `User-Agent` the client's requests go out with, preflights included: what its driver puts in
+/// place of it (`driver`), else the user's, else the profile's, else ours. "" when the driver says none.
+priv fn client_agent(who: net.Identity, driver: Vec<net.Header>) -> str {
+    let agent = user_agent_for(who.profile, who.user_agent)
+    for h in driver { if std.text.eq_ignore_ascii_case(h.name, "user-agent") { agent = h.value.clone() } }
+    agent
 }
 
 pub fn accept_for(d: net.Dest) -> str {
@@ -111,7 +130,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     let out: Vec<net.Header> = []
     let nav = i.req.mode == .Navigate || i.req.dest == .Document || i.req.dest == .Frame
     let secure = is_trustworthy(i.url)
-    let who = browser_of(i.config)
+    let who = browser_as(input_profile(i))
     // What the caller sets replaces what we would have sent, and keeps our place for it.
     let mine: Vec<net.Header> = []
     let body = i.req.body.len()
@@ -130,7 +149,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     // Chrome gives client hints to secure origins: three unasked, the others as `hint_set` says.
     let set = hint_set(i, who, secure)
     for h in hint_headers(i, who, set) { mine.push(h.clone()) }
-    mine.push(net.Header { name: "user-agent", value: user_agent_of(i.config) })
+    mine.push(net.Header { name: "user-agent", value: input_agent(i) })
     let accept = if i.config.prefer_markdown && i.req.dest is .Document {
         "text/markdown, text/html;q=0.9, */*;q=0.8"
     } else { accept_for(i.req.dest) }
@@ -183,11 +202,9 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
 /// they would name another browser, and Chrome sends none then. A caller who gives hints keeps the
 /// profile's places for them.
 priv fn hints_fit(i: HeaderInput, who: Browser) -> bool {
-    let agent = user_agent_of(i.config)
+    let agent = input_agent(i)
     for h in i.config.headers {
-        let name = net.lower(h.name)
-        if name.starts_with("sec-ch-ua") { return true }
-        if name == "user-agent" { agent = h.value.clone() }
+        if net.lower(h.name).starts_with("sec-ch-ua") { return true }
     }
     for h in i.req.headers {
         let name = net.lower(h.name)

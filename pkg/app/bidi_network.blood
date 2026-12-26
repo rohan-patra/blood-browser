@@ -149,7 +149,7 @@ priv fn request_cookies(f: Front, t: u64, url: str, line: Option<str>, now: i64,
     let sent: Vec<str> = []
     if line is .Some(text) { for pair in text.split(";") { sent.push(base.own(pair.trim())) } }
     let out: Vec<str> = []
-    for ck in jar_of(f,c) {
+    for ck in jar_for(f,c,f.targets[t].profile) {
         if ck.expires is .Some(end) && end <= now || !cookie_applies(ck,url,f.targets[t].url) { continue }
         let away = part && net.cookie_site(url) != net.cookie_site(f.targets[t].url)
         if away && !(ck.same_site == "None" && ck.secure) { continue }

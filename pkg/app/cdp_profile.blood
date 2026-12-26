@@ -1,14 +1,17 @@
-/// `Blood.setProfile`, and the change it makes at the next navigation.
+/// `Blood.setProfile`, and the change it makes with the next document.
 namespace app
 
+/// The profile `params[key]` names. Whoever may leave it out asks first: a null is as good as absent,
+/// here as in WebDriver, BiDi, MCP and HTTP jobs.
 priv fn cdp_profile(params: std.json.Value, key: str) -> str fails { CdpError } {
-    profile_named(j_str(params, key)) catch { e => fail cdp_params(e.message) }
+    let name = j_at(params, key)
+    let text = name.as_str() ?? fail cdp_params("Expected a profile name, or none")
+    profile_named(text) catch { e => fail cdp_params(e.message) }
 }
 
 priv fn blood_command(mut c: Cdp, method: str, v: std.json.Value) -> str fails { CdpError } {
     match method {
         "Blood.setProfile" => {
-            if !j_at(v, "profile").is_str() { fail cdp_params("Expected a profile name, or none") }
             c.next_profile = .Some(cdp_profile(v, "profile")?)
             "{}"
         }
@@ -16,16 +19,30 @@ priv fn blood_command(mut c: Cdp, method: str, v: std.json.Value) -> str fails {
     }
 }
 
-/// The document shown keeps the names it has seen, so this comes with the next one.
-priv fn take_profile(mut c: Cdp, mut p: web.Page) {
-    let .Some(name) = c.next_profile.take() else { return }
-    // Ours was filled in for a page without a profile; it is no choice of the user's.
-    if c.config.user_agent == net.DEFAULT_USER_AGENT { c.config.user_agent = "" }
-    c.config.profile = name.clone()
-    p.host.tools.identify(name, c.agent())
-    p.host.io.send(.SetProfile { profile: name, user_agent: c.config.user_agent.clone() })
+/// Who the next document is asked for and shown as, when a `Blood.setProfile` waits for it.
+priv fn pending_identity(c: Cdp) -> Option<net.Identity> {
+    let .Some(name) = c.next_profile else { return .None }
+    // "" is none of the user's own: then whatever the profile says.
+    .Some(net.Identity { profile: name.clone(), user_agent: c.config.user_agent.clone() })
+}
+
+/// The old document has gone: from here on the page is `who`. A change asked for since stays waiting.
+priv fn take_profile(mut c: Cdp, mut p: web.Page, who: net.Identity) {
+    if c.next_profile is .Some(n) && n == who.profile { c.next_profile = .None }
+    let changed = who.profile != p.host.tools.profile
+    // The cookies not yet told go under the name they were set under.
+    if changed { share_page_storage(mut c, mut p) }
+    c.config.profile = who.profile.clone()
+    c.config.user_agent = who.user_agent.clone()
+    p.host.tools.identify(who.profile, c.agent())
+    p.host.io.set_profile(who.profile, who.user_agent)
     send_headers(c, p)
-    // A page from the history would come back with the other browser's names.
+    if changed {
+        c.tell_front("{\"op\":\"profile\",\"name\":${q(who.profile)}}")
+        // This jar may have had the new document's cookies before anyone heard.
+        p.host.tools.cookies_dirty = true
+    }
+    // A page from the history would come back with the other profile's names.
     p.evict_history()
     c.parkable = false
 }

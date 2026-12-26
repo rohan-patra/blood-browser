@@ -116,7 +116,10 @@ priv fn request_json(c: Cdp, r: net.Request, most: u64 = std.u64.MAX, whole: boo
     }
     let referer = net.inspector_referer(r)
     if referer != "" { put_header(mut hs, "Referer", referer) }
-    put_header(mut hs, "User-Agent", wire_agent(c.config.profile, c.agent()))
+    // A navigation may be going out as the profile that is about to be the page's.
+    let browser = if r.who is .Some(w) { w.profile.clone() } else { c.config.profile.clone() }
+    let agent = if c.net.user_agent == "" && r.who is .Some(w) { w.user_agent.clone() } else { c.agent() }
+    put_header(mut hs, "User-Agent", wire_agent(browser, agent))
     if r.dest is .Document | .Frame { put_header(mut hs, "Upgrade-Insecure-Requests", "1") }
     for h in c.net.extra { put_header(mut hs, h.name, h.value) }
     let post = ""

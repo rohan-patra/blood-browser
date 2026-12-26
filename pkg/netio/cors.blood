@@ -87,6 +87,8 @@ priv fn unsafe_names(req: Request) -> Vec<str> {
 /// Never share an opaque origin, or reuse a credentialless grant for a
 /// credentialed request. Keep the table bounded even with arbitrary URLs.
 priv struct PreflightPermission {
+    /// The profile whose request the server answered.
+    profile: str
     top: str
     origin: str
     url: str
@@ -112,22 +114,25 @@ pub fn Io.needs_preflight(io: Io, j: u64) -> bool {
     if !forced && simple_method(io.jobs[j].method) && names.is_empty() { return false }
     let origin = io.job_origin(j)
     if origin.is_empty() || origin == "null" { return true }
+    let asker = io.who(io.jobs[j].req)
     for p in io.permissions {
-        if p.until <= io.now || p.origin != origin || p.top != io.jobs[j].req.top || p.url != io.jobs[j].url.text { continue }
+        if p.profile != asker.profile || p.until <= io.now || p.origin != origin || p.top != io.jobs[j].req.top || p.url != io.jobs[j].url.text { continue }
         if permission_covers(p,io.jobs[j].method,names,io.jobs[j].req.credentials,forced) { return false }
     }
     true
 }
 
 pub fn Io.preflight_headers(io: Io, j: u64, origin: str, h2: bool = false) -> Vec<Header> {
-    let who = browser_of(io.config)
+    let asker = io.who(io.jobs[j].req)
+    let who = browser_as(asker.profile)
     let h: Vec<Header> = [
         Header { name: "accept", value: "*/*" }
         Header { name: "access-control-request-method", value: io.jobs[j].method.clone() }
         Header { name: "origin", value: net.own(origin) }
         Header { name: "sec-fetch-mode", value: "cors" }
-        Header { name: "user-agent", value: user_agent_of(io.config) }
     ]
+    let agent = client_agent(asker, io.config.headers)
+    if !agent.is_empty() { h.push(Header { name: "user-agent", value: move agent }) }
     if io.jobs[j].page is .Some(page) {
         let r = request_referer(io.jobs[j].req,page,io.jobs[j].url)
         if !r.is_empty() { h.push(Header { name:"referer",value:move r }) }
@@ -182,7 +187,7 @@ pub fn Io.preflight_answer(mut io: Io, j: u64, status: u16, h: Vec<Header>) -> O
         let now = io.now
         io.permissions.retain { p => p.until > now }
         if io.permissions.len() >= 256 { let _ = try io.permissions.swap_remove(0) }
-        let entry = PreflightPermission { origin:move origin,top:io.jobs[j].req.top.clone(),url:io.jobs[j].url.text.clone(),
+        let entry = PreflightPermission { profile:io.who(io.jobs[j].req).profile.clone(),origin:move origin,top:io.jobs[j].req.top.clone(),url:io.jobs[j].url.text.clone(),
             credentials:cred == .Include,methods:move grants,names:move headers,until:now.saturating_add(age*1000000000) }
         io.permissions.push(move entry)
     }

@@ -38,3 +38,36 @@ test "page handoff drains old events, resets the jar and clock, and checks sessi
         assert ok
     }
 }
+
+test "a page handoff leaves no issuer's certificate half fetched" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let boot: std.sync.Channel<net.Boot> = std.sync.Channel.unbounded()
+        let events: std.sync.Channel<net.Event> = std.sync.Channel.unbounded()
+        let sink = events.sink()
+        let kept = false
+        let gone = false
+        match move (try io_open(Config {}, sink, boot)) {
+            .Ok(opened) => {
+                let io = opened
+                let waiting = Group { key: "a", host: "a.test", port: 443, secure: true, direct: true, paused: true }
+                io.groups.push(waiting)
+                io.issuers.push(Issuer { url: "http://ca.test/late", groups: [0] })
+                io.issuers.push(Issuer { url: "http://ca.test/done", done_ns: 5 })
+                io.intermediates.push([1u8])
+                // The next page may use the connections: what came stays, what is under way is asked for again.
+                park_page(mut io, 7)
+                kept = io.parked == 7 && !io.groups[0].paused && io.issuers.len() == 1 && io.issuers[0].done_ns == 5 && io.intermediates.len() == 1
+                // Another's page: nothing stays.
+                park_page(mut io, 0)
+                gone = io.issuers.is_empty() && io.intermediates.is_empty()
+                io.close()
+            }
+            .Err(_) => {}
+        }
+        std.sync.Channel.close_drain(move boot, { move b => b.release() })
+        sink.release()
+        events.release()
+        assert kept
+        assert gone
+    }
+}
