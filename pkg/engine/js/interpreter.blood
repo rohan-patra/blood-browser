@@ -745,49 +745,37 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                         let v = scalar_call(mut rt, f, n, base + b + 2, c)?
                         if !v.is_empty() { rt.stack[dst] = v; continue }
                     }
-                    if op != NEW && frame.flags == 0 && rt.handlers.len() == frame.handler &&
-                        rt.funcs[frame.func].strict && tail_return(rt.code, pc, a) {
-                        // Never overwrite argument registers borrowed from our caller.
-                        // Reuse the same private window across the entire tail chain.
-                        let start = if frame.window == NIL { base } else { frame.window }
-                        for i in 0..c + 2 { rt.stack[start + i] = rt.stack[base + b + i] }
-                        rt.frames.truncate(fi)
-                        rt.top = start + c + 2
-                        push_frame(mut rt, start, c, UNDEFINED, frame.dst)?
-                        rt.frames[fi].window = start
-                    } else {
-                        let top = rt.top
-                        let args = base + b
-                        // A hot method call with an object receiver needs no
-                        // boxing, constructor, activation or stack growth.
-                        // Publish the full frame before running any bytecode.
-                        let end = top.to_u64() + rt.funcs[n].regs.to_u64()
-                        if op != NEW && rt.funcs[n].start != NIL && fi < 15999 &&
-                            end <= rt.max_stack && end <= rt.stack.len() &&
-                            rt.units[rt.funcs[n].unit].realm == rt.realm &&
-                            !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
-                            (rt.funcs[n].kind is .Normal | .Method) &&
-                            (rt.funcs[n].strict || rt.stack[args+1].is_object()) {
-                            let copied = std.num.min(rt.funcs[n].prefix.to_u32(), c)
-                            rt.stack[top] = UNDEFINED
-                            rt.stack[top+1] = Value { bits: rt.heap[f.ix()+3] }
-                            rt.stack[top+2] = rt.stack[args+1]
-                            rt.stack[top+3] = f
-                            rt.stack[top+4] = UNDEFINED
-                            for i in 0u32..copied { rt.stack[top+5+i] = rt.stack[args+2+i] }
-                            rt.top = end.to_u32()
-                            frame = Frame { pc:rt.funcs[n].start+copied, base:top,
-                                first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
-                                handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
-                            rt.frames.push(frame)
-                            fi += 1
-                            base = top
-                            pc = frame.pc
-                            continue
-                        }
-                        push_frame(mut rt, args, c, target, dst)?
+                    let top = rt.top
+                    let args = base + b
+                    // A hot method call with an object receiver needs no
+                    // boxing, constructor, activation or stack growth.
+                    // Publish the full frame before running any bytecode.
+                    let end = top.to_u64() + rt.funcs[n].regs.to_u64()
+                    if op != NEW && rt.funcs[n].start != NIL && fi < 15999 &&
+                        end <= rt.max_stack && end <= rt.stack.len() &&
+                        rt.units[rt.funcs[n].unit].realm == rt.realm &&
+                        !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
+                        (rt.funcs[n].kind is .Normal | .Method) &&
+                        (rt.funcs[n].strict || rt.stack[args+1].is_object()) {
+                        let copied = std.num.min(rt.funcs[n].prefix.to_u32(), c)
+                        rt.stack[top] = UNDEFINED
+                        rt.stack[top+1] = Value { bits: rt.heap[f.ix()+3] }
+                        rt.stack[top+2] = rt.stack[args+1]
+                        rt.stack[top+3] = f
+                        rt.stack[top+4] = UNDEFINED
+                        for i in 0u32..copied { rt.stack[top+5+i] = rt.stack[args+2+i] }
+                        rt.top = end.to_u32()
+                        frame = Frame { pc:rt.funcs[n].start+copied, base:top,
+                            first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
+                            handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
+                        rt.frames.push(frame)
                         fi += 1
+                        base = top
+                        pc = frame.pc
+                        continue
                     }
+                    push_frame(mut rt, args, c, target, dst)?
+                    fi += 1
                     frame = rt.frames[fi]
                     base = frame.base
                     pc = frame.pc
@@ -1404,19 +1392,4 @@ priv fn enumerate(mut rt: Runtime, src: Value) -> Value fails { Throw } {
         o = rt.proto_of(o.ix())?
     }
     result
-}
-
-// A call whose result goes directly to return, including through the
-// forward jump at the join of a conditional. Never cross a handler.
-priv fn tail_return(code: [u32], at: u32, result: u32) -> bool {
-    let pc = at
-    for _ in 0..16 {
-        let w = code[pc]
-        if w & 127 == RET { return (if w & 128 != 0 { code[pc+1] } else { w >> 8 & 255 }) == result }
-        if w & 127 != JMP { break }
-        let next = if w & 128 != 0 { code[pc+2] } else { w >> 16 & 255 }
-        if next <= pc { break }
-        pc = next
-    }
-    false
 }

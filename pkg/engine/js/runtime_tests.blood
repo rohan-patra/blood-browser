@@ -201,11 +201,20 @@ test "the error of a limit says which limit" {
     assert text.starts_with("RangeError: JavaScript heap limit exceeded") && rt.terminated
 }
 
-test "strict tail chains shuffle changing arguments without clobbering caller" {
+test "mutual recursion with changing argument counts leaves each caller's arguments alone" {
     let rt = Runtime.new()?
     defer rt.close()
-    rt.max_stack = 256
     assert rt.eval_script("'use strict';function a(n,x){return n ? b(n-1,x,1) : x}function b(n,x,y){return a(n,x+y)} function f(x){return a(500,x)+x} f(4)", "tail")? == Value.int(508)
+}
+
+test "strict calls in return position keep their frames, so endless recursion throws" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    // With tail calls this never ends. The time limit makes it a failure rather than a hang.
+    rt.set_deadline(std.perf.now_ns() + 20_000_000_000)
+    let src = "'use strict';let out=[];const f=()=>f(),o={m(){return o.m()}};function g(n){return n?g(n+1):0};for(let h of [f,()=>g(1),()=>o.m()])try{h();out.push('returned')}catch(e){out.push(e.constructor===RangeError && e.message)};out.join()"
+    let v = rt.eval_script(src, "tail")?
+    assert rt.to_utf8(v) == "Maximum call stack size exceeded,Maximum call stack size exceeded,Maximum call stack size exceeded"
 }
 
 test "keyed promise results have null prototypes, preserve symbol keys and settle in enumeration order" {
