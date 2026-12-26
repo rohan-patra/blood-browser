@@ -565,3 +565,47 @@ test "a closing popup says its last words under its own profile" {
         assert seen[1] == "true" && seen[2] == "true" && seen[3] == "true"
     }
 }
+
+test "a paused navigation shows the cookies of the profile it goes under" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: str = ""
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out: str = ""
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "document.cookie = 'jar=old'")
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "$site/b")?
+                    let _ = value_of(mut p, "document.cookie = 'jar=new'")
+                    switch_to(mut c, "none")?
+                    go_to(mut c, mut p, "$site/c")?
+                    c.sess.push(PageSess { ix: 1, sid: "s", network: true })
+                    let _ = fetch_command(mut c, mut p, 1, 0, "Fetch.enable", .Null)?
+                    switch_to(mut c, "chrome_146")?
+                    c.tx.clear()
+                    let _ = navigate(mut c, mut p, 0, "$site/d", "", 0, 0)?
+                    drive_page(mut c, mut p)
+                    out = base.own(std.text.from_utf8_lossy(c.tx))
+                } catch { e => out = "failed: ${e.message}" }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen.contains("Fetch.requestPaused")
+        assert seen.contains("jar=new") && !seen.contains("jar=old")
+        // Whoever reads the front's jars for it is told which one that is.
+        assert seen.contains("\"op\":\"arriving\"")
+    }
+}

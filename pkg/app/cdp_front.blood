@@ -61,6 +61,8 @@ priv struct Context {
 priv struct Target {
     /// Who its page is shown to, as the page last told: the opener's for a popup.
     profile: str = ""
+    /// The request of a navigation that brings another profile, and that profile.
+    arriving: Option<(str, str)> = .None
     /// Events of the blank document it began with that BiDi clients aren't told: 2 before its content is loaded, 1 after.
     begins: u8 = 0
     discard: bool = false

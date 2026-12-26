@@ -226,6 +226,7 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
             changed(mut f, t.to_u32(), .Tab)
             changed(mut f, t.to_u32(), .Page)
         }
+        "arriving" => f.targets[t].arriving = .Some((j_str(v, "id"), j_str(v, "profile")))
         "profile" => {
             let name = j_str(v, "name")
             // Only this window's: the others of its process keep theirs.
