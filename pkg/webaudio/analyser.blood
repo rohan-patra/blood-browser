@@ -93,7 +93,7 @@ pub fn Analyser.update(mut a: Analyser, current_time: f64) {
 /// How many bins `update` leaves.
 pub fn Analyser.bins(a: Analyser) -> u64 { a.magnitude.len() }
 
-pub fn Analyser.decibels(a: Analyser, i: u64) -> f32 { 20.0 * std.f32.log10(a.magnitude[i]) }
+pub fn Analyser.decibels(a: Analyser, i: u64) -> f32 { 20.0 * log10f(a.magnitude[i]) }
 
 priv fn to_byte(x: f64) -> u8 {
     if x >= 255.0 { 255 } else if x > 0.0 { x.to_u8() } else { 0 }

@@ -34,7 +34,7 @@ fn to_linear(decibels: f32) -> f32 {
 }
 
 fn to_decibels(linear: f32) -> f32 {
-    20.0 * std.f32.log10(linear)
+    20.0 * log10f(linear)
 }
 
 /// `1 - exp(-1 / (rate * time_constant))`, the step of an exponential approach.

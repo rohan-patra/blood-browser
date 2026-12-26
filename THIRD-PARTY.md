@@ -19,6 +19,7 @@ The [MIT licence](LICENSE) covers our own code. What comes from others keeps its
 | Encoding tables and named characters of the WHATWG standards | `pkg/html/encoding_tables.blood`, `entities_table.blood` | BSD 3-Clause, copyright WHATWG (Apple, Google, Mozilla, Microsoft) |
 | Head related impulse responses: Chromium's `Composite.flac`, made from the LISTEN HRTF database of IRCAM and AKG | `pkg/webaudio/hrtf_data.blood` | BSD 3-Clause as distributed by Chromium ([text and source](pkg/webaudio/LICENSE-chromium)) |
 | Audio processing after Chromium's source | `pkg/webaudio` | BSD 3-Clause, copyright The Chromium Authors and Google Inc. ([text](pkg/webaudio/LICENSE-chromium)) |
+| `log10f` after Sun's fdlibm and `logf` after Arm's optimized-routines | `pkg/webaudio/math.blood` | Notice in the file; MIT, copyright 2017-2018 Arm Limited |
 | Interface definitions of the web standards, from web-platform-tests | `tools/idl/*.idl` and the bindings generated from them | BSD 3-Clause, copyright web-platform-tests contributors; W3C and WHATWG specification terms |
 
 The font code is ours. Its fitting and shaping rules follow the behaviour of FreeType and HarfBuzz.

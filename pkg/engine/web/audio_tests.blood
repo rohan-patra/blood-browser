@@ -268,3 +268,17 @@ setTimeout(() => { held.length = 1; out.push(panner(762000)); }, 0);
     p.wait(.Function("out.length === 7"), 5000)?
     assert p.evaluate("out.join(', ')")? == "\"built, built, built, built, built, RangeError, built\""
 }
+
+test "frequency bins take their decibels as Chrome does" {
+    // Chrome's values for the nine bins of this graph that another rounding of log10 changes.
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "var out = '';
+const c = new OfflineAudioContext(1, 5000, 44100), o = c.createOscillator(), d = c.createDynamicsCompressor(), a = c.createAnalyser();
+o.type = 'triangle'; o.frequency.value = 10000; d.threshold.value = -50; d.knee.value = 40; d.attack.value = 0;
+o.connect(d).connect(a).connect(c.destination); o.start(0);
+c.startRendering().then(() => { const f = new Float32Array(1024); a.getFloatFrequencyData(f);
+    out = [262, 292, 313, 558, 640, 670, 743, 858, 953].map(i => f[i]).join(); }); 1")?
+    p.wait(.Function("out !== ''"), 30000)?
+    assert p.evaluate("out")? == "\"-172.9945068359375,-159.79989624023438,-156.05247497558594,-136.99203491210938,-174.5048828125,-174.22573852539062,-167.00762939453125,-176.58123779296875,-174.54994201660156\""
+}
