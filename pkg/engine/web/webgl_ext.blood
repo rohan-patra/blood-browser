@@ -62,13 +62,24 @@ priv fn gl_enable(mut rt: js.Runtime, r: Ref, name: str) {
 /// The data of a compressed upload is a view, or in WebGL 2 a size and an offset into the unpack buffer. The IDL
 /// counts a view's offset and length in its elements, but Chrome 159 counts both in bytes, modulo 2^32.
 priv fn gl_block_data(mut rt: js.Runtime, a: js.Args, name: str, two: bool, mut args: webgl.Args) fails { js.Throw } {
-    let sub = name.starts_with("compressedTexSub")
-    let three = name.ends_with("3D")
-    let at: u32 = if !sub { if three { 7 } else { 6 } } else if three { 9 } else { 7 }
-    let v = rt.arg(a,at)
-    if !v.is_object() || js.platform_span(rt,v) is .None {
-        if !two || v.is_object() || v.is_nullish() { fail rt.type_error("Failed to execute '$name': parameter ${at+1} is not of type 'ArrayBufferView'.") }
+    let at = gl_data_at(name,a.argc)
+    if !js.gl_is_view(rt,rt.arg(a,at)) {
+        if !two || a.argc != at+2 { fail rt.type_error("Failed to execute '$name': parameter ${at+1} is not of type 'ArrayBufferView'.") }
         args.storage = true
+    }
+}
+/// Where the signature that the argument count picks has the data.
+priv fn gl_data_at(name: str, argc: u32) -> u32 {
+    match name {
+        "bufferData" => 1
+        "bufferSubData" => 2
+        "texImage2D" => if argc < 9 { 5 } else { 8 }
+        "texSubImage2D" => if argc < 9 { 6 } else { 8 }
+        "compressedTexImage2D" => 6
+        "compressedTexImage3D" | "compressedTexSubImage2D" => 7
+        "texImage3D" | "compressedTexSubImage3D" => 9
+        "texSubImage3D" => 10
+        _ => 99
     }
 }
 /// The method an extension's one is a name for.

@@ -42,7 +42,7 @@ priv fn copy_image(mut g: Context, a: Args, sub: bool, three: bool) -> Reply {
     }
     tex_call(mut g,if three { "texSubImage3D" } else if sub { "texSubImage2D" } else { "texImage2D" },upload)
 }
-priv fn bound_buffer(g: Context, target: u32) -> u32 {
+pub fn bound_buffer(g: Context, target: u32) -> u32 {
     match target {
         34962 => g.array
         34963 => g.vaos[g.vao].index

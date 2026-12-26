@@ -33,7 +33,8 @@ pub fn gl_uints(mut rt: Runtime, data: [u32]) -> Value fails { Throw } {
     v
 }
 
-pub fn gl_write_view(rt: Runtime, v: Value) -> bool {
+pub fn gl_is_view(rt: Runtime, v: Value) -> bool {
     let c = rt.class_of(v)
-    (c == CLASS_TYPED_ARRAY || c == CLASS_DATA_VIEW) && !immutable_view(rt,v)
+    c == CLASS_TYPED_ARRAY || c == CLASS_DATA_VIEW
 }
+pub fn gl_write_view(rt: Runtime, v: Value) -> bool { gl_is_view(rt,v) && !immutable_view(rt,v) }

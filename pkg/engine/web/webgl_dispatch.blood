@@ -198,10 +198,11 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             js.Value.int(if !fp { 0 } else if high { 23 } else { 10 })
         ])
     }
+    let at = gl_data_at(name,a.argc)
     let args = webgl.Args { count:a.argc }
     let invalid = false
     let outside = false
-    // The argument with the client's data, which is copied once the part of it is known.
+    // The client's data, which is copied once the part of it is known.
     let held: u32 = 99
     let image = name == "texImage2D" || name == "texSubImage2D" || name == "texImage3D" || name == "texSubImage3D"
     let clears = name.starts_with("clearBuffer") && name.ends_with("v")
@@ -213,8 +214,13 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     let data: u32 = if buffers { 0 } else if name.starts_with("uniformMatrix") || clears { 2 } else { 1 }
     let ignored = settings.chrome && name.starts_with("invalidate")
     let sequence = buffers || ignored || (settings.chrome && list && name.ends_with("v"))
+    let buffer = name == "bufferData" || name == "bufferSubData"
     for i in 0u32..std.num.min(a.argc,12) {
         let v = rt.arg(a,i)
+        // WebGL 2's forms with an offset or length after the data take a view only.
+        if i == at && settings.two && a.argc > std.num.max(at+1,3) && (image || buffer) && !js.gl_is_view(rt,v) {
+            fail rt.type_error("Failed to execute '$name': parameter ${at+1} is not of type 'ArrayBufferView'.")
+        }
         let kind = gl_kind(name,i)
         if kind != 0 {
             let optional = name.starts_with("delete") || name.starts_with("is") || name == "useProgram" ||
@@ -264,12 +270,10 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         } else if name == "getBufferSubData" && i == 2 {
             if !js.gl_write_view(rt,v) { invalid = true }
         } else if name == "readPixels" && i == 6 {
-            args.count = 0
-            if js.gl_writable(rt,v,args.u[5]) && js.platform_span(rt,v) is .Some(s) { args.count = s.2.to_u32() }
-            else { invalid = true }
-        } else if image && v.is_nullish() && i != held+1 {
+            if !js.gl_writable(rt,v,args.u[5]) { invalid = true }
+        } else if image && v.is_nullish() && i == at {
             args.storage = true
-        } else if image && v.is_object() && !unwrap(rt,v).is_none() {
+        } else if image && i == at && v.is_object() && !unwrap(rt,v).is_none() {
             let source = cv_source(mut rt,v,true,true)?
             if source.tainted { fail cv_error(mut rt,"SecurityError") }
             let sub = name == "texSubImage2D"
@@ -293,8 +297,11 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
                     }
                 }
             }
-        } else if v.is_object() {
+        } else if i == at && v.is_object() && (image || js.platform_span(rt,v) is .Some(_)) {
             held = i
+        } else if v.is_object() && ((list && name.ends_with("v") && i > data) ||
+                (!settings.chrome && ((name == "drawBuffers" && i == 0) || (name.starts_with("invalidate") && i == 1)))) {
+            // Read above, or never.
         } else if !v.is_nullish() {
             let x = rt.to_number(v)?
             args.u[i] = js.num.to_uint32(x)
@@ -316,15 +323,15 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         if !name.starts_with("uniform") || !rt.arg(a,0).is_nullish() { let _ = gl_run(mut rt,r,"invalidValue",webgl.Args {}) }
         return js.UNDEFINED
     }
-    if held != 99 && js.platform_span(rt,rt.arg(a,held)) is .Some(s) {
+    // With an unpack buffer bound an upload from the page is refused whatever it holds.
+    if held != 99 && (buffer || webgl.bound_buffer(gl_of(rt,r).state,35052) == 0) && js.platform_span(rt,rt.arg(a,held)) is .Some(s) {
         // Compressed uploads count in bytes, the others in elements.
         let compressed = name.starts_with("compressedTex")
         let width = if compressed { 1 } else { js.gl_width(rt,rt.arg(a,held)) }
-        let buffer = name == "bufferData" || name == "bufferSubData"
-        let at = if buffer { 3 } else { held+1 }
+        let from = if buffer { 3 } else { held+1 }
         let ranged = if compressed { settings.chrome } else { settings.two && (buffer || image) }
-        let off = if ranged { args.u[at].to_u64() } else { 0 }
-        let len = if ranged && !image { args.u[at+1].to_u64() } else { 0 }
+        let off = if ranged { args.u[from].to_u64() } else { 0 }
+        let len = if ranged && !image { args.u[from+1].to_u64() } else { 0 }
         let .Some(p) = gl_part(s.2/width,off,len) else {
             let _ = gl_run(mut rt,r,if image { "invalidOperation" } else { "invalidValue" },webgl.Args {})
             return js.UNDEFINED
@@ -337,21 +344,21 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     if get || name == "readPixels" {
         // The destination, from an element of the view. readPixels has that in WebGL 2 only.
         let v = rt.arg(a,if get { 2 } else { 6 })
-        let at = if get { 3 } else { 7 }
-        let off = if get || settings.two { args.u[at].to_u64() } else { 0 }
-        args.u[at] = 0
-        // A view of the wrong type is refused before its offset is looked at.
-        if !invalid && js.platform_span(rt,v) is .Some(s) {
+        let from = if get { 3 } else { 7 }
+        let off = if get || settings.two { args.u[from].to_u64() } else { 0 }
+        args.u[from] = 0
+        // A view of the wrong type, or a bound pack buffer, is refused before the offset is looked at.
+        if !invalid && (get || webgl.bound_buffer(gl_of(rt,r).state,35051) == 0) && js.platform_span(rt,v) is .Some(s) {
             let width = js.gl_width(rt,v)
             let .Some(p) = gl_part(s.2/width,off,if get { args.u[4].to_u64() } else { 0 }) else {
                 let _ = gl_run(mut rt,r,"invalidValue",webgl.Args {})
                 return js.UNDEFINED
             }
-            args.u[at] = (p.0*width).to_u32()
+            args.u[from] = (p.0*width).to_u32()
             if !get { args.count = (p.1*width).to_u32() }
             else if p.1*width > 134217728 { invalid = true }
             else { args.u[4] = (p.1*width).to_u32() }
-        } else if get { invalid = true }
+        } else { invalid = true }
     }
     if name.starts_with("is") && name != "isContextLost" && name != "isEnabled" {
         if invalid || args.id[0] == 0 { return js.FALSE }
