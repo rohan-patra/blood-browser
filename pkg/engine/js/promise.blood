@@ -451,9 +451,11 @@ priv fn element_done(mut rt: Runtime, shared: u32) -> Value fails { Throw } {
         let e = rt.new_error(P_AGGREGATE_ERROR, "All promises were rejected")
         rt.define_flags(e, js.sym.ERRORS, values, HIDDEN)
         // V8 gives this one no frames.
-        let summary = rt.error_summary(e)
-        let stack = rt.str(summary)
-        rt.set_hidden(e, 0, stack)
+        if rt.hidden(e, 0).is_string() {
+            let summary = rt.error_summary(e)
+            let stack = rt.str(summary)
+            rt.set_hidden(e, 0, stack)
+        }
         let reject = rt.hidden(cap, 3)
         return rt.call(reject, UNDEFINED, [e])?
     }

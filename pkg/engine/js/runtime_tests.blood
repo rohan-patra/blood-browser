@@ -316,6 +316,11 @@ test "a stack has the async functions waiting for the one that threw" {
     let out = rt.eval_script("out", "check.js")?
     let text = rt.to_text(out)?
     assert text == "at a/at async b/at async Promise.all (index 0)/at async c"
+    // Promise.any's error has no frames, and like any other no stack without a numeric limit.
+    let _ = rt.eval_script("var seen = []; const any = () => Promise.any([Promise.reject(1)]).catch(e => seen.push(String(e.stack))); any().then(() => { Error.stackTraceLimit = 'x'; any() })", "any.js")?
+    rt.run_jobs()?
+    let seen = rt.eval_script("seen.join()", "check.js")?
+    assert rt.to_utf8(seen) == "AggregateError: All promises were rejected,undefined"
 }
 
 test "a NaN keeps the sign x86 and V8 give it, and is still one value" {
