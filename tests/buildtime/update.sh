@@ -156,4 +156,14 @@ grep -q 'ignores where .* notes.txt' "$dir/out" || { cat "$dir/out"; exit 1; }
 test "$(cat "$dir/fourth/third_party/tls-client/notes.txt")" = mine
 test "$(git -C "$dir/fourth" rev-parse HEAD)" = "$here"
 test "$(git -C "$dir/fourth/third_party/tls-client" rev-parse HEAD)" = "$new"
+# The same with names that Git quotes: a directory where the commit has a file.
+rm "$dir/fourth/third_party/tls-client/notes.txt"
+mkdir "$dir/fourth/third_party/tls-client/notes.txt"
+for name in 'é' 'two words' 'a"b'; do
+    echo mine >"$dir/fourth/third_party/tls-client/notes.txt/$name"
+    if update "$dir/fourth"; then echo "built over an ignored directory with $name in it"; exit 1; fi
+    test "$(cat "$dir/fourth/third_party/tls-client/notes.txt/$name")" = mine
+    test "$(git -C "$dir/fourth" rev-parse HEAD)" = "$here"
+    rm "$dir/fourth/third_party/tls-client/notes.txt/$name"
+done
 echo 'installer update ok'

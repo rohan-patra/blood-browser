@@ -216,3 +216,10 @@ grep -q 'ignores where tls-client .* notes.txt' "$base/log" || wrong 'an ignored
 test "$(cat third_party/tls-client/notes.txt)" = mine && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" &&
     test -z "$(git status --porcelain --untracked-files=all)" || wrong 'an ignored file in the way: the checkout changed'
 echo 'ok   an ignored file in the submodule, in the way: refused'
+rm third_party/tls-client/notes.txt
+mkdir third_party/tls-client/notes.txt
+echo mine >'third_party/tls-client/notes.txt/é'
+if run "$notes"; then wrong 'an ignored directory in the way: the update went on'; fi
+grep -q 'ignores where tls-client .* notes.txt/é' "$base/log" || wrong 'an ignored directory in the way: no message'
+test "$(cat 'third_party/tls-client/notes.txt/é')" = mine && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" || wrong 'an ignored directory in the way: the checkout changed'
+echo 'ok   an ignored directory in the submodule, with a name Git quotes: refused'

@@ -135,11 +135,13 @@ esac
 cd "$(dirname "$0")"
 test -f workspace.blood || { echo 'Building needs a checkout of the repository.' >&2; exit 1; }
 if test "$action" = update-build; then
+    # lines: names that end in NUL, one on each line. Without -z Git quotes names that aren't plain ASCII.
+    lines() { LC_ALL=C tr '\n\000' '\001\n'; }
     # in_way LIB COMMIT: files Git ignores in LIB that checking out COMMIT would write over (Git replaces them silently).
     in_way() {
-        { git -C "$1" ls-tree -r --name-only "$2" | sed 's/^/T /'; git -C "$1" ls-files --others --ignored --exclude-standard | sed 's/^/I /'; } |
-            awk '$1 == "T" { p = substr($0, 3); t[p] = 1; while ((i = match(p, /\/[^\/]*$/)) > 0) { p = substr(p, 1, i - 1); d[p] = 1 }; next }
-                { p = substr($0, 3); hit = (p in t) || (p in d); q = p
+        { git -C "$1" ls-tree -r -z --name-only "$2" | lines | LC_ALL=C sed 's/^/T /'; git -C "$1" ls-files -z --others --ignored --exclude-standard | lines | LC_ALL=C sed 's/^/I /'; } |
+            LC_ALL=C awk '$1 == "T" { p = substr($0, 3); t[p] = 1; while ((i = match(p, /\/[^\/]*$/)) > 0) { p = substr(p, 1, i - 1); d[p] = 1 }; next }
+                { p = substr($0, 3); sub(/\/$/, "", p); hit = (p in t) || (p in d); q = p
                   while (!hit && (i = match(q, /\/[^\/]*$/)) > 0) { q = substr(q, 1, i - 1); hit = q in t }
                   if (hit) print p }'
     }
