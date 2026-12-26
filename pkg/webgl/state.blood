@@ -307,6 +307,7 @@ priv fn read_pixels(mut g: Context, a: Args, tight: bool) -> Reply {
     if u[2].to_i32() < 0 || u[3].to_i32() < 0 { return error(mut g,1281) }
     let most: u64 = if g.settings.chrome { 67108864 } else { 16777216 }
     if w > 16384 || h > 16384 || w*h > most { return error(mut g,1281) }
+    if !tight && std.num.max(u[0].to_i32().to_i64()+w.to_i64(),u[1].to_i32().to_i64()+h.to_i64()) > 2147483647 { return error(mut g,1282) }
     // All four channels of RGB10_A2UI in one word.
     let packed = g.settings.chrome && u[5] == 33640 && g.target.format.store == 4 && g.target.format.bits == 10
     let n = if packed { 1 } else { channels(u[4]).to_u64() }
@@ -644,7 +645,8 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             clear(mut g.target,g.state,k,g.deadline_ns)
         }
         "drawRangeElements" => {
-            if u[2] < u[1] { return error(mut g,1281) }
+            // Chrome ignores the range.
+            if u[2] < u[1] && !g.settings.chrome { return error(mut g,1281) }
             let indexed = Args { u:[k,u[3],u[4],u[5],0,0,0,0,0,0,0,0] }
             return draw_call(mut g,"drawElements",indexed)
         }

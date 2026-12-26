@@ -38,3 +38,8 @@ pub fn gl_is_view(rt: Runtime, v: Value) -> bool {
     c == CLASS_TYPED_ARRAY || c == CLASS_DATA_VIEW
 }
 pub fn gl_write_view(rt: Runtime, v: Value) -> bool { gl_is_view(rt,v) && !immutable_view(rt,v) }
+/// A resizable buffer or a view of one, neither of which WebGL takes.
+pub fn gl_resizable(rt: Runtime, v: Value) -> bool {
+    let b = if gl_is_view(rt,v) { rt.hidden(v,0) } else { v }
+    rt.class_of(b) == CLASS_ARRAY_BUFFER && rt.hidden(b,1) != UNDEFINED
+}

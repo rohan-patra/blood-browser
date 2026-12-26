@@ -748,6 +748,14 @@ test "a page's source is placed by the skips and image height, as in Chrome" {
     assert canvas_gives(mut rt, "var r = [up(c, [[3316, 1], [3315, 2]]), up(d, [], 1), up(c, [[3315, 1]], 1), up(c, [[32877, 1], [3314, 3], [3316, 2]], 1), up(c, [[37440, 1], [3316, 2]], 1), up(c, [[32878, 3]], 1)]; g.pixelStorei(3315, 1); g.copyTexImage2D(3553, 0, 32856, 0, 0, 2, 2, 0); r.push(g.getError()); g.bindBuffer(35052, g.createBuffer()); r.push(up(c, [])); r.join(' ')", "0:31.32.41.42 0:10.11.20.21/30.31.40.41 1282:0.0.0.0/0.0.0.0 0:12.13.22.23/32.33.42.43 0:42.43.32.33/22.23.12.13 1282:0.0.0.0/0.0.0.0 0 1282:0.0.0.0")? == true
 }
 
+test "resizable views, long uniform lists and overflowing rectangles give what Chrome gives" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, "var g = gl('webgl2'), a = new Uint8Array(16), small = new Uint8Array(new ArrayBuffer(4, { maxByteLength: 8 })), gone = new Uint8Array(4); gone.buffer.transfer(); g.bindBuffer(34962, g.createBuffer()); g.bufferData(34962, 8, 35044); g.bindBuffer(34963, g.createBuffer())")?
+    assert canvas_gives(mut rt, "var r = [() => g.bufferData(34962, small, 35044), () => g.readPixels(0, 0, 1, 1, 6408, 5121, small), () => g.uniform4fv(null, new Float32Array(1 << 20)), () => g.vertexAttrib4fv(0, new Array(20000).fill(0)), () => g.readPixels(2 ** 31 - 2, 0, 2, 1, 6408, 5121, a), () => g.getBufferSubData(34962, 0, gone), () => g.drawRangeElements(0, 2, 1, 0, 5123, 0), () => g.bufferData(34962, 2 ** 64, 35044)].map(f => { try { f(); return g.getError() } catch (e) { return e.name } }); r.join(' ')", "TypeError TypeError 0 0 1282 0 0 0")? == true
+}
+
 test "with a profile only a read that is done keeps the shown picture for drawImage" {
     let p = budget_page()?
     defer p.close()
