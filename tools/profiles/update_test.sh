@@ -123,6 +123,27 @@ run "$new" || wrong 'a given commit: the update asked for the index'
 git diff --quiet -- tools/profiles/chrome-versions.json || wrong 'a given commit: the build numbers changed'
 echo 'ok   a given commit: the build numbers in the repository are used'
 
+fresh
+run --help && grep -q 'update.sh v1.18.1' "$base/log" || wrong '--help: no usage'
+unchanged '--help: prints the usage and changes nothing'
+fresh
+if run --newest; then wrong 'an unknown option: taken as a commit'; fi
+grep -q 'Unknown option --newest' "$base/log" || wrong 'an unknown option: no message'
+unchanged 'an unknown option: refused'
+
+# Blood where ./install.sh puts it, when PATH has none.
+fresh
+mkdir -p "$base/home/.blood/bin" "$base/nopath"
+ln -sf "$base/bin/blood" "$base/home/.blood/bin/blood"
+for tool in git go python3 sh; do ln -sf "$(command -v $tool)" "$base/nopath/$tool"; done
+(PATH="$base/nopath:/usr/bin:/bin" HOME="$base/home"; command -v blood >/dev/null && exit 1; export PATH HOME; run "$new") ||
+    wrong 'blood in ~/.blood/bin: not found'
+echo 'ok   blood in ~/.blood/bin is found'
+fresh
+(PATH="$base/nopath:/usr/bin:/bin" HOME="$base/nohome"; command -v blood >/dev/null && exit 0; export PATH HOME
+    if run "$new"; then exit 1; fi; grep -q 'Missing blood.*install.sh toolchain' "$base/log") || wrong 'no blood: no clear message'
+unchanged 'no blood: says where to get it'
+
 for fail in generator replace-fails replace-interrupted; do
     fresh
     if (export FAIL=$fail; sh tools/profiles/generate.sh >"$base/log" 2>&1); then wrong "generate, $fail: passed"; fi

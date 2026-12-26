@@ -5,7 +5,16 @@
 #
 #   tools/profiles/update.sh          the newest commit of tls-client, and Chrome's newest build numbers
 #   tools/profiles/update.sh v1.18.1  a tag or commit, with the build numbers in the repository
+#   tools/profiles/update.sh --help
+#
+# Blood comes from PATH, or else from ~/.blood/bin, where ./install.sh toolchain puts the pinned version.
 set -eu
+usage() { sed -n '6,10p' "$0" | sed 's/^# \{0,1\}//'; }
+case ${1:-} in
+    -h|--help) usage; exit 0 ;;
+    -*) echo "Unknown option $1." >&2; usage >&2; exit 2 ;;
+esac
+test $# -le 1 || { usage >&2; exit 2; }
 cd "$(dirname "$0")/../.."
 root=$PWD
 lib=third_party/tls-client
@@ -13,7 +22,9 @@ table=pkg/profile/table.blood
 snapshot=tools/profiles/chrome-versions.json
 files="tools/profiles/go.mod tools/profiles/go.sum $snapshot $table pkg/profile/versions.blood docs/PROFILES.md"
 paths="$lib $files"
-for tool in git go python3 blood; do
+command -v blood >/dev/null || PATH="${HOME:-}/.blood/bin:$PATH"
+command -v blood >/dev/null || { echo 'Missing blood, on PATH and in ~/.blood/bin. Fix: ./install.sh toolchain' >&2; exit 1; }
+for tool in git go python3; do
     command -v "$tool" >/dev/null || { echo "Missing $tool. Fix: install it, or put it on PATH." >&2; exit 1; }
 done
 clean() {
