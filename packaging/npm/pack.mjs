@@ -94,7 +94,7 @@ if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) die('not a version: ' + 
 if (version !== versions[0] && !version.startsWith(versions[0] + '-')) die('--version ' + version + ' but the programs are ' + versions[0]);
 
 const notices = () => {
-  let text = fs.readFileSync(path.join(root, 'LICENSE'), 'utf8') + '\n\n' + fs.readFileSync(path.join(root, 'THIRD-PARTY.md'), 'utf8');
+  let text = fs.readFileSync(path.join(root, 'LICENSE'), 'utf8') + '\n\n' + fs.readFileSync(path.join(root, 'LICENSE-MIT'), 'utf8') + '\n\n' + fs.readFileSync(path.join(root, 'THIRD-PARTY.md'), 'utf8');
   for (const file of ['UNICODE-LICENSE.txt', 'pkg/fonts/OFL.txt', 'pkg/avif/NOTICE', 'pkg/webcrypto/LICENSE', 'pkg/profile/LICENSE-tls-client', 'packaging/blood-notices.md']) {
     text += '\n\n======== ' + file + ' ========\n\n' + fs.readFileSync(path.join(root, file), 'utf8');
   }
@@ -129,6 +129,7 @@ for (const [system, program] of Object.entries(programs)) {
   fs.writeFileSync(path.join(dir, 'bin', 'blood-browser'), program.data, { mode: 0o755 });
   fs.chmodSync(path.join(dir, 'bin', 'blood-browser'), 0o755);
   fs.copyFileSync(path.join(root, 'LICENSE'), path.join(dir, 'LICENSE'));
+  fs.copyFileSync(path.join(root, 'LICENSE-MIT'), path.join(dir, 'LICENSE-MIT'));
   fs.writeFileSync(path.join(dir, 'NOTICES.txt'), notices());
   fs.writeFileSync(path.join(dir, 'README.md'),
     '# ' + name + '\n\nThe Blood Browser program for ' + spec.label + '.\n\n' +
@@ -138,14 +139,14 @@ for (const [system, program] of Object.entries(programs)) {
     name,
     version,
     description: 'The Blood Browser program for ' + spec.label + '. Install ' + MAIN + '.',
-    license: 'MIT',
+    license: 'SEE LICENSE IN LICENSE',
     homepage: 'https://bloodbrowser.context.dev',
     repository,
     publishConfig: { access: 'public' },
     os: [spec.os],
     cpu: [spec.cpu],
     ...(spec.libc ? { libc: [spec.libc] } : {}),
-    files: ['bin/blood-browser', 'NOTICES.txt'],
+    files: ['bin/blood-browser', 'LICENSE-MIT', 'NOTICES.txt'],
     preferUnplugged: true,
   };
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -161,12 +162,13 @@ const template = JSON.parse(fs.readFileSync(path.join(here, 'blood-browser/packa
 template.version = version;
 template.optionalDependencies = Object.fromEntries(Object.keys(programs).sort().map((s) => [MAIN + '-' + s, version]));
 delete template.repository.directory;
-template.files = ['launcher.cjs'];
+template.files = ['launcher.cjs', 'LICENSE-MIT'];
 fs.writeFileSync(path.join(launcher, 'package.json'), JSON.stringify(template, null, 2) + '\n');
 fs.copyFileSync(path.join(here, 'blood-browser/launcher.cjs'), path.join(launcher, 'launcher.cjs'));
 fs.chmodSync(path.join(launcher, 'launcher.cjs'), 0o755);
 fs.copyFileSync(path.join(here, 'blood-browser/README.md'), path.join(launcher, 'README.md'));
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(launcher, 'LICENSE'));
+fs.copyFileSync(path.join(root, 'LICENSE-MIT'), path.join(launcher, 'LICENSE-MIT'));
 pack(launcher);
 
 fs.writeFileSync(path.join(opts.out, 'SHA256SUMS'), sums.join('\n') + '\n');

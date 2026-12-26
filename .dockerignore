@@ -4,6 +4,7 @@
 !install.sh
 !packaging/docker-entrypoint.sh
 !LICENSE
+!LICENSE-MIT
 !THIRD-PARTY.md
 !UNICODE-LICENSE.txt
 !pkg/fonts/OFL.txt

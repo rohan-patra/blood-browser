@@ -1,11 +1,12 @@
 # Third-party material
 
-The [MIT licence](LICENSE) covers our own code. What comes from others keeps its own licence. Nothing here changes those terms.
+The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. What comes from others keeps its own licence. Nothing here changes those terms.
 
 **In the program**
 
 | What | Where | Terms |
 |---|---|---|
+| [Blood Browser](https://github.com/context-dot-dev/blood-browser), which this is a fork of | most of the program | MIT, copyright 2026 Context.dev and Blood Browser contributors ([text](LICENSE-MIT)) |
 | Unicode character data, CLDR names and formats, ICU4X calendar data, the ICU word lists for Thai, Khmer and Burmese | `pkg/fonts/unidata.blood`, `pkg/unorm`, `pkg/engine/js/intl_data.blood`, `temporal_data.blood`, `date_names.blood`, `pkg/layout/thai_data.blood`, `sea_words_data.blood` | [Unicode License V3](UNICODE-LICENSE.txt); the word lists' own notices are in the same file |
 | Built-in fallback font, a renamed subset of Liberation Sans | `pkg/fonts/fallback_data.blood` | [SIL Open Font License 1.1](pkg/fonts/OFL.txt) |
 | Browser connection profiles, generated from [bogdanfinn/tls-client](https://github.com/bogdanfinn/tls-client) | `pkg/profile/table.blood` | BSD 3-Clause, copyright 2023 Bogdan Finn ([text](pkg/profile/LICENSE-tls-client)) |
@@ -30,7 +31,7 @@ The font code is ours. Its fitting and shaping rules follow the behaviour of Fre
 
 web-platform-tests, test262, html5lib-tests, the Playwright and Puppeteer suites, the framework sample apps and all npm packages are fetched when a test or build needs them. They aren't in this repository.
 
-The Context.dev name, logo and pictures of its website (`apps/web/public/brand`, `docs/assets`) belong to Context.dev and aren't covered by the MIT licence. Product names of others belong to their owners.
+The Context.dev name, logo and pictures of its website (`apps/web/public/brand`, `docs/assets`) belong to Context.dev and aren't covered by either licence. Product names of others belong to their owners.
 
 ## W3C Software and Document Notice and License
 

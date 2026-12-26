@@ -31,4 +31,4 @@ npm installs the program for your system as an optional package (`@context-dot-d
 If optional packages are turned off (`--omit=optional`), the command says so.
 
 [Docs](https://bloodbrowser.context.dev) · [Source](https://github.com/context-dot-dev/blood-browser) ·
-MIT licence; fonts and other third-party parts keep their own terms (NOTICES.txt).
+MIT + No Claude licence (MITNC-1.0); the original Blood Browser (MIT), fonts and other third-party parts keep their own terms (NOTICES.txt).
