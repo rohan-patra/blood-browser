@@ -264,10 +264,10 @@ priv fn gl_result(mut rt: js.Runtime, r: Ref, context: js.Value, a: js.Args, res
             }
             return js.UNDEFINED
         }
-        .Bytes(bytes) => {
+        .Bytes(bytes,at) => {
             let v = rt.arg(a,6)
-            if js.platform_span(rt,v) is .Some(s) && bytes.len() <= s.2 {
-                let _ = std.slice.copy_bytes(mut rt.buffers[s.0][s.1..s.1+bytes.len()],bytes)
+            if js.platform_span(rt,v) is .Some(s) && at+bytes.len() <= s.2 {
+                let _ = std.slice.copy_bytes(mut rt.buffers[s.0][s.1+at..s.1+at+bytes.len()],bytes)
             }
             return js.UNDEFINED
         }

@@ -667,6 +667,14 @@ test "64-bit WebGL arguments don't wrap to 32 bits" {
     assert canvas_gives(mut rt, "var r = []; for (const v of [2 ** 32, -(2 ** 32)]) { for (const f of [() => g.bufferData(36663, v, 35044), () => g.bufferSubData(36663, v, u), () => g.bufferSubData(36663, 0, u, v), () => g.getBufferSubData(36663, v, u), () => g.copyBufferSubData(36662, 36663, 0, v, 1), () => g.copyBufferSubData(36662, 36663, 0, 0, v), () => g.vertexAttribPointer(0, 1, 5126, false, 0, v), () => g.bindBufferRange(35345, 0, b, 0, v), () => g.clientWaitSync(s, 0, v)]) { f(); r.push((g.getError() || 1280) - 1280) } } r.join('')", "221222222111111112")? == true
 }
 
+test "readPixels writes from dstOffset as Chrome does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, "var g = gl('webgl2'), t = g.createTexture(), f = g.createFramebuffer(); g.bindTexture(3553, t); g.texImage2D(3553, 0, 32856, 4, 4, 0, 6408, 5121, new Uint8Array(64).map((_, i) => i % 4 ? 0 : i / 4 + 1)); g.bindFramebuffer(36160, f); g.framebufferTexture2D(36160, 36064, 3553, t, 0); var show = a => [g.getError(), ...a.filter((_, i) => i % 4 == 0)].join(), set = (...p) => { for (let i = 0; i < p.length; i += 2) g.pixelStorei(p[i], p[i + 1]) }, read = (x, y, w, h, n, off) => { const a = new Uint8Array(n).fill(99); g.readPixels(x, y, w, h, 6408, 5121, a, off); return show(a) }")?
+    assert canvas_gives(mut rt, "var r = [read(0, 0, 2, 2, 24, 4), read(0, 0, 2, 2, 16, 17), read(0, 0, 2, 2, 19, 4)]; r.join(' ')", "0,99,1,2,5,6,99 1281,99,99,99,99 1282,99,99,99,99,99")? == true
+}
+
 priv const SHOWN: str = """
 function red(g) { g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT) }
 function read(g) { const p = new (g.canvas.ownerDocument || document).defaultView.Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, p); return p[0] ? 'R' : p[3] ? 'B' : '-' }

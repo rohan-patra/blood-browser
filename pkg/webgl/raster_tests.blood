@@ -217,7 +217,7 @@ test "a call past the deadline stops before the work is done" {
     g.deadline_ns = 0
     let _ = execute(mut g,"clear",Args { u:[16384,0,0,0,0,0,0,0,0,0,0,0] })
     g.deadline_ns = 1
-    let .Bytes(px) = execute(mut g,"readPixels",read) else { assert false; return }
+    let .Bytes(px,_) = execute(mut g,"readPixels",read) else { assert false; return }
     assert px[0] == 0
 }
 

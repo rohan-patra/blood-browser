@@ -294,6 +294,7 @@ priv fn draw_call(mut g: Context, name: str, a: Args) -> Reply {
     .Void
 }
 /// What a target can be read as besides RGBA in its own kind.
+/// `u[7]` is where in the client's view the data starts, in bytes, and `count` what the view holds from there.
 priv fn read_pixels(mut g: Context, a: Args) -> Reply {
     let u = a.u
     let w = u[2].to_u64()
@@ -320,7 +321,7 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
     let row = w*n*size
     let align = g.tex.pack.to_u64()
     let pitch = (row+align-1)/align*align
-    if w*h == 0 { return .Bytes([]) }
+    if w*h == 0 { return .Bytes([],0) }
     if pitch*(h-1)+row > a.count.to_u64() { return error(mut g,1282) }
     let out: Vec<u8> = Vec.filled(pitch*(h-1)+row,0)
     for y in 0..h {
@@ -346,7 +347,7 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
             }
         }
     }
-    .Bytes(move out)
+    .Bytes(move out,u[7].to_u64())
 }
 /// `clearBuffer*`: one buffer with values of its own.
 priv fn clear_buffer(mut g: Context, name: str, a: Args) -> Reply {

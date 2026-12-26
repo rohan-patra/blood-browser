@@ -19,7 +19,7 @@ priv fn copy_image(mut g: Context, a: Args, sub: bool, three: bool) -> Reply {
             (!g.settings.chrome || attached.key == level_key(a.u[0],a.u[1]) && attached.layer == (if three { a.u[4] } else { 0 })) { return error(mut g,1282) }
     let read = Args { count:w*h*4 }
     read.u = [a.u[pos],a.u[pos+1],w,h,6408,5121,0,0,0,0,0,0]
-    let .Bytes(data) = read_pixels(mut g,read) else { return .Void }
+    let .Bytes(data,_) = read_pixels(mut g,read) else { return .Void }
     let upload = Args { bytes:move data,source:true,bitmap:true }
     if three {
         upload.u = [a.u[0],a.u[1],a.u[2],a.u[3],a.u[4],w,h,1,6408,5121,0,0]

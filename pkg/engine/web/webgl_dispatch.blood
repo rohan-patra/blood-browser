@@ -10,6 +10,7 @@ priv fn gl_wide(name: str, i: u32) -> u32 {
         "vertexAttribIPointer" => if i == 4 { 1 } else { 0 }
         "drawRangeElements" | "vertexAttribPointer" => if i == 5 { 1 } else { 0 }
         "clientWaitSync" => if i == 2 { 2 } else { 0 }
+        "readPixels" => if i == 7 { 2 } else { 0 }
         // The source offset, or the offset into the unpack buffer.
         "compressedTexImage2D" => if i == 7 { 2 } else { 0 }
         "compressedTexSubImage2D" | "compressedTexImage3D" => if i == 8 { 2 } else { 0 }
@@ -311,6 +312,21 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             else if get { args.u[3] = off.to_u32(); args.u[4] = n.to_u32() }
             else if off != 0 || n != s.2 { args.bytes = args.bytes.slice(off,off+n) }
         } else if get { invalid = true }
+    }
+    if name == "readPixels" {
+        // dstOffset is WebGL 2's, in elements of the view.
+        let v = rt.arg(a,6)
+        let off = if settings.two { args.u[7].to_u64() } else { 0 }
+        args.u[7] = 0
+        if off != 0 && !invalid && js.platform_span(rt,v) is .Some(s) {
+            let at = off*js.gl_width(rt,v)
+            if at > s.2 {
+                let _ = gl_run(mut rt,r,"invalidValue",webgl.Args {})
+                return js.UNDEFINED
+            }
+            args.count -= at.to_u32()
+            args.u[7] = at.to_u32()
+        }
     }
     if name.starts_with("is") && name != "isContextLost" && name != "isEnabled" {
         if invalid || args.id[0] == 0 { return js.FALSE }
