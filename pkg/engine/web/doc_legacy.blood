@@ -302,7 +302,11 @@ pub fn Performance_memory(mut rt: js.Runtime) -> js.Value { win_object(mut rt, C
 /// Rounded, so that it can't tell what another page did.
 pub fn MemoryInfo_used_js_heap_size(rt: js.Runtime) -> u64 { (rt.live_bytes / 100_000 + 1) * 100_000 }
 pub fn MemoryInfo_total_js_heap_size(rt: js.Runtime) -> u64 { MemoryInfo_used_js_heap_size(rt) }
-pub fn MemoryInfo_js_heap_size_limit(rt: js.Runtime) -> u64 { rt.heap_limit }
+/// A Chrome profile says what desktop Chrome says on a machine with 8 GB or more: V8's 4 GiB old space and
+/// three young semi-spaces of 32 MiB. What a page may really take is still `rt.heap_limit`.
+pub fn MemoryInfo_js_heap_size_limit(rt: js.Runtime) -> u64 {
+    if rt.host.tools.browser && !rt.host.tools.mobile { 4_395_630_592 } else { rt.heap_limit }
+}
 
 /// `window.find`: selects the next place where the page has `s`. Text of one node only.
 pub fn Window_find(mut rt: js.Runtime, s: str, exact: bool, backwards: bool, wrap: bool, whole: bool, frames: bool, dialog: bool) -> bool {

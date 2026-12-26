@@ -296,3 +296,9 @@ test "a desktop profile has no TouchEvent to create" {
     assert profile_page(true, script)? == "\"NotSupportedError\""
     assert profile_page(false, script)? == "\"made\""
 }
+
+test "a profile tells the memory and storage of the machine it presents" {
+    let script = "var out; navigator.storage.estimate().then(e => out = [performance.memory.jsHeapSizeLimit, e.quota - e.usage].join())"
+    assert profile_page(true, script)? == "\"4395630592,10737418240\""
+    assert profile_page(false, script)? == "\"536870912,5242880\""
+}
