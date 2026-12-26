@@ -377,20 +377,7 @@ priv fn type_name(mut rt: Runtime, this: Value) -> str {
         let own = stack_data(mut rt, f, js.sym.NAME)
         if own.is_string() && rt.str_len(own) != 0 { return rt.to_utf8(own) }
     }
-    let o = this
-    for _i in 0..64 {
-        if ordinary_get_own(mut rt, o.ix(), js.sym.AT_TO_STRING_TAG) is .Some(t) && t.value.is_string() && rt.str_len(t.value) != 0 {
-            let tag = rt.to_utf8(t.value)
-            return if tag == "Iterator Helper" { "Iterator" } else { tag }
-        }
-        if ordinary_get_own(mut rt, o.ix(), js.sym.CONSTRUCTOR) is .Some(c) && rt.is_callable(c.value) {
-            let n = stack_data(mut rt, c.value, js.sym.NAME)
-            if n.is_string() && rt.str_len(n) != 0 { return rt.to_utf8(n) }
-        }
-        o = rt.proto_of(o.ix()) catch { Throw { .. } => break }
-        if !o.is_object() || rt.class_of(o) == CLASS_PROXY { break }
-    }
-    "Object"
+    constructor_name(mut rt, this, true)
 }
 
 /// What V8 writes for a running built-in of the language, "" for one it leaves out: `call`, `apply` and
@@ -516,7 +503,8 @@ priv fn async_frames(mut rt: Runtime, mut text: str, room: u32) {
             p = async_promise(rt, child)
             continue
         }
-        let waits = combinator_frame(mut rt, if combinator_frame(mut rt, ok) is .Some(_) { ok } else { err })
+        let waits = combinator_frame(mut rt, ok)
+        if waits is .None { waits = combinator_frame(mut rt, err) }
         if waits is .Some((line, all)) {
             text.push("\n    at $line")
             left -= 1
@@ -583,7 +571,7 @@ pub fn Runtime.shown(mut rt: Runtime, v: Value) -> str {
         let text = function_text(mut rt, v)
         return rt.to_utf8(text)
     }
-    let name = constructor_name(mut rt, v)
+    let name = constructor_name(mut rt, v, false)
     "#<$name>"
 }
 
@@ -599,13 +587,18 @@ pub fn Runtime.typed_value(mut rt: Runtime, v: Value) -> str {
     if rt.is_callable(v) { "function" } else { "object" }
 }
 
-priv fn constructor_name(mut rt: Runtime, v: Value) -> str {
+/// The `name` of the constructor of `v` or of what it inherits from, reading data only. A stack also
+/// takes a `@@toStringTag` for it.
+priv fn constructor_name(mut rt: Runtime, v: Value, tags: bool) -> str {
     let o = v
     for _i in 0..64 {
         if !o.is_object() || rt.class_of(o) == CLASS_PROXY { break }
-        let c = stack_data(mut rt, o, js.sym.CONSTRUCTOR)
-        if c.is_object() {
-            let n = stack_data(mut rt, c, js.sym.NAME)
+        if tags && ordinary_get_own(mut rt, o.ix(), js.sym.AT_TO_STRING_TAG) is .Some(t) && t.value.is_string() && rt.str_len(t.value) != 0 {
+            let tag = rt.to_utf8(t.value)
+            return if tag == "Iterator Helper" { "Iterator" } else { tag }
+        }
+        if ordinary_get_own(mut rt, o.ix(), js.sym.CONSTRUCTOR) is .Some(c) && rt.is_callable(c.value) {
+            let n = stack_data(mut rt, c.value, js.sym.NAME)
             if n.is_string() && rt.str_len(n) != 0 { return rt.to_utf8(n) }
         }
         o = rt.proto_of(o.ix()) catch { Throw { .. } => break }
