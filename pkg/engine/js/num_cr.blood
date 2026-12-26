@@ -492,7 +492,8 @@ pub fn cr_atan2(y: f64, x: f64) -> f64 {
     if ay < 1e-250 && ax < 1e50 { return cr_atan2(y * pow2(600), x * pow2(600)) }
     if x > 0.0 && ay / ax < 7.450580596923828e-09 {
         let q = y / x
-        return if q.abs() > 1e-290 { add_d(Dd { h: q, l: std.f64.fma(-q, x, y) / x }, -(q * q * q) * 0.3333333333333333).h } else { q }
+        // Adding 0 makes -0 positive, which is what Chrome answers when nothing is left of the quotient.
+        return if q.abs() > 1e-290 { add_d(Dd { h: q, l: std.f64.fma(-q, x, y) / x }, -(q * q * q) * 0.3333333333333333).h } else { q + 0.0 }
     }
     // Bring the larger near 1, so no product leaves the range.
     let big = if ay > ax { ay } else { ax }

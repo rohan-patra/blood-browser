@@ -359,7 +359,8 @@ test "a Chrome profile's Math rounds to the nearest double, as Chrome's does" {
          [Math.log1p(-1.1102230246251564e-16), -1.1102230246251564e-16],
          // Squares that underflow to a subnormal or to nothing.
          [Math.exp(-1e-162), 1], [Math.expm1(-2.3e-162), -2.3e-162], [Math.log1p(2.3e-162), 2.3e-162],
-         [Object.is(Math.atan(-0), -0) && Object.is(Math.sin(-0), -0) && Object.is(Math.expm1(-0), -0), true]].map(([got, chrome], i) => got === chrome ? '' : i).join('')
+         [Object.is(Math.atan(-0), -0) && Object.is(Math.sin(-0), -0) && Object.is(Math.expm1(-0), -0), true],
+         [Object.is(Math.atan2(-1e-300, 1e300), 0), true]].map(([got, chrome], i) => got === chrome ? '' : i).join('')
         """, "test.js")?
     let text = rt.to_text(out)?
     assert text == ""
