@@ -14,6 +14,8 @@ permissions:
 
 jobs:
   ci:
+    # Forks have neither these runners nor the right to publish.
+    if: github.repository == 'context-dot-dev/blood-browser'
     # The called workflow also defines a read-only PR access check.
     permissions:
       contents: read

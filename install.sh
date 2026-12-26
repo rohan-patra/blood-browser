@@ -10,7 +10,7 @@
 #   update      install the newest version again; with `build` before it, pull and compile
 #   uninstall   remove the program
 set -eu
-repo=context-dot-dev/blood-browser
+repo=rohan-patra/blood-browser
 usage() { sed -n '4,10p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2 || :; exit 2; }
 if test "$(id -u)" = 0; then prefix=${PREFIX:-/usr/local}; else prefix=${PREFIX:-"${HOME:-}/.local"}; fi
 action=install release=latest from=

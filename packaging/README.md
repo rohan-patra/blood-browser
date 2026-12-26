@@ -190,7 +190,7 @@ user and fixes the pool at four workers and caps the entire group at 5 GiB. Adju
 For credentials use a systemd LoadCredential and an ExecStart override with
 `--token-file %d/token` rather than storing a token in the unit.
 
-For Docker see the [README](../README.md#docker) and [the server guide](../apps/web/content/docs/server.mdx).
+For Docker see [the server guide](../apps/web/content/docs/server.mdx).
 
 ## Verification
 
