@@ -683,9 +683,8 @@ pub fn Runtime.delete_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
     rt.type_error("Cannot delete property '$name' of $t")
 }
 
-/// A binding read before its declaration ran. The name is the source's at the running instruction.
-pub fn Runtime.not_initialized(mut rt: Runtime) -> Throw {
-    let name = callee_text(mut rt, false)
-    if name.starts_with("(") { return rt.reference_error("Cannot access before initialization") }
+/// A binding used before its declaration ran.
+pub fn Runtime.not_initialized(mut rt: Runtime, key: Key) -> Throw {
+    let name = rt.key_text(key)
     rt.reference_error("Cannot access '$name' before initialization")
 }
