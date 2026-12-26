@@ -738,6 +738,14 @@ test "a view in any argument position, or a number given as an object, reads no 
     }
 }
 
+test "a page's source is placed by the skips and image height, as in Chrome" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, "var g = gl('webgl2'), c = document.createElement('canvas'); c.width = c.height = 4; var x = c.getContext('2d'), d = x.createImageData(4, 4); for (let i = 0; i < 16; i++) d.data.set([10 * (1 + (i >> 2)) + i % 4, 0, 0, 255], i * 4); x.putImageData(d, 0, 0); var fb = g.createFramebuffer(), t = g.createTexture(), t3 = g.createTexture(); g.bindTexture(3553, t); g.bindTexture(32879, t3); g.bindFramebuffer(36160, fb); var read = z => { if (z < 0) g.framebufferTexture2D(36160, 36064, 3553, t, 0); else g.framebufferTextureLayer(36160, 36064, t3, 0, z); const a = new Uint8Array(16); g.readPixels(0, 0, 2, 2, 6408, 5121, a); return [a[0], a[4], a[8], a[12]].join('.') }, up = (s, ps, three) => { g.texImage2D(3553, 0, 32856, 2, 2, 0, 6408, 5121, null); g.texImage3D(32879, 0, 32856, 2, 2, 2, 0, 6408, 5121, null); for (const [k, v] of ps) g.pixelStorei(k, v); while (g.getError()); if (three) g.texImage3D(32879, 0, 32856, 2, 2, 2, 0, 6408, 5121, s); else g.texImage2D(3553, 0, 32856, 2, 2, 0, 6408, 5121, s); const e = g.getError(); for (const [k] of ps) g.pixelStorei(k, 0); return e + ':' + (three ? read(0) + '/' + read(1) : read(-1)) }")?
+    assert canvas_gives(mut rt, "var r = [up(c, [[3316, 1], [3315, 2]]), up(d, [], 1), up(c, [[3315, 1]], 1), up(c, [[32877, 1], [3314, 3], [3316, 2]], 1), up(c, [[37440, 1], [3316, 2]], 1), up(c, [[32878, 3]], 1)]; g.pixelStorei(3315, 1); g.copyTexImage2D(3553, 0, 32856, 0, 0, 2, 2, 0); r.push(g.getError()); g.bindBuffer(35052, g.createBuffer()); r.push(up(c, [])); r.join(' ')", "0:31.32.41.42 0:10.11.20.21/30.31.40.41 1282:0.0.0.0/0.0.0.0 0:12.13.22.23/32.33.42.43 0:42.43.32.33/22.23.12.13 1282:0.0.0.0/0.0.0.0 0 1282:0.0.0.0")? == true
+}
+
 priv const SHOWN: str = """
 function red(g) { g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT) }
 function read(g) { const p = new (g.canvas.ownerDocument || document).defaultView.Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, p); return p[0] ? 'R' : p[3] ? 'B' : '-' }

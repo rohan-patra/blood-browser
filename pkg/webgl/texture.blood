@@ -179,16 +179,18 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
     let stride: u32 = if a.source { 4 } else if packed(kind) != 0 { packed(kind) } else { size*n }
     if n == 0 || stride == 0 { return 1280 }
     let alignment: u64 = if a.source { 1 } else { st.unpack.to_u64() }
-    let row = if !a.source && st.row_length != 0 { st.row_length } else { w }
-    let high = if !a.source && three && st.image_height != 0 { st.image_height } else { h }
+    // A page's source, `count` wide, is placed by the skips and image height too. A `copyTex` staging buffer isn't.
+    let placed = !a.source || a.count != 0
+    let row = if a.source && placed { a.count } else if !a.source && st.row_length != 0 { st.row_length } else { w }
+    let high = if placed && three && st.image_height != 0 { st.image_height } else { h }
     let images = if !a.source && three { st.skip_images } else { 0 }
     if row > 65536 || high > 65536 || images > 65536 || st.skip_rows > 65536 || st.skip_pixels > 65536 { return 1281 }
     let pitch = (row.to_u64()*stride.to_u64()+alignment-1)/alignment*alignment
-    let start: u64 = if a.source { 0 } else {
+    let start: u64 = if !placed { 0 } else {
         (images.to_u64()*high.to_u64()+st.skip_rows.to_u64())*pitch+st.skip_pixels.to_u64()*stride.to_u64()
     }
     if !a.storage && w != 0 && h != 0 && d != 0 {
-        if !a.source && (st.skip_pixels+w > row || (three && st.skip_rows+h > high)) { return 1282 }
+        if placed && (st.skip_pixels+w > row || (!a.source && three && st.skip_rows+h > high)) { return 1282 }
         if start+pitch*(high.to_u64()*(d-1).to_u64()+(h-1).to_u64())+(w*stride).to_u64() > a.bytes.len() { return 1282 }
     }
     if sub {
@@ -216,8 +218,10 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
     for layer in 0u32..d {
         for j in 0u32..h {
             if late(st.until) { return 0 }
-            let fy = if st.flip && !a.bitmap { h-1-j } else { j }
-            let at = start+(layer*high+fy).to_u64()*pitch
+            let flip = st.flip && !a.bitmap
+            // A page's source is flipped as a whole, before the part of it is taken.
+            let at = if flip && a.source { a.bytes.len()-pitch*(st.skip_rows+layer*high+j+1).to_u64()+(st.skip_pixels*stride).to_u64() }
+                else { start+(layer*high+if flip { h-1-j } else { j }).to_u64()*pitch }
             if plain_bytes {
                 let to = (((z+layer)*height+y+j)*width+x).to_u64()*4
                 let n = w.to_u64()*4

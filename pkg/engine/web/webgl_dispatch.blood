@@ -215,6 +215,8 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     let ignored = settings.chrome && name.starts_with("invalidate")
     let sequence = buffers || ignored || (settings.chrome && list && name.ends_with("v"))
     let buffer = name == "bufferData" || name == "bufferSubData"
+    // With an unpack buffer bound an upload from the page is refused, whatever it holds, so nothing is copied.
+    let taken = buffer || webgl.bound_buffer(gl_of(rt,r).state,35052) == 0
     for i in 0u32..std.num.min(a.argc,12) {
         let v = rt.arg(a,i)
         // WebGL 2's forms with an offset or length after the data take a view only.
@@ -273,7 +275,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             if !js.gl_writable(rt,v,args.u[5]) { invalid = true }
         } else if image && v.is_nullish() && i == at {
             args.storage = true
-        } else if image && i == at && v.is_object() && !unwrap(rt,v).is_none() {
+        } else if image && taken && i == at && v.is_object() && !unwrap(rt,v).is_none() {
             let source = cv_source(mut rt,v,true,true)?
             if source.tainted { fail cv_error(mut rt,"SecurityError") }
             let sub = name == "texSubImage2D"
@@ -285,6 +287,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
                 if !sub { args.u[5] = 0 }
             }
             args.source = true
+            args.count = source.bm.w
             args.bitmap = unwrap(rt,v).cls == CLS_IMAGE_BITMAP
             args.bytes = std.mem.take(mut source.bm.px)
             for pixel in 0..args.bytes.len()/4 {
@@ -323,8 +326,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         if !name.starts_with("uniform") || !rt.arg(a,0).is_nullish() { let _ = gl_run(mut rt,r,"invalidValue",webgl.Args {}) }
         return js.UNDEFINED
     }
-    // With an unpack buffer bound an upload from the page is refused whatever it holds.
-    if held != 99 && (buffer || webgl.bound_buffer(gl_of(rt,r).state,35052) == 0) && js.platform_span(rt,rt.arg(a,held)) is .Some(s) {
+    if held != 99 && taken && js.platform_span(rt,rt.arg(a,held)) is .Some(s) {
         // Compressed uploads count in bytes, the others in elements.
         let compressed = name.starts_with("compressedTex")
         let width = if compressed { 1 } else { js.gl_width(rt,rt.arg(a,held)) }
