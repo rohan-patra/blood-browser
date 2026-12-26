@@ -68,7 +68,6 @@ Written by `tools/idl/gen.py`: members of `tools/idl/*.idl` with no Blood functi
 
 ## webaudio
 
-- **AudioPlaybackStats**: toJSON()
 - **BaseAudioContext**: audioWorklet
 
 ## workers

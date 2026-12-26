@@ -44,7 +44,6 @@ pub fn AudioContext_new(mut rt: js.Runtime, context_options: AudioContextOptions
     if context_options.sink_id is .Some(id) {
         match id {
             .Text(name) => {
-                if name.len() > 0 { fail dom_error(mut rt, "NotFoundError", "The provided sinkId ($name) is not found.") }
                 sink = name.clone()
             }
             .AudioSinkOptions(_) => { none = true }
@@ -55,9 +54,13 @@ pub fn AudioContext_new(mut rt: js.Runtime, context_options: AudioContextOptions
     let h = audio_new_context(mut rt, rate, 2, false, CLS_AUDIO_CONTEXT)
     let frames = audio_base_frames(context_options.latency_hint, rate.to_f64())
     rt.host.slots.base_audio_context.at[h.ix].base_frames = frames
+    let unknown_sink = sink.len() > 0
     rt.host.slots.base_audio_context.at[h.ix].sink_id = sink
     rt.host.slots.base_audio_context.at[h.ix].sink_none = none
-    if rt.host.html_api.ever_active {
+    // There is no device by any name. Chrome says so afterwards, with error events.
+    if unknown_sink {
+        audio_queue_state(mut rt, h, AUDIO_STATE_BAD_SINK, js.UNDEFINED)
+    } else if rt.host.html_api.ever_active {
         audio_start_clock(mut rt, h.ix)
         audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
     }
@@ -95,7 +98,7 @@ pub fn AudioContext_suspend(mut rt: js.Runtime, this: Handle) -> js.Value fails 
 
 pub fn AudioContext_resume(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
     if rt.host.slots.base_audio_context.at[this.ix].state == AUDIO_CLOSED {
-        fail dom_error(mut rt, "InvalidStateError", "Cannot resume a closed AudioContext")
+        fail dom_error(mut rt, "InvalidStateError", "Cannot resume a closed AudioContext.")
     }
     rt.host.slots.base_audio_context.at[this.ix].stopped_by_script = false
     let promise = rt.new_promise()
@@ -138,7 +141,7 @@ pub fn AudioContext_set_sink_id(mut rt: js.Runtime, this: Handle, sink_id: Audio
     let none = false
     match sink_id {
         .Text(name) => {
-            if name.len() > 0 { fail dom_error(mut rt, "NotFoundError", "The provided sinkId ($name) is not found.") }
+            if name.len() > 0 { fail dom_error(mut rt, "NotFoundError", "AudioContext.setSinkId(): failed: the device $name is not found.") }
         }
         .AudioSinkOptions(_) => { none = true }
     }
@@ -172,6 +175,12 @@ pub fn AudioPlaybackStats_average_latency(rt: js.Runtime, this: Handle) -> f64 {
 pub fn AudioPlaybackStats_minimum_latency(rt: js.Runtime, this: Handle) -> f64 { 0.0 }
 pub fn AudioPlaybackStats_maximum_latency(rt: js.Runtime, this: Handle) -> f64 { 0.0 }
 pub fn AudioPlaybackStats_reset_latency(rt: js.Runtime, this: Handle) {}
+pub fn AudioPlaybackStats_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
+    let o = rt.new_object()
+    let fields = ["underrunDuration", "underrunEvents", "totalDuration", "averageLatency", "minimumLatency", "maximumLatency"]
+    for field in fields { win_put(mut rt, o, field, js.Value.num(0.0)) }
+    o
+}
 
 // --- OfflineAudioContext -----------------------------------------------------------------------
 
@@ -206,12 +215,12 @@ pub fn OfflineAudioContext_length(rt: js.Runtime, this: Handle) -> Option<u32> {
 
 pub fn OfflineAudioContext_start_rendering(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
     let c = this.ix
-    if rt.host.slots.base_audio_context.at[c].state != AUDIO_SUSPENDED {
-        let state = BaseAudioContext_state(mut rt, this)
-        fail dom_error(mut rt, "InvalidStateError", "cannot startRendering when an OfflineAudioContext is ${state.text()}")
+    if rt.host.slots.base_audio_context.at[c].state == AUDIO_CLOSED {
+        fail audio_refused(mut rt, "startRendering", "cannot call startRendering on an OfflineAudioContext in a stopped state.")
     }
+    // Chrome says this even while the first rendering still runs.
     if rt.host.slots.base_audio_context.at[c].started {
-        fail dom_error(mut rt, "InvalidStateError", "cannot call startRendering more than once")
+        fail audio_refused(mut rt, "startRendering", "cannot call startRendering on an OfflineAudioContext that has already rendered all frames.")
     }
     let channels = rt.host.slots.base_audio_context.at[c].max_channels
     let length = rt.host.slots.base_audio_context.at[c].length
@@ -230,11 +239,9 @@ pub fn OfflineAudioContext_start_rendering(mut rt: js.Runtime, this: Handle) -> 
 
 pub fn OfflineAudioContext_resume(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
     let c = this.ix
-    if !rt.host.slots.base_audio_context.at[c].started {
-        fail dom_error(mut rt, "InvalidStateError", "cannot resume an offline context that has not started")
-    }
-    if rt.host.slots.base_audio_context.at[c].state == AUDIO_CLOSED {
-        fail dom_error(mut rt, "InvalidStateError", "cannot resume a closed offline context")
+    // A closed context answers as one that never started.
+    if !rt.host.slots.base_audio_context.at[c].started || rt.host.slots.base_audio_context.at[c].state == AUDIO_CLOSED {
+        fail audio_refused(mut rt, "resume", "cannot resume an offline context that has not started")
     }
     let promise = rt.new_promise()
     rt.resolve(promise, js.UNDEFINED)
@@ -246,18 +253,40 @@ pub fn OfflineAudioContext_resume(mut rt: js.Runtime, this: Handle) -> js.Value 
     promise
 }
 
+pub fn OfflineAudioContext_close(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
+    let c = this.ix
+    if rt.host.slots.base_audio_context.at[c].state == AUDIO_CLOSED {
+        fail audio_refused(mut rt, "close", "cannot close a closed offline context")
+    }
+    let promise = rt.new_promise()
+    // A context that never started closes at once. A rendering one closes in a task.
+    if !rt.host.slots.base_audio_context.at[c].started {
+        rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
+        audio_queue_state(mut rt, this, AUDIO_STATE_CHANGED, js.UNDEFINED)
+    } else {
+        // No more quanta: the rendering is rejected even if its task comes first.
+        rt.host.slots.base_audio_context.at[c].finished = true
+    }
+    audio_queue_state(mut rt, this, AUDIO_STATE_CLOSE, promise)
+    promise
+}
+
+priv fn audio_refused(mut rt: js.Runtime, method: str, message: str) -> js.Throw {
+    dom_error(mut rt, "InvalidStateError", "Failed to execute '$method' on 'OfflineAudioContext': $message")
+}
+
 pub fn OfflineAudioContext_suspend(mut rt: js.Runtime, this: Handle, suspend_time: f64) -> js.Value fails { js.Throw } {
     let c = this.ix
     let when = suspend_time
     if rt.host.slots.base_audio_context.at[c].state == AUDIO_CLOSED {
-        fail dom_error(mut rt, "InvalidStateError", "the rendering is already finished")
+        fail audio_refused(mut rt, "suspend", "the rendering is already finished")
     }
-    if when < 0.0 { fail dom_error(mut rt, "InvalidStateError", "negative suspend time (${audio_g(when, 6)}) is not allowed") }
+    if when < 0.0 { fail audio_refused(mut rt, "suspend", "negative suspend time (${audio_g(when, 6)}) is not allowed") }
     let rate = rt.host.slots.base_audio_context.at[c].graph[0].rate
     let length = rt.host.slots.base_audio_context.at[c].length
     let duration = length.to_f64() / rate
     if duration <= when {
-        fail dom_error(mut rt, "InvalidStateError", "cannot schedule a suspend at ${audio_num(mut rt, when)} seconds because it is greater than or equal to the total render duration of $length frames (${audio_num(mut rt, duration)} seconds)")
+        fail audio_refused(mut rt, "suspend", "cannot schedule a suspend at ${audio_num(mut rt, when)} seconds because it is greater than or equal to the total render duration of $length frames (${audio_num(mut rt, duration.to_f32().to_f64())} seconds)")
     }
     let exact = (when * rate).to_u64()
     let frame = (exact + 127) / 128 * 128
@@ -265,10 +294,10 @@ pub fn OfflineAudioContext_suspend(mut rt: js.Runtime, this: Handle, suspend_tim
     if frame < current {
         let shown = std.num.min(current, length)
         let time = std.f64.min(rt.host.slots.base_audio_context.at[c].graph[0].time(), duration)
-        fail dom_error(mut rt, "InvalidStateError", "suspend(${audio_g(when, 6)}) failed to suspend at frame $frame because it is earlier than the current frame of $shown (${audio_g(time, 6)} seconds)")
+        fail audio_refused(mut rt, "suspend", "suspend(${audio_g(when, 6)}) failed to suspend at frame $frame because it is earlier than the current frame of $shown (${audio_g(time, 6)} seconds)")
     }
     for f in rt.host.slots.base_audio_context.at[c].suspend_frames {
-        if f == frame { fail dom_error(mut rt, "InvalidStateError", "cannot schedule more than one suspend at frame $frame (${audio_g(when, 6)} seconds)") }
+        if f == frame { fail audio_refused(mut rt, "suspend", "cannot schedule more than one suspend at frame $frame (${audio_g(when, 6)} seconds)") }
     }
     let promise = rt.new_promise()
     rt.host.slots.base_audio_context.at[c].suspend_frames.push(frame)

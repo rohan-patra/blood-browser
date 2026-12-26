@@ -147,6 +147,11 @@ pub fn call_webaudio(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool 
                 web.AudioPlaybackStats_reset_latency(rt, this)
                 rt.ret = js.UNDEFINED
             }
+            // AudioPlaybackStats.toJSON
+            62 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_AUDIO_PLAYBACK_STATS, web.CLS_AUDIO_PLAYBACK_STATS)?
+                rt.ret = web.AudioPlaybackStats_to_json(mut rt, this)
+            }
             // AudioSinkInfo.type
             63 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_AUDIO_SINK_INFO, web.CLS_AUDIO_SINK_INFO)?
@@ -734,7 +739,18 @@ pub fn call_webaudio(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool 
                     }
                 }
             }
-            279 => webaudio_279(mut rt, a)?
+            279 => {
+                try {
+                    webaudio_279_do(mut rt, a)?
+                    let result = rt.ret
+                    rt.ret = rt.promise_of(result)?
+                } catch {
+                    js.Throw { v } => {
+                        rt.ret = web.rejected_call(mut rt, a, v)
+                    }
+                }
+            }
+            280 => webaudio_280(mut rt, a)?
             _ => web.bind.missing(mut rt)?
         }
         true
@@ -1897,9 +1913,16 @@ priv fn webaudio_278_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     rt.ret = web.OfflineAudioContext_suspend(mut rt, this, x0)?
 }
 
+/// OfflineAudioContext.close
+@inline(never)
+priv fn webaudio_279_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_slot(mut rt, a, web.CLS_OFFLINE_AUDIO_CONTEXT, web.CLS_OFFLINE_AUDIO_CONTEXT)?
+    rt.ret = web.OfflineAudioContext_close(mut rt, this)?
+}
+
 /// new PeriodicWave
 @inline(never)
-priv fn webaudio_279(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn webaudio_280(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "PeriodicWave")?
     web.bind.need(mut rt, a, 1, "PeriodicWave")?
     let target = rt.new_target

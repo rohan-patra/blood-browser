@@ -69,18 +69,11 @@ pub fn HrtfDatabase.new(rate: f64) -> HrtfDatabase {
 priv fn HrtfDatabase.load(mut db: HrtfDatabase) {
     if db.left.len() > 0 { return }
     let frames = RESPONSE_FRAMES * RAW_AZIMUTHS * RAW_ELEVATIONS
-    let pcm: Vec<u8> = []
-    // A response that fails to decode leaves silence.
-    let _ = flac.decode_into(HRTF_COMPOSITE[0..], frames * 4, mut pcm) catch {
-        flac.Error.Truncated | flac.Error.Malformed | flac.Error.ChecksumMismatch => flac.Format { sample_rate: 0, channels: 0, bits_per_sample: 0 }
-        flac.Error.Unsupported | flac.Error.OutputTooLarge | flac.Error.InvalidInput => flac.Format { sample_rate: 0, channels: 0, bits_per_sample: 0 }
-    }
     db.left = zeros(frames)
     db.right = zeros(frames)
-    let have = std.num.min(frames, pcm.len() / 4)
-    for i in 0..have {
-        db.left[i] = sample16(pcm[4 * i], pcm[4 * i + 1])
-        db.right[i] = sample16(pcm[4 * i + 2], pcm[4 * i + 3])
+    for i in 0..frames {
+        db.left[i] = sample16(HRTF_PCM[4 * i], HRTF_PCM[4 * i + 1])
+        db.right[i] = sample16(HRTF_PCM[4 * i + 2], HRTF_PCM[4 * i + 3])
     }
 }
 
@@ -417,4 +410,14 @@ fn HrtfPanner.pan(mut p: HrtfPanner, desired_azimuth: f64, elevation: f64, mut d
         for i in 0..2 * QUANTUM { out.data[i] = p.scratch[from + i] }
     }
     out.silent = false
+}
+test "the embedded responses give an elevation with finite kernels" {
+    let db = HrtfDatabase.new(44100.0)
+    db.load()
+    let energy: f32 = 0.0
+    for x in db.left { energy += x * x }
+    assert energy > 1.0
+    db.build(3)
+    for x in db.elevations[3].re_left { assert x == x }
+    for x in db.elevations[3].delay_left { assert x == x }
 }

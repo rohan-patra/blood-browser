@@ -170,7 +170,7 @@ pub fn AudioNode_number_of_inputs(rt: js.Runtime, this: Handle) -> u32 {
 pub fn AudioNode_number_of_outputs(rt: js.Runtime, this: Handle) -> u32 {
     let p = audio_spot(rt, this)
     // The graph mixes into the destination's one output; scripts see none.
-    if p.kind == webaudio.NODE_DESTINATION { return 1 }
+    if p.kind == webaudio.NODE_DESTINATION { return 0 }
     rt.host.slots.base_audio_context.at[p.c].graph[0].outputs[p.n].len().to_u32()
 }
 
@@ -268,7 +268,7 @@ pub fn AudioNode_set_channel_interpretation(mut rt: js.Runtime, this: Handle, v:
 
 priv fn audio_check_output(mut rt: js.Runtime, p: AudioSpot, output: u32) fails { js.Throw } {
     let outputs = rt.host.slots.base_audio_context.at[p.c].graph[0].outputs[p.n].len()
-    let count = if p.kind == webaudio.NODE_DESTINATION { 1 } else { outputs }
+    let count = if p.kind == webaudio.NODE_DESTINATION { 0 } else { outputs }
     if output.to_u64() >= count {
         fail dom_error(mut rt, "IndexSizeError", "output index ($output) exceeds number of outputs ($count).")
     }

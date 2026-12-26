@@ -110,6 +110,7 @@ interface OfflineAudioContext : BaseAudioContext {
   Promise<undefined> resume();
   Promise<AudioBuffer> startRendering();
   Promise<undefined> suspend(double suspendTime);
+  Promise<undefined> close();
   constructor(unsigned long numberOfChannels, unsigned long numberOfFrames, float sampleRate);
   constructor(OfflineAudioContextOptions options);
 };
