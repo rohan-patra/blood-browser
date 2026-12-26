@@ -87,7 +87,7 @@ test "a navigation that keeps the old document keeps its identity" {
         let site = "http://127.0.0.1:$port"
         let seen: Vec<str> = []
         scope {
-            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => () } }
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
             seen = net.with_io(net.Config {}, { move io =>
                 let (c, p) = window_of_test(move io, CdpPageConfig {})
                 let out: Vec<str> = []
@@ -104,7 +104,7 @@ test "a navigation that keeps the old document keeps its identity" {
                     out.push(value_of(mut p, "document.body.textContent"))
                     out.push(value_of(mut p, "navigator.userAgent").lower())
                     out.push(fetched(mut c, mut p))
-                } catch { _ => out.push("failed") }
+                } catch { e => out.push("failed: ${e.message}") }
                 p.close()
                 out
             })
@@ -137,7 +137,7 @@ test "a page from the history isn't brought back under a waiting profile" {
         let site = "http://127.0.0.1:$port"
         let seen: Vec<str> = []
         scope {
-            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => () } }
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
             seen = net.with_io(net.Config {}, { move io =>
                 let (c, p) = window_of_test(move io, CdpPageConfig { history_cache: true })
                 let out: Vec<str> = []
@@ -158,7 +158,7 @@ test "a page from the history isn't brought back under a waiting profile" {
                     out.push(value_of(mut p, "String(globalThis.mark)"))
                     out.push(value_of(mut p, "document.body.textContent"))
                     out.push(value_of(mut p, "navigator.userAgent").lower())
-                } catch { _ => out.push("failed") }
+                } catch { e => out.push("failed: ${e.message}") }
                 p.close()
                 out
             })
@@ -185,7 +185,7 @@ test "a User-Agent the user gave stays theirs across a change of profile, even i
         let site = "http://127.0.0.1:$port"
         let seen: Vec<str> = []
         scope {
-            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => () } }
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
             seen = net.with_io(net.Config { user_agent: net.DEFAULT_USER_AGENT }, { move io =>
                 let (c, p) = window_of_test(move io, CdpPageConfig { user_agent: net.DEFAULT_USER_AGENT })
                 let out: Vec<str> = []
@@ -195,7 +195,7 @@ test "a User-Agent the user gave stays theirs across a change of profile, even i
                     out.push(value_of(mut p, "document.body.textContent"))
                     out.push(value_of(mut p, "navigator.userAgent").lower())
                     out.push(fetched(mut c, mut p))
-                } catch { _ => out.push("failed") }
+                } catch { e => out.push("failed: ${e.message}") }
                 p.close()
                 out
             })

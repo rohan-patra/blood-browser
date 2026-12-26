@@ -35,9 +35,9 @@ priv fn profile_load(mut context:Context, file:str, start:str) needs { std.sys.H
     names.retain { n => n != "" }
     names.push("")
     for i in 0..std.num.min(names.len(),64) {
-        let part = if names[i] == "" { v.clone() } else { j_at(named,names[i]) }
         let shelf = Shelf {}
-        load_part(mut shelf,part,now)
+        // The state of no profile is the document itself.
+        if names[i] == "" { load_part(mut shelf,v,now) } else { load_part(mut shelf,j_at(named,names[i]),now) }
         if names[i] == start {
             std.mem.swap(mut context.cookies,mut shelf.cookies)
             std.mem.swap(mut context.storage,mut shelf.storage)
