@@ -36,13 +36,11 @@ test "without a profile the opening and the header block are as they were" {
     assert byte(out, 4) == 5 && same(part(out, 9, out.len()), want)
 }
 
-test "Chrome, Firefox and Safari open as they do" {
+test "a release opens as its Chrome did" {
     // SETTINGS 1, 2, 4, 6 and the window.
     assert same(opening("chrome_154"), expected(b"\x00\x00\x18\x04\x00\x00\x00\x00\x00\x00\x01\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x04\x00\x60\x00\x00\x00\x06\x00\x04\x00\x00\x00\x00\x04\x08\x00\x00\x00\x00\x00\x00\xef\x00\x01"))
-    // SETTINGS 1, 2, 4, 5.
-    assert same(opening("firefox_148"), expected(b"\x00\x00\x18\x04\x00\x00\x00\x00\x00\x00\x01\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x04\x00\x02\x00\x00\x00\x05\x00\x00\x40\x00\x00\x00\x04\x08\x00\x00\x00\x00\x00\x00\xbf\x00\x01"))
-    // SETTINGS 2, 3, 4, 9.
-    assert same(opening("safari_27_2"), expected(b"\x00\x00\x18\x04\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x03\x00\x00\x00\x64\x00\x04\x00\x20\x00\x00\x00\x09\x00\x00\x00\x01\x00\x00\x04\x08\x00\x00\x00\x00\x00\x00\x9f\x00\x01"))
+    // SETTINGS 1, 3, 4, 6: Chrome before 106 limits streams and says nothing about pushes.
+    assert same(opening("chrome_103"), expected(b"\x00\x00\x18\x04\x00\x00\x00\x00\x00\x00\x01\x00\x01\x00\x00\x00\x03\x00\x00\x03\xe8\x00\x04\x00\x60\x00\x00\x00\x06\x00\x04\x00\x00\x00\x00\x04\x08\x00\x00\x00\x00\x00\x00\xef\x00\x01"))
 }
 
 /// The HEADERS frame of a first request.
@@ -64,29 +62,12 @@ priv fn names_in(block: [u8]) -> str {
     std.text.join(names, " ")
 }
 
-test "HEADERS carries the browser's priority and its pseudo header order" {
+test "HEADERS carries Chrome's priority and its pseudo header order" {
     let chrome = first_request("chrome_154")
     // END_STREAM, END_HEADERS and PRIORITY; exclusive on stream 0, weight 256.
     assert byte(chrome, 3) == 1 && byte(chrome, 4) == 0x25 && byte(chrome, 8) == 1
     assert same(part(chrome, 9, 14), b"\x80\x00\x00\x00\xff")
     assert names_in(part(chrome, 14, chrome.len())) == ":method :authority :scheme :path"
-    let firefox = first_request("firefox_148")
-    assert byte(firefox, 4) == 0x25 && same(part(firefox, 9, 14), b"\x00\x00\x00\x00\x29")
-    assert names_in(part(firefox, 14, firefox.len())) == ":method :path :authority :scheme"
-    // Safari sends no priority fields.
-    let safari = first_request("safari_27_2")
-    assert byte(safari, 4) == 5
-    assert names_in(part(safari, 9, safari.len())) == ":method :scheme :authority :path"
-}
-
-test "an old Firefox sends its priority tree and starts at stream 15" {
-    let open = opening("firefox_120")
-    // Six PRIORITY frames of 14 bytes end the first write.
-    let tree = part(open, open.len() - 84, open.len())
-    assert same(part(tree, 0, 14), b"\x00\x00\x05\x02\x00\x00\x00\x00\x03\x00\x00\x00\x00\xc8")
-    assert same(part(tree, 70, 84), b"\x00\x00\x05\x02\x00\x00\x00\x00\x0d\x00\x00\x00\x00\xf0")
-    let head = first_request("firefox_120")
-    assert byte(head, 8) == 15 && same(part(head, 9, 14), b"\x00\x00\x00\x0d\x29")
 }
 
 test "the encoder writes RFC 7541's Huffman examples" {
@@ -177,25 +158,25 @@ test "a hostile block is refused, and one over the limits still counts" {
 
 test "a push that the settings didn't refuse is reset and passed over" {
     let out = std.bytes.Bytes.new()
-    let .Some(p) = profile.find("firefox_120") else { assert false; return }
+    let .Some(p) = profile.find("chrome_103") else { assert false; return }
     let h = H2.open_as(p.http2, mut out)
     let server = std.bytes.Bytes.new()
     h2_frame(mut server, 4, 0, 0, [])
     let at: u64 = 0
     assert (try h.receive(server, mut at, mut out)) is .Ok(.None)
-    assert h.request([http.H2Field.new(":method", "GET")], true, mut out) == .Some(15)
+    assert h.request([http.H2Field.new(":method", "GET")], true, mut out) == .Some(1)
     out.clear()
-    // PUSH_PROMISE of stream 2 on stream 15, its headers and body, then the answer.
+    // PUSH_PROMISE of stream 2 on stream 1, its headers and body, then the answer.
     let push = std.bytes.Bytes.new()
-    h2_frame(mut push, 5, 4, 15, b"\x00\x00\x00\x02\x82")
+    h2_frame(mut push, 5, 4, 1, b"\x00\x00\x00\x02\x82")
     h2_frame(mut push, 1, 4, 2, b"\x88")
     h2_frame(mut push, 0, 1, 2, b"pushed")
-    h2_frame(mut push, 1, 5, 15, b"\x88")
+    h2_frame(mut push, 1, 5, 1, b"\x88")
     at = 0
     let got = try h.receive(push, mut at, mut out)
-    assert got is .Ok(.Some(.Head { stream: 15, status: 200, end: true, .. }))
+    assert got is .Ok(.Some(.Head { stream: 1, status: 200, end: true, .. }))
     assert same(out, b"\x00\x00\x04\x03\x00\x00\x00\x00\x02\x00\x00\x00\x08")
-    // Chrome's settings say no, so there it breaks the connection.
+    // Chrome 154's settings say no, so there it breaks the connection.
     let .Some(q) = profile.find("chrome_154") else { assert false; return }
     let chrome = H2.open_as(q.http2, mut out)
     let both = std.bytes.Bytes.new()
@@ -222,7 +203,7 @@ priv fn names(h: Vec<Header>) -> str {
 
 priv fn navigation() -> Request { Request { url: "https://a.test/p", mode: .Navigate, dest: .Document } }
 
-test "each family's navigation has its headers in its order" {
+test "a navigation has its headers in Chrome's order" {
     let chrome = sent("chrome_154", navigation(), "GET", "", true, Config {})
     assert names(chrome) == "sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform upgrade-insecure-requests user-agent accept sec-fetch-site sec-fetch-mode sec-fetch-user sec-fetch-dest referer accept-encoding accept-language cookie priority"
     assert header_all(chrome, "user-agent").contains("Chrome/154.0.0.0")
@@ -231,16 +212,6 @@ test "each family's navigation has its headers in its order" {
     assert header_all(chrome, "priority") == "u=0, i"
     // HTTP/1.1 has no Priority.
     assert !has_header(sent("chrome_154", navigation(), "GET", "", false, Config {}), "priority")
-    let brave = sent("brave_146", navigation(), "GET", "", true, Config {})
-    assert names(brave).contains("accept sec-gpc sec-fetch-site")
-    assert !header_all(brave, "accept").contains("signed-exchange")
-    let firefox = sent("firefox_148", navigation(), "GET", "", true, Config {})
-    assert names(firefox) == "user-agent accept accept-language accept-encoding referer cookie upgrade-insecure-requests sec-fetch-dest sec-fetch-mode sec-fetch-site sec-fetch-user priority te"
-    assert header_all(firefox, "user-agent").contains("Firefox/148.0")
-    assert names(sent("firefox_148", navigation(), "GET", "", false, Config {})).contains("referer connection cookie")
-    let safari = sent("safari_27_2", navigation(), "GET", "", true, Config {})
-    assert names(safari) == "sec-fetch-dest user-agent accept referer sec-fetch-site sec-fetch-mode accept-language priority accept-encoding cookie"
-    assert header_all(safari, "accept-encoding") == "gzip, deflate, br"
 }
 
 test "Chrome orders fetches and loads apart, and encodings follow the version" {
@@ -261,7 +232,7 @@ test "Chrome orders fetches and loads apart, and encodings follow the version" {
     assert names(sent("chrome_154", plain, "GET", "", false, Config {})) == "user-agent accept accept-encoding accept-language cookie"
 }
 
-test "the caller's User-Agent and client hints win and keep the browser's places" {
+test "the caller's User-Agent and client hints win and keep Chrome's places" {
     let config = Config { user_agent: "Mine", headers: [
         Header { name: "Sec-CH-UA", value: "\"Own\";v=\"1\"" }
         Header { name: "Accept-Language", value: "cs" }
@@ -270,7 +241,7 @@ test "the caller's User-Agent and client hints win and keep the browser's places
     assert names(h).starts_with("sec-ch-ua sec-ch-ua-mobile")
     assert header_all(h, "sec-ch-ua") == "\"Own\";v=\"1\"" && header_all(h, "user-agent") == "Mine"
     assert header_all(h, "accept-language") == "cs"
-    assert user_agent_of(Config { profile: "safari_27_2" }).contains("Version/27.2 Safari")
+    assert user_agent_of(Config { profile: "chrome_120" }).contains("Chrome/120.0.0.0")
     assert user_agent_of(Config {}) == DEFAULT_USER_AGENT
     // HTTP/1.1 writes Chrome's client hints in lower case.
     let b = std.bytes.Bytes.new()
@@ -280,16 +251,13 @@ test "the caller's User-Agent and client hints win and keep the browser's places
     assert b.to_str()? == "sec-ch-ua-mobile: ?0\r\nSec-Fetch-Dest: document\r\n"
 }
 
-test "a WebSocket upgrade is put in the browser's order" {
+test "a WebSocket upgrade is put in Chrome's order" {
     let head = b"GET /s HTTP/1.1\r\nHost: a.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: k\r\nSec-WebSocket-Version: 13\r\nOrigin: https://a.test\r\nUser-Agent: u\r\nPragma: no-cache\r\n\r\n"
-    let chrome = browser_of(Config { profile: "chrome_154" })
-    assert chrome.ws_arrange(head).to_str()? == "GET /s HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nPragma: no-cache\r\nUser-Agent: u\r\nUpgrade: websocket\r\nOrigin: https://a.test\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: k\r\n\r\n"
-    let firefox = browser_of(Config { profile: "firefox_148" })
-    assert firefox.ws_arrange(head).to_str()?.contains("Sec-WebSocket-Key: k\r\nConnection: keep-alive, Upgrade\r\nPragma")
+    assert ws_arrange(head).to_str()? == "GET /s HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nPragma: no-cache\r\nUser-Agent: u\r\nUpgrade: websocket\r\nOrigin: https://a.test\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: k\r\n\r\n"
 }
 
 test "another profile reuses nothing" {
     let a = Config { profile: "chrome_154" }
-    let b = Config { profile: "firefox_148" }
+    let b = Config { profile: "chrome_103" }
     assert reusable_policy(a, a) && !reusable_policy(a, b) && !reusable_policy(a, Config {})
 }

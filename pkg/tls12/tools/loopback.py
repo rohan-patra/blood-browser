@@ -3,11 +3,10 @@
 has X25519MLKEM768, on loopback. Usage: loopback.py PROBE [-v] [-k TEXT]
 
 matrix.py covers suites and certificates with no profile. This covers what a profile negotiates: the hybrid key
-exchange, hello retry, compressed certificates, ALPS, delegated credentials, resumption, and certificates that
-must be refused.
+exchange, hello retry, compressed certificates, ALPS, resumption, and certificates that must be refused.
 
 Needs Go 1.27 and, the first time, its two modules. The server is built here: what crypto/tls lacks (compressed
-certificates, ALPS, delegated credentials, a corrupted ciphertext) is patched into a copy of it, see PATCHES.
+certificates, ALPS, a corrupted ciphertext) is patched into a copy of it, see PATCHES.
 """
 import json, os, re, subprocess, sys, tempfile, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -19,8 +18,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _temp = tempfile.TemporaryDirectory(prefix="tls12-loopback-")
 D = _temp.name
 HOST = "site.example.test"
-# One profile of each family, and none.
-FAMILIES = ["none", "chrome_154", "brave_146", "firefox_148", "safari_27_2", "safari_ios_26_0"]
+# None, the oldest release, and one with the hybrid group under each ALPS code.
+PROFILES = ["none", "chrome_103", "chrome_131", "chrome_154"]
+HYBRID = ("chrome_131", "chrome_154")
 
 # (text in crypto/tls/handshake_server_tls13.go, what replaces it). Each must be there exactly once.
 PATCHES = [
@@ -58,12 +58,7 @@ PATCHES = [
 \t\t}
 \t\tsent = rawMessage(TestHooks.Certificate(data))
 \t}
-\tsigner := hs.cert.PrivateKey
-\tif TestHooks.Signer != nil {
-\t\tsigner, hs.sigAlg = TestHooks.Signer, TestHooks.SignerScheme
-\t}
 \tif _, err := hs.c.writeHandshakeRecord(sent, hs.transcript); err != nil {"""),
-    ("crypto.SignMessage(hs.cert.PrivateKey.(crypto.Signer),", "crypto.SignMessage(signer.(crypto.Signer),"),
     # With ALPS the client sends its settings before Finished, so the tickets wait for them.
     ("\tif !hs.requestClientCert() {\n\t\tif err := hs.sendSessionTickets()",
      "\tif !hs.requestClientCert() && hs.alps == 0 {\n\t\tif err := hs.sendSessionTickets()"),
@@ -152,9 +147,8 @@ def case(name, server, probe=[], profile="chrome_154", want=[], saw=[], most=Non
 
 
 OK = "^ok=yes .*version=Version.Tls13 "
-for f in FAMILIES:
-    hybrid = f in ("chrome_154", "brave_146", "firefox_148", "safari_27_2", "safari_ios_26_0")
-    group, named = ("X25519MLKEM768", "X25519MLKEM768") if hybrid else ("x25519", "X25519")
+for f in PROFILES:
+    group, named = ("X25519MLKEM768", "X25519MLKEM768") if f in HYBRID else ("x25519", "X25519")
     case(f"handshake {f}", [], profile=f, want=[OK + f".*group={group} "], saw=[f'group={named} hrr=false .*err="<nil>"'])
     case(f"retry to P-384 {f}", ["-groups", "p384"], profile=f, want=[OK + ".*group=secp384r1 "],
          saw=['group=CurveP384 hrr=true .*err="<nil>"'])
@@ -162,44 +156,32 @@ for f in FAMILIES:
         case(f"wrong host {version} {f}", ["-cert", "wrong", *extra], profile=f, want=["^ok=no .*kind=ErrorKind.WrongHost "])
         case(f"untrusted {version} {f}", ["-cert", "untrusted", *extra], profile=f, want=["^ok=no .*kind=ErrorKind.UnknownIssuer "])
 
-# Chrome offers neither a P-521 key share nor P-521 signatures; Firefox offers both and only the first is here.
+# Chrome offers neither a P-521 key share nor P-521 signatures.
 case("retry to P-521 chrome_154", ["-groups", "p521"], want=["^ok=no "])
 case("P-521 certificate chrome_154", ["-cert", "p521"], want=["^ok=no .*kind=ErrorKind.Unsupported "])
-case("retry to P-521 firefox_148", ["-groups", "p521"], profile="firefox_148", want=[OK + ".*group=secp521r1 "])
-case("P-521 certificate firefox_148", ["-cert", "p521"], profile="firefox_148",
-     want=["^ok=no .*kind=ErrorKind.BadCertificate "])
 case("ML-DSA certificate", ["-cert", "mldsa"], want=["^ok=no .*kind=ErrorKind.BadCertificate "])
 case("corrupted ML-KEM ciphertext", ["-corrupt"], want=["^ok=no .*kind=ErrorKind.Protocol .*integrity check"])
 
-for f, algs in (("chrome_154", ["brotli"]), ("firefox_148", ["zlib", "brotli", "zstd"]), ("safari_27_2", ["zlib"])):
-    for alg in algs:
-        case(f"compressed certificate {alg} {f}", ["-compress", alg], profile=f, want=[OK], saw=['err="<nil>"'])
-        case(f"compressed wrong host {alg} {f}", ["-compress", alg, "-cert", "wrong"], profile=f,
-             want=["^ok=no .*kind=ErrorKind.WrongHost "])
-        # 32 MiB packed into a few tens of KiB: refused for being more than it said, without being unpacked.
-        case(f"compressed bomb {alg} {f}", ["-compress", alg, "-inflate", str(32 << 20)], profile=f,
-             want=["^ok=no .*can't be unpacked"], most=24 * 1024)
-        case(f"compressed claims 16 MiB {alg} {f}", ["-compress", alg, "-declare", str((1 << 24) - 1)], profile=f,
-             want=["^ok=no .*certificate is too long"], most=24 * 1024)
+for f in ("chrome_103", "chrome_154"):
+    case(f"compressed certificate {f}", ["-compress", "brotli"], profile=f, want=[OK], saw=['err="<nil>"'])
+    case(f"compressed wrong host {f}", ["-compress", "brotli", "-cert", "wrong"], profile=f,
+         want=["^ok=no .*kind=ErrorKind.WrongHost "])
+    # 32 MiB packed into a few tens of KiB: refused for being more than it said, without being unpacked.
+    case(f"compressed bomb {f}", ["-compress", "brotli", "-inflate", str(32 << 20)], profile=f,
+         want=["^ok=no .*can't be unpacked"], most=24 * 1024)
+    case(f"compressed claims 16 MiB {f}", ["-compress", "brotli", "-declare", str((1 << 24) - 1)], profile=f,
+         want=["^ok=no .*certificate is too long"], most=24 * 1024)
+case("compressed with what Chrome didn't offer", ["-compress", "zlib"], want=["^ok=no "])
+case("certificate extension nobody offered", ["-unasked"], want=["^ok=no .*nobody offered"])
 
 # The code for ALPS changed from 4469 to 44cd in Chrome 133.
-for f, code in (("chrome_154", "44cd"), ("brave_146", "44cd"), ("chrome_131", "4469")):
+for f, code in (("chrome_154", "44cd"), ("chrome_133", "44cd"), ("chrome_131", "4469")):
     case(f"ALPS {f}", ["-alps"], ["--alpn", "h2,http/1.1", "--times", "2"], profile=f,
          want=[OK + ".*alpn=h2 resumed=false", OK + ".*alpn=h2 resumed=true"],
          saw=[f'alps={code}:0004{code}0000 err="<nil>"'] * 2)
 
-DC = "firefox_148"
-case("delegated credential", ["-cert", "delegating", "-credential", "valid"], profile=DC, want=[OK], saw=['err="<nil>"'])
-for name, cert, credential in (("without DelegationUsage", "good", "valid"),
-                               ("from a certificate with no keyUsage", "delegating-no-usage", "valid"),
-                               ("from a certificate without digitalSignature", "delegating-bad-usage", "valid"),
-                               ("expired", "delegating", "expired"), ("valid too long", "delegating", "long"),
-                               ("badly signed", "delegating", "signature")):
-    case(f"delegated credential {name}", ["-cert", cert, "-credential", credential], profile=DC, want=["^ok=no "])
-case("delegated credential not offered", ["-cert", "delegating", "-credential", "valid"], want=["^ok=no "])
-
 YES, NO = [OK + ".*resumed=true"], [OK + ".*resumed=false"]
-for f, then in (("chrome_154", "firefox_148"), ("firefox_148", "safari_27_2"), ("safari_27_2", "chrome_154")):
+for f, then in (("chrome_154", "chrome_103"), ("chrome_103", "chrome_131"), ("chrome_131", "chrome_154")):
     case(f"resumption {f} then {then}", [], ["--times", "4", "--then", then], profile=f,
          want=NO + YES + NO + YES, saw=["resumed=false", "resumed=true", "resumed=false", "resumed=true"])
 

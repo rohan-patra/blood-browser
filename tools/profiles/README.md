@@ -1,7 +1,8 @@
 # Browser profiles
 
 `pkg/profile/table.blood` is made from [tls-client](https://github.com/bogdanfinn/tls-client), the submodule in
-`third_party/tls-client`. The table is in the repository, so building needs neither Go nor the submodule.
+`third_party/tls-client`. Only the library's Chrome profiles are taken; `chrome` in `main.go` drops the other names.
+The table is in the repository, so building needs neither Go nor the submodule.
 
 ## Take what is new
 
@@ -13,8 +14,8 @@ tools/profiles/update.sh v1.18.1   # a tag or commit, with the build numbers in 
 It works in a copy of the checkout: there it moves tls-client and the Go modules, writes the tables, lists what is
 new, changed, gone or left out, runs the tests and holds every hello against the one tls-client sends. Only when all
 of that passes does it move the submodule here and replace the files, so a run that fails or is interrupted leaves
-both as they were. It needs Git, Go, Python and Blood, and commits nothing. A new version of a known browser needs
-no code: it gets a name, and `chrome`, `firefox` and so on move to it when it is the newest.
+both as they were. It needs Git, Go, Python and Blood, and commits nothing. A new version of Chrome needs no code:
+it gets a name, and `chrome` moves to it when it is the newest.
 
 Chrome's build numbers come from the Chrome for Testing index. `chrome-versions.json` is what the repository has
 taken from it: only `update.sh` without a commit asks the server, and the change shows in the diff.
@@ -25,7 +26,7 @@ A profile that `pkg/tls12` couldn't carry through is left out; the others still 
 
 | It says | Do |
 |---|---|
-| the name isn't one `main.go` can read | A new browser: add it to `browser` and `families` in `main.go`, and to `Family`, `family_of` and `newest` in `pkg/profile/profile.blood`, `identity.blood` and `pkg/netio/browser.blood`. An app: add it to `others`. |
+| the name isn't one `main.go` can read | A new kind of Chrome name: teach `version` in `main.go` to read it, or add it to `skipped`. |
 | sends the extension 0x... | If its body is the same on every connection and servers don't answer it, add the code to `canExtend`. Otherwise write it in `pkg/tls12/look.blood` first. |
 | key share, cipher suite or compression that is lacking | Implement it in `pkg/tls12`, then add it to the list in `main.go`. |
 | ClientProfile has a new field | This stops the generator, as it may concern every profile. The message says what to do. |

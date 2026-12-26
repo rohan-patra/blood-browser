@@ -14,7 +14,7 @@ priv const HINT_ORIGINS: u64 = 256
 
 /// The hints a request would carry, before asking whether there are values for them.
 fn hint_set(i: HeaderInput, who: Browser, secure: bool) -> u64 {
-    if !who.chromium || !secure || i.req.dest == .Worker || !hints_fit(i, who) { return 0 }
+    if !who.named || !secure || i.req.dest == .Worker || !hints_fit(i, who) { return 0 }
     let set = HINT_DEFAULTS
     if i.req.hints is .Some(h) {
         if h.none { return 0 }
@@ -62,7 +62,7 @@ fn chromium_order(i: HeaderInput, who: Browser, secure: bool, set: u64) -> str {
         return "$start $NAV_HINTS $mid $fetch $tail"
     }
     let first = if i.hops > 0 { i.req.chain.first } else { set }
-    if (first & ~HINT_DEFAULTS) == 0 || i.req.dest == .Worker { return who.order(i.req, nav, secure) }
+    if (first & ~HINT_DEFAULTS) == 0 || i.req.dest == .Worker { return chrome_order(i.req, nav, secure) }
     hash_order(i, first)
 }
 
@@ -216,7 +216,7 @@ fn Io.hints_answer(mut io: Io, j: u32, headers: Vec<net.Header>) -> bool needs {
     for item in clear.split(",") {
         if item.trim() is "\"*\"" | "\"cache\"" | "\"cookies\"" | "\"clientHints\"" { io.hints_remember(origin, 0); break }
     }
-    if io.jobs[ji].req.dest != .Document || !browser_of(io.config).chromium || !has_header(headers, "accept-ch") { return false }
+    if io.jobs[ji].req.dest != .Document || !browser_of(io.config).named || !has_header(headers, "accept-ch") { return false }
     let .Some(set) = parse_accept_ch(header_all(headers, "accept-ch")) else { return false }
     let had = io.hints_stored(origin)
     io.hints_remember(origin, set)

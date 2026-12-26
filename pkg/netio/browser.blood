@@ -1,14 +1,10 @@
-/// What a connection profile changes about a request's headers: values and order, per browser. Chrome's are
-/// taken from captures of Chrome 161; Firefox's, Safari's and Brave's are from what is publicly known.
+/// What a connection profile changes about a request's headers, values and order, taken from captures of
+/// Chrome 161.
 namespace net
 
-/// The browser that requests are to look like. Without a profile nothing is set and everything is ours.
+/// The release that requests are to look like. Without a profile nothing is set and everything is ours.
 struct Browser {
     named: bool = false
-    chromium: bool = false
-    brave: bool = false
-    firefox: bool = false
-    safari: bool = false
     major: u32 = 0
     agent: str = ""
     /// `Sec-CH-UA` and `Sec-CH-UA-Platform`.
@@ -18,12 +14,7 @@ struct Browser {
 
 fn browser_of(config: net.Config) -> Browser {
     let .Some(p) = profile.find(config.profile) else { return Browser {} }
-    let chromium = p.is_chromium()
-    Browser {
-        named: true, chromium, brave: p.family is .Brave, firefox: p.family is .Firefox
-        safari: p.family is .Safari | .SafariIos, major: p.major, agent: p.user_agent()
-        hints: p.sec_ch_ua(), platform: "\"${p.hint_platform()}\""
-    }
+    Browser { named: true, major: p.major, agent: p.user_agent(), hints: p.sec_ch_ua(), platform: "\"${p.hint_platform()}\"" }
 }
 
 /// `User-Agent`: the caller's own, else the profile's, else ours.
@@ -33,53 +24,14 @@ pub fn user_agent_of(config: net.Config) -> str {
     DEFAULT_USER_AGENT
 }
 
-/// The `Accept` a request of this kind goes with, for whoever reports the request.
-pub fn accept_of(config: net.Config, d: net.Dest) -> str { browser_of(config).accept(d) }
-
-fn Browser.accept(b: Browser, d: net.Dest) -> str {
-    let page = d == .Document || d == .Frame
-    if b.firefox {
-        if page {
-            if b.major >= 132 { return "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" }
-            if b.major >= 128 { return "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/png,image/svg+xml,*/*;q=0.8" }
-            return "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
-        }
-        if d == .Image { return if b.major >= 128 { "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5" } else { "image/avif,image/webp,*/*" } }
-    }
-    if b.safari {
-        if page { return "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" }
-        if d == .Image { return "image/webp,image/avif,video/*;q=0.8,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5" }
-    }
-    // Chrome also offers JPEG XL, which we can't decode.
-    if b.brave && page { return accept_for(d).replace(",application/signed-exchange;v=b3;q=0.7", "") }
-    accept_for(d)
-}
-
 /// What a secure origin is offered. Only encodings that `decode.blood` knows.
 fn Browser.encodings(b: Browser) -> str {
-    let zstd = !b.named || (b.chromium && b.major >= 123) || (b.firefox && b.major >= 126)
-    if zstd { "gzip, deflate, br, zstd" } else { "gzip, deflate, br" }
+    if !b.named || b.major >= 123 { "gzip, deflate, br, zstd" } else { "gzip, deflate, br" }
 }
 
 /// The `Priority` header, "" for none.
 fn Browser.priority(b: Browser, d: net.Dest, h2: bool) -> str {
-    if b.firefox {
-        // Firefox says it over HTTP/1.1 too.
-        if b.major < 128 { return "" }
-        return match d {
-            .Document => "u=0, i", .Frame => "u=4", .Style | .Script | .Font => "u=2"
-            .Image => "u=5, i", .Fetch | .Xhr | .Worker => "u=4", _ => ""
-        }
-    }
-    if !h2 { return "" }
-    if b.safari {
-        if b.major < 17 { return "" }
-        return match d {
-            .Document | .Frame => "u=0, i", .Style => "u=0", .Script => "u=1"
-            .Image => "u=5, i", .Fetch | .Xhr => "u=3, i", _ => ""
-        }
-    }
-    if b.chromium && b.major < 124 { return "" }
+    if !h2 || b.named && b.major < 124 { return "" }
     match d {
         .Document | .Frame => "u=0, i", .Style => "u=0", .Script => "u=1"
         // Chrome: a font that CSS asks for is urgent, a preloaded one a little less.
@@ -93,8 +45,6 @@ fn Browser.priority(b: Browser, d: net.Dest, h2: bool) -> str {
 
 // The orders. `*` is where the headers go that aren't named, such as a script's own.
 
-priv const FIREFOX_ORDER: str = "user-agent accept accept-language accept-encoding access-control-request-method access-control-request-headers referer * content-type content-length origin connection cookie upgrade-insecure-requests sec-fetch-dest sec-fetch-mode sec-fetch-site sec-fetch-user range if-modified-since if-none-match pragma cache-control priority te"
-priv const SAFARI_ORDER: str = "content-type sec-fetch-dest user-agent accept * origin access-control-request-method access-control-request-headers referer sec-fetch-site sec-fetch-mode accept-language priority accept-encoding content-length cookie"
 /// A page or a frame, and anything from an origin that isn't secure.
 priv const CHROME_PAGE: str = "content-length pragma cache-control sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform upgrade-insecure-requests content-type * user-agent origin accept sec-gpc sec-fetch-site sec-fetch-mode sec-fetch-user sec-fetch-dest referer accept-encoding accept-language cookie range if-none-match if-modified-since priority"
 /// `fetch` and XHR.
@@ -102,21 +52,16 @@ priv const CHROME_FETCH: str = "content-length pragma cache-control * sec-ch-ua-
 /// What a page loads. With CORS, `Origin` leads.
 priv const CHROME_LOAD: str = "content-length origin pragma cache-control * sec-ch-ua-platform user-agent sec-ch-ua content-type sec-ch-ua-mobile accept sec-gpc sec-fetch-site sec-fetch-mode sec-fetch-dest referer accept-encoding accept-language cookie range if-none-match if-modified-since priority"
 priv const CHROME_WORKER: str = "content-length accept sec-gpc sec-fetch-site sec-fetch-mode sec-fetch-dest referer * user-agent accept-encoding accept-language cookie if-none-match if-modified-since priority"
-priv const CHROME_PREFLIGHT: str = "accept sec-gpc access-control-request-method access-control-request-headers origin user-agent sec-fetch-mode sec-fetch-site sec-fetch-dest referer * accept-encoding accept-language priority"
+const CHROME_PREFLIGHT: str = "accept sec-gpc access-control-request-method access-control-request-headers origin user-agent sec-fetch-mode sec-fetch-site sec-fetch-dest referer * accept-encoding accept-language priority"
 
-fn Browser.order(b: Browser, req: net.Request, nav: bool, secure: bool) -> str {
-    if b.firefox { return FIREFOX_ORDER }
-    if b.safari { return SAFARI_ORDER }
+/// The order for a request whose client hints don't decide it.
+fn chrome_order(req: net.Request, nav: bool, secure: bool) -> str {
     if nav || !secure { return CHROME_PAGE }
     match req.dest {
         .Fetch | .Xhr => CHROME_FETCH
         .Worker => CHROME_WORKER
         _ => CHROME_LOAD
     }
-}
-
-fn Browser.preflight_order(b: Browser) -> str {
-    if b.firefox { FIREFOX_ORDER } else if b.safari { SAFARI_ORDER } else { CHROME_PREFLIGHT }
 }
 
 priv fn in_order(order: str, name: str) -> bool {
@@ -137,30 +82,18 @@ fn arrange(h: Vec<net.Header>, order: str) -> Vec<net.Header> {
 }
 
 /// What a browser's WebSocket upgrade says beyond the library's and ours, `User-Agent` and `Origin` aside.
-fn Browser.ws_headers(b: Browser, secure: bool, rel: SiteRel) -> Vec<net.Header> {
-    let h: Vec<net.Header> = [
+fn Browser.ws_headers(b: Browser, secure: bool) -> Vec<net.Header> {
+    [
         net.Header { name: "Pragma", value: "no-cache" }
         net.Header { name: "Cache-Control", value: "no-cache" }
         net.Header { name: "Accept-Encoding", value: if secure { b.encodings() } else { "gzip, deflate" } }
     ]
-    if b.brave { h.push(net.Header { name: "Sec-GPC", value: "1" }) }
-    if b.firefox {
-        h.push(net.Header { name: "Accept", value: "*/*" })
-        if secure {
-            h.push(net.Header { name: "Sec-Fetch-Dest", value: "websocket" })
-            h.push(net.Header { name: "Sec-Fetch-Mode", value: "websocket" })
-            h.push(net.Header { name: "Sec-Fetch-Site", value: match rel { .Same => "same-origin", .SameSite => "same-site", .Cross => "cross-site" } })
-        }
-    }
-    h
 }
 
 priv const CHROME_WS: str = "connection pragma cache-control sec-gpc user-agent upgrade origin sec-websocket-version accept-encoding accept-language cookie * sec-websocket-key sec-websocket-extensions sec-websocket-protocol"
-priv const FIREFOX_WS: str = "user-agent accept accept-language accept-encoding sec-websocket-version origin sec-websocket-protocol sec-websocket-extensions sec-websocket-key * connection cookie sec-fetch-dest sec-fetch-mode sec-fetch-site pragma cache-control upgrade"
-
 /// The library's upgrade request with its header lines in the browser's order. The request line and `Host`
 /// stay in front.
-fn Browser.ws_arrange(b: Browser, head: [u8]) -> std.bytes.Bytes {
+fn ws_arrange(head: [u8]) -> std.bytes.Bytes {
     let lines: Vec<(u64, u64)> = []
     let names: Vec<str> = []
     let from: u64 = 0
@@ -177,13 +110,10 @@ fn Browser.ws_arrange(b: Browser, head: [u8]) -> std.bytes.Bytes {
     }
     let out = std.bytes.Bytes.new()
     for i in 0..std.num.min(2u64, lines.len()) { out.push_bytes(head[lines[i].0..lines[i].1]) }
-    let order = if b.firefox { FIREFOX_WS } else { CHROME_WS }
-    for want in order.split(" ") {
+    for want in CHROME_WS.split(" ") {
         for i in 2..lines.len() {
-            let here = if want == "*" { !in_order(order, names[i]) } else { std.text.eq_ignore_ascii_case(names[i], want) }
-            if !here { continue }
-            if b.firefox && want == "connection" { out.push_str("Connection: keep-alive, Upgrade\r\n") }
-            else { out.push_bytes(head[lines[i].0..lines[i].1]) }
+            let here = if want == "*" { !in_order(CHROME_WS, names[i]) } else { std.text.eq_ignore_ascii_case(names[i], want) }
+            if here { out.push_bytes(head[lines[i].0..lines[i].1]) }
         }
     }
     out.push_str("\r\n")

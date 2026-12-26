@@ -224,7 +224,7 @@ priv fn Io.header_input(io: Io, ji: u64, origin: str, cookie: str, h2: bool) -> 
 /// The hints the current hop of job `ji` goes with.
 priv fn Io.hint_set_now(io: Io, ji: u64) -> u64 {
     let who = browser_of(io.config)
-    if !who.chromium { return 0 }
+    if !who.named { return 0 }
     hint_set(io.header_input(ji, "", "", false), who, is_trustworthy(io.jobs[ji].url))
 }
 

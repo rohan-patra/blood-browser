@@ -24,7 +24,7 @@ priv fn initialize_realm(mut rt: js.Runtime) {
     // that hoards: the syntax of a large site's own scripts can take 200 MB.
     let limit: u64 = if rt.host.tools.on { 2147483648 } else { 536870912 }
     rt.set_heap_limit(limit)
-    if chromium(rt.host) { install_chrome(mut rt) }
+    if rt.host.tools.browser { install_chrome(mut rt) }
     tools_fresh(mut rt)
     rt.host.clock.add("bindings", (now() - creating) / 1000)
 }
@@ -65,7 +65,6 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
         rt.random = std.bytes.load_u64_le(std.hash.blake3(entropy),0)
     }
     if rt.host.platform.realm.worker_ix < rt.host.platform.workers.len() && rt.host.platform.workers[rt.host.platform.realm.worker_ix].stopped { return false }
-    if fresh { rt.native_lines = rt.host.tools.browser.is_some() && !chromium(rt.host) }
     if fresh && rt.host.platform.realm.worker_cls != 0 {
         install_worker(mut rt)
     } else if fresh {

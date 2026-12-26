@@ -37,19 +37,17 @@ priv fn identity_of(profile: str, agent: str) -> std.json.Value needs { std.sys.
 
 test "pages, frames and workers look like the chosen browser" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        for name in ["chrome_154", "firefox_148", "safari_27_2"] {
+        for name in ["chrome_103", "chrome_154"] {
             let .Some(p) = profile.find(name) else { assert false; continue }
             let v = identity_of(name, "")
-            let chromium = p.is_chromium()
-            let gecko = p.family is .Firefox
-            let want_top = "[${q(p.user_agent())},${q(p.vendor())},${q(p.platform())},\"${if gecko { "20100101" } else { "20030107" }}\",$chromium,\"${if gecko { "string" } else { "undefined" }}\",\"${if gecko { "string" } else { "undefined" }}\",\"${if chromium { "object" } else { "undefined" }}\",false]"
+            let want_top = "[${q(p.user_agent())},${q(p.vendor())},${q(p.platform())},\"20030107\",true,\"undefined\",\"undefined\",\"object\",false]"
             let top = j_at(v, "top").encode()
             let frame = j_at(v, "frame").encode()
             assert top == want_top
             assert frame == want_top
             let worker = j_at(v, "worker").encode()
-            assert worker == "[${q(p.user_agent())},${q(p.platform())},$chromium]"
-            if chromium { assert j_at(v, "brands").encode().contains("Chromium 154") } else { assert j_at(v, "brands").is_null() }
+            assert worker == "[${q(p.user_agent())},${q(p.platform())},true]"
+            assert j_at(v, "brands").encode().contains("Chromium ${p.major}")
         }
     }
 }

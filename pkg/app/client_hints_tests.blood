@@ -182,16 +182,14 @@ test "client hints: an explicit User-Agent still wins" {
     }
 }
 
-test "client hints: Firefox, Safari and no profile send none" {
+test "client hints: no profile sends none" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        for profile in ["firefox_148", "safari_27_2", ""] {
-            let (_, seen) = hints_run(profile, "", ["{a}/first", "{a}/critical", "{a}/meta", "{a}/second"])
-            assert seen.len() >= 4
-            assert hints_asked(seen, "127.0.0.1", "/critical").len() == 1
-            for head in seen {
-                let low = head.lower()
-                assert !low.contains("\r\nsec-ch-") && !low.contains("\r\ndpr:") && !low.contains("\r\nrtt:") && !low.contains("\r\ndevice-memory:")
-            }
+        let (_, seen) = hints_run("", "", ["{a}/first", "{a}/critical", "{a}/meta", "{a}/second"])
+        assert seen.len() >= 4
+        assert hints_asked(seen, "127.0.0.1", "/critical").len() == 1
+        for head in seen {
+            let low = head.lower()
+            assert !low.contains("\r\nsec-ch-") && !low.contains("\r\ndpr:") && !low.contains("\r\nrtt:") && !low.contains("\r\ndevice-memory:")
         }
     }
 }

@@ -4,23 +4,21 @@ test "every name has a profile that can be written" {
     for name in names() {
         let .Some(p) = find(name) else { assert false; return }
         assert p.name == name
-        assert family_of(name) == .Some(p.family)
         assert p.hello.suites.len() > 0 && p.hello.exts.len() > 0
         assert p.http2.pseudo.len() == 4 && p.http2.settings.len() > 0
-        assert p.http2.window_update > 0 && p.http2.first_stream % 2 == 1
+        assert p.http2.window_update > 0
     }
 }
 
-test "a family is its newest profile" {
-    for family in ["chrome", "brave", "firefox", "safari", "safari-ios"] {
-        let .Some(best) = find(family) else { assert false; return }
-        for name in names() {
-            let .Some(p) = find(name) else { assert false; return }
-            if p.family == best.family { assert p.major < best.major || p.major == best.major && p.minor <= best.minor }
-        }
+test "chrome alone is the newest profile" {
+    let .Some(best) = find("chrome") else { assert false; return }
+    for name in names() {
+        let .Some(p) = find(name) else { assert false; return }
+        assert p.major <= best.major
     }
-    assert find("netscape") is .None
-    assert known("") && known("firefox") && !known("chrome_1")
+    assert find("chrome-154") is .Some
+    assert find("firefox") is .None && !known("firefox")
+    assert known("") && !known("chrome_1")
 }
 
 test "brands are the ones Chrome sends" {
@@ -28,7 +26,6 @@ test "brands are the ones Chrome sends" {
     assert a.sec_ch_ua() == "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"Google Chrome\";v=\"120\""
     let b = find("chrome_131") ?? return
     assert b.sec_ch_ua() == "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\""
-    assert (find("firefox") ?? return).sec_ch_ua() == ""
 }
 
 test "hints are JSON" {
@@ -41,6 +38,6 @@ test "Chrome's full versions are real ones" {
     for name in names() {
         let .Some(p) = find(name) else { assert false; return }
         // The index begins at 113. Fix for a new version: tools/profiles/versions.py
-        if p.is_chromium() && p.major >= 113 { assert !p.full_version().ends_with(".0.0.0") }
+        if p.major >= 113 { assert !p.full_version().ends_with(".0.0.0") }
     }
 }
