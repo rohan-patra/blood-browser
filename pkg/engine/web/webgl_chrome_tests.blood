@@ -728,6 +728,26 @@ test "with a profile only a canvas whose frame is shown is emptied" {
         """)?
     p.wait(.Function("window.later"), 5000)?
     assert p.evaluate("later")? == "\"-\""
+    // As Chrome 159: a canvas read before the frame still reads as that after it, if readPixels comes first.
+    // A texture takes the emptied buffer all the same. A transferred canvas's element shows its frame.
+    let _ = p.evaluate("""
+        function taken(c) {
+            const g = document.createElement('canvas').getContext('webgl'), x = g.createTexture();
+            g.bindTexture(g.TEXTURE_2D, x); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, c);
+            g.bindFramebuffer(g.FRAMEBUFFER, g.createFramebuffer()); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, x, 0);
+            return read(g);
+        }
+        (async () => {
+            const k = canvas(document).getContext('webgl'), u = canvas(document).getContext('webgl'), o = canvas(document);
+            const t = o.transferControlToOffscreen().getContext('webgl');
+            await frames(); red(k); red(u); red(t); const url = k.canvas.toDataURL(); seen(u);
+            await frames(); read(k); await frames();
+            window.kept = seen(k) + (k.canvas.toDataURL() === url ? '=' : '!') + taken(k.canvas) + read(k) + ' ' + seen(u) + read(u) + seen(u) + ' ' + seen({ canvas: o });
+        })();
+        0
+        """)?
+    p.wait(.Function("window.kept"), 5000)?
+    assert p.evaluate("kept")? == "\"R=-- --- R\""
     // A hidden page shows none; a transferred canvas is shown whatever its placeholder's style.
     p.host.tools.minimized = true
     let _ = p.evaluate("""

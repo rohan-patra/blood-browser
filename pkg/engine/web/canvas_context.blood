@@ -514,7 +514,7 @@ priv fn cv_shown(mut rt: js.Runtime) {
         if !rt.host.canvases.placeholders.contains(k) && !cv_presented(mut rt,base.NodeId { ix:k.to_u32() }) { continue }
         edit_cv(mut rt.host.slots,r) { mut c =>
             c.gl[0].drawn = false
-            c.gl[0].hidden = c.gl[0].state.composited(false)
+            c.gl[0].emptied = c.gl[0].state.composited(false)
         }
     }
 }

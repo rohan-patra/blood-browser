@@ -231,7 +231,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         } else if image && v.is_nullish() {
             args.storage = true
         } else if image && v.is_object() && !unwrap(rt,v).is_none() {
-            let source = cv_source(mut rt,v,true)?
+            let source = cv_source(mut rt,v,true,true)?
             if source.tainted { fail cv_error(mut rt,"SecurityError") }
             let sub = name == "texSubImage2D"
             if i == 5 || i == 6 {

@@ -24,7 +24,7 @@ priv fn cv_encode(mut rt: js.Runtime, move src: ImageBitmap, mime: str, quality:
 }
 
 priv fn cv_export(mut rt: js.Runtime, n: base.NodeId, mime: str, quality: js.Value) -> Blob fails { js.Throw } {
-    let src = cv_element(rt,n)
+    let src = cv_element(mut rt,n,false)
     let q = if quality.is_number() { quality.as_num() } else { -1.0 }
     cv_encode(mut rt,move src,mime,q)?
 }
