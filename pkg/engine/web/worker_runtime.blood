@@ -66,12 +66,13 @@ priv fn post_worker(mut h: Host, doc: u32, move mail: WorkerMail) {
 
 priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, module: bool, credentials: RequestCredentials, extended: bool, endpoint: u32) -> u32 fails { js.Throw } {
     if !rt.host.o.scripts { fail win_error(mut rt, "InvalidStateError", "Workers need a page event loop") }
-    let .Some(script) = rt.host.resolve(url) else { fail win_error(mut rt, "SyntaxError", "Invalid worker URL") }
+    let .Some(script) = rt.host.resolve(url) else { fail win_error(mut rt, "SyntaxError", "'$url' is not a valid URL.") }
     let origin = WindowOrWorkerGlobalScope_origin(rt)
     let blob_key = if script.starts_with("blob:") { strip_fragment(script) } else { "" }
     let own = !blob_key.is_empty() && rt.host.network.objects.contains(blob_key) && blob_access(rt.host,blob_key)
+    // Another origin's script is refused at once; what only the answer shows (a redirect, a 404) is an event.
     if !own && !script.starts_with("data:") && (fetch_origin(script) != origin || origin == "null") {
-        return NO_SLOT
+        fail win_error(mut rt, "SecurityError", "Script at '$script' cannot be accessed from origin '$origin'.")
     }
     if shared {
         for i in 0..rt.host.platform.workers.len() {

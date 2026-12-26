@@ -24,3 +24,110 @@ test "closing with queued requests joins without waiting for a peer" {
         assert n == 10 && std.perf.now_ns() - start < 5000000000
     }
 }
+
+/// Never answers on the first connection, then answers on a second.
+priv fn silent_then_page(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let first = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move first) }
+    let got = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(first, mut got, 4096)?
+    let second = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move second) }
+    let _ = std.sys.Net.recv_upto(second, mut got, 4096)?
+    std.sys.Net.send(second, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npage"))?
+}
+
+test "a request nobody waits for gives its connection to one that would wait for it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+        let seen = ""
+        scope {
+            let server = fork { silent_then_page(listener) catch { std.sys.IoError { .. } => () } }
+            seen = with_io(net.Config { max_per_host: 1, timeout_ms: 3000 }, { move h =>
+                let icon = h.start(net.Request { url: url.clone(), yields: true })
+                // Long enough for it to be on its way.
+                let early = h.next(200000000)
+                let page = h.start(net.Request { url: url.clone() })
+                let out = if early.is_none() { "" } else { "early " }
+                for _ in 0..3 {
+                    match move h.next(5000000000) {
+                        .Some(.Failed { id, .. }) => out.push(if id == icon { "icon dropped, " } else { "failed " })
+                        .Some(.Done { id, bytes }) => out.push(if id == page { std.text.from_utf8_lossy(bytes) } else { "other" })
+                        _ => {}
+                    }
+                }
+                h.close()
+                out
+            })
+            std.tasks.Task.join_ok(move server)
+        }
+        assert seen == "icon dropped, page"
+    }
+}
+
+test "an HTTP/2 connection with no stream to spare gives the one an icon holds to the page" {
+    // No test server here speaks HTTP/2, so the queue is handed a connection that allows one stream.
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+        let events: std.sync.Channel<net.Event> = std.sync.Channel.unbounded()
+        let sink = events.sink()
+        let boot: std.sync.Channel<net.Boot> = std.sync.Channel.unbounded()
+        match move (try io_open(net.Config {}, sink, boot)) {
+            .Err(_) => { assert false }
+            .Ok(io) => {
+                io.job_start(net.ReqId { raw: 1 }, net.Request { url: url.clone(), yields: true })
+                // The loop dispatches after each command. This opens the one connection.
+                io.dispatch(0)
+                let out = std.bytes.Bytes.new()
+                let h = H2.open(65_535, 65_535, mut out)
+                // SETTINGS with MAX_CONCURRENT_STREAMS 1.
+                let at: u64 = 0
+                let _ = try h.receive(b"\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x01", mut at, mut out)
+                io.conns[0].h2.push(move h)
+                io.conns[0].stage = .Ready
+                io.groups[0].proto = .H2
+                io.dispatch(0)
+                assert io.ids.get_cloned(1) is .Some(icon) && io.jobs[icon].phase == .Sent
+                // Another icon waits its turn.
+                io.job_start(net.ReqId { raw: 3 }, net.Request { url: url.clone(), yields: true })
+                io.dispatch(0)
+                assert io.ids.get_cloned(1) is .Some(_)
+                // Another profile's connection is out of streams: the icon's would be no use to it.
+                let other = net.Identity { profile: "other" }
+                io.job_start(net.ReqId { raw: 4 }, net.Request { url: url.clone(), who: .Some(other.clone()) })
+                io.dispatch(0)
+                let second = H2.open(65_535, 65_535, mut out)
+                at = 0
+                let _ = try second.receive(b"\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x01", mut at, mut out)
+                io.conns[1].h2.push(move second)
+                io.conns[1].stage = .Ready
+                io.dispatch(0)
+                io.job_start(net.ReqId { raw: 5 }, net.Request { url: url.clone(), who: .Some(move other) })
+                io.dispatch(0)
+                assert io.ids.get_cloned(1) is .Some(_) && io.ids.get_cloned(4) is .Some(_)
+                assert io.ids.get_cloned(5) is .Some(queued) && io.jobs[queued].phase != .Sent
+                if io.ids.get_cloned(5) is .Some(waiting) { io.job_fail(waiting, .Aborted, "cancelled") }
+                io.job_start(net.ReqId { raw: 2 }, net.Request { url: url.clone() })
+                io.dispatch(0)
+                assert io.ids.get_cloned(1) is .None
+                assert io.ids.get_cloned(2) is .Some(page) && io.jobs[page].phase == .Sent
+                // Two equal requests wait for that stream and keep their order.
+                for id in [6u64, 7] {
+                    io.job_start(net.ReqId { raw: id }, net.Request { url: url.clone() })
+                    io.dispatch(0)
+                }
+                if io.ids.get_cloned(2) is .Some(done) { io.job_fail(done, .Aborted, "cancelled") }
+                io.dispatch(0)
+                assert io.ids.get_cloned(6) is .Some(first) && io.jobs[first].phase == .Sent
+                io.close()
+            }
+        }
+        sink.release()
+        events.release()
+        std.sync.Channel.close_drain(move boot, { move b => b.release() })
+    }
+}

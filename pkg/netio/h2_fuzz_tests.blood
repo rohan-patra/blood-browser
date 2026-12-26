@@ -42,7 +42,7 @@ priv fn traffic(mut rng: std.rand.Rng) -> std.bytes.Bytes {
 /// Feed it in pieces of `width` and check what holds whatever comes.
 priv fn play(bytes: [u8], width: u64) -> str {
     let p = joined(3)
-    let _ = p.h.request([http.H2Field.new(":method", "POST")], false, mut p.out)
+    let _ = p.h.request(0, [http.H2Field.new(":method", "POST")], false, mut p.out)
     let body: Vec<u8> = []
     for _i in 0..70_000 { body.push('b') }
     let _ = p.h.send(7, body, true, mut p.out)

@@ -135,6 +135,7 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
         req.referrer = request_client(h, h.at)
         if req.top.is_empty() { req.top = request_client(h, frame_top(h, h.at)); req.above = frames_between(h, h.at) }
     }
+    h.stamp_security(mut req)
     if h.view.parent != NO_SLOT && req.dest is .Frame && req.top.is_empty() {
         req.top = request_client(h, frame_top(h, h.at))
         req.above = frames_between(h, h.at)
@@ -152,6 +153,7 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
         }
     }
     if h.css_pictures { req.from_css = true }
+    if h.image_set && what is .Image(_) { req.image_set = true }
     h.stamp_hints(mut req)
     let timing = timing_request(h, req)
     let reg = service_route(mut h,req)
