@@ -667,23 +667,22 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
 /// `drawBuffers`: which colour attachments, or the back buffer, are written.
 priv fn draw_buffers(mut g: Context, values: [f64]) -> Reply {
     let id = g.frames.draw
-    if id == 0 {
-        if values.len() != 1 || (values[0] != 0.0 && values[0] != 1029.0) {
-            return error(mut g,if values.len() == 1 && (values[0] < 36064.0 || values[0] >= 36080.0) { 1280 } else { 1282 })
-        }
-        g.frames.back_draw = values[0] == 1029.0
-        g.target.skip = !g.frames.back_draw
-        return .Void
-    }
+    if id == 0 && values.len() != 1 { return error(mut g,1282) }
     if values.len() > DRAW_BUFFERS.to_u64() { return error(mut g,1281) }
     let draws: u32 = 0
     for i in 0..values.len() {
         let v = wrapped(values[i])
         if v == 0 { continue }
-        if v != 36064+i.to_u32() { return error(mut g,if v == 1029 || (v >= 36064 && v < 36080) { 1282 } else { 1280 }) }
+        if v != (if id == 0 { 1029 } else { 36064+i.to_u32() }) {
+            // WebGL 1 has one error for them all; WebGL 2 tells a buffer's name from any other number.
+            let named = v == 1029 || (v >= 36064 && v < 36064+DRAW_BUFFERS)
+            return error(mut g,if named || !g.settings.two { 1282 } else { 1280 })
+        }
         draws |= 1 << i.to_u32()
     }
-    g.frames.fb[id].draws = draws
+    if id != 0 { g.frames.fb[id].draws = draws; return .Void }
+    g.frames.back_draw = draws != 0
+    g.target.skip = draws == 0
     .Void
 }
 priv fn read_buffer(mut g: Context, mode: u32) -> Reply {
