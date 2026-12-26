@@ -79,6 +79,11 @@ export async function profiles(bin, run, check, base) {
     };
     const version = await call('Browser.getVersion');
     check('profiles: DevTools version names the server default', version.userAgent === older, version.userAgent);
+    // Chrome's full version in both places, and the one a page can ask for.
+    const full = /^Chrome\/120\.0\.6099\.\d+$/;
+    check('profiles: DevTools product', full.test(version.product), version.product);
+    const listed = await (await fetch(`http://${new URL(cdp.url).host}/json/version`)).json();
+    check('profiles: /json/version', listed.Browser === version.product, listed.Browser);
     let s = await open({});
     said = await visit(s);
     check('profiles: DevTools server default', is(said, older), said);
@@ -106,6 +111,7 @@ export async function profiles(bin, run, check, base) {
     const post = async (at, body) => (await (await fetch(root + at, { method: 'POST', body: JSON.stringify(body) })).json()).value;
     const made = await post('/session', { capabilities: { alwaysMatch: { 'blood:profile': 'chrome_120' } } });
     check('profiles: WebDriver capabilities', made.capabilities?.userAgent === older && made.capabilities?.['blood:profile'] === 'chrome_120', JSON.stringify(made));
+    check('profiles: WebDriver browserVersion', /^120\.0\.6099\.\d+$/.test(made.capabilities?.browserVersion), made.capabilities?.browserVersion);
     await post(`/session/${made.sessionId}/url`, { url: `${base}/who` });
     said = await post(`/session/${made.sessionId}/execute/sync`, { script: `return ${SAY}`, args: [] });
     check('profiles: WebDriver page', is(said, older), JSON.stringify(said));

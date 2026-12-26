@@ -472,7 +472,7 @@ priv fn http_peer(mut f: Front, i: u64) needs { std.sys.Host, std.os.Libc, std.s
     match path {
         "/json/version" => {
             let ua = agent_of(f)
-            http_answer(mut f, i, 200, "application/json; charset=UTF-8", "{\"Browser\":\"$CDP_PRODUCT\",\"Protocol-Version\":\"1.3\",\"User-Agent\":${q(ua)},\"V8-Version\":\"0\",\"WebKit-Version\":\"0\",\"webSocketDebuggerUrl\":\"ws://$place/devtools/browser/${f.browser_id}\"}")
+            http_answer(mut f, i, 200, "application/json; charset=UTF-8", "{\"Browser\":\"${cdp_product(f)}\",\"Protocol-Version\":\"1.3\",\"User-Agent\":${q(ua)},\"V8-Version\":\"0\",\"WebKit-Version\":\"0\",\"webSocketDebuggerUrl\":\"ws://$place/devtools/browser/${f.browser_id}\"}")
         }
         "/json" | "/json/list" => {
             let all: Vec<str> = []
