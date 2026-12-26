@@ -28,6 +28,8 @@ The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. 
 
 The font code is ours. Its fitting and shaping rules follow the behaviour of FreeType and HarfBuzz.
 
+The daylight saving rules in `pkg/engine/js/zone_rules.blood` are from [tzdata](https://www.iana.org/time-zones) 2026b, which is public domain.
+
 **On the website and in the tests**
 
 | What | Where | Terms |

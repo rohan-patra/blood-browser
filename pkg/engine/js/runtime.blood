@@ -330,6 +330,8 @@ pub linear struct Runtime {
     pub random: u64
     /// Set from supplied TZif bytes before running scripts. UTC unless configured.
     pub date_zone: js.date.Zone = js.date.Zone.utc()
+    /// The values `date_zone` had when an Intl formatter took it as its clock.
+    pub intl_zones: Vec<js.date.Zone> = []
 }
 
 // -- Arguments ------------------------------------------------------------------------------------

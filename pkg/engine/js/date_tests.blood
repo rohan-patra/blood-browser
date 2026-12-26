@@ -54,5 +54,6 @@ test "time zones go by the names Chrome gives them" {
     assert long_name("America/Jamaica", false) == "Eastern Standard Time" && long_name("Europe/Dublin", true) == "Irish Standard Time"
     assert long_name("Australia/Lord_Howe", true) == "Lord Howe Daylight Time" && long_name("Asia/Kolkata", false) == "India Standard Time"
     assert long_name("Etc/GMT+5", false) == "" && long_name("Nowhere", false) == ""
-    assert (Zone {}).label(0) == "Coordinated Universal Time"
+    assert (Zone {}).label(0) == "Coordinated Universal Time" && long_name("Zulu", false) == "Coordinated Universal Time"
+    for zone in ["GMT", "GMT0", "GMT-0", "Etc/GMT", "Etc/GMT+0", "Etc/Greenwich"] { assert long_name(zone, false) == "Greenwich Mean Time" }
 }

@@ -10,6 +10,8 @@ const groups = new Map();
 for (const zone of [...new Set(all)].sort()) {
   let n; try { n = at.map(t => [offset(zone, t), name(zone, t)]); } catch { continue; }
   n.sort((a, b) => a[0] - b[0]);
+  // ICU makes these UTC; Chrome's `Date` doesn't.
+  if (/^(Etc\/)?GMT([+-]?0)?$/.test(zone)) for (const x of n) x[1] = 'Greenwich Mean Time';
   if (/^GMT[+-]/.test(n[0][1])) continue; // No name but the offset.
   const key = n[0][1] + (n[1][1] !== n[0][1] ? '/' + n[1][1] : '');
   groups.set(key, [...(groups.get(key) ?? []), zone]);
