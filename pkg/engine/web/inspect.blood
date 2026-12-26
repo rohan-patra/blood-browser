@@ -75,7 +75,8 @@ pub linear struct Tools {
     /// A script set `document.cookie`.
     pub cookies_dirty: bool = false
     /// Origins whose `localStorage` a script changed.
-    pub storage_dirty: Vec<str> = []
+    /// Origins of `localStorage` that changed, each with its profile.
+    pub storage_dirty: Vec<(str, str)> = []
     pub databases: Vec<DatabaseImage> = []
     /// Pages to open in processes of their own.
     pub popups: Vec<Detached> = []

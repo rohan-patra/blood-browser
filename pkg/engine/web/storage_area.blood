@@ -102,14 +102,15 @@ priv fn storage_dirty(mut h: Host, area: u32) {
     h.platform.areas[area].dirty = true
     if !h.tools.on || h.platform.areas[area].session { return }
     let origin = h.platform.areas[area].origin.clone()
-    if !h.tools.storage_dirty.contains(origin) { h.tools.storage_dirty.push(origin) }
+    let profile = h.platform.areas[area].profile.clone()
+    if !h.tools.storage_dirty.any({ d => d.0 == origin && d.1 == profile }) { h.tools.storage_dirty.push((move origin, move profile)) }
 }
 
 /// The `localStorage` of an origin, and its replacement by what another page made of it.
-pub fn Host.local_storage(h: Host, origin: str) -> Vec<(str, str)> {
+pub fn Host.local_storage(h: Host, origin: str, profile: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for a in h.platform.areas {
-        if !a.session && a.origin == origin && a.profile == h.tools.profile { a.data.items.for_each { k, v => out.push((k.clone(), v.clone())) } }
+        if !a.session && a.origin == origin && a.profile == profile { a.data.items.for_each { k, v => out.push((k.clone(), v.clone())) } }
     }
     out
 }

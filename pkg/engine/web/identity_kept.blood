@@ -1,0 +1,98 @@
+/// A window keeps the profile it loaded with until it has a new document, though another window of
+/// its group has taken one with `Blood.setProfile`. The windows share one `Host`, so the profile,
+/// and with it the cookie jar and `localStorage`, follows the document entered.
+namespace web
+
+/// A window that still shows its document as an earlier profile.
+priv struct Kept { window: u32, profile: str }
+
+pub struct Identities {
+    /// The profile last taken, and the user's `User-Agent` for the wire. Both matter only while a
+    /// window keeps another.
+    priv latest: str = "",
+    priv sent: str = "",
+    priv kept: Vec<Kept> = []
+}
+
+priv fn kept_at(h: Host, window: u32) -> Option<u64> { h.identities.kept.find_index { k => k.window == window } }
+
+/// The window whose profile document `doc` goes by. A worker goes by whoever started it.
+priv fn identity_window(h: Host, doc: u32) -> u32 {
+    let d = doc
+    for _i in 0..8 {
+        let found = h.platform.workers.find_index({ w => w.doc == d }) ?? break
+        d = h.platform.workers[found].owner
+    }
+    h.window_of(d)
+}
+
+/// Be `name` from here on, on the wire and to scripts.
+pub fn Host.show_profile(mut h: Host, name: str) {
+    if h.tools.profile == name { return }
+    let next = base.own(name)
+    let agent = h.tools.agent.clone()
+    h.tools.identify(next, agent)
+    h.io.set_profile(next, h.identities.sent)
+}
+
+/// Take up the profile of the document that is current now.
+pub fn Host.apply_identity(mut h: Host) {
+    if h.identities.kept.is_empty() { return }
+    let name = if kept_at(h, identity_window(h, h.at)) is .Some(i) { h.identities.kept[i].profile.clone() } else { h.identities.latest.clone() }
+    h.show_profile(name)
+}
+
+/// The window of the current document is about to take `name`: the others stay as they are.
+pub fn Host.keep_identities(mut h: Host, name: str, sent: str) {
+    let window = identity_window(h, h.at)
+    let before = if h.identities.kept.is_empty() { h.tools.profile.clone() } else { h.identities.latest.clone() }
+    if name != before {
+        for i in 0..h.tops.len() {
+            let other = h.tops[i].context
+            if h.tops[i].closed || h.tops[i].doc == NO_SLOT || other == window || kept_at(h, other).is_some() { continue }
+            h.identities.kept.push(Kept { window: other, profile: before.clone() })
+        }
+    }
+    h.identities.kept.retain { k => k.window != window && k.profile != name }
+    h.identities.latest = base.own(name)
+    h.identities.sent = base.own(sent)
+}
+
+/// A popup starts with the document of whoever opened it, and so with its profile.
+pub fn Host.keep_opened(mut h: Host, window: u32, opener: u32) {
+    if kept_at(h, opener) is .Some(i) {
+        let profile = h.identities.kept[i].profile.clone()
+        h.identities.kept.push(Kept { window, profile })
+    }
+}
+
+/// The document of `window` has gone, so what it kept goes with it.
+pub fn Host.release_identity(mut h: Host, window: u32) {
+    if kept_at(h, window).is_none() { return }
+    h.identities.kept.retain { k => k.window != window }
+    let latest = h.identities.latest.clone()
+    h.show_profile(latest)
+    h.apply_identity()
+}
+
+/// Every window has gone but one, which starts over as the profile last taken.
+pub fn Host.forget_identities(mut h: Host) {
+    if h.identities.kept.is_empty() { return }
+    h.identities.kept.clear()
+    let latest = h.identities.latest.clone()
+    h.show_profile(latest)
+}
+
+/// The profile the next document of `window` takes, when it isn't the one the window keeps.
+pub fn Host.profile_after(h: Host, window: u32) -> Option<str> {
+    if kept_at(h, window).is_some() { .Some(h.identities.latest.clone()) } else { .None }
+}
+
+/// Every profile some window shows.
+pub fn Host.profiles_shown(h: Host) -> Vec<str> {
+    let out: Vec<str> = [h.tools.profile.clone()]
+    if h.identities.kept.is_empty() { return out }
+    if !out.contains(h.identities.latest) { out.push(h.identities.latest.clone()) }
+    for k in h.identities.kept { if !out.contains(k.profile) { out.push(k.profile.clone()) } }
+    out
+}

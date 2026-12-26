@@ -69,6 +69,7 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     let ix = h.add_document(move v)
     h.parked[ix].view.context = ix
     h.tops.push(Top { context: ix, doc: ix, opener: by, name: base.own(name) })
+    if opener { h.keep_opened(ix, by) }
     if opener {
         for i in 0..h.tools.preload.len() {
             let script = h.tools.preload[i].clone()
@@ -340,6 +341,7 @@ priv fn retire_window(mut h: Host, context: u32) {
         if h.active > 0 { h.active -= 1 }
     }
     for d in docs { end_document(mut h, d) }
+    h.release_identity(context)
 }
 
 /// Take the documents of closed windows down. True when there were any.
@@ -398,6 +400,7 @@ priv fn restart_window(mut p: Page, url: str) {
     let from = p.host.doc.url.clone()
     let blank = p.host.view.blank
     let sheet = take_sheet(mut p.host)
+    p.host.forget_identities()
     reset_page(mut p)
     p.host.view.css.borrow_ua(mut sheet)
     journal_reset(mut p.host, window, 0)

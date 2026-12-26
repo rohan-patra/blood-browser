@@ -404,3 +404,66 @@ test "the client hints of a navigation are those of the profile it goes under" {
         assert hints_field(second[2], list).contains("v=\"146.")
     }
 }
+
+/// Who a document says it is, what its jar holds and who its next request is from.
+priv fn who_is(mut c: Cdp, mut p: web.Page, mut out: Vec<str>) needs { std.tasks.Tasks } {
+    use_tab(mut c, mut p)
+    out.push(value_of(mut p, "navigator.vendor + '|' + typeof window.chrome + '|' + document.cookie + '|' + localStorage.k"))
+    out.push(value_of(mut p, "navigator.userAgent").lower())
+    use_tab(mut c, mut p)
+    out.push(fetched(mut c, mut p))
+}
+
+test "a window keeps the profile it loaded with while another of its group takes one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config { profile: "chrome_146" }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome_146" })
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.other = window.open('$site/popup'); 0")
+                    drive_page(mut c, mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    use_tab(mut tabs[1], mut p)
+                    drive_page(mut tabs[1], mut p)
+                    let _ = value_of(mut p, "document.cookie = 'k=popup'; localStorage.k = 'popup'")
+
+                    use_tab(mut tabs[0], mut p)
+                    switch_to(mut tabs[0], "none")?
+                    go_to(mut tabs[0], mut p, "$site/b")?
+                    who_is(mut tabs[0], mut p, mut out)
+                    who_is(mut tabs[1], mut p, mut out)
+                    // Its own next document takes the profile of the others.
+                    use_tab(mut tabs[1], mut p)
+                    go_to(mut tabs[1], mut p, "$site/c")?
+                    who_is(mut tabs[1], mut p, mut out)
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let ours = wire_of("")
+        let chrome = wire_of("chrome_146")
+        assert seen.len() == 9
+        assert seen[0] == "|undefined||undefined"
+        assert seen[1] == ours && seen[2] == ours
+        assert seen[3] == "Google Inc.|object|k=popup|popup"
+        assert seen[4] == chrome && seen[5] == chrome
+        assert seen[6] == "|undefined||undefined"
+        assert seen[7] == ours && seen[8] == ours
+    }
+}
