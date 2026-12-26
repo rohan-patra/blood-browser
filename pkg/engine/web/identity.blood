@@ -105,5 +105,7 @@ pub fn foreign(h: Host, name: str) -> bool {
     if name == "buildID" { return !firefox(h) }
     if h.tools.browser.is_none() { return false }
     if name == "userAgentData" || name == "NavigatorUAData" { return !chromium(h) }
+    // Two `TextMetrics` fields Chrome keeps behind a flag.
+    if name == "emHeightAscent" || name == "emHeightDescent" { return chromium(h) }
     name == "oscpu" && !firefox(h)
 }

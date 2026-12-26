@@ -1,0 +1,14 @@
+namespace paint
+
+test "a PNG laid out as Chrome's decodes to the same pixels" {
+    for (w, h) in [(1u32, 1u32), (40, 30), (200, 150)] {
+        for noisy in [false, true] {
+            let bm = raster.Bitmap.new(w, h)
+            for i in 0..bm.px.len() {
+                bm.px[i] = if i % 4 == 3 { 255 } else if noisy { (i * 7919 + i * i / 13).to_u8() } else { (i / 4000).to_u8() }
+            }
+            let png = png_chrome(bm.clone())?
+            assert image.decode(png, IMAGE_CAPS)?.pixels == bm.px
+        }
+    }
+}

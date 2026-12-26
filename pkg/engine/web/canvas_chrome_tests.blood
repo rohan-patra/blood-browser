@@ -1,0 +1,61 @@
+/// What 2D canvases answer as Chrome does. The layouts are Chrome 159's.
+namespace web
+
+priv fn canvas_lab(profile: str) -> js.Runtime fails { std.sys.IoError } {
+    let rt = js.Runtime.new()?
+    install_bindings(mut rt, false)
+    rt.host.doc.url = "https://a.test/"
+    rt.host.tools.identify(profile, "")
+    rt
+}
+
+priv fn canvas_gives(mut rt: js.Runtime, code: str, want: str) -> bool fails { js.Throw } {
+    let v = win_eval(mut rt, code)?
+    let got = rt.to_utf8(v)
+    if got != want { let _ = dbg(got.clone()) }
+    got == want
+}
+
+/// The PNG's chunks as name:length, IDAT lengths below 4096 written as `rest`, and whether it decodes.
+priv const CHUNKS: str = """
+function chunks(w, h, seed) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+    let s = seed;
+    for (let y = 0; y < h; y += 2) for (let i = 0; i < w; i += 2) {
+        s = (s * 1103515245 + 12345) % 2147483648;
+        x.fillStyle = '#' + (s >>> 7 & 0xffffff).toString(16).padStart(6, '0'); x.fillRect(i, y, 2, 2);
+    }
+    const b = atob(c.toDataURL().split(',')[1]), out = [];
+    for (let i = 8; i < b.length;) {
+        const n = b.charCodeAt(i) * 16777216 + b.charCodeAt(i + 1) * 65536 + b.charCodeAt(i + 2) * 256 + b.charCodeAt(i + 3);
+        const name = b.slice(i + 4, i + 8);
+        out.push(name + ':' + (name === 'IDAT' && n < 4096 && n !== 6 ? 'rest' : n));
+        if (name === 'IDAT' && n === 6) out.push(b.charCodeAt(i + 8) + ',' + b.charCodeAt(i + 9));
+        i += 12 + n;
+    }
+    return out.join(' ');
+}
+"""
+
+test "a canvas PNG has Chrome's chunks with a Chrome profile" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, CHUNKS)?
+    assert canvas_gives(mut rt, "/^IHDR:13( IDAT:4096){2,} IDAT:rest IDAT:6 3,0 IEND:0$/.test(chunks(200, 150, 1)) + ''", "true")? == true
+}
+
+test "a canvas PNG is one IDAT without a profile" {
+    let rt = canvas_lab("")?
+    defer rt.close()
+    let _ = win_eval(mut rt, CHUNKS)?
+    assert canvas_gives(mut rt, "chunks(8, 8, 1).split(' ').length + ''", "3")? == true
+}
+
+test "TextMetrics has Chrome's fields with a Chrome profile" {
+    for profile in ["chrome", ""] {
+        let rt = canvas_lab(profile)?
+        defer rt.close()
+        let want = if profile.is_empty() { "true,true" } else { "false,false" }
+        assert canvas_gives(mut rt, "var m=document.createElement('canvas').getContext('2d').measureText('a'); [('emHeightAscent' in m), ('emHeightDescent' in TextMetrics.prototype)].join()", want)? == true
+    }
+}
