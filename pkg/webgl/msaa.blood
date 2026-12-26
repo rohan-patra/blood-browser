@@ -1,0 +1,184 @@
+/// Four samples per pixel, as Chrome's software renderer does it: vertices snapped to 1/16 of a pixel, the
+/// standard sample places, left and bottom edges included, one run of the fragment shader per pixel, and depth,
+/// stencil and blending per sample.
+namespace webgl
+
+/// A drawing buffer larger than this is not antialiased.
+priv const MSAA_PIXELS: u64 = 4194304
+
+/// The four sample places in sixteenths of a pixel.
+priv const SAMPLE_X: [i64;4] = [6,14,2,10]
+priv const SAMPLE_Y: [i64;4] = [2,6,10,14]
+
+/// Averages the samples of one pixel, pairs first and rounding up, as SwiftShader does.
+priv fn average(mut to: [u8], from: [u8], pix: u32) {
+    let i = pix.to_u64()*16
+    for j in 0..4 {
+        let a = (from[i+j].to_u32()+from[i+4+j].to_u32()+1)/2
+        let b = (from[i+8+j].to_u32()+from[i+12+j].to_u32()+1)/2
+        to[pix.to_u64()*4+j] = ((a+b+1)/2).to_u8()
+    }
+}
+/// A multisampled buffer's colours as one sample per pixel.
+priv fn resolved_color(t: Target) -> Vec<u8> {
+    let n = t.w.to_u64()*t.h.to_u64()
+    let out: Vec<u8> = Vec.filled(n*4,0)
+    for pix in 0..n { average(mut out,t.color,pix.to_u32()) }
+    move out
+}
+/// The same for float colours.
+priv fn resolved_floats(t: Target) -> Vec<f32> {
+    let n = t.w.to_u64()*t.h.to_u64()
+    let out: Vec<f32> = Vec.filled(n*4,0.0)
+    for pix in 0..n {
+        for j in 0..4 { out[pix*4+j] = (t.fp[pix*16+j]+t.fp[pix*16+4+j]+t.fp[pix*16+8+j]+t.fp[pix*16+12+j])*0.25 }
+    }
+    move out
+}
+
+priv fn snapped(v: f32) -> i64 { (std.num.max(-4194304.0f32,std.num.min(4194304.0,v))*16.0+0.5).floor().to_i64() }
+
+/// Which of the four samples of a pixel `alpha` and the sample coverage setting leave.
+priv fn sample_mask(s: State, alpha: f32) -> u32 {
+    let mask: u32 = 15
+    // SwiftShader takes one more sample at each of these alphas.
+    if s.alpha_coverage {
+        let n: u32 = 0
+        for step in [0.2f32,0.4,0.6,0.8] { if alpha >= step { n += 1 } }
+        mask = (1u32 << n)-1
+    }
+    // A sample coverage counts whole samples only.
+    if s.sample_coverage {
+        let first = (1u32 << (s.coverage*4.0).floor().to_u32())-1
+        mask &= if s.invert { 15 & ~first } else { first }
+    }
+    mask
+}
+
+/// `triangle` for a multisampled target. `b` and `c` are already in counterclockwise order.
+priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0: Vertex, v1: Vertex, v2: Vertex,
+    tex: Textures, mut fuel: i64, front: bool, slope: f32) -> bool {
+    let a = v0
+    let b = v1
+    let c = v2
+    let px = [snapped(a.x),snapped(b.x),snapped(c.x)]
+    let py = [snapped(a.y),snapped(b.y),snapped(c.y)]
+    let det = (px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0])
+    if det <= 0 { return true }
+    a.x = px[0].to_f32()/16.0
+    a.y = py[0].to_f32()/16.0
+    b.x = px[1].to_f32()/16.0
+    b.y = py[1].to_f32()/16.0
+    c.x = px[2].to_f32()/16.0
+    c.y = py[2].to_f32()/16.0
+    let clip = clip_rect(t,s)
+    let left = std.num.max(clip[0].to_i64(),std.num.min(px[0],std.num.min(px[1],px[2])) >> 4)
+    let right = std.num.min(clip[2].to_i64(),(std.num.max(px[0],std.num.max(px[1],px[2]))+15) >> 4)
+    let bottom = std.num.max(clip[1].to_i64(),std.num.min(py[0],std.num.min(py[1],py[2])) >> 4)
+    let top = std.num.min(clip[3].to_i64(),(std.num.max(py[0],std.num.max(py[1],py[2]))+15) >> 4)
+    if left >= right || bottom >= top { return true }
+    // Edge `i` is opposite vertex `i`: E(x,y) = A*(x-x0) + B*(y-y0), and a sample is inside when it is positive,
+    // or zero on an edge that goes down, or right along the bottom.
+    let ea_a = [0i64;3]
+    let ea_b = [0i64;3]
+    let origin = [0i64;3]
+    let bias = [0i64;3]
+    for i in 0u32..3 {
+        let from = (i+1)%3
+        let to = (i+2)%3
+        ea_a[i] = py[from]-py[to]
+        ea_b[i] = px[to]-px[from]
+        origin[i] = -ea_a[i]*px[from]-ea_b[i]*py[from]
+        bias[i] = if py[from] > py[to] || (py[from] == py[to] && px[from] < px[to]) { 1 } else { 0 }
+    }
+    let inv = splat(1.0/(det.to_f32()/256.0))
+    let dzdx = ((b.y-c.y)*a.z+(c.y-a.y)*b.z+(a.y-b.y)*c.z)*inv.lane(0)
+    let dzdy = ((c.x-b.x)*a.z+(a.x-c.x)*b.z+(b.x-a.x)*c.z)*inv.lane(0)
+    let dx = std.simd.f32x4.from_array([0.5,1.5,0.5,1.5])
+    let dy = std.simd.f32x4.from_array([0.5,0.5,1.5,1.5])
+    // How far each edge's value can be from the one at the pixel's corner: most pixels are inside or outside by
+    // more than that, and only the ones an edge crosses are tested sample by sample.
+    let least = [0i64;3]
+    let most = [0i64;3]
+    for i in 0u32..3 {
+        let first = ea_a[i]*SAMPLE_X[0]+ea_b[i]*SAMPLE_Y[0]+bias[i]
+        least[i] = first
+        most[i] = first
+        for k in 1u32..4 {
+            let v = ea_a[i]*SAMPLE_X[k]+ea_b[i]*SAMPLE_Y[k]+bias[i]
+            least[i] = std.num.min(least[i],v)
+            most[i] = std.num.max(most[i],v)
+        }
+    }
+    let coverage = [0u32;4]
+    let ty = bottom & ~1
+    while ty < top {
+        if s.until != 0 && std.perf.now_ns() >= s.until { return false }
+        let tx = left & ~1
+        while tx < right {
+            let any: u32 = 0
+            for j in 0u32..4 {
+                let x = tx+(j%2).to_i64()
+                let y = ty+(j/2).to_i64()
+                coverage[j] = 0
+                if x < left || x >= right || y < bottom || y >= top { continue }
+                let e0 = ea_a[0]*x*16+ea_b[0]*y*16+origin[0]
+                let e1 = ea_a[1]*x*16+ea_b[1]*y*16+origin[1]
+                let e2 = ea_a[2]*x*16+ea_b[2]*y*16+origin[2]
+                if e0+most[0] <= 0 || e1+most[1] <= 0 || e2+most[2] <= 0 { continue }
+                if e0+least[0] > 0 && e1+least[1] > 0 && e2+least[2] > 0 {
+                    coverage[j] = 15
+                    any = 15
+                    continue
+                }
+                for k in 0u32..4 {
+                    let sx = x*16+SAMPLE_X[k]
+                    let sy = y*16+SAMPLE_Y[k]
+                    if ea_a[0]*sx+ea_b[0]*sy+origin[0]+bias[0] > 0 && ea_a[1]*sx+ea_b[1]*sy+origin[1]+bias[1] > 0 &&
+                        ea_a[2]*sx+ea_b[2]*sy+origin[2]+bias[2] > 0 { coverage[j] |= 1 << k }
+                }
+                any |= coverage[j]
+            }
+            fuel -= 8
+            if fuel < 0 { return false }
+            if any != 0 {
+                let x = splat(tx.to_f32())+dx
+                let y = splat(ty.to_f32())+dy
+                let ea = edge(b,c,x,y)
+                let eb = edge(c,a,x,y)
+                let ec = edge(a,b,x,y)
+                if !shade(mut m,s,p,tex,mut fuel,a,b,c,ea,eb,ec,x,y,inv,slope) { return false }
+                let out = p.fragment.output
+                let z = ((ea*splat(a.z)+eb*splat(b.z)+ec*splat(c.z))*inv+splat(slope)).to_array()
+                let rz = m.r[17].to_array()
+                let kill = m.r[10].to_array()
+                let red = m.r[out].to_array()
+                let green = m.r[out+1].to_array()
+                let blue = m.r[out+2].to_array()
+                let alpha = m.r[out+3].to_array()
+                for j in 0u32..4 {
+                    if coverage[j] == 0 || kill[j] != 0.0 { continue }
+                    let mask = coverage[j] & sample_mask(s,alpha[j])
+                    let pix = (ty+(j/2).to_i64()).to_u32()*t.w+(tx+(j%2).to_i64()).to_u32()
+                    let rgba = [red[j],green[j],blue[j],alpha[j]]
+                    let passed = false
+                    for k in 0u32..4 {
+                        if (mask & (1 << k)) == 0 { continue }
+                        // A depth the shader wrote counts for all samples.
+                        let depth = if rz[j] != z[j] { rz[j] }
+                            else { z[j]+dzdx*((SAMPLE_X[k]-8).to_f32()/16.0)+dzdy*((SAMPLE_Y[k]-8).to_f32()/16.0) }
+                        let at = pix*4+k
+                        if pixel(mut t,s,at,held(s,depth),front,rgba) {
+                            passed = true
+                            if !t.more.is_empty() { planes(mut t,s,p,m,at,j) }
+                        }
+                    }
+                    if passed && !t.resolved.is_empty() && writes(t,s) { average(mut t.resolved,t.color,pix) }
+                }
+            }
+            tx += 2
+        }
+        ty += 2
+    }
+    true
+}

@@ -5,6 +5,8 @@ namespace web
 priv const GL_CLASS: u8 = 60
 priv const GL_OBJECT: u8 = 61
 priv const GL_EXTENSION: u8 = 62
+/// A `WebGLActiveInfo` or `WebGLShaderPrecisionFormat`: three values and which of the two it is.
+priv const GL_INFO: u8 = 63
 priv const GL_TYPES: [str;17] = [
     "WebGLObject","WebGLBuffer","WebGLShader","WebGLProgram","WebGLUniformLocation",
     "WebGLVertexArrayObject","WebGLTexture","WebGLFramebuffer","WebGLRenderbuffer",
@@ -15,6 +17,16 @@ priv struct GLDrawing {
     wrapper: js.Value
     state: webgl.Context
     objects: Map<u64,js.Value> = Map.new()
+    /// Drawn on since a frame was last shown.
+    drawn: bool = false
+    /// The drawing buffer was emptied after its frame was shown and nothing was drawn since. `surface` keeps
+    /// what is on the screen.
+    emptied: bool = false
+    /// Chrome hands `drawImage` and the like the copy made when they last read the canvas, if the buffer was
+    /// emptied by `readPixels` or `copyTex*` before the next such read. `copied`: there is a copy of the last
+    /// draw. `kept`: it survived the frame, so the canvas reads as `surface`, not blank.
+    copied: bool = false
+    kept: bool = false
 }
 priv fn trace_gl(g: GLDrawing, mut m: Trace) {
     m.value(g.wrapper)
@@ -33,26 +45,47 @@ priv fn gl_option(mut rt: js.Runtime, o: js.Value, key: str, def: bool) -> bool 
 }
 priv fn gl_attributes(mut rt: js.Runtime, gl: bool, two: bool, o: js.Value) -> webgl.Attributes fails { js.Throw } {
     if !gl { return webgl.Attributes {} }
-    webgl.Attributes {
-        two, alpha:gl_option(mut rt,o,"alpha",true)?,depth:gl_option(mut rt,o,"depth",true)?,
-        stencil:gl_option(mut rt,o,"stencil",false)?,premultiplied:gl_option(mut rt,o,"premultipliedAlpha",true)?,
-        preserve:gl_option(mut rt,o,"preserveDrawingBuffer",false)?
-    }
+    if !rt.host.tools.browser { return plain_attributes(mut rt,two,o)? }
+    // Members are read in the dictionary's order, which getters can see. `failIfMajorPerformanceCaveat` and
+    // `xrCompatible` change nothing here.
+    let alpha = gl_option(mut rt,o,"alpha",true)?
+    let antialias = gl_option(mut rt,o,"antialias",true)?
+    let depth = gl_option(mut rt,o,"depth",true)?
+    let desynchronized = gl_option(mut rt,o,"desynchronized",false)?
+    let _ = gl_option(mut rt,o,"failIfMajorPerformanceCaveat",false)?
+    let power = gl_power(mut rt,o)?
+    let premultiplied = gl_option(mut rt,o,"premultipliedAlpha",true)?
+    let preserve = gl_option(mut rt,o,"preserveDrawingBuffer",false)?
+    let stencil = gl_option(mut rt,o,"stencil",false)?
+    let _ = gl_option(mut rt,o,"xrCompatible",false)?
+    webgl.Attributes { two,alpha,depth,stencil,premultiplied,preserve,desynchronized,power,chrome:true,antialias }
+}
+priv fn gl_power(mut rt: js.Runtime, o: js.Value) -> u8 fails { js.Throw } {
+    if !o.is_object() { return 0 }
+    let v = rt.get_str(o,"powerPreference")?
+    if v.is_undefined() { return 0 }
+    let text = rt.to_text(v)?
+    if text == "default" { return 0 }
+    if text == "high-performance" { return 1 }
+    if text == "low-power" { return 2 }
+    fail rt.type_error("Failed to read the 'powerPreference' property from 'CanvasContextCreationAttributesModule': The provided value '$text' is not a valid enum value of type CanvasPowerPreference.")
 }
 priv fn gl_set(mut rt: js.Runtime, o: js.Value, name: str, v: js.Value) {
     let k = rt.key(name)
     rt.define(o,k,v)
 }
-priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes) -> js.Value {
+priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes, antialiased: bool) -> js.Value {
     let v = rt.new_object()
-    gl_set(mut rt,v,"alpha",js.Value.bool(settings.alpha))
-    gl_set(mut rt,v,"depth",js.Value.bool(settings.depth))
-    gl_set(mut rt,v,"stencil",js.Value.bool(settings.stencil))
-    gl_set(mut rt,v,"premultipliedAlpha",js.Value.bool(settings.premultiplied))
-    gl_set(mut rt,v,"preserveDrawingBuffer",js.Value.bool(settings.preserve))
-    for k in ["antialias","desynchronized","failIfMajorPerformanceCaveat","xrCompatible"] { gl_set(mut rt,v,k,js.FALSE) }
-    let pref = rt.str("default")
-    gl_set(mut rt,v,"powerPreference",pref)
+    let power = rt.str(if settings.power == 1 { "high-performance" } else if settings.power == 2 { "low-power" } else { "default" })
+    let names = ["alpha","antialias","depth","desynchronized","failIfMajorPerformanceCaveat","powerPreference",
+        "premultipliedAlpha","preserveDrawingBuffer","stencil","xrCompatible"]
+    let values = [js.Value.bool(settings.alpha),js.Value.bool(antialiased),js.Value.bool(settings.depth),
+        js.Value.bool(settings.desynchronized),js.FALSE,power,js.Value.bool(settings.premultiplied),
+        js.Value.bool(settings.preserve),js.Value.bool(settings.stencil),js.FALSE]
+    // As the dictionary lists them; without a profile, in the order they have always had.
+    for i in if settings.chrome { [0u64,1,2,3,4,5,6,7,8,9] } else { [0u64,2,8,6,7,1,3,4,9,5] } {
+        gl_set(mut rt,v,names[i],values[i])
+    }
     v
 }
 
@@ -62,13 +95,22 @@ priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes) -> js.Value {
 priv fn gl_names(mut rt: js.Runtime) {
     let m = rt.add_mod(js.NativeMod { f:gl_dispatch })
     rt.host.bindings.singletons.insert(64999,js.Value.int(m.to_i32()))
-    for id in 9u32..11 {
+    let browser = rt.host.tools.browser
+    for id in 0u32..GL_TYPES.len().to_u32() {
+        // Without a profile only the context interfaces are lazy; the others appear with their first object.
+        if !browser && id != 9 && id != 10 { continue }
         let name = GL_TYPES[id]
         let key = rt.key(name)
-        let get = rt.new_native(m,1100+id,"get $name",0)
-        let set = rt.new_native(m,1200+id,"set $name",1)
+        let get = rt.new_native(m,1100+id,if browser { "" } else { "get $name" },0)
+        let set = rt.new_native(m,1200+id,if browser { "" } else { "set $name" },1)
         let _ = rt.ordinary_define(rt.global().ix(),key,js.Desc.accessor(get,set,js.CONFIGURABLE))
     }
+}
+/// Whether a native's module and id are those of a lazy global made above.
+priv fn gl_lazy(rt: js.Runtime, module: u64, id: u64) -> bool {
+    if !rt.host.tools.browser || id < 1100 || id >= 1200 { return false }
+    if rt.host.bindings.singletons.lookup(64999) is .Some(m) { return m.ix().to_u64() == module }
+    false
 }
 priv fn gl_module(mut rt: js.Runtime) -> u32 {
     if rt.host.bindings.singletons.lookup(64999) is .Some(m) { return m.ix() }
@@ -85,40 +127,54 @@ priv fn gl_prototype(mut rt: js.Runtime, id: u32) -> js.Value {
     sync_world(mut rt)
     let key: u16 = 65000+id.to_u16()
     if rt.host.bindings.singletons.lookup(key) is .Some(proto) { return proto }
+    let browser = rt.host.tools.browser
     let name = GL_TYPES[id]
     let m = gl_module(mut rt)
-    let parent = if id > 0 && id < 9 && id != webgl.LOCATION { gl_prototype(mut rt,0) } else { rt.proto(js.P_OBJECT) }
+    // Without a profile, the objects WebGL 2 added aren't `WebGLObject`s.
+    let object = id > 0 && id != webgl.LOCATION && (id < 9 || (browser && id >= 13))
+    let parent = if object { gl_prototype(mut rt,0) } else { rt.proto(js.P_OBJECT) }
     let p = rt.new_object_with(parent,js.CLASS_OBJECT,0)
-    rt.set_tag(p,name)
+    let _ = rt.root(p)
+    let constants = GLConstants {}
+    if browser {
+        if id == 9 || id == 10 { gl_members(mut rt,m,id == 10,p,mut constants) }
+        else if id == 11 { for i in 0u32..3 { gl_getter(mut rt,m,p,["size","type","name"][i],1020+i,0) } }
+        else if id == 12 { for i in 0u32..3 { gl_getter(mut rt,m,p,["rangeMin","rangeMax","precision"][i],1030+i,0) } }
+    }
+    // With a profile the constructor comes after the members.
     let ctor = rt.new_ctor(m,1000,name,0,p)
     let _ = rt.root(ctor)
-    if id < 9 || id > 10 { rt.define_global(name,ctor) }
-    else { rt.host.bindings.singletons.insert(65100+id.to_u16(),ctor) }
+    rt.set_tag(p,name)
+    if browser && object {
+        let base = rt.host.bindings.singletons.lookup(65100) ?? js.UNDEFINED
+        rt.change_proto(ctor.ix(),base.ix())
+    }
+    for i in 0..constants.names.len() {
+        let k = rt.key(constants.names[i])
+        rt.define_flags(ctor,k,constants.values[i],js.ENUMERABLE)
+    }
+    rt.host.bindings.singletons.insert(65100+id.to_u16(),ctor)
     rt.host.bindings.singletons.insert(key,p)
-    if id == 9 || id == 10 {
-        for j in 0..GL_CONSTANT_NAMES.len() {
-            if id == 9 && j >= GL1_CONSTANTS { break }
-            let k = rt.key(GL_CONSTANT_NAMES[j])
-            let v = js.Value.uint(GL_CONSTANT_VALUES[j].to_u64())
-            rt.define_flags(p,k,v,js.ENUMERABLE)
-            rt.define_flags(ctor,k,v,js.ENUMERABLE)
-        }
-        for j in 0..GL_METHOD_NAMES.len() {
-            if id == 9 && j >= GL1_METHODS { break }
-            let f = rt.new_native(m,j.to_u32(),GL_METHOD_NAMES[j],GL_METHOD_VALUES[j])
-            gl_set(mut rt,p,GL_METHOD_NAMES[j],f)
-        }
-        rt.install(p,m,[
-            js.Def { name:"drawingBufferWidth",id:1001,kind:.Getter }
-            js.Def { name:"drawingBufferHeight",id:1002,kind:.Getter }
-            js.Def { name:"canvas",id:1003,kind:.Getter }
-        ])
-        let srgb = rt.str("srgb")
-        gl_set(mut rt,p,"drawingBufferColorSpace",srgb)
-        gl_set(mut rt,p,"unpackColorSpace",srgb)
-        gl_set(mut rt,p,"drawingBufferFormat",js.Value.int(32856))
+    if !browser {
+        // The context interfaces are lazy globals already; the others appear with their first object.
+        if id < 9 || id > 10 { rt.define_global(name,ctor) }
+        else { plain_members(mut rt,m,id == 10,p,ctor) }
     }
     p
+}
+priv fn gl_info(mut rt: js.Runtime, kind: u32, values: [js.Value;3]) -> js.Value {
+    if !rt.host.tools.browser { return plain_info(mut rt,kind,values) }
+    let proto = gl_prototype(mut rt,kind)
+    let obj = rt.new_object_with(proto,GL_INFO,4)
+    for i in 0u32..3 { rt.set_hidden(obj,i,values[i]) }
+    rt.set_hidden(obj,3,js.Value.int(kind.to_i32()))
+    obj
+}
+priv fn gl_getter(mut rt: js.Runtime, m: u32, p: js.Value, name: str, get: u32, set: u32) {
+    let key = rt.key(name)
+    let g = rt.new_native(m,get,"get $name",0)
+    let s = if set == 0 { js.UNDEFINED } else { rt.new_native(m,set,"set $name",1) }
+    let _ = rt.ordinary_define(p.ix(),key,js.Desc.accessor(g,s,js.ENUMERABLE | js.CONFIGURABLE))
 }
 priv fn gl_context(mut rt: js.Runtime, backing: js.Value, owner: js.Value, attrs: webgl.Attributes) -> js.Value {
     let proto = gl_prototype(mut rt,if attrs.two { 10 } else { 9 })
@@ -132,21 +188,36 @@ priv fn gl_context(mut rt: js.Runtime, backing: js.Value, owner: js.Value, attrs
     }
     wrapper
 }
-priv fn gl_apply(mut c: Drawing, name: str, args: webgl.Args, deadline: u64) -> webgl.Reply {
+/// Gives also whether the call changed the canvas.
+priv fn gl_apply(mut c: Drawing, name: str, args: webgl.Args, deadline: u64) -> (webgl.Reply, bool) {
     c.gl[0].state.deadline_ns = deadline
+    c.gl[0].state.refused = false
     let result = webgl.execute(mut c.gl[0].state,name,args)
-    if c.gl[0].state.dirty() {
+    let drew = c.gl[0].state.dirty()
+    if drew {
         let state: view webgl.Context = c.gl[0].state
         c.surface.edit_pixels() { mut px => state.present(mut px) }
         c.gl[0].state.presented()
+        c.gl[0].drawn = true
+        c.gl[0].emptied = false
+        c.gl[0].copied = false
+        c.gl[0].kept = false
     }
-    move result
+    if (name == "readPixels" || name.starts_with("copyTex")) && !c.gl[0].state.refused { c.gl[0].kept = c.gl[0].emptied && c.gl[0].copied }
+    (move result, drew)
 }
 priv fn gl_run(mut rt: js.Runtime, r: Ref, name: str, args: webgl.Args) -> webgl.Reply {
-    if r.cls == CLS_CANVAS_RENDERING_CONTEXT2_D {
-        return gl_apply(mut rt.host.slots.canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
+    if rt.host.tools.browser && webgl.allocates(name) { cv_share(mut rt,r) }
+    let (reply, drew) = if r.cls == CLS_CANVAS_RENDERING_CONTEXT2_D {
+        gl_apply(mut rt.host.slots.canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
+    } else {
+        gl_apply(mut rt.host.slots.offscreen_canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
     }
-    gl_apply(mut rt.host.slots.offscreen_canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
+    // A frame has to follow, to empty the drawing buffer.
+    if drew && rt.host.tools.browser { rt.host.request_frame(0.0) }
+    // A blit or an upload can take seconds, and `poll` reads the clock only every few thousand calls.
+    if rt.deadline_ns != 0 && std.perf.now_ns() >= rt.deadline_ns { rt.terminated = true }
+    move reply
 }
 priv fn gl_key(kind: u32, id: u32) -> u64 { (kind.to_u64()<<32) | id.to_u64() }
 priv fn gl_remember(mut rt: js.Runtime, r: Ref, key: u64, v: js.Value) {
@@ -177,13 +248,8 @@ priv fn gl_result(mut rt: js.Runtime, r: Ref, context: js.Value, a: js.Args, res
         }
         .Bound(kind,id) => return gl_of(rt,r).objects.lookup(gl_key(kind,id)) ?? js.NULL
         .Info(name,kind,count) => {
-            let proto = gl_prototype(mut rt,11)
-            let obj = rt.new_object_with(proto,js.CLASS_OBJECT,0)
             let text = rt.str(name)
-            gl_set(mut rt,obj,"name",text)
-            gl_set(mut rt,obj,"type",js.Value.int(kind.to_i32()))
-            gl_set(mut rt,obj,"size",js.Value.int(count.to_i32()))
-            return obj
+            return gl_info(mut rt,11,[js.Value.int(count.to_i32()),js.Value.int(kind.to_i32()),text])
         }
         .Shaders(vs,fs) => {
             let objects: Vec<js.Value> = []
@@ -199,14 +265,11 @@ priv fn gl_result(mut rt: js.Runtime, r: Ref, context: js.Value, a: js.Args, res
             }
             return js.UNDEFINED
         }
-        .Bytes(bytes) => {
+        .Bytes(rows,at,pitch,line) => {
             let v = rt.arg(a,6)
-            if js.platform_span(rt,v) is .Some(s) && bytes.len() <= s.2 {
-                let _ = std.slice.copy_bytes(mut rt.buffers[s.0][s.1..s.1+bytes.len()],bytes)
-            }
+            if js.platform_span(rt,v) is .Some(s) { webgl.place(mut rt.buffers[s.0][s.1..s.1+s.2],at,pitch,line,rows) }
             return js.UNDEFINED
         }
-        .Formats => return js.gl_uints(mut rt,[])?
         .Indices(v) => return js.gl_uints(mut rt,v)?
         .List(v,flags) => {
             let out: Vec<js.Value> = []

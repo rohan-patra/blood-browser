@@ -12,6 +12,47 @@ priv struct Format {
     kind: u32 = FLOAT
     depth: u32 = 0
     stencil: bool = false
+    /// Depth that reads as (d,d,d,1), not (d,0,0,1).
+    gray: bool = false
+    /// The compressed format it was uploaded as. Its texels are kept unpacked.
+    compressed: u32 = 0
+    /// Of an integer format: 8, 16 or 32 bits a channel, or 10 for RGB10_A2UI.
+    bits: u32 = 32
+}
+/// What an integer buffer keeps of a shader's output, as Chrome: the low 16 bits, then held to 8.
+priv fn narrowed(x: f32, format: Format, j: u32) -> f32 {
+    let v = x.to_bits()
+    let signed = format.kind == INT
+    let sixteen = v & 0xffff
+    let extended = if signed && sixteen >= 0x8000 { sixteen | 0xffff0000 } else { sixteen }
+    as_bits(match format.bits {
+        8 => if signed { std.num.clamp(extended.to_i32(),-128,127).to_u32() } else { std.num.min(sixteen,255) }
+        16 => extended
+        10 => v & (if j == 3 { 3 } else { 1023 })
+        _ => v
+    })
+}
+/// A `clearBuffer` value as Chrome stores it: held to what the channel can say.
+priv fn channel_value(v: u32, format: Format, j: u32) -> u32 {
+    if format.bits == 32 { return v }
+    if format.kind == INT {
+        let most = (1i32 << (format.bits-1).to_i32())-1
+        return std.num.clamp(v.to_i32(),-most-1,most).to_u32()
+    }
+    let most: u32 = if format.bits == 10 && j == 3 { 3 } else { (1u32 << format.bits)-1 }
+    std.num.min(v,most)
+}
+/// The format and type that `readPixels` also takes for an integer buffer, besides RGBA_INTEGER with INT or
+/// UNSIGNED_INT.
+priv fn integer_read(format: Format) -> (u32,u32) {
+    let signed = format.kind == INT
+    let kind: u32 = match format.bits {
+        8 => if signed { 5120 } else { 5121 }
+        16 => if signed { 5122 } else { 5123 }
+        10 => 33640
+        _ => if signed { 5124 } else { 5125 }
+    }
+    (match format.channels { 1 => 36244, 2 => 33320, _ => 36249 },kind)
 }
 priv fn format_of(internal: u32, kind: u32) -> Option<Format> {
     let ints = Format { store:4,kind:INT }
@@ -43,14 +84,31 @@ priv fn format_of(internal: u32, kind: u32) -> Option<Format> {
         36013 => Format { store:3,channels:1,depth:32,stencil:true }
         6402 => Format { store:3,channels:1,depth:if kind == 5123 { 16 } else { 24 } }
         34041 => Format { store:3,channels:1,depth:24,stencil:true }
-        33329 | 33331 | 33333 => Format { channels:1,..ints }
-        33330 | 33332 | 33334 => Format { channels:1,..uints }
-        33335 | 33337 | 33339 => Format { channels:2,..ints }
-        33336 | 33338 | 33340 => Format { channels:2,..uints }
-        36239 | 36233 | 36227 => Format { channels:3,..ints }
-        36221 | 36215 | 36209 => Format { channels:3,..uints }
-        36238 | 36232 | 36226 => ints
-        36220 | 36214 | 36208 | 36975 => uints
+        33329 => Format { channels:1,bits:8,..ints }
+        33331 => Format { channels:1,bits:16,..ints }
+        33333 => Format { channels:1,..ints }
+        33330 => Format { channels:1,bits:8,..uints }
+        33332 => Format { channels:1,bits:16,..uints }
+        33334 => Format { channels:1,..uints }
+        33335 => Format { channels:2,bits:8,..ints }
+        33337 => Format { channels:2,bits:16,..ints }
+        33339 => Format { channels:2,..ints }
+        33336 => Format { channels:2,bits:8,..uints }
+        33338 => Format { channels:2,bits:16,..uints }
+        33340 => Format { channels:2,..uints }
+        36239 => Format { channels:3,bits:8,..ints }
+        36233 => Format { channels:3,bits:16,..ints }
+        36227 => Format { channels:3,..ints }
+        36221 => Format { channels:3,bits:8,..uints }
+        36215 => Format { channels:3,bits:16,..uints }
+        36209 => Format { channels:3,..uints }
+        36238 => Format { bits:8,..ints }
+        36232 => Format { bits:16,..ints }
+        36226 => ints
+        36220 => Format { bits:8,..uints }
+        36214 => Format { bits:16,..uints }
+        36208 => uints
+        36975 => Format { bits:10,..uints }
         _ => return .None
     })
 }

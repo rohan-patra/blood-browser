@@ -1,0 +1,42 @@
+namespace web
+
+test "a view over another frame's ArrayBuffer reads its bytes" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+      var w=document.querySelector('iframe').contentWindow;
+      var x=w.document.createElement('canvas').getContext('2d');x.canvas.width=4;x.canvas.height=2;
+      x.fillStyle='#f00';x.fillRect(0,0,1,1);
+      var data=x.getImageData(0,0,4,2).data.buffer, b=new w.ArrayBuffer(8);
+      new w.Uint8Array(b)[5]=7;
+      [new Uint32Array(data).length, new Set(new Uint32Array(data)).size, new Uint8Array(b,4,4).join(),
+       new DataView(b).getUint8(5), data instanceof ArrayBuffer, new Uint32Array(b).buffer instanceof ArrayBuffer].join('|')
+    """)? == "\"8|2|0,7,0,0|7|false|true\""
+}
+
+test "a view over an inaccessible frame's buffer is not made" {
+    let p = input_page("<iframe sandbox='allow-scripts'></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+      var w=document.querySelector('iframe').contentWindow, r='';
+      try{new Uint8Array(w.ArrayBuffer)}catch(e){r=e.name}
+      r
+    """)? == "\"SecurityError\""
+}
+
+// Chrome shares the memory, so there the last two writes show on both sides and `buffer` is the whole.
+test "a view over part of another frame's buffer copies only that part" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+      var w=document.querySelector('iframe').contentWindow, b=new w.ArrayBuffer(1<<20);
+      new w.Uint8Array(b)[4097]=9;
+      var v=new Uint8Array(b,4097,1), d=new DataView(b,4096,4);
+      var r=[v[0], v.length, v.buffer.byteLength, d.getUint8(1), d.buffer.byteLength, new Uint32Array(b,1<<19).length];
+      new w.Uint8Array(b)[4097]=1; r.push(v[0]); v[0]=5; r.push(v[0], new w.Uint8Array(b)[4097]);
+      for (const f of [()=>new Uint32Array(b,1,1), ()=>new Uint8Array(b,(1<<20)+1), ()=>new Uint8Array(b,1<<20,1)]) {
+        try { f(); r.push('ok') } catch(e) { r.push(e.name) }
+      }
+      r.join()
+    """)? == "\"9,1,1,9,4,131072,9,5,1,RangeError,RangeError,RangeError\""
+}

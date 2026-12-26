@@ -12,53 +12,99 @@ priv fn cap(mut g: Context, k: u32, on: bool) -> Reply {
         0x8c89 => g.state.discard = on
         0x809e => g.state.alpha_coverage = on
         0x80a0 => g.state.sample_coverage = on
+        34383 if (g.extra & DEPTH_CLAMP) != 0 => g.state.depth_clamp = on
         _ => return error(mut g,1280)
     }
     .Void
 }
 priv fn ints(v: [i32;4]) -> Reply { .Ints([v[0],v[1],v[2],v[3]]) }
 priv fn floats(v: [f32;4]) -> Reply { .Floats([v[0],v[1],v[2],v[3]]) }
-priv fn parameter(mut g: Context, k: u32) -> Reply {
-    let s = g.state
-    match k {
-        0x1f00 | 0x9245 => .Text("Blood Browser")
-        0x1f01 | 0x9246 => .Text("Blood software rasterizer")
-        0x1f02 => .Text(if g.settings.two { "WebGL 2.0 (Blood Browser)" } else { "WebGL 1.0 (Blood Browser)" })
-        0x8b8c => .Text(if g.settings.two { "WebGL GLSL ES 3.00 (Blood)" } else { "WebGL GLSL ES 1.0 (Blood)" })
+/// What `getParameter` gives without a Chrome profile where that differs, or None.
+priv fn plain_parameter(mut g: Context, k: u32) -> Option<Reply> {
+    Option.Some(match k {
         0x0d33 | 0x84e8 => .Int(4096)
         0x851c => .Int(2048)
         0x0d3a => .Ints([16384,16384])
-        0x8073 | 0x88ff => .Int(256)
+        0x8073 | 0x88ff | 0x8dfb | 0x8dfd => .Int(256)
         0x8869 | 0x8872 | 0x8b4c | 0x8dfc => .Int(16)
         0x8b4d => .Int(32)
-        0x8dfb | 0x8dfd => .Int(256)
         0x8b49 | 0x8b4a => .Int(1024)
-        0x8b4b | 0x9122 | 0x9125 => .Int(64)
+        0x8b4b | 0x9122 | 0x9125 | 0x8c8a => .Int(64)
         0x8a2f | 0x8a2e => .Int(24)
         0x8a2b | 0x8a2d => .Int(12)
         0x8a30 => .Int(16384)
-        0x8a34 => .Int(256)
         0x8cdf | 0x8824 => .Int(4)
         0x8d57 => .Int(1)
         0x80a8 | 0x80a9 => .Int(0)
-        0x0d50 | 0x0d52 | 0x0d53 | 0x0d54 => .Int(8)
+        0x0d50 => .Int(8)
+        0x80e8 | 0x80e9 => .Int(1048576)
+        0x8d6b => .UInt(0xffffffff)
+        0x84fd => .Float(2.0)
+        0x8a31 | 0x8a33 => .Int(50176)
+        0x0c02 | 0x8825 => .Int(if g.frames.draw == 0 { 1029 } else { 36064 })
+        0x846d => .Floats([1.0,64.0])
+        0x8826 | 0x8827 | 0x8828 | 0x8829 | 0x882a | 0x9111 | 0x9247 => { let _ = error(mut g,1280); .Null }
+        _ => return Option.None
+    })
+}
+priv fn parameter(mut g: Context, k: u32) -> Reply {
+    let chrome = g.settings.chrome
+    if !chrome { if plain_parameter(mut g,k) is .Some(reply) { return reply } }
+    if chrome && (!g.settings.two && version_2(k) || (k == 0x9245 || k == 0x9246) && !g.debug_info) { let _ = error(mut g,1280); return .Null }
+    if extra_key(k) { return extra_parameter(mut g,k) }
+    let s = g.state
+    match k {
+        0x1f00 | 0x1f01 | 0x1f02 | 0x8b8c | 0x9245 | 0x9246 => .Text(identity(g.settings,k))
+        0x0d33 | 0x84e8 => .Int(MAX_SIZE.to_i32())
+        0x851c => .Int(MAX_CUBE.to_i32())
+        0x0d3a => .Ints([MAX_SIZE.to_i32(),MAX_SIZE.to_i32()])
+        0x8073 => .Int(MAX_3D.to_i32())
+        0x88ff => .Int(MAX_LAYERS.to_i32())
+        0x8869 => .Int(16)
+        0x8872 | 0x8b4c => .Int(MAX_STAGE_UNITS.to_i32())
+        0x8b4d => .Int(MAX_UNITS.to_i32())
+        0x8dfb | 0x8dfd => .Int(MAX_UNIFORM_VECTORS.to_i32())
+        0x8dfc => .Int(MAX_VARYING_VECTORS.to_i32())
+        0x8b49 | 0x8b4a => .Int(MAX_UNIFORM_VECTORS.to_i32()*4)
+        0x8b4b => .Int(MAX_VARYING_COMPONENTS.to_i32())
+        0x9122 | 0x9125 => .Int(128)
+        0x8a2f => .Int(MAX_BLOCK_BINDINGS.to_i32())
+        0x8a2e => .Int(60)
+        0x8a2b | 0x8a2d => .Int(MAX_BLOCKS.to_i32())
+        0x8a30 => .Int(MAX_BLOCK_WORDS.to_i32()*4)
+        0x8a34 => .Int(256)
+        0x8cdf | 0x8824 => {
+            if !g.settings.two && !g.draw_buffers { let _ = error(mut g,1280); return .Null }
+            .Int(DRAW_BUFFERS.to_i32())
+        }
+        0x8d57 => .Int(4)
+        0x80a8 => .Int(if frame_samples(g,g.frames.draw) > 0 { 1 } else { 0 })
+        0x80a9 => .Int(frame_samples(g,g.frames.draw).to_i32())
+        0x0d50 => .Int(4)
+        0x0d52 | 0x0d53 | 0x0d54 => .Int(8)
         0x0d55 => .Int(if g.settings.alpha { 8 } else { 0 })
         0x0d56 => .Int(if g.settings.depth { 24 } else { 0 })
         0x0d57 => .Int(if g.settings.stencil { 8 } else { 0 })
-        0x86a3 => .Formats
+        0x86a3 => .Indices(g.tex.formats.clone())
         0x809e => .Bool(s.alpha_coverage)
         0x80a0 => .Bool(s.sample_coverage)
         0x80aa => .Float(s.coverage)
         0x80ab => .Bool(s.invert)
         0x8192 => .Int(s.hint.to_i32())
         0x8b8b => .Int(s.derivative.to_i32())
-        0x80e8 | 0x80e9 => .Int(1048576)
-        0x8d6b => .UInt(0xffffffff)
-        0x84fd => .Float(2.0)
+        0x80e8 | 0x80e9 => .Int(2147483647)
+        0x8d6b => .UInt(1073741823)
+        0x84fd => .Float(15.0)
+        // Waiting on a fence without spinning is not offered.
+        0x9111 | 0x9247 => .Int(0)
         0x0cf2 => .Int(g.tex.row_length.to_i32())
         0x0cf3 => .Int(g.tex.skip_rows.to_i32())
         0x0cf4 => .Int(g.tex.skip_pixels.to_i32())
-        0x0d02 | 0x0d03 | 0x0d04 | 0x806d | 0x806e => .Int(0)
+        0x0d02 => .Int(g.tex.pack_row_length.to_i32())
+        0x0d03 => .Int(g.tex.pack_skip_rows.to_i32())
+        0x0d04 => .Int(g.tex.pack_skip_pixels.to_i32())
+        0x806d => .Int(g.tex.skip_images.to_i32())
+        0x806e => .Int(g.tex.image_height.to_i32())
         0x8919 => .Bound(SAMPLER,g.tex.sampler[g.tex.active])
         0x8c89 => .Bool(s.discard)
         0x8e25 => .Bound(FEEDBACK,g.feedback)
@@ -66,12 +112,19 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x8e23 => .Bool(g.streams[g.feedback].paused)
         0x8e24 => .Bool(g.streams[g.feedback].active)
         0x8c80 | 0x8c8b => .Int(4)
-        0x8c8a => .Int(64)
-        0x8a31 | 0x8a33 => .Int(50176)
+        0x8c8a => .Int(128)
+        0x8a31 | 0x8a33 => .Int(245760)
         0x8904 => .Int(-8)
         0x8905 => .Int(7)
-        0x0c02 | 0x8825 => .Int(if g.frames.draw == 0 { 1029 } else { 36064 })
-        0x846d => .Floats([1.0,64.0])
+        0x0c02 => .Int(if g.frames.read == 0 { if g.frames.back_read { 1029 } else { 0 } }
+            else if g.frames.fb[g.frames.read].read == NO_READ { 0 } else { 36064+g.frames.fb[g.frames.read].read.to_i32() })
+        0x8825 | 0x8826 | 0x8827 | 0x8828 | 0x8829 | 0x882a => {
+            if !g.settings.two && !g.draw_buffers { let _ = error(mut g,1280); return .Null }
+            let i = k-0x8825
+            .Int(if g.frames.draw == 0 { if i == 0 && g.frames.back_draw { 1029 } else { 0 } }
+                else if (g.frames.fb[g.frames.draw].draws & (1 << i)) != 0 { 36064+i.to_i32() } else { 0 })
+        }
+        0x846d => .Floats([1.0,MAX_POINT])
         0x846e => .Floats([1.0,1.0])
         0x0ba2 => ints(s.viewport)
         0x0c10 => ints(s.scissor)
@@ -92,19 +145,19 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x0b90 => .Bool(s.stencil)
         0x0b91 => .Int(s.clear_s.to_i32())
         0x0b92 => .Int(s.front.func.to_i32())
-        0x0b93 => .Int(s.front.read.to_i32())
+        0x0b93 => .UInt(s.front.read)
         0x0b94 => .Int(s.front.fail_op.to_i32())
         0x0b95 => .Int(s.front.zfail.to_i32())
         0x0b96 => .Int(s.front.pass_op.to_i32())
         0x0b97 => .Int(s.front.value.to_i32())
-        0x0b98 => .Int(s.front.write.to_i32())
+        0x0b98 => .UInt(s.front.write)
         0x8800 => .Int(s.back.func.to_i32())
         0x8801 => .Int(s.back.fail_op.to_i32())
         0x8802 => .Int(s.back.zfail.to_i32())
         0x8803 => .Int(s.back.pass_op.to_i32())
         0x8ca3 => .Int(s.back.value.to_i32())
-        0x8ca4 => .Int(s.back.read.to_i32())
-        0x8ca5 => .Int(s.back.write.to_i32())
+        0x8ca4 => .UInt(s.back.read)
+        0x8ca5 => .UInt(s.back.write)
         0x8037 => .Bool(s.offset)
         0x8038 => .Float(s.factor)
         0x2a00 => .Float(s.units)
@@ -136,10 +189,30 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x9243 => .Int(37444)
         0x0cf5 => .Int(g.tex.unpack.to_i32())
         0x0d05 => .Int(g.tex.pack.to_i32())
-        0x8b9b => .Int(if g.target.format.store == 4 { 36249 } else { 6408 })
-        0x8b9a => .Int(5121)
+        0x8b9b | 0x8b9a => {
+            let format = read_format(g)
+            let pair = if g.settings.chrome && format.store == 4 { integer_read(format) }
+                else { (if g.target.format.store == 4 { 36249u32 } else { 6408 },5121u32) }
+            .Int((if k == 0x8b9b { pair.0 } else { pair.1 }).to_i32())
+        }
         0x84e0 => .Int(33984+g.tex.active.to_i32())
         _ => { let _ = error(mut g,1280); .Null }
+    }
+}
+
+/// The names Chrome gives for its software renderer, or this browser's own.
+priv fn identity(a: Attributes, k: u32) -> str {
+    let chrome = a.chrome
+    match k {
+        0x1f00 => if chrome { "WebKit" } else { "Blood Browser" }
+        0x1f01 => if chrome { "WebKit WebGL" } else { "Blood software rasterizer" }
+        0x1f02 => if !chrome { if a.two { "WebGL 2.0 (Blood Browser)" } else { "WebGL 1.0 (Blood Browser)" } }
+            else if a.two { "WebGL 2.0 (OpenGL ES 3.0 Chromium)" } else { "WebGL 1.0 (OpenGL ES 2.0 Chromium)" }
+        0x8b8c => if !chrome { if a.two { "WebGL GLSL ES 3.00 (Blood)" } else { "WebGL GLSL ES 1.0 (Blood)" } }
+            else if a.two { "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)" } else { "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)" }
+        0x9245 => if chrome { "Google Inc. (Google)" } else { "Blood Browser" }
+        _ => if chrome { "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)" }
+            else { "Blood software rasterizer" }
     }
 }
 
@@ -158,6 +231,34 @@ priv fn uniform_size(name: str) -> u32 {
 }
 
 priv const DRAW_ALLOWANCE: u64 = 2400000000
+/// Whether a sampler of the program reads a level of a texture that is attached to the framebuffer drawn
+/// into. As Chrome, layers and cube faces aren't told apart, and draw buffers that aren't written count too.
+priv fn feeds_back(g: Context, f: Frame) -> bool {
+    let attached = attachments_of(f)
+    let p: view Program = g.programs[g.program]
+    if !p.linked { return false }
+    for i in 0..p.uniforms.len() {
+        let u: view Entry = p.uniforms[i]
+        if !is_sampler(family(u.kind)) { continue }
+        let slot = sampler_kind(family(u.kind)).slot
+        for j in 0u32..u.count {
+            let value = if u.vs != 0 { p.vertex.seed[u.vs+j] } else if u.fs != 0 { p.fragment.seed[u.fs+j] } else { continue }
+            let unit = value.to_bits()
+            if unit >= MAX_UNITS { continue }
+            let id = g.tex.units[unit][slot]
+            if id == 0 { continue }
+            let t: view Texture = g.tex.textures[id]
+            let own = g.tex.sampler[unit]
+            let min = if own != 0 && own < g.tex.samplers.len() { g.tex.samplers[own].min } else { t.with.min }
+            let last = if min >= 9984 && t.chain > 0 { t.base+t.chain-1 } else { t.base }
+            for k in 0u32..8 {
+                let a = attached[k]
+                if a.kind == TEXTURE && a.id == id && a.level >= t.base && a.level <= last { return true }
+            }
+        }
+    }
+    false
+}
 priv fn draw_call(mut g: Context, name: str, a: Args) -> Reply {
     let indexed = name.starts_with("drawElements")
     let instanced = name.ends_with("Instanced")
@@ -197,37 +298,67 @@ priv fn draw_call(mut g: Context, name: str, a: Args) -> Reply {
     .Void
 }
 /// What a target can be read as besides RGBA in its own kind.
-priv fn read_pixels(mut g: Context, a: Args) -> Reply {
+/// `tight` ignores the pack state. `u[7]` is where in the client's view the data starts, in bytes, and `count`
+/// what the view holds from there.
+priv fn read_pixels(mut g: Context, a: Args, tight: bool) -> Reply {
     let u = a.u
     let w = u[2].to_u64()
     let h = u[3].to_u64()
     if u[2].to_i32() < 0 || u[3].to_i32() < 0 { return error(mut g,1281) }
-    if w > 16384 || h > 16384 || w*h > 16777216 { return error(mut g,1281) }
-    let n = channels(u[4]).to_u64()
-    let size = component_size(u[5]).to_u64()
+    let most: u64 = if g.settings.chrome { 67108864 } else { 16777216 }
+    if w > 16384 || h > 16384 || w*h > most { return error(mut g,1281) }
+    if !tight && std.num.max(u[0].to_i32().to_i64()+w.to_i64(),u[1].to_i32().to_i64()+h.to_i64()) > 2147483647 { return error(mut g,1282) }
+    // All four channels of RGB10_A2UI in one word.
+    let packed = g.settings.chrome && u[5] == 33640 && g.target.format.store == 4 && g.target.format.bits == 10
+    let n = if packed { 1 } else { channels(u[4]).to_u64() }
+    let size = if packed { 4 } else { component_size(u[5]).to_u64() }
     if n == 0 || size == 0 { return error(mut g,1280) }
     let floats = !g.target.fp.is_empty()
     if g.target.color.is_empty() && !floats { return error(mut g,1282) }
     let int = u[4] is 36244 | 33320 | 36248 | 36249
     let store = g.target.format.store
     let fits = if !floats { u[5] == 5121 && !int && n >= 3 || (n < 3 && u[5] == 5121 && !int) }
+        else if store == 4 && g.settings.chrome {
+            u[4] == 36249 && u[5] == g.target.format.kind || integer_read(g.target.format) == (u[4],u[5])
+        }
         else if store == 4 { int && u[5] == g.target.format.kind }
         else { !int && (u[5] == 5126 || u[5] == 5131) }
     if !fits { return error(mut g,1282) }
-    let row = w*n*size
-    let align = g.tex.pack.to_u64()
-    let pitch = (row+align-1)/align*align
-    if w*h == 0 { return .Bytes([]) }
-    if pitch*(h-1)+row > a.count.to_u64() { return error(mut g,1282) }
-    let out: Vec<u8> = Vec.filled(pitch*(h-1)+row,0)
-    for y in 0..h {
-        let sy = u[1].to_i32().to_i64()+y.to_i64()
-        if sy < 0 || sy >= g.target.h.to_i64() { continue }
-        for x in 0..w {
-            let sx = u[0].to_i32().to_i64()+x.to_i64()
-            if sx < 0 || sx >= g.target.w.to_i64() { continue }
+    let bpp = n*size
+    let row = w*bpp
+    let wide = if !tight && g.tex.pack_row_length != 0 { g.tex.pack_row_length.to_u64() } else { w }
+    let left: u64 = if tight { 0 } else { g.tex.pack_skip_pixels.to_u64() }
+    let top: u64 = if tight { 0 } else { g.tex.pack_skip_rows.to_u64() }
+    let align: u64 = if tight { 1 } else { g.tex.pack.to_u64() }
+    if left+w > wide { return error(mut g,1282) }
+    let pitch = (wide*bpp+align-1)/align*align
+    if pitch > 0xffffffff || top*pitch > 0xffffffff { return error(mut g,1281) }
+    let start = top*pitch+left*bpp
+    if w*h == 0 { return .Bytes([],0,0,0) }
+    if start+pitch*(h-1)+row > a.count.to_u64() { return error(mut g,1282) }
+    // What is outside the framebuffer is left as it was.
+    let ox = u[0].to_i32().to_i64()
+    let oy = u[1].to_i32().to_i64()
+    let x0 = std.num.max(0i64,-ox)
+    let y0 = std.num.max(0i64,-oy)
+    let x1 = std.num.min(w.to_i64(),g.target.w.to_i64()-ox)
+    let y1 = std.num.min(h.to_i64(),g.target.h.to_i64()-oy)
+    if x0 >= x1 || y0 >= y1 { return .Bytes([],0,0,0) }
+    let line = (x1-x0).to_u64()*bpp
+    let out: Vec<u8> = Vec.filled(line*(y1-y0).to_u64(),0)
+    for y in y0..y1 {
+        if late(g.deadline_ns) { break }
+        let sy = oy+y
+        for x in x0..x1 {
+            let sx = ox+x
             let at = (sy.to_u64()*g.target.w.to_u64()+sx.to_u64())*4
-            let to = y*pitch+x*n*size
+            let to = (y-y0).to_u64()*line+(x-x0).to_u64()*bpp
+            if packed {
+                let raw = g.target.fp[at].to_bits() | (g.target.fp[at+1].to_bits()<<10) | (g.target.fp[at+2].to_bits()<<20) |
+                    (g.target.fp[at+3].to_bits()<<30)
+                for k in 0..size { out[to+k] = (raw>>(8*k.to_u32())).to_u8() }
+                continue
+            }
             for j in 0..n {
                 if !floats { out[to+j] = g.target.color[at+j]; continue }
                 let v = g.target.fp[at+j]
@@ -236,47 +367,99 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
             }
         }
     }
-    .Bytes(move out)
+    .Bytes(move out,u[7].to_u64()+start+y0.to_u64()*pitch+x0.to_u64()*bpp,pitch,line)
 }
 /// `clearBuffer*`: one buffer with values of its own.
 priv fn clear_buffer(mut g: Context, name: str, a: Args) -> Reply {
     let k = a.u[0]
     let s = g.state
+    // Depth and stencil have only buffer 0.
+    if g.settings.chrome && a.u[1] != 0 && ((k == 34041 && name == "clearBufferfi") || (k == 6145 && name == "clearBufferfv") ||
+        (k == 6146 && name == "clearBufferiv")) { return error(mut g,1281) }
     if name == "clearBufferfi" {
         if k != 34041 { return error(mut g,1280) }
         s.clear_z = clamp(a.f[2])
         s.clear_s = a.u[3]
-        clear(mut g.target,s,1280)
+        clear(mut g.target,s,1280,g.deadline_ns)
         return .Void
     }
     if k == 6144 {
-        if a.u[1] != 0 { return .Void }
+        let i = a.u[1]
+        if i != 0 && !g.settings.chrome { return .Void }
+        if i >= DRAW_BUFFERS { return error(mut g,1281) }
         if a.values.len() < 4 { return error(mut g,1281) }
         let int = name != "clearBufferfv"
         for j in 0..4 { s.clear[j] = if int { as_bits(wrapped(a.values[j])) } else { a.values[j].to_f32() } }
-        if int != (g.target.format.store == 4) { return error(mut g,1282) }
-        clear(mut g.target,s,16384)
+        let given = s.clear
+        // That draw buffer alone; nothing happens when it has no image.
+        if i == 0 {
+            if g.target.skip { return .Void }
+            if int != (g.target.format.store == 4) { return error(mut g,1282) }
+            if int && g.settings.chrome {
+                let format = g.target.format
+                // Chrome also wants the signedness to match.
+                if (name == "clearBufferiv") != (format.kind == INT) { return error(mut g,1282) }
+                for j in 0u32..4 { s.clear[j] = as_bits(channel_value(given[j].to_bits(),format,j)) }
+            }
+            let more = std.mem.take(mut g.target.more)
+            clear(mut g.target,s,16384,g.deadline_ns)
+            g.target.more = move more
+        } else {
+            for n in 0..g.target.more.len() {
+                if g.target.more[n].location != i { continue }
+                if int != (g.target.more[n].format.store == 4) { return error(mut g,1282) }
+                let r = clip_rect(g.target,s)
+                let format = g.target.more[n].format
+                if int && g.settings.chrome {
+                    if (name == "clearBufferiv") != (format.kind == INT) { return error(mut g,1282) }
+                    for j in 0u32..4 { s.clear[j] = as_bits(channel_value(given[j].to_bits(),format,j)) }
+                }
+                let w = g.target.w
+                let multi = g.target.multi
+                clear_color(mut g.target.more[n].color,mut g.target.more[n].fp,format,false,s,r,w,multi,g.deadline_ns)
+            }
+        }
     } else if k == 6145 && name == "clearBufferfv" {
         if a.values.is_empty() { return error(mut g,1281) }
         s.clear_z = clamp(a.values[0].to_f32())
-        clear(mut g.target,s,256)
+        clear(mut g.target,s,256,g.deadline_ns)
     } else if k == 6146 && name == "clearBufferiv" {
         if a.values.is_empty() { return error(mut g,1281) }
         s.clear_s = wrapped(a.values[0])
-        clear(mut g.target,s,1024)
+        clear(mut g.target,s,1024,g.deadline_ns)
     } else { return error(mut g,1280) }
     .Void
 }
 pub fn execute(mut g: Context, name: str, a: Args) -> Reply {
+    if g.target.unemptied { empty_for(mut g,name,a.u[0]) }
+    g.tex.until = g.deadline_ns
+    g.tex.limit = if g.settings.chrome {
+        std.num.min(budget(true),g.room.saturating_sub(g.memory()-g.bytes))
+    } else { budget(false) }
     let read = name == "readPixels" || name.starts_with("copyTex")
     let fb = if read { g.frames.read } else { g.frames.draw }
     if fb != 0 && (read || name.starts_with("clear") && !(name is "clearColor" | "clearDepth" | "clearStencil") || name.starts_with("drawArrays") || name.starts_with("drawElements") || name == "drawRangeElements") {
         if status(g,fb) != 36053 { return error(mut g,1286) }
-        let target = target_in(mut g,fb)
+        // Multisampled framebuffers can't be read; they are resolved with a blit first.
+        if read && frame_samples(g,fb) > 0 { return error(mut g,1282) }
+        let frame = if read { read_frame(g.frames.fb[fb]) } else { framed(g.frames.fb[fb]) }
+        // A copy may write into a texture that is the depth attachment, and only colour is read.
+        if read { frame.depth = Attachment {}; frame.stencil = Attachment {} }
+        if g.settings.chrome && name.starts_with("draw") && feeds_back(g,frame) { return error(mut g,1282) }
+        let target = target_in(mut g,frame)
         let old = std.mem.replace(mut g.target,move target)
         let reply = bound(mut g,name,a)
         let updated = std.mem.replace(mut g.target,move old)
-        target_out(mut g,fb,move updated)
+        target_out(mut g,frame,move updated)
+        return move reply
+    }
+    // The drawing buffer is read resolved, or not at all after readBuffer(NONE).
+    if read && fb == 0 && (g.target.multi > 1 || !g.frames.back_read) {
+        let one = Target { w:g.target.w,h:g.target.h,format:g.target.format,opaque:g.target.opaque }
+        if g.frames.back_read { one.color = g.target.resolved.slice(0,g.target.resolved.len()) }
+        let old = std.mem.replace(mut g.target,move one)
+        let reply = bound(mut g,name,a)
+        g.target = move old
         return move reply
     }
     bound(mut g,name,a)
@@ -287,11 +470,11 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
     let k = u[0]
     if name == "getError" {
         let e = g.error
-        g.error = 0
+        g.error = if g.later.is_empty() { 0 } else { g.later.remove(0) ?? 0 }
         return .Int(e.to_i32())
     }
     if name == "isContextLost" { return .Bool(g.lost) }
-    if name == "restoreContext" { g.lost = false; g.error = 0; return .Void }
+    if name == "restoreContext" { g.lost = false; g.error = 0; g.later.clear(); return .Void }
     if g.lost { return .Null }
     match name {
         "createTransformFeedback" | "deleteTransformFeedback" | "bindTransformFeedback" |
@@ -303,18 +486,42 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             "getSamplerParameter" => return sampler_call(mut g,name,a)
         "getInternalformatParameter" => {
             if k != 36161 || u[2] != 32937 { return error(mut g,1280) }
-            return .Ints([1])
+            if !g.settings.chrome { return .Ints([1]) }
+            return match u[1] {
+                32854 | 32855 | 36194 | 32849 | 32856 | 32857 | 35907 | 33321 | 33323 | 33189 | 33190 | 36012 | 35056 |
+                    36013 | 36168 => .Ints([4])
+                33325 | 33327 | 34842 | 33326 | 33328 | 34836 | 35898 => if g.float_color { .Ints([4]) } else { error(mut g,1280) }
+                6407 | 6408 | 33329 | 33330 | 33331 | 33332 | 33333 | 33334 | 33335 | 33336 | 33337 | 33338 | 33339 | 33340 |
+                    36208 | 36214 | 36220 | 36226 | 36232 | 36238 | 36975 => .Ints([])
+                _ => error(mut g,1280)
+            }
         }
-        "loseContext" => { g.lost = true; return error(mut g,37442) }
+        "loseContext" => {
+            if g.settings.chrome { g.release() }
+            g.lost = true
+            return error(mut g,37442)
+        }
         "indices32" => g.indices32 = true
-        "compressedTexImage2D" | "compressedTexSubImage2D" | "compressedTexImage3D" | "compressedTexSubImage3D" => return error(mut g,1280)
+        "debug_info" => g.debug_info = true
+        "enableDrawBuffers" => g.draw_buffers = true
+        "compressedTexImage2D" | "compressedTexSubImage2D" | "compressedTexImage3D" | "compressedTexSubImage3D" =>
+            return compressed_call(mut g,name,a)
+        "enableCompressed" => enable_compressed(mut g,a.text)
+        "enableExtra" => enable_extra(mut g,a.text)
+        "clipControl" => return clip_control(mut g,k,u[1])
+        "polygonOffsetClamp" => { g.state.factor = f[0]; g.state.units = f[1]; g.state.offset_limit = f[2] }
         "invalidEnum" => return error(mut g,1280)
+        "invalidValue" => return error(mut g,1281)
         "invalidOperation" => return error(mut g,1282)
         "enable" | "disable" => return cap(mut g,k,name == "enable")
         "bindFramebuffer" | "bindRenderbuffer" | "createFramebuffer" | "createRenderbuffer" | "deleteFramebuffer" |
             "deleteRenderbuffer" | "renderbufferStorage" | "renderbufferStorageMultisample" | "blitFramebuffer" |
             "getRenderbufferParameter" | "getFramebufferAttachmentParameter" | "checkFramebufferStatus" |
-            "framebufferTexture2D" | "framebufferTextureLayer" | "framebufferRenderbuffer" => return frame_call(mut g,name,a)
+            "framebufferTexture2D" | "framebufferTextureLayer" | "framebufferRenderbuffer" | "drawBuffers" |
+            "readBuffer" => return frame_call(mut g,name,a)
+        // Pixel buffers aren't taken for these, and the client's memory isn't used in their place.
+        "texImage2D" | "texSubImage2D" | "texImage3D" | "texSubImage3D" if g.other[3] != 0 => return error(mut g,1282)
+        "readPixels" if g.other[2] != 0 => return error(mut g,1282)
         "bindTexture" | "activeTexture" | "createTexture" | "deleteTexture" | "generateMipmap" |
             "pixelStorei" | "texParameteri" | "texParameterf" | "getTexParameter" | "texImage2D" |
             "texSubImage2D" | "texStorage2D" | "texImage3D" | "texSubImage3D" | "texStorage3D" => return tex_call(mut g,name,a)
@@ -332,7 +539,12 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         "viewport" | "scissor" => {
             if u[2].to_i32() < 0 || u[3].to_i32() < 0 { return error(mut g,1281) }
             let r = [k.to_i32(),u[1].to_i32(),u[2].to_i32(),u[3].to_i32()]
-            if name == "viewport" { g.state.viewport = r } else { g.state.scissor = r }
+            if name == "viewport" && g.settings.chrome {
+                // Chrome holds the viewport to MAX_VIEWPORT_DIMS.
+                r[2] = std.num.min(r[2],MAX_SIZE.to_i32())
+                r[3] = std.num.min(r[3],MAX_SIZE.to_i32())
+                g.state.viewport = r
+            } else if name == "viewport" { g.state.viewport = r } else { g.state.scissor = r }
         }
         "stencilMask" | "stencilFunc" | "stencilOp" | "stencilMaskSeparate" | "stencilFuncSeparate" | "stencilOpSeparate" => {
             let separate = name.ends_with("Separate")
@@ -342,12 +554,14 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             for front in [true,false] {
                 if face != 1032 && front != (face == 1028) { continue }
                 let st = if front { g.state.front } else { g.state.back }
-                if name.starts_with("stencilMask") { st.write = u[at] & 255 }
+                // Without a Chrome profile a mask keeps the bits the buffer has.
+                let held: u32 = if g.settings.chrome { 0xffffffff } else { 255 }
+                if name.starts_with("stencilMask") { st.write = u[at] & held }
                 else if name.starts_with("stencilFunc") {
                     if u[at] < 512 || u[at] > 519 { return error(mut g,1280) }
                     st.func = u[at]
                     st.value = std.num.max(0i32,std.num.min(u[at+1].to_i32(),255)).to_u32()
-                    st.read = u[at+2] & 255
+                    st.read = u[at+2] & held
                 } else {
                     for j in 0u32..3 {
                         let op = u[at+j]
@@ -399,7 +613,7 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             if !f[0].is_finite() || f[0] <= 0.0 { return error(mut g,1281) }
             g.state.line = f[0]
         }
-        "polygonOffset" => { g.state.factor = f[0]; g.state.units = f[1] }
+        "polygonOffset" => { g.state.factor = f[0]; g.state.units = f[1]; g.state.offset_limit = 0.0 }
         "blendColor" => g.state.constant = [clamp(f[0]),clamp(f[1]),clamp(f[2]),clamp(f[3])]
         "blendFunc" | "blendFuncSeparate" => {
             let count: u32 = if name == "blendFunc" { 2 } else { 4 }
@@ -423,10 +637,16 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         }
         "clear" => {
             if (k & ~17664u32) != 0 { return error(mut g,1281) }
-            clear(mut g.target,g.state,k)
+            // Chrome refuses the whole call when a colour buffer that would be cleared holds integers.
+            if g.settings.chrome && (k & 16384) != 0 {
+                if !g.target.skip && g.target.format.store == 4 { return error(mut g,1282) }
+                for plane in g.target.more { if plane.format.store == 4 { return error(mut g,1282) } }
+            }
+            clear(mut g.target,g.state,k,g.deadline_ns)
         }
         "drawRangeElements" => {
-            if u[2] < u[1] { return error(mut g,1281) }
+            // Chrome ignores the range.
+            if u[2] < u[1] && !g.settings.chrome { return error(mut g,1281) }
             let indexed = Args { u:[k,u[3],u[4],u[5],0,0,0,0,0,0,0,0] }
             return draw_call(mut g,"drawElements",indexed)
         }
@@ -435,13 +655,13 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         "copyTexSubImage2D" => return copy_image(mut g,a,true,false)
         "copyTexSubImage3D" => return copy_image(mut g,a,true,true)
         "copyBufferSubData" | "getBufferSubData" => return copy_buffer(mut g,a,name == "getBufferSubData")
-        "readPixels" => return read_pixels(mut g,a)
+        "readPixels" => return read_pixels(mut g,a,false)
         _ => {
             if name.starts_with("vertexAttrib") { return attrib_call(mut g,name,a) }
             if name.starts_with("uniform") && a.id[0] != 0 {
                 if a.parent != g.program { return error(mut g,1282) }
                 if name.starts_with("uniformMatrix") && u[1] != 0 && !g.settings.two { return error(mut g,1281) }
-                let e = uniform(mut g.programs[g.program],a.id[0],a.values,uniform_family(name),uniform_size(name))
+                let e = uniform(mut g.programs[g.program],a.id[0],a.values,uniform_family(name),uniform_size(name),unit_count(g.settings.chrome))
                 if e != 0 { return error(mut g,e) }
             }
         }

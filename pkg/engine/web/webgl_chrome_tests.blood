@@ -1,0 +1,909 @@
+/// What WebGL answers as Chrome does with a Chrome profile. The figures are Chrome 159's on SwiftShader.
+namespace web
+
+priv const SETUP: str = """
+function gl(kind, o) { return document.createElement('canvas').getContext(kind, o) }
+function ask(g, names) { return names.split(' ').map(n => { const v = g.getParameter(g[n]); return ArrayBuffer.isView(v) ? Array.from(v).join(',') : String(v) }).join('|') }
+"""
+
+test "limits and names are Chrome's with a Chrome profile" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "ask(gl('webgl'), 'VENDOR RENDERER VERSION SHADING_LANGUAGE_VERSION ALIASED_POINT_SIZE_RANGE STENCIL_VALUE_MASK STENCIL_WRITEMASK MAX_TEXTURE_SIZE MAX_VIEWPORT_DIMS SUBPIXEL_BITS MAX_VERTEX_UNIFORM_VECTORS MAX_VARYING_VECTORS MAX_COMBINED_TEXTURE_IMAGE_UNITS MAX_VERTEX_TEXTURE_IMAGE_UNITS MAX_TEXTURE_IMAGE_UNITS MAX_FRAGMENT_UNIFORM_VECTORS MAX_CUBE_MAP_TEXTURE_SIZE MAX_RENDERBUFFER_SIZE')", "WebKit|WebKit WebGL|WebGL 1.0 (OpenGL ES 2.0 Chromium)|WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)|1,1023|4294967295|4294967295|8192|8192,8192|4|4096|31|64|32|32|4096|16384|8192")? == true
+    assert canvas_gives(mut rt, "ask(gl('webgl2'), 'VENDOR RENDERER VERSION SHADING_LANGUAGE_VERSION ALIASED_POINT_SIZE_RANGE STENCIL_VALUE_MASK STENCIL_WRITEMASK MAX_TEXTURE_SIZE MAX_VIEWPORT_DIMS SUBPIXEL_BITS MAX_VERTEX_UNIFORM_VECTORS MAX_VARYING_VECTORS MAX_COMBINED_TEXTURE_IMAGE_UNITS MAX_VERTEX_TEXTURE_IMAGE_UNITS MAX_TEXTURE_IMAGE_UNITS MAX_FRAGMENT_UNIFORM_VECTORS MAX_CUBE_MAP_TEXTURE_SIZE MAX_RENDERBUFFER_SIZE MAX_3D_TEXTURE_SIZE MAX_ELEMENTS_VERTICES MAX_TEXTURE_LOD_BIAS MAX_FRAGMENT_UNIFORM_COMPONENTS MAX_ARRAY_TEXTURE_LAYERS MAX_VARYING_COMPONENTS MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS MAX_VERTEX_UNIFORM_BLOCKS MAX_COMBINED_UNIFORM_BLOCKS MAX_UNIFORM_BUFFER_BINDINGS MAX_UNIFORM_BLOCK_SIZE MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS MAX_VERTEX_OUTPUT_COMPONENTS MAX_SERVER_WAIT_TIMEOUT MAX_ELEMENT_INDEX MAX_CLIENT_WAIT_TIMEOUT_WEBGL')", "WebKit|WebKit WebGL|WebGL 2.0 (OpenGL ES 3.0 Chromium)|WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)|1,1023|4294967295|4294967295|8192|8192,8192|4|4096|31|64|32|32|4096|16384|8192|2048|2147483647|15|16384|2048|124|128|14|60|72|65536|245760|128|0|1073741823|0")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl2'), e = g.getExtension('WEBGL_debug_renderer_info'); ask(g, 'MAX_3D_TEXTURE_SIZE') + '|' + g.getParameter(e.UNMASKED_VENDOR_WEBGL) + '|' + g.getParameter(e.UNMASKED_RENDERER_WEBGL)",
+        "2048|Google Inc. (Google)|ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)")? == true
+}
+
+test "without a profile WebGL names itself" {
+    let rt = canvas_lab("")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "ask(gl('webgl'), 'VENDOR RENDERER')", "Blood Browser|Blood software rasterizer")? == true
+}
+
+priv const PLAIN_EXTENSIONS: str = "WEBGL_debug_renderer_info,WEBGL_lose_context,OES_element_index_uint,OES_standard_derivatives,OES_vertex_array_object,ANGLE_instanced_arrays,OES_texture_float,OES_texture_half_float,OES_texture_half_float_linear,WEBGL_color_buffer_float,WEBGL_depth_texture,EXT_blend_minmax,EXT_frag_depth,OES_texture_float_linear,EXT_color_buffer_half_float,EXT_float_blend"
+
+test "without a profile WebGL limits, extensions and attributes are this browser's own" {
+    let rt = canvas_lab("")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "ask(gl('webgl'), 'MAX_TEXTURE_SIZE MAX_RENDERBUFFER_SIZE MAX_CUBE_MAP_TEXTURE_SIZE MAX_VERTEX_UNIFORM_VECTORS MAX_VARYING_VECTORS MAX_COMBINED_TEXTURE_IMAGE_UNITS MAX_TEXTURE_IMAGE_UNITS ALIASED_POINT_SIZE_RANGE SAMPLES RED_BITS STENCIL_VALUE_MASK STENCIL_WRITEMASK') + '|' + gl('webgl').getError()",
+        "4096|4096|2048|256|16|32|16|1,64|0|8|255|255|0")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl'), f = g.getShaderPrecisionFormat(g.FRAGMENT_SHADER, g.MEDIUM_FLOAT); [f.rangeMin, f.rangeMax, f.precision].join()", "127,127,23")? == true
+    assert canvas_gives(mut rt, "gl('webgl').getSupportedExtensions().join()", PLAIN_EXTENSIONS)? == true
+    assert canvas_gives(mut rt, "Object.keys(gl('webgl', { powerPreference: 'x' }).getContextAttributes()).join()",
+        "alpha,depth,stencil,premultipliedAlpha,preserveDrawingBuffer,antialias,desynchronized,failIfMajorPerformanceCaveat,xrCompatible,powerPreference")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl2'); g.drawingBufferColorSpace = 'display-p3'; g.drawingBufferColorSpace + ' ' + g.getParameter(g.MAX_SAMPLES) + ' ' + g.getInternalformatParameter(g.RENDERBUFFER, g.RGBA8, g.SAMPLES) + ' ' + typeof WebGLContextEvent + ' ' + typeof WebGLBuffer",
+        "display-p3 1 1 undefined undefined")? == true
+}
+
+test "unmasked names and WebGL 2 limits are invalid where Chrome says so" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "var g = gl('webgl'); [g.getParameter(0x9246), g.getError(), g.getParameter(0x8073), g.getError()].join()", ",1280,,1280")? == true
+}
+
+test "precision formats are Chrome's" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "var g = gl('webgl'); ['LOW_FLOAT','MEDIUM_FLOAT','HIGH_FLOAT','LOW_INT','MEDIUM_INT','HIGH_INT'].map(n => { const f = g.getShaderPrecisionFormat(g.FRAGMENT_SHADER, g[n]); return [f.rangeMin, f.rangeMax, f.precision] }).join(' ')",
+        "15,15,10 15,15,10 127,127,23 15,14,0 15,14,0 31,30,0")? == true
+}
+
+test "context attributes are read and reported as Chrome does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "var seen = [], o = {}; for (const k of ['xrCompatible','stencil','preserveDrawingBuffer','premultipliedAlpha','powerPreference','failIfMajorPerformanceCaveat','desynchronized','depth','antialias','alpha']) Object.defineProperty(o, k, { get() { seen.push(k); return k === 'powerPreference' ? 'low-power' : undefined } }); var a = gl('webgl', o).getContextAttributes(); Object.keys(a).join() + ' ' + (seen.join() === Object.keys(a).join()) + ' ' + a.powerPreference + ' ' + a.depth + a.stencil",
+        "alpha,antialias,depth,desynchronized,failIfMajorPerformanceCaveat,powerPreference,premultipliedAlpha,preserveDrawingBuffer,stencil,xrCompatible true low-power truefalse")? == true
+    assert canvas_gives(mut rt, "try { gl('webgl', { powerPreference: 'x' }) } catch (e) { e.name }", "TypeError")? == true
+}
+
+test "shaders link at Chrome's limits and no further" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, LINK)?
+    assert canvas_gives(mut rt, "[[31,'vec4'],[32,'vec4'],[31,'vec3'],[32,'vec3'],[62,'vec2'],[124,'float']].map(([n, t]) => linked(`out $${t} v[$${n}];`, `in $${t} v[$${n}];`, `for (int k = 0; k < $${n}; k++) v[k] = $${t}(1);`, `for (int k = 0; k < $${n}; k++) o += vec4(v[k]$${t === 'float' ? '' : '.x'});`)).join()",
+        "true,false,true,false,false,false")? == true
+    assert canvas_gives(mut rt, "[[4096,'vec4'],[4097,'vec4'],[4096,'float'],[4096,'vec2']].map(([n, t]) => linked(`uniform $${t} u[$${n}];`, '', `int i = gl_VertexID; gl_Position = vec4(u[i]$${t === 'float' ? '' : '.x'});`, '')).join()",
+        "true,false,true,true")? == true
+    assert canvas_gives(mut rt, "[32,33].map(n => linked('', `uniform sampler2D s[$${n}];`, '', Array.from({length: n}, (_, k) => `o += texture(s[$${k}], vec2(0));`).join(''))).join()",
+        "true,false")? == true
+}
+
+test "large uniform and varying arrays draw" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, LINK)?
+    assert canvas_gives(mut rt, "var p = program(`uniform vec4 u[4096]; out vec4 v[31];`, `in vec4 v[31];`, `for (int k = 0; k < 31; k++) v[k] = u[4095 - k]; vec2 c = vec2(gl_VertexID % 2, gl_VertexID / 2) * 4.0 - 1.0; gl_Position = vec4(c, 0, 1);`, `o = v[30];`); g.useProgram(p); g.uniform4f(g.getUniformLocation(p, 'u[4065]'), 0, 1, 0, 1); g.drawArrays(g.TRIANGLES, 0, 3); var px = new Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); px.join() + ' ' + g.getError()",
+        "0,255,0,255 0")? == true
+}
+
+priv const LINK: str = """
+var g = document.createElement('canvas').getContext('webgl2');
+function program(vd, fd, vb, fb) {
+    const p = g.createProgram(), head = '#version 300 es\\n';
+    for (const [type, source] of [[g.VERTEX_SHADER, head + vd + '\\nvoid main(){' + vb + '}'],
+        [g.FRAGMENT_SHADER, head + 'precision highp float; out vec4 o;' + fd + '\\nvoid main(){' + fb + '}']]) {
+        const s = g.createShader(type); g.shaderSource(s, source); g.compileShader(s); g.attachShader(p, s);
+    }
+    g.linkProgram(p);
+    return p;
+}
+function linked(vd, fd, vb, fb) { return g.getProgramParameter(program(vd, fd, vb, fb), g.LINK_STATUS) }
+"""
+
+priv const DRAW: str = """
+function ctx(kind, a) { const c = document.createElement('canvas'); c.width = 8; c.height = 8; return c.getContext(kind, a) }
+function prog(g, vs, fs) {
+    const p = g.createProgram();
+    for (const [t, s] of [[g.VERTEX_SHADER, vs], [g.FRAGMENT_SHADER, fs]]) {
+        const sh = g.createShader(t); g.shaderSource(sh, s); g.compileShader(sh);
+        if (!g.getShaderParameter(sh, g.COMPILE_STATUS)) throw g.getShaderInfoLog(sh);
+        g.attachShader(p, sh);
+    }
+    g.linkProgram(p);
+    if (!g.getProgramParameter(p, g.LINK_STATUS)) throw g.getProgramInfoLog(p);
+    g.useProgram(p); return p;
+}
+function shape(g, points) {
+    const p = prog(g, 'attribute vec2 p;void main(){gl_Position=vec4(p,0,1);gl_PointSize=1.0;}', 'precision mediump float;void main(){gl_FragColor=vec4(1,0,0,1);}');
+    const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, new Float32Array(points), g.STATIC_DRAW);
+    g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+}
+function read(g, x, y) { const px = new Uint8Array(4); g.readPixels(x, y, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); return px.join() }
+function reds(g) {
+    const px = new Uint8Array(256); g.readPixels(0, 0, 8, 8, g.RGBA, g.UNSIGNED_BYTE, px);
+    return [...Array(8).keys()].map(y => [...Array(8).keys()].map(x => px[(y * 8 + x) * 4]).join(' ')).join('/');
+}
+const TRIANGLE = [-1, -1, 1, -0.3, -1, 0.6];
+const SMOOTH = '192 128 0 0 0 0 0 0/255 255 255 192 128 0 0 0/255 255 255 255 255 255 128 128/255 255 255 255 255 192 128 0/255 255 255 192 64 0 0 0/255 192 64 0 0 0 0 0/64 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0';
+function draw(kind, attributes, points, mode) { const g = ctx(kind, attributes); shape(g, points); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g[mode], 0, points.length / 2); return reds(g) }
+"""
+
+test "antialiased drawing covers pixels as Chrome's does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, DRAW)?
+    assert canvas_gives(mut rt, "String(draw('webgl', {}, TRIANGLE, 'TRIANGLES') === SMOOTH && draw('webgl2', {}, TRIANGLE, 'TRIANGLES') === SMOOTH)", "true")? == true
+    assert canvas_gives(mut rt, "draw('webgl', { antialias: false }, TRIANGLE, 'TRIANGLES')",
+        "255 0 0 0 0 0 0 0/255 255 255 255 0 0 0 0/255 255 255 255 255 255 255 0/255 255 255 255 255 255 0 0/255 255 255 255 0 0 0 0/255 255 0 0 0 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0")? == true
+    assert canvas_gives(mut rt, "draw('webgl', {}, [-1, -0.7, 1, 0.45], 'LINES')",
+        "0 0 0 0 0 0 0 0/255 128 0 0 0 0 0 0/0 128 255 128 0 0 0 0/0 0 128 128 128 128 0 0/0 0 0 0 128 255 128 0/0 0 0 0 0 0 128 255/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0")? == true
+    assert canvas_gives(mut rt, "draw('webgl', {}, [0.1, 0.1], 'POINTS')",
+        "0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 64 0 0 0/0 0 0 64 128 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0")? == true
+    assert canvas_gives(mut rt, "var g = ctx('webgl'); [g.getContextAttributes().antialias, g.getParameter(g.SAMPLES), g.getParameter(g.SAMPLE_BUFFERS), ctx('webgl', { antialias: false }).getContextAttributes().antialias].join()",
+        "true,4,1,false")? == true
+}
+
+test "multisampled renderbuffers are resolved as Chrome's are" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, DRAW)?
+    assert canvas_gives(mut rt, "var g = ctx('webgl2'); [[0,'RGBA8'],[1,'RGBA8'],[4,'RGBA8'],[5,'RGBA8'],[4,'RGBA8UI'],[4,'DEPTH24_STENCIL8']].map(([s, f]) => { g.bindRenderbuffer(g.RENDERBUFFER, g.createRenderbuffer()); g.renderbufferStorageMultisample(g.RENDERBUFFER, s, g[f], 4, 4); return g.getRenderbufferParameter(g.RENDERBUFFER, g.RENDERBUFFER_SAMPLES) + ':' + g.getError() }).join()",
+        "0:0,4:0,4:0,0:1282,0:1282,4:0")? == true
+    assert canvas_gives(mut rt, """
+        var g = ctx('webgl2'), out = [];
+        function target(samples) {
+            const r = g.createRenderbuffer(), f = g.createFramebuffer();
+            g.bindRenderbuffer(g.RENDERBUFFER, r); g.renderbufferStorageMultisample(g.RENDERBUFFER, samples, g.RGBA8, 8, 8);
+            g.bindFramebuffer(g.FRAMEBUFFER, f); g.framebufferRenderbuffer(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.RENDERBUFFER, r);
+            return f;
+        }
+        const many = target(4);
+        out.push(g.checkFramebufferStatus(g.FRAMEBUFFER), g.getParameter(g.SAMPLES), g.getParameter(g.SAMPLE_BUFFERS));
+        shape(g, TRIANGLE); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g.TRIANGLES, 0, 3);
+        read(g, 0, 0); out.push(g.getError());
+        const one = target(0);
+        g.bindFramebuffer(g.READ_FRAMEBUFFER, many);
+        g.blitFramebuffer(0, 0, 8, 8, 0, 0, 4, 4, g.COLOR_BUFFER_BIT, g.NEAREST); out.push(g.getError());
+        g.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, g.COLOR_BUFFER_BIT, g.NEAREST); out.push(g.getError());
+        g.bindFramebuffer(g.READ_FRAMEBUFFER, one); out.push(reds(g) === SMOOTH);
+        g.bindFramebuffer(g.DRAW_FRAMEBUFFER, null);
+        g.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, g.COLOR_BUFFER_BIT, g.NEAREST); out.push(g.getError());
+        out.join()
+        """, "36053,4,1,1282,1282,0,true,1282")? == true
+    assert canvas_gives(mut rt, "var g = ctx('webgl2'); ['RGBA4','RGB5_A1','RGB565','RGB8','RGBA8','RGB10_A2','SRGB8_ALPHA8','R8','RG8','R16F','RGB16F','DEPTH_COMPONENT16','DEPTH32F_STENCIL8','STENCIL_INDEX8','RGB','RGBA','LUMINANCE','R8UI','RGBA32I','SRGB8','DEPTH_STENCIL'].map(n => { const v = g.getInternalformatParameter(g.RENDERBUFFER, g[n], g.SAMPLES); return v === null ? 'e' + g.getError() : Array.from(v).join() }).join('|') + ' ' + (g.getExtension('EXT_color_buffer_float'), g.getInternalformatParameter(g.RENDERBUFFER, g.RGBA32F, g.SAMPLES)[0])",
+        "4|4|4|4|4|4|4|4|4|e1280|e1280|4|4|4|||e1280|||e1280|e1280 4")? == true
+}
+
+test "WEBGL_draw_buffers draws as Chrome's does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, DRAW)?
+    assert canvas_gives(mut rt, """
+        var g = ctx('webgl'), out = [];
+        out.push(g.getParameter(0x8824), g.getError());
+        const e = g.getExtension('WEBGL_draw_buffers');
+        out.push(Object.keys(e).length, String(e), Object.getOwnPropertyNames(Object.getPrototypeOf(e)).length, e.constructor.name);
+        out.push(g.getParameter(e.MAX_DRAW_BUFFERS_WEBGL), g.getParameter(e.DRAW_BUFFER0_WEBGL));
+        e.drawBuffersWEBGL([g.NONE]); out.push(g.getParameter(e.DRAW_BUFFER0_WEBGL), g.getError());
+        for (const list of [[g.COLOR_ATTACHMENT0], [g.BACK, g.NONE], [], [g.BACK]]) { e.drawBuffersWEBGL(list); out.push(g.getError()) }
+        const f = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, f);
+        const images = [0, 1].map(i => {
+            const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+            g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 8, 8, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+            g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0 + i, g.TEXTURE_2D, t, 0);
+            return t;
+        });
+        out.push(g.checkFramebufferStatus(g.FRAMEBUFFER));
+        for (const list of [[g.BACK], [g.NONE, g.COLOR_ATTACHMENT0], [g.COLOR_ATTACHMENT0, g.COLOR_ATTACHMENT0 + 1]]) { e.drawBuffersWEBGL(list); out.push(g.getError()) }
+        out.push(g.getParameter(e.DRAW_BUFFER0_WEBGL), g.getParameter(e.DRAW_BUFFER1_WEBGL), g.getParameter(e.DRAW_BUFFER2_WEBGL));
+        const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+        g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+        const vs = 'attribute vec2 p;void main(){gl_Position=vec4(p,0,1);}';
+        prog(g, vs, '#extension GL_EXT_draw_buffers : require\\nprecision mediump float;void main(){gl_FragData[0]=vec4(1,0,0,1);gl_FragData[1]=vec4(0,1,0,1);int n=gl_MaxDrawBuffers;}');
+        g.drawArrays(g.TRIANGLES, 0, 3); out.push(g.getError(), read(g, 0, 0));
+        const attach = (at, t) => g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0 + at, g.TEXTURE_2D, t, 0);
+        attach(0, images[1]); attach(1, null); out.push(read(g, 0, 0));
+        prog(g, vs, 'precision mediump float;void main(){gl_FragColor=vec4(0,0,1,1);}');
+        attach(0, images[0]); attach(1, images[1]); g.drawArrays(g.TRIANGLES, 0, 3); out.push(g.getError(), read(g, 0, 0));
+        out.join(' ')
+        """, " 1280 0 [object WebGLDrawBuffers] 35 Object 6 1029 0 0 1282 1282 1282 0 36053 1282 1282 0 36064 36065 0 0 255,0,0,255 0,255,0,255 1282 255,0,0,255")? == true
+}
+
+test "WebGL 2 draws to several buffers as Chrome does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, DRAW)?
+    assert canvas_gives(mut rt, """
+        var g = ctx('webgl2'), out = [];
+        const f = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, f);
+        for (const i of [0, 1, 2]) {
+            const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); g.texStorage2D(g.TEXTURE_2D, 1, g.RGBA8, 8, 8);
+            g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0 + i, g.TEXTURE_2D, t, 0);
+        }
+        const all = [g.COLOR_ATTACHMENT0, g.COLOR_ATTACHMENT1, g.COLOR_ATTACHMENT2];
+        const each = () => all.map(a => { g.readBuffer(a); return read(g, 0, 0) });
+        g.drawBuffers([all[0], g.NONE, all[2]]); out.push(g.getError());
+        g.clearColor(1, 1, 0, 1); g.clear(g.COLOR_BUFFER_BIT);
+        g.clearBufferfv(g.COLOR, 2, [0, 1, 1, 1]); out.push(g.getError());
+        g.clearBufferfv(g.COLOR, 6, [0, 1, 1, 1]); out.push(g.getError());
+        g.clearBufferfv(g.COLOR, 1, [1, 1, 1, 1]); out.push(g.getError(), ...each());
+        g.readBuffer(g.BACK); out.push(g.getError());
+        g.bindFramebuffer(g.FRAMEBUFFER, null);
+        for (const list of [[g.COLOR_ATTACHMENT0], [], [g.NONE]]) { g.drawBuffers(list); out.push(g.getError(), g.getParameter(g.DRAW_BUFFER0)) }
+        g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT); out.push(read(g, 0, 0));
+        g.bindFramebuffer(g.FRAMEBUFFER, f); g.readBuffer(all[0]); g.drawBuffers(all);
+        const vs = '#version 300 es\\nvoid main(){gl_Position=vec4(vec2(gl_VertexID%2,gl_VertexID/2)*4.0-1.0,0,1);}';
+        const p = prog(g, vs, '#version 300 es\\nprecision mediump float;layout(location=0) out vec4 a;layout(location=2) out vec4 c;void main(){a=vec4(1,0,0,1);c=vec4(0,0,1,1);}');
+        g.drawArrays(g.TRIANGLES, 0, 3); out.push(g.getError());
+        const q = prog(g, vs, '#version 300 es\\nprecision mediump float;out vec4 o[3];void main(){o[0]=vec4(1,0,1,1);o[1]=vec4(1,1,1,1);o[2]=vec4(.5,0,0,1);}');
+        g.drawArrays(g.TRIANGLES, 0, 3); out.push(g.getError(), ...each());
+        out.push(g.getFragDataLocation(p, 'a'), g.getFragDataLocation(p, 'c'), g.getFragDataLocation(q, 'o'), g.getFragDataLocation(q, 'o[2]'));
+        out.join(' ')
+        """, "0 0 1281 0 255,255,0,255 0,0,0,0 0,255,255,255 1282 1282 1029 1282 1029 0 0 0,0,0,0 1282 0 255,0,255,255 255,255,255,255 128,0,0,255 0 2 0 2")? == true
+}
+
+test "WebGL's names and members are Chrome's" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "String('Object Buffer Shader Program UniformLocation VertexArrayObject Texture Framebuffer Renderbuffer RenderingContext ActiveInfo ShaderPrecisionFormat Query Sampler Sync TransformFeedback ContextEvent'.split(' ').every(n => { const d = Object.getOwnPropertyDescriptor(window, n === 'RenderingContext' ? 'WebGLRenderingContext' : 'WebGL' + n); return typeof d.value === 'function' && d.writable && d.configurable && !d.enumerable }))", "true")? == true
+    assert canvas_gives(mut rt, "['Buffer','Renderbuffer','Query','TransformFeedback','UniformLocation','ActiveInfo'].map(n => Object.getPrototypeOf(window['WebGL' + n]) === WebGLObject).join()", "true,true,true,true,false,false")? == true
+    assert canvas_gives(mut rt, "var a = Object.getOwnPropertyNames(WebGLRenderingContext.prototype), b = Object.getOwnPropertyNames(WebGL2RenderingContext.prototype); [a.length, b.length, a.slice(0, 6).join(' '), a.slice(-4).join(' '), b.slice(-2).join(' ')].join()",
+        "441,790,canvas drawingBufferWidth drawingBufferHeight drawingBufferColorSpace unpackColorSpace DEPTH_BUFFER_BIT,drawingBufferFormat RGB8 RGBA8 constructor,drawingBufferFormat constructor")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl2'), d = Object.getOwnPropertyDescriptor(WebGL2RenderingContext.prototype, 'drawingBufferColorSpace'); g.drawingBufferColorSpace = 'nonsense'; g.unpackColorSpace = 'nonsense'; [Object.keys(g).length, d.enumerable, d.configurable, d.get.name, d.set.name, g.drawingBufferColorSpace, g.unpackColorSpace, g.drawingBufferFormat, g.drawingBufferWidth, g.TIMEOUT_IGNORED, WebGL2RenderingContext.TIMEOUT_IGNORED, WebGLRenderingContext.RGB8].join()",
+        "0,true,true,get drawingBufferColorSpace,set drawingBufferColorSpace,srgb,srgb,32856,300,-1,-1,32849")? == true
+    assert canvas_gives(mut rt, "var f = g.getShaderPrecisionFormat(g.VERTEX_SHADER, g.HIGH_FLOAT); [Object.keys(f).length, f instanceof WebGLShaderPrecisionFormat, f.rangeMin, f.rangeMax, f.precision, Object.getOwnPropertyNames(WebGLShaderPrecisionFormat.prototype).join(' '), Object.getOwnPropertyNames(WebGLActiveInfo.prototype).join(' ')].join()",
+        "0,true,127,127,23,rangeMin rangeMax precision constructor,size type name constructor")? == true
+}
+
+test "context loss is told with WebGLContextEvents" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, "var c = document.createElement('canvas'), g = c.getContext('webgl'), seen = [], lose = g.getExtension('WEBGL_lose_context'); for (const t of ['webglcontextlost', 'webglcontextrestored']) c.addEventListener(t, e => { seen.push(e.type, e instanceof WebGLContextEvent, e.cancelable, e.bubbles, e.isTrusted, JSON.stringify(e.statusMessage)); e.preventDefault() }); lose.loseContext()")?
+    rt.run_jobs()?
+    let _ = win_eval(mut rt, "lose.restoreContext()")?
+    rt.run_jobs()?
+    assert canvas_gives(mut rt, "seen.join()", "webglcontextlost,true,true,false,true,\"\",webglcontextrestored,true,true,false,true,\"\"")? == true
+    assert canvas_gives(mut rt, "var e = new WebGLContextEvent('x', { statusMessage: 'y' }); [e.statusMessage, e instanceof Event, e.cancelable].join()", "y,true,false")? == true
+}
+
+test "compressed textures decode as Chrome's do" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, """
+var out = {};
+function run(kind) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext(kind, {antialias:false, alpha:true, premultipliedAlpha:false});
+  const r = out[kind] = {};
+  const sh = (t, s) => { const x = g.createShader(t); g.shaderSource(x, s); g.compileShader(x); return x; };
+  const p = g.createProgram();
+  g.attachShader(p, sh(g.VERTEX_SHADER, 'attribute vec2 a; varying vec2 v; void main(){ v = a*0.5+0.5; gl_Position = vec4(a,0.,1.); }'));
+  g.attachShader(p, sh(g.FRAGMENT_SHADER, 'precision highp float; uniform sampler2D s; uniform vec2 m; varying vec2 v; void main(){ gl_FragColor = texture2D(s, v)*m.x+m.y; }'));
+  g.linkProgram(p); g.useProgram(p);
+  const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), g.STATIC_DRAW);
+  g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+  r.before = Array.from(g.getParameter(g.COMPRESSED_TEXTURE_FORMATS));
+  const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+  g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 4, 4, 0, new Uint8Array(8)); r.noext = g.getError();
+  for (const e of ['WEBGL_compressed_texture_s3tc','WEBGL_compressed_texture_s3tc_srgb','EXT_texture_compression_rgtc','WEBGL_compressed_texture_etc','WEBGL_compressed_texture_etc1']) g.getExtension(e);
+  r.after = Array.from(g.getParameter(g.COMPRESSED_TEXTURE_FORMATS));
+  let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >> 16) & 255; };
+  const size = {33776:8,33777:8,33778:16,33779:16,35916:8,35917:8,35918:16,35919:16,36283:8,36284:8,36285:16,36286:16,36196:8,37488:8,37489:8,37490:16,37491:16,37492:8,37493:8,37494:8,37495:8,37496:16,37497:16};
+  r.f = {};
+  for (const f of r.after) {
+    const n = 16*16*size[f]; const d = new Uint8Array(n); seed = f; for (let i = 0; i < n; i++) d[i] = rnd();
+    const tex = g.createTexture(); g.bindTexture(g.TEXTURE_2D, tex);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST);
+    g.compressedTexImage2D(g.TEXTURE_2D, 0, f, 64, 64, 0, d);
+    const e = g.getError();
+    const signed = [36284,36286,37489,37491].includes(f);
+    const px = new Uint8Array(64*64*4);
+    g.uniform2f(g.getUniformLocation(p,'m'), signed ? 0.5 : 1, signed ? 0.5 : 0);
+    g.drawArrays(g.TRIANGLES, 0, 3); g.readPixels(0,0,64,64,g.RGBA,g.UNSIGNED_BYTE,px);
+    let h = 2166136261; for (const x of px) h = Math.imul(h ^ x, 16777619) >>> 0;
+    r.f[f] = [e, g.getError(), h];
+  }
+  // errors
+  const t2 = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t2);
+  const E = r.err = {};
+  const tryIt = (name, fn) => { fn(); E[name] = g.getError(); };
+  tryIt('short', () => g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 4, 4, 0, new Uint8Array(7)));
+  tryIt('long', () => g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 4, 4, 0, new Uint8Array(9)));
+  tryIt('dxt5x5', () => g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 5, 5, 0, new Uint8Array(32)));
+  tryIt('dxt2x2l0', () => g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 2, 2, 0, new Uint8Array(8)));
+  tryIt('dxt2x2l1', () => g.compressedTexImage2D(g.TEXTURE_2D, 1, 33776, 2, 2, 0, new Uint8Array(8)));
+  tryIt('etc5x5', () => g.compressedTexImage2D(g.TEXTURE_2D, 0, 37492, 5, 5, 0, new Uint8Array(32)));
+  tryIt('border', () => g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 4, 4, 1, new Uint8Array(8)));
+  tryIt('teximg', () => g.texImage2D(g.TEXTURE_2D, 0, 33776, 4, 4, 0, g.RGBA, g.UNSIGNED_BYTE, null));
+  g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 8, 8, 0, new Uint8Array(32)); g.getError();
+  tryIt('sub_ok', () => g.compressedTexSubImage2D(g.TEXTURE_2D, 0, 4, 4, 4, 4, 33776, new Uint8Array(8)));
+  tryIt('sub_off', () => g.compressedTexSubImage2D(g.TEXTURE_2D, 0, 2, 0, 4, 4, 33776, new Uint8Array(8)));
+  tryIt('sub_fmt', () => g.compressedTexSubImage2D(g.TEXTURE_2D, 0, 0, 0, 4, 4, 33779, new Uint8Array(16)));
+  tryIt('texsub', () => g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, 4, 4, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(64)));
+  tryIt('genmip', () => g.generateMipmap(g.TEXTURE_2D));
+  tryIt('copysub', () => g.copyTexSubImage2D(g.TEXTURE_2D, 0, 0, 0, 0, 0, 4, 4));
+  const fb = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, fb);
+  g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t2, 0); E.fbstatus = g.checkFramebufferStatus(g.FRAMEBUFFER);
+  g.bindFramebuffer(g.FRAMEBUFFER, null); g.getError();
+  if (g.texStorage2D) {
+    const t3 = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t3);
+    tryIt('storage', () => g.texStorage2D(g.TEXTURE_2D, 4, 33779, 16, 16));
+    tryIt('storage_sub', () => g.compressedTexSubImage2D(g.TEXTURE_2D, 0, 0, 0, 16, 16, 33779, new Uint8Array(256)));
+    tryIt('storage_offset', () => g.compressedTexSubImage2D(g.TEXTURE_2D, 0, 0, 0, 4, 4, 33779, new Uint8Array(64), 16, 16));
+    const t4 = g.createTexture(); g.bindTexture(g.TEXTURE_2D_ARRAY, t4);
+    tryIt('arr', () => g.compressedTexImage3D(g.TEXTURE_2D_ARRAY, 0, 37496, 4, 4, 2, 0, new Uint8Array(32)));
+    const t5 = g.createTexture(); g.bindTexture(g.TEXTURE_3D, t5);
+    tryIt('d3', () => g.compressedTexImage3D(g.TEXTURE_3D, 0, 33776, 4, 4, 1, 0, new Uint8Array(8)));
+    tryIt('d3etc', () => g.compressedTexImage3D(g.TEXTURE_3D, 0, 37492, 4, 4, 1, 0, new Uint8Array(8)));
+  }
+}
+
+run('webgl2'); var r = out.webgl2;
+""")?
+    assert canvas_gives(mut rt, "[r.before.join(), [r.noext, Object.values(r.f).reduce((n, x) => n + x[0] + x[1], 0)].join(), r.after.join(), Object.values(r.f).map(x => x[2]).join(' ')].join('|')",
+        "|1280,0|33776,33777,33778,33779,35916,35917,35918,35919,36283,36284,36285,36286,37488,37489,37492,37493,37494,37495,37490,37491,37496,37497,36196|1400063343 1407584170 2282810011 1926703833 803783684 1386227165 3441005199 1672174536 2933321807 4246784120 4290581138 3913383744 1855261149 3840915678 2000881163 3594308341 2792626334 824359903 3841656033 3999431728 3620953561 2137873462 410350008")? == true
+    assert canvas_gives(mut rt, "['short', 'long', 'dxt5x5', 'dxt2x2l0', 'dxt2x2l1', 'etc5x5', 'border', 'teximg', 'sub_ok', 'sub_off', 'sub_fmt', 'texsub', 'genmip', 'copysub', 'fbstatus', 'storage', 'storage_sub', 'storage_offset', 'arr', 'd3', 'd3etc'].map(k => r.err[k]).join()", "1281,1281,1282,1282,0,0,1281,1282,0,1282,1282,1282,1282,1282,36054,0,0,0,0,1282,1282")? == true
+}
+
+test "compressed uploads fail as Chrome's do" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, """
+var c = document.createElement('canvas'), g = c.getContext('webgl2'); ['WEBGL_compressed_texture_s3tc','EXT_texture_compression_rgtc','WEBGL_compressed_texture_etc','WEBGL_compressed_texture_etc1'].forEach(x => g.getExtension(x));
+var E = []; var tryIt = fn => { try { fn(); E.push(g.getError()); } catch (x) { E.push(x.name); } };
+var tex = k => { const t = g.createTexture(); g.bindTexture(k || g.TEXTURE_2D, t); return t; };
+var img = (f, w, h, data, ...r) => g.compressedTexImage2D(g.TEXTURE_2D, 0, f, w, h, 0, data, ...r);
+var sub = (f, x, y, w, h, n, level) => g.compressedTexSubImage2D(g.TEXTURE_2D, level || 0, x, y, w, h, f, new Uint8Array(n));
+tex(); tryIt(() => img(36196, 8, 8, new Uint8Array(32))); tryIt(() => sub(36196, 0, 0, 4, 4, 8));
+img(37492, 10, 10, new Uint8Array(72)); g.getError(); tryIt(() => sub(37492, 8, 8, 2, 2, 8)); tryIt(() => sub(37492, 0, 0, 2, 2, 8));
+img(33776, 8, 8, new Uint8Array(32)); g.getError(); tryIt(() => sub(33776, 8, 0, 4, 4, 8)); tryIt(() => sub(33776, -4, 0, 4, 4, 8)); tryIt(() => sub(33776, 0, 0, 4, 4, 8, 3));
+tryIt(() => img(g.RGBA, 4, 4, new Uint8Array(64)));
+tryIt(() => img(33776, 4, 4, new Uint8Array(16), 8)); tryIt(() => img(33776, 4, 4, new Uint8Array(32), 8, 8)); tryIt(() => img(33776, 4, 4, new Uint8Array(16), 24));
+tryIt(() => img(33776, 4, 4, new Uint8Array(16), 8, 16)); tryIt(() => img(33776, 4, 4, new Uint32Array(4), 2)); tryIt(() => img(33776, 4, 4, new DataView(new ArrayBuffer(8))));
+tryIt(() => g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 4, 4, 0, 8, 0));
+var b = g.createBuffer(); g.bindBuffer(g.PIXEL_UNPACK_BUFFER, b); g.bufferData(g.PIXEL_UNPACK_BUFFER, 16, g.STATIC_DRAW);
+tryIt(() => g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 4, 4, 0, 8, 8)); tryIt(() => g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 4, 4, 0, 8, 16)); tryIt(() => img(33776, 4, 4, new Uint8Array(8)));
+g.bindBuffer(g.PIXEL_UNPACK_BUFFER, null);
+tryIt(() => g.compressedTexImage2D(g.TEXTURE_2D, 0, 33776, 4, 4, 0)); tryIt(() => img(33776, 4, 4, null));
+g.bindTexture(g.TEXTURE_2D, null); tryIt(() => img(33776, 4, 4, new Uint8Array(8))); tryIt(() => g.compressedTexImage2D(g.TEXTURE_3D, 0, 33776, 4, 4, 0, new Uint8Array(8)));
+tex(g.TEXTURE_CUBE_MAP); tryIt(() => g.compressedTexImage2D(g.TEXTURE_CUBE_MAP_POSITIVE_X, 0, 33776, 4, 4, 0, new Uint8Array(8))); tryIt(() => g.compressedTexImage2D(g.TEXTURE_CUBE_MAP_POSITIVE_X, 0, 33776, 8, 4, 0, new Uint8Array(16)));
+tex(g.TEXTURE_2D_ARRAY); tryIt(() => g.compressedTexImage3D(g.TEXTURE_2D_ARRAY, 0, 36283, 4, 4, 2, 0, new Uint8Array(16))); tryIt(() => g.compressedTexSubImage3D(g.TEXTURE_2D_ARRAY, 0, 0, 0, 1, 4, 4, 1, 36283, new Uint8Array(8)));
+tryIt(() => { tex(); g.texStorage2D(g.TEXTURE_2D, 1, 36196, 4, 4); }); tryIt(() => { tex(); g.texStorage2D(g.TEXTURE_2D, 1, 33776, 6, 6); });
+""")?
+    assert canvas_gives(mut rt, "E.join()", "0,1282,0,1282,1281,1281,1282,1280,0,0,1281,1281,1281,0,1282,0,1282,1282,TypeError,TypeError,1282,1280,0,1281,0,0,0,1282")? == true
+}
+
+// One image under two framebuffers: a blit between them used to take its storage twice.
+priv const SHARED: str = """
+function shared() {
+    const g = document.createElement('canvas').getContext('webgl2'), out = [], A0 = g.COLOR_ATTACHMENT0;
+    const tex = (f) => { const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); g.texStorage2D(g.TEXTURE_2D, 2, f, 4, 4); t.isTex = 1; return t };
+    const rb = (f) => { const r = g.createRenderbuffer(); g.bindRenderbuffer(g.RENDERBUFFER, r); g.renderbufferStorage(g.RENDERBUFFER, f, 4, 4); return r };
+    const fb = (color, depth, level = 0) => {
+        const f = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, f);
+        if (color.isTex) g.framebufferTexture2D(g.FRAMEBUFFER, A0, g.TEXTURE_2D, color, level);
+        else g.framebufferRenderbuffer(g.FRAMEBUFFER, A0, g.RENDERBUFFER, color);
+        if (depth) g.framebufferRenderbuffer(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, g.RENDERBUFFER, depth);
+        return f;
+    };
+    const blit = (from, to, mask) => {
+        g.bindFramebuffer(g.READ_FRAMEBUFFER, from); g.bindFramebuffer(g.DRAW_FRAMEBUFFER, to);
+        g.blitFramebuffer(0, 0, 2, 2, 2, 2, 4, 4, mask, g.NEAREST); return g.getError();
+    };
+    const red = (f) => { g.bindFramebuffer(g.FRAMEBUFFER, f); const p = new Uint8Array(64); g.readPixels(0, 0, 4, 4, g.RGBA, g.UNSIGNED_BYTE, p); return p[0] + '.' + p[60] + '.' + g.getError() };
+    const fill = (f, v) => { g.bindFramebuffer(g.FRAMEBUFFER, f); g.clearColor(v / 255, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT) };
+    const t = tex(g.RGBA8), a = fb(t), b = fb(t);
+    out.push(blit(a, b, g.COLOR_BUFFER_BIT));
+    g.bindTexture(g.TEXTURE_2D, t); g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, 4, 4, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(64).fill(9));
+    out.push(g.getError(), red(a));
+    const r = rb(g.RGBA8), c = fb(r), d = fb(r);
+    fill(c, 5); out.push(blit(c, d, g.COLOR_BUFFER_BIT), red(c));
+    // Depth shared, colour not: only a depth blit is refused.
+    const z = rb(g.DEPTH_COMPONENT16), x = fb(rb(g.RGBA8), z), y = fb(rb(g.RGBA8), z);
+    fill(x, 7); out.push(blit(x, y, g.COLOR_BUFFER_BIT), red(y).split('.')[1], blit(x, y, g.DEPTH_BUFFER_BIT));
+    // Colour shared but not drawn: the depth blit goes ahead and the colour is kept.
+    g.bindFramebuffer(g.FRAMEBUFFER, b); g.drawBuffers([g.NONE]);
+    out.push(blit(a, b, g.COLOR_BUFFER_BIT), red(a));
+    // Another level of the texture is another image.
+    out.push(blit(a, fb(t, null, 1), g.COLOR_BUFFER_BIT), red(a));
+    // A copy into the texture that is the read framebuffer's depth attachment.
+    const s = g.createTexture(); g.bindTexture(g.TEXTURE_2D, s);
+    g.texImage2D(g.TEXTURE_2D, 0, g.DEPTH_COMPONENT32F, 4, 4, 0, g.DEPTH_COMPONENT, g.FLOAT, null);
+    const e = fb(rb(g.RGBA8));
+    g.framebufferTexture2D(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, g.TEXTURE_2D, s, 0);
+    g.copyTexImage2D(g.TEXTURE_2D, 0, g.RGBA, 0, 0, 1, 1, 0); out.push(g.getError()); g.deleteTexture(s); out.push(g.getError());
+    return out.join(' ');
+}
+"""
+
+test "one image under two framebuffers is kept, and a blit can't read and write it" {
+    for profile in ["", "chrome"] {
+        let rt = canvas_lab(profile)?
+        defer rt.close()
+        let _ = win_eval(mut rt, SHARED)?
+        // Without a profile drawBuffers does nothing, so the image stays drawn and the blit is refused.
+        let none = if profile == "chrome" { "0" } else { "1282" }
+        assert canvas_gives(mut rt, "shared()", "1282 0 9.9.0 1282 5.5.0 0 7 1282 ${none} 9.9.0 0 9.9.0 0 0")? == true
+    }
+}
+
+// Each blit fills 2048 by 2048 pixels, so forty take far longer than the second the script has. The
+// clock is otherwise read only every few thousand calls.
+test "slow WebGL calls don't outlast the script's deadline" {
+    let rt = canvas_lab("")?
+    defer rt.close()
+    let _ = win_eval(mut rt, """
+var g = document.createElement('canvas').getContext('webgl2');
+for (const [target, size] of [[g.READ_FRAMEBUFFER, 2], [g.DRAW_FRAMEBUFFER, 2048]]) {
+    const r = g.createRenderbuffer(); g.bindRenderbuffer(g.RENDERBUFFER, r); g.renderbufferStorage(g.RENDERBUFFER, g.RGBA8, size, size);
+    g.bindFramebuffer(target, g.createFramebuffer()); g.framebufferRenderbuffer(target, g.COLOR_ATTACHMENT0, g.RENDERBUFFER, r);
+}
+""")?
+    let began = std.perf.now_ns()
+    rt.set_deadline(began + 1_000_000_000)
+    let ran = try win_eval(mut rt, "for (let i = 0; i < 40; i++) g.blitFramebuffer(0, 0, 1, 1, 0, 0, 2048, 2048, g.COLOR_BUFFER_BIT, g.LINEAR)")
+    assert ran is .Err(_)
+    assert std.perf.now_ns() - began < 5_000_000_000
+}
+
+// Each context may hold 384 MiB, so without a shared figure ten of them took 640 MiB here.
+test "all the WebGL contexts of a page share one limit on their memory" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    assert canvas_gives(mut rt, """
+var held = [];
+for (let i = 0; i < 10; i++) {
+    const g = document.createElement('canvas').getContext('webgl2'), b = g.createBuffer();
+    g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, 67108864, g.STATIC_DRAW);
+    held.push([g, b, g.getError()]);
+}
+const fill = g => { g.bufferData(g.ARRAY_BUFFER, 67108864, g.STATIC_DRAW); return g.getError(); };
+const out = [held.filter(h => h[2] === 0).length, held[9][2]];
+// A deleted buffer and a lost context give their share back.
+held[0][0].deleteBuffer(held[0][1]);
+out.push(fill(held[9][0]));
+out.push(fill(held[8][0]));
+held[1][0].getExtension('WEBGL_lose_context').loseContext();
+out.push(fill(held[8][0]));
+// So does a canvas made small, whose context then has room for no more than the rest leave.
+const big = document.createElement('canvas'); big.width = big.height = 4096;
+out.push(big.getContext('webgl2'));
+out.join()
+""", "7,1285,0,1285,0,")? == true
+}
+
+test "with a Chrome profile, a list argument must be something that can be iterated" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    assert canvas_gives(mut rt, """
+const g = document.createElement('canvas').getContext('webgl2'), out = [];
+const like = { 0: 0, length: 1 };
+for (const f of [() => g.drawBuffers({ 0: g.BACK, length: 1 }), () => g.clearBufferfv(g.COLOR, 0, like), () => g.vertexAttrib1fv(0, like),
+    () => g.uniform1fv(null, like), () => g.uniform1fv(null, '1'), () => g.invalidateFramebuffer(g.FRAMEBUFFER, like),
+    () => g.drawBuffers(new Set([g.BACK])), () => g.vertexAttrib1fv(0, new Set([1])), () => g.uniform1fv(null, new Float32Array(1))]) {
+    try { f(); out.push(g.getError()); } catch (e) { out.push(e.name); }
+}
+out.join()
+""", "TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,0,0,0")? == true
+}
+
+// Statuses, the level count and what mipmap sampling gives, all as Chrome 159 answers them.
+priv const IMMUTABLE: str = """
+function immutable() {
+    const g = document.createElement('canvas').getContext('webgl2'), out = [], A0 = g.COLOR_ATTACHMENT0;
+    g.bindFramebuffer(g.FRAMEBUFFER, g.createFramebuffer());
+    const tex = (k) => { const t = g.createTexture(); g.bindTexture(k, t); return t };
+    const at = (t, level, layer, target = g.TEXTURE_2D) => {
+        if (layer === undefined) g.framebufferTexture2D(g.FRAMEBUFFER, A0, target, t, level);
+        else g.framebufferTextureLayer(g.FRAMEBUFFER, A0, t, level, layer);
+        out.push(g.checkFramebufferStatus(g.FRAMEBUFFER) - 36000);
+    };
+    const set = (name, v) => g.texParameteri(g.TEXTURE_2D, g[name], v);
+    let t = tex(g.TEXTURE_2D); g.texStorage2D(g.TEXTURE_2D, 2, g.RGBA8, 4, 4);
+    at(t, 0); at(t, 1); at(t, 2);
+    set('TEXTURE_MAX_LEVEL', 0); at(t, 1);
+    set('TEXTURE_MAX_LEVEL', 1000); set('TEXTURE_BASE_LEVEL', 5); at(t, 0); at(t, 1);
+    out.push(g.getTexParameter(g.TEXTURE_2D, g.TEXTURE_IMMUTABLE_LEVELS));
+    t = tex(g.TEXTURE_3D); g.texStorage3D(g.TEXTURE_3D, 2, g.RGBA8, 4, 4, 4); at(t, 1, 1); at(t, 1, 2);
+    t = tex(g.TEXTURE_2D_ARRAY); g.texStorage3D(g.TEXTURE_2D_ARRAY, 2, g.RGBA8, 4, 4, 3); at(t, 1, 2); at(t, 1, 3);
+    t = tex(g.TEXTURE_CUBE_MAP); g.texStorage2D(g.TEXTURE_CUBE_MAP, 2, g.RGBA8, 4, 4);
+    at(t, 1, undefined, g.TEXTURE_CUBE_MAP_POSITIVE_X + 3);
+    // A mutable texture still needs the whole pyramid for a level other than the base one.
+    t = tex(g.TEXTURE_2D);
+    for (const [l, s] of [[0, 4], [1, 2]]) g.texImage2D(g.TEXTURE_2D, l, g.RGBA8, s, s, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+    at(t, 1); set('TEXTURE_MAX_LEVEL', 1); at(t, 1);
+    return out.join(' ');
+}
+function sampled(base, max) {
+    const c = document.createElement('canvas'); c.width = c.height = 4;
+    const g = c.getContext('webgl2', { antialias: false }), p = g.createProgram();
+    for (const [k, s] of [[g.VERTEX_SHADER, '#version 300 es\\nin vec2 p;void main(){gl_Position=vec4(p,0,1);}'],
+        [g.FRAGMENT_SHADER, '#version 300 es\\nprecision mediump float;uniform sampler2D t;uniform float lod;out vec4 o;void main(){o=textureLod(t,vec2(.5),lod);}']]) {
+        const h = g.createShader(k); g.shaderSource(h, s); g.compileShader(h); g.attachShader(p, h);
+    }
+    g.linkProgram(p); g.useProgram(p); g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+    g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+    g.bindTexture(g.TEXTURE_2D, g.createTexture()); g.texStorage2D(g.TEXTURE_2D, 3, g.RGBA8, 16, 16);
+    for (let l = 0; l < 3; l++) {
+        const s = 16 >> l;
+        g.texSubImage2D(g.TEXTURE_2D, l, 0, 0, s, s, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(s * s * 4).fill(50 + 50 * l));
+    }
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST_MIPMAP_NEAREST);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_BASE_LEVEL, base); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAX_LEVEL, max);
+    const out = [];
+    for (const l of [0, 1, 9]) {
+        g.uniform1f(g.getUniformLocation(p, 'lod'), l); g.drawArrays(g.TRIANGLES, 0, 3);
+        const px = new Uint8Array(4); g.readPixels(1, 1, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); out.push(px[0]);
+    }
+    return out.join(' ');
+}
+"""
+
+test "with a Chrome profile, an immutable texture is complete by the levels it allocated" {
+    for profile in ["", "chrome"] {
+        let rt = canvas_lab(profile)?
+        defer rt.close()
+        let _ = win_eval(mut rt, IMMUTABLE)?
+        if profile == "chrome" {
+            assert canvas_gives(mut rt, "immutable()", "53 53 54 53 53 53 2 53 54 53 54 53 54 53")? == true
+            assert canvas_gives(mut rt, "[sampled(0,1000), sampled(1,1000), sampled(7,1000), sampled(0,1), sampled(2,1)].join()", "50 100 150,100 150 150,150 150 150,50 100 100,150 150 150")? == true
+        } else {
+            // As before: the level asked for is all that counts, and sampling wants a whole pyramid.
+            assert canvas_gives(mut rt, "immutable()", "53 53 54 53 53 53 0 53 54 53 54 53 53 53")? == true
+            assert canvas_gives(mut rt, "[sampled(0,1000), sampled(1,1000), sampled(7,1000), sampled(0,1), sampled(2,1)].join()", "0 0 0,0 0 0,0 0 0,50 100 100,0 0 0")? == true
+        }
+    }
+}
+
+/// Untouched pixels take no memory, so these fill the canvas budget without filling the machine.
+priv const HOLD: str = """
+function make(doc, n, size = 4096) {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+        const c = doc.createElement('canvas'); c.width = c.height = size;
+        const x = c.getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 1, 1); out.push(x);
+    }
+    return out;
+}
+function has(x) { return x.getImageData(0, 0, 1, 1).data[3] }
+function held(n) { const own = make(document, n); const got = own.map(has).join(); for (const x of own) x.canvas.width = 0; return got }
+"""
+
+priv fn budget_page() -> Page fails { std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    p.host.tools.browser = true
+    let _ = p.set_content("<body></body>", "https://a.test/")
+    move p
+}
+
+test "the canvases of a removed or navigated frame give their memory back" {
+    for how in ["f.remove()", "f.srcdoc = '<p>next'"] {
+        let p = budget_page()?
+        defer p.close()
+        p.wait(.Load, 1000)?
+        let _ = p.evaluate(HOLD)?
+        assert p.evaluate("""
+            var f = document.createElement('iframe'); document.body.appendChild(f);
+            var d = f.contentDocument, inside = make(d, 6);
+            var g = d.createElement('canvas').getContext('webgl');
+            g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT);
+            held(6)
+            """)? == "\"255,0,0,0,0,0\""
+        let _ = p.evaluate(how)?
+        p.wait(.Function("true"), 1000)?
+        assert p.evaluate("held(6)")? == "\"255,255,255,255,255,255\""
+        // As Chrome: the old pixels are gone and the context is lost for good.
+        assert p.evaluate("[has(inside[0]), g.isContextLost(), g.getError(), g.getError(), g.getParameter(g.MAX_TEXTURE_SIZE), g.drawingBufferWidth].join()")? == "\"0,true,37442,0,,0\""
+    }
+}
+
+test "a canvas nothing can reach gives its memory back, and one in the document keeps its pixels" {
+    for profile in [false, true] {
+        let p = budget_page()?
+        defer p.close()
+        p.host.tools.browser = profile
+        p.wait(.Load, 1000)?
+        let _ = p.evaluate(HOLD)?
+        assert p.evaluate("""
+            var shown = make(document, 1, 64)[0], kept = make(document, 1, 64)[0].canvas;
+            document.body.appendChild(shown.canvas); shown = null;
+            var got = [];
+            for (let i = 0; i < 12; i++) got.push(has(make(document, 1)[0]));
+            got.join() + ' ' + has(document.querySelector('canvas').getContext('2d')) + ' ' + has(kept.getContext('2d'))
+            """)? == "\"255,255,255,255,255,255,255,255,255,255,255,255 255 255\""
+        assert p.evaluate("""
+            var got = [];
+            for (let i = 0; i < 12; i++) {
+                const c = document.createElement('canvas'); c.width = c.height = 4096;
+                const g = c.getContext('webgl', { depth: false, antialias: false });
+                got.push(g !== null && !g.isContextLost());
+            }
+            got.every(x => x)
+            """)? == "true"
+    }
+}
+
+test "with a Chrome profile, a canvas doesn't grow past the page's budget" {
+    let p = budget_page()?
+    defer p.close()
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(HOLD)?
+    // 400 MiB held: one canvas may still grow to 64 MiB, a second may not.
+    assert p.evaluate("""
+        var full = make(document, 6), more = make(document, 1, 2048), a = make(document, 1, 16)[0], b = make(document, 1, 16)[0];
+        for (const x of [a, b]) { x.canvas.width = 4096; x.canvas.height = 4096; x.fillRect(0, 0, 1, 1) }
+        [has(a), has(b)].join()
+        """)? == "\"255,0\""
+    // The drawing buffer would fit beside 400 MiB, but not with the canvas it belongs to.
+    assert p.evaluate("""
+        a.canvas.width = 0;
+        var g = document.createElement('canvas').getContext('webgl', { depth: false, antialias: false });
+        g.canvas.width = 4096; g.canvas.height = 4096;
+        [g.isContextLost(), g.getError()].join()
+        """)? == "\"true,37442\""
+}
+
+test "draw buffers are iterated, depth is sized in WebGL 2 and each kind of error is kept" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, "function errs(g) { const r = []; for (let e; (e = g.getError()) && r.length < 8;) r.push(e); return r.join() }")?
+    assert canvas_gives(mut rt, "var g = gl('webgl2'), t = new Uint32Array([1]); t[Symbol.iterator] = function* () { yield g.BACK }; g.drawBuffers(t); var u = new Uint32Array([g.BACK]); u[Symbol.iterator] = function* () { yield 1 }; var a = [g.BACK]; a[Symbol.iterator] = function* () { yield 1 }; var r = [g.getError()]; g.drawBuffers(a); r.push(g.getError()); g.drawBuffers(u); r.push(g.getError()); r.join()", "0,0,1280")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl2'); g.bindTexture(3553, g.createTexture()); var r = []; for (const [i, f, t] of [[6402, 6402, 5125], [34041, 34041, 34042], [6402, 6402, 5126], [36012, 6402, 5126]]) { g.texImage2D(3553, 0, i, 4, 4, 0, f, t, null); r.push(errs(g)) } g.texStorage2D(3553, 1, 6402, 1, 1); r.push(errs(g)); g.copyTexImage2D(3553, 0, 6402, 0, 0, 1, 1, 0); r.push(errs(g)); r.join('|')", "1281|1281|1281||1280|1280")? == true
+    // drawBuffers' errors, on the default framebuffer and then on one of its own.
+    assert canvas_gives(mut rt, "var r = []; for (const t of ['webgl', 'webgl2']) { const g = gl(t), x = g.getExtension('WEBGL_draw_buffers'); for (const f of [null, g.createFramebuffer()]) { g.bindFramebuffer(36160, f); for (const v of [[1], [36064], [36069], [36070], [NaN], [1029, 1029]]) { x ? x.drawBuffersWEBGL(v) : g.drawBuffers(v); r.push((g.getError() || 1279) - 1279) } } } r.join('')", "333303303303133103103103")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl'); g.drawArrays(4, 0, 3); g.viewport(0, 0, -1, 0); g.enable(1); g.enable(1); errs(g)", "1282,1281,1280")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl'); g.enable(1); g.getExtension('WEBGL_lose_context').loseContext(); errs(g)", "37442")? == true
+}
+
+test "64-bit WebGL arguments don't wrap to 32 bits" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, "var g = gl('webgl2'), u = new Uint8Array(1); for (const t of [34962, 36662, 36663, 35345]) { g.bindBuffer(t, g.createBuffer()); g.bufferData(t, 256, 35044) } var s = g.fenceSync(37143, 0), b = g.createBuffer()")?
+    // Chrome 159's errors for each call, past 2^32 and below -2^32.
+    assert canvas_gives(mut rt, "var r = []; for (const v of [2 ** 32, -(2 ** 32)]) { for (const f of [() => g.bufferData(36663, v, 35044), () => g.bufferSubData(36663, v, u), () => g.bufferSubData(36663, 0, u, v), () => g.getBufferSubData(36663, v, u), () => g.copyBufferSubData(36662, 36663, 0, v, 1), () => g.copyBufferSubData(36662, 36663, 0, 0, v), () => g.vertexAttribPointer(0, 1, 5126, false, 0, v), () => g.bindBufferRange(35345, 0, b, 0, v), () => g.clientWaitSync(s, 0, v)]) { f(); r.push((g.getError() || 1280) - 1280) } } r.join('')", "221222222111111112")? == true
+    // Only -1 is waitSync's TIMEOUT_IGNORED.
+    assert canvas_gives(mut rt, "[-1, 2 ** 32 - 1, -(2 ** 32) - 1].map(v => (g.waitSync(s, 0, v), g.getError())).join(' ')", "0 1281 1281")? == true
+}
+
+test "readPixels and the pixel store parameters place pixels as Chrome does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, "var g = gl('webgl2'), t = g.createTexture(), f = g.createFramebuffer(); g.bindTexture(3553, t); g.texImage2D(3553, 0, 32856, 4, 4, 0, 6408, 5121, new Uint8Array(64).map((_, i) => i % 4 ? 0 : i / 4 + 1)); g.bindFramebuffer(36160, f); g.framebufferTexture2D(36160, 36064, 3553, t, 0); var show = a => [g.getError(), ...a.filter((_, i) => i % 4 == 0)].join(), set = (...p) => { for (let i = 0; i < p.length; i += 2) g.pixelStorei(p[i], p[i + 1]) }, read = (x, y, w, h, n, off) => { const a = new Uint8Array(n).fill(99); g.readPixels(x, y, w, h, 6408, 5121, a, off); return show(a) }")?
+    assert canvas_gives(mut rt, "var r = [read(0, 0, 2, 2, 24, 4), read(0, 0, 2, 2, 16, 17), read(0, 0, 2, 2, 19, 4)]; r.join(' ')", "0,99,1,2,5,6,99 1281,99,99,99,99 1282,99,99,99,99,99")? == true
+    assert canvas_gives(mut rt, "var r = []; set(3330, 4, 3331, 1, 3332, 1); r.push(read(0, 0, 2, 2, 52, 8), read(0, 0, 2, 2, 43)); set(3331, 0, 3332, 0); r.push(read(-1, -1, 3, 3, 48)); set(3332, 3, 3330, 0); r.push(read(0, 0, 2, 2, 64)); set(3331, -1); r.push(g.getError(), g.getParameter(3330), g.getParameter(3332)); r.join(' ')", "0,99,99,99,99,99,99,99,1,2,99,99,5,6 1282,99,99,99,99,99,99,99,99,99,99,99 0,99,99,99,99,99,1,2,99,99,5,6,99 1282,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99 1281 0 3")? == true
+    assert canvas_gives(mut rt, "var v = g.createTexture(); g.bindTexture(32879, v); set(3332, 0, 32878, 3, 32877, 2, 3314, 3, 3315, 1, 3316, 1); var d = new Uint8Array(800).map((_, i) => i % 4 ? 0 : i / 4 + 1), r = []; for (const n of [143, 144]) { g.texImage3D(32879, 0, 32856, 2, 2, 2, 0, 6408, 5121, d.subarray(0, n)); r.push(g.getError()) } for (let z = 0; z < 2; z++) { g.framebufferTextureLayer(36160, 36064, v, 0, z); r.push(read(0, 0, 2, 2, 16)) } r.join(' ')", "1282 0 0,23,24,26,27 0,32,33,35,36")? == true
+    assert canvas_gives(mut rt, "var b = g.createBuffer(), r = []; g.bindBuffer(35052, b); g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, new Uint8Array(4)); r.push(g.getError()); g.bindBuffer(35052, null); g.bindBuffer(35051, b); r.push(read(0, 0, 1, 1, 4)); r.join(' ')", "1282 1282,99")? == true
+}
+
+test "a source or destination offset takes a part of a view, or is refused, as in Chrome" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, "var g = gl('webgl2'), p = g.createProgram(); for (const [k, s] of [[35633, '#version 300 es\\nvoid main(){gl_Position=vec4(0);}'], [35632, '#version 300 es\\nprecision mediump float;uniform vec4 u;uniform ivec2 i;uniform mat2 m;out vec4 c;void main(){c=u+vec4(i,0,0)+vec4(m[0],m[1]);}']]) { const h = g.createShader(k); g.shaderSource(h, s); g.compileShader(h); g.attachShader(p, h) } g.linkProgram(p); g.useProgram(p); var U = g.getUniformLocation(p, 'u'), I = g.getUniformLocation(p, 'i'), M = g.getUniformLocation(p, 'm'), f8 = new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]), b8 = new Uint8Array([1, 1, 1, 1, 5, 5, 5, 5]), t = g.createTexture(), t3 = g.createTexture(), fb = g.createFramebuffer(); g.bindTexture(3553, t); g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, null); g.bindTexture(32879, t3); g.bindFramebuffer(36160, fb); g.bindBuffer(34962, g.createBuffer()); var u = () => g.getUniform(p, U).join(''), px = three => { if (three) g.framebufferTextureLayer(36160, 36064, t3, 0, 0); else g.framebufferTexture2D(36160, 36064, 3553, t, 0); const a = new Uint8Array(4); g.readPixels(0, 0, 1, 1, 6408, 5121, a); return a[0] }, got = new Uint16Array(3), size = () => g.getBufferParameter(34962, 34660)")?
+    assert canvas_gives(mut rt, "var r = [], row = (fn, show) => { fn(); r.push(g.getError() + (show ? '=' + show() : '')) }; for (const [o, n] of [[4], [2, 4], [0, 3], [9], [2 ** 32 + 4]]) row(() => g.uniform4fv(U, f8, o, n), u); row(() => g.uniform4fv(U, [9, 8, 7, 6, 5], 1), u); row(() => g.uniform4fv(null, f8, 9)); row(() => g.uniform2iv(I, new Int32Array([1, 2, 3]), 1), () => g.getUniform(p, I).join('')); row(() => g.uniformMatrix2fv(M, false, f8, 4), () => g.getUniform(p, M).join('')); for (const o of [4, 5]) row(() => { g.framebufferTexture2D(36160, 36064, 3553, t, 0); g.clearBufferfv(6144, 0, f8, o) }); for (const o of [4, 5, 2 ** 32, undefined]) row(() => g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, b8, o), () => px()); for (const o of [4, 9]) row(() => g.texSubImage2D(3553, 0, 0, 0, 1, 1, 6408, 5121, b8, o), () => px()); for (const o of [4, 5, 2 ** 32 + 4]) row(() => g.texImage3D(32879, 0, 32856, 1, 1, 1, 0, 6408, 5121, b8, o), () => px(1)); row(() => g.texSubImage3D(32879, 0, 0, 0, 0, 1, 1, 1, 6408, 5121, b8, 2 ** 32), () => px(1)); for (const [o, n] of [[1], [4, 0], [3, 2], [2 ** 32], [0, 2 ** 32 + 1]]) row(() => g.bufferData(34962, got, 35044, o, n), size); g.bufferData(34962, new Uint16Array([5, 6, 7]), 35044); row(() => g.bufferSubData(34962, 0, new Uint16Array([1, 2, 3]), 2)); row(() => g.getBufferSubData(34962, 0, got, 1, 2), () => got.join('.')); row(() => g.getBufferSubData(34962, 0, got, 4)); r.join(' ')", "0=5678 0=3456 1281=3456 1281=3456 0=5678 0=8765 0 0=23 0=5678 0 1281 0=5 1282=5 1282=5 0=1 0=5 1282=5 0=5 1282=5 0=5 0=1 0=4 1281=4 1281=4 1281=4 0=2 0 0=0.3.6 1281")? == true
+}
+
+/// A view where the signature has none counts as 0, a number object as its number, and neither moves the data.
+priv const PLACES: str = """
+function places() {
+    const g = gl('webgl2'), bad = [], p = g.createProgram(); g.getExtension('WEBGL_compressed_texture_s3tc');
+    for (const [k, s] of [[35633, '#version 300 es\\nvoid main(){gl_Position=vec4(0);}'], [35632, '#version 300 es\\nprecision mediump float;uniform vec4 u;uniform mat2 m;out vec4 c;void main(){c=u+vec4(m[0],m[1]);}']]) { const h = g.createShader(k); g.shaderSource(h, s); g.compileShader(h); g.attachShader(p, h) }
+    g.linkProgram(p); g.useProgram(p);
+    const U = g.getUniformLocation(p, 'u'), M = g.getUniformLocation(p, 'm'), t = g.createTexture(), t3 = g.createTexture(), fb = g.createFramebuffer();
+    g.bindTexture(3553, t); g.bindTexture(32879, t3); g.bindTexture(35866, g.createTexture()); g.bindFramebuffer(36160, fb); g.bindBuffer(34962, g.createBuffer());
+    const D = () => new Uint8Array(64).fill(1), F = () => new Float32Array(8).fill(1);
+    const calls = [['bufferData', [34962, D, 35044, 4, 4], 1], ['bufferSubData', [34962, 2, D, 1, 3], 2], ['getBufferSubData', [34962, 1, D, 1, 2], 2], ['readPixels', [0, 0, 1, 1, 6408, 5121, D, 4], 6],
+        ['texImage2D', [3553, 0, 32856, 1, 1, 0, 6408, 5121, D, 4], 8], ['texSubImage2D', [3553, 0, 0, 0, 1, 1, 6408, 5121, D, 4], 8], ['texImage3D', [32879, 0, 32856, 1, 1, 1, 0, 6408, 5121, D, 4], 9], ['texSubImage3D', [32879, 0, 0, 0, 0, 1, 1, 1, 6408, 5121, D, 4], 10],
+        ['compressedTexImage2D', [3553, 0, 33776, 4, 4, 0, D, 0, 8], 6], ['compressedTexSubImage2D', [3553, 0, 0, 0, 4, 4, 33776, D, 0, 8], 7], ['compressedTexImage3D', [35866, 0, 33776, 4, 4, 1, 0, D, 0, 8], 7], ['compressedTexSubImage3D', [35866, 0, 0, 0, 0, 4, 4, 1, 33776, D, 0, 8], 9],
+        ['uniform4fv', [U, F, 0, 4], 1], ['uniformMatrix2fv', [M, false, F, 0, 4], 2], ['clearBufferfv', [6144, 0, F, 0], 2]];
+    const run = (name, args, skip) => {
+        g.bufferData(34962, new Uint8Array(8), 35044); g.uniform4f(U, 0, 0, 0, 0); g.clearColor(0, 1, 0, 1);
+        g.framebufferTexture2D(36160, 36064, 3553, t, 0); g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, null); g.clear(16384); g.texImage3D(32879, 0, 32856, 1, 1, 1, 0, 6408, 5121, null);
+        while (g.getError());
+        let r; try { g[name](...args); r = g.getError() } catch (e) { r = e.name }
+        const n = g.getBufferParameter(34962, 34660), b = new Uint8Array(n), a = new Uint8Array(4), c = new Uint8Array(4);
+        g.getBufferSubData(34962, 0, b); g.readPixels(0, 0, 1, 1, 6408, 5121, a); g.framebufferTextureLayer(36160, 36064, t3, 0, 0); g.readPixels(0, 0, 1, 1, 6408, 5121, c);
+        return [r, b, a, c, g.getUniform(p, U), args.map((x, j) => j != skip && ArrayBuffer.isView(x) && x.length > 8 ? x.slice(0, 8) : '')].join();
+    };
+    for (const [name, sig, at] of calls) for (const none of [false, true]) {
+        const make = (n, put) => { const a = sig.map((v, i) => i == at && none ? null : typeof v == 'function' ? v() : v); while (a.length < n) a.push(0); if (put) put(a); return a };
+        for (let i = 0; i < 16; i++) {
+            const n = Math.max(sig.length + 1, i + 1), same = x => { if (run(name, make(n, a => a[i] = x)) !== run(name, make(n, a => a[i] = sig[i]))) bad.push(name + ':' + i + (none ? 'n' : '')) };
+            if (i == at) continue;
+            const view = new Uint8Array(64).fill(9);
+            if (run(name, make(n, a => a[i] = 0), i) !== run(name, make(n, a => a[i] = view), i)) bad.push(name + ':' + i + (none ? 'n' : '') + ' view');
+            if (typeof sig[i] != 'number' || i >= sig.length) continue;
+            same(new Number(sig[i])); same({ valueOf: () => sig[i] });
+            const d = typeof sig[at] == 'function' ? sig[at]() : D();
+            // Only a trap would show: the data is detached while a later argument is converted.
+            run(name, make(n, a => { a[at] = d; a[i] = { valueOf() { d.buffer.transfer(); return sig[i] } } }));
+        }
+    }
+    const err = f => { while (g.getError()); try { f(); return g.getError() } catch (e) { return e.name } };
+    // A list is converted whole before its offset and length, and nothing past the signature is.
+    const log = [], say = x => ({ valueOf() { log.push(x); return x } }), px = () => { const a = new Uint8Array(4); g.readPixels(0, 0, 1, 1, 6408, 5121, a); return a.join('') };
+    g.uniform4fv(U, [say(1), say(2), say(3), say(4)], say(0), say(0)); g.clearColor(0, 1, 0, 1, say(9)); g.bufferData(34962, D(), 35044, 0, 0, say(9));
+    const thrown = err(() => g.uniform4fv(U, [1, { valueOf() { throw new RangeError() } }], 9));
+    const size = n => (err(n), g.getBufferParameter(34962, 34660)), wrapped = size(() => g.bufferData(34962, -(2 ** 64) + 2048, 35044));
+    // Without a profile, data other than a typed array may have an offset, which moves a buffer's but not pixels.
+    const B = () => Uint8Array.from({ length: 8 }, (_, i) => i), offs = [null, B().buffer, new DataView(B().buffer)].map(d =>
+        [err(() => g.bufferData(34962, d, 35044, 4)), g.getBufferParameter(34962, 34660), err(() => g.bufferData(34962, d, 35044, 99)),
+        (g.framebufferTexture2D(36160, 36064, 3553, t, 0), g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, null), err(() => g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, d, 4))), px()].join(':'));
+    // An offset's conversion that unbinds the unpack buffer leaves the client's data to upload.
+    g.bindBuffer(35052, g.createBuffer());
+    const unbound = (g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, D(), { valueOf() { g.bindBuffer(35052, null); return 0 } }), px());
+    g.bindBuffer(35052, g.createBuffer()); g.bufferData(35052, 64, 35044); g.bindBuffer(35051, g.createBuffer()); g.bufferData(35051, 64, 35044);
+    return [log.join(''), thrown, wrapped, offs.join(' '), unbound, bad.join(' '), err(() => g.compressedTexImage2D(3553, 0, 33776, 4, 4, 0, D(), 99)), err(() => g.readPixels(0, 0, 1, 1, 6408, 5121, D(), 99)), err(() => g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, null, 0, 0, D())), err(() => g.bufferData(34962, new ArrayBuffer(8), 35044, 0))].join('|');
+}
+"""
+
+test "a view in any argument position, or a number given as an object, reads no other argument" {
+    for profile in ["chrome",""] {
+        let rt = canvas_lab(profile)?
+        defer rt.close()
+        let _ = win_eval(mut rt, SETUP)?
+        let _ = win_eval(mut rt, PLACES)?
+        let want = if profile == "" { "123400|RangeError|2048|0:0:0:0:0000 0:4:1282:0:0123 0:4:1282:0:0123|1111||1280|1282|1282|0" }
+            else { "123400|RangeError|2048|TypeError:2048:TypeError:TypeError:0000 TypeError:2048:TypeError:TypeError:0000 0:4:1281:0:4567|1111||1282|1282|TypeError|TypeError" }
+        assert canvas_gives(mut rt, "places()", want)? == true
+    }
+}
+
+test "a page's source is placed by the skips and image height, as in Chrome" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, "var g = gl('webgl2'), c = document.createElement('canvas'); c.width = c.height = 4; var x = c.getContext('2d'), d = x.createImageData(4, 4); for (let i = 0; i < 16; i++) d.data.set([10 * (1 + (i >> 2)) + i % 4, 0, 0, 255], i * 4); x.putImageData(d, 0, 0); var fb = g.createFramebuffer(), t = g.createTexture(), t3 = g.createTexture(); g.bindTexture(3553, t); g.bindTexture(32879, t3); g.bindFramebuffer(36160, fb); var read = z => { if (z < 0) g.framebufferTexture2D(36160, 36064, 3553, t, 0); else g.framebufferTextureLayer(36160, 36064, t3, 0, z); const a = new Uint8Array(16); g.readPixels(0, 0, 2, 2, 6408, 5121, a); return [a[0], a[4], a[8], a[12]].join('.') }, up = (s, ps, three) => { g.texImage2D(3553, 0, 32856, 2, 2, 0, 6408, 5121, null); g.texImage3D(32879, 0, 32856, 2, 2, 2, 0, 6408, 5121, null); for (const [k, v] of ps) g.pixelStorei(k, v); while (g.getError()); if (three) g.texImage3D(32879, 0, 32856, 2, 2, 2, 0, 6408, 5121, s); else g.texImage2D(3553, 0, 32856, 2, 2, 0, 6408, 5121, s); const e = g.getError(); for (const [k] of ps) g.pixelStorei(k, 0); return e + ':' + (three ? read(0) + '/' + read(1) : read(-1)) }")?
+    assert canvas_gives(mut rt, "var r = [up(c, [[3316, 1], [3315, 2]]), up(d, [], 1), up(c, [[3315, 1]], 1), up(c, [[32877, 1], [3314, 3], [3316, 2]], 1), up(c, [[37440, 1], [3316, 2]], 1), up(c, [[32878, 3]], 1)]; g.pixelStorei(3315, 1); g.copyTexImage2D(3553, 0, 32856, 0, 0, 2, 2, 0); r.push(g.getError()); g.bindBuffer(35052, g.createBuffer()); r.push(up(c, [])); r.join(' ')", "0:31.32.41.42 0:10.11.20.21/30.31.40.41 1282:0.0.0.0/0.0.0.0 0:12.13.22.23/32.33.42.43 0:42.43.32.33/22.23.12.13 1282:0.0.0.0/0.0.0.0 0 1282:0.0.0.0")? == true
+}
+
+test "resizable views, long uniform lists and overflowing rectangles give what Chrome gives" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    let _ = win_eval(mut rt, "var g = gl('webgl2'), a = new Uint8Array(16), small = new Uint8Array(new ArrayBuffer(4, { maxByteLength: 8 })), gone = new Uint8Array(4); gone.buffer.transfer(); g.bindBuffer(34962, g.createBuffer()); g.bufferData(34962, 8, 35044);")?
+    assert canvas_gives(mut rt, "var r = [() => g.bufferData(34962, small, 35044), () => g.readPixels(0, 0, 1, 1, 6408, 5121, small), () => g.uniform4fv(null, new Float32Array(1 << 20)), () => g.vertexAttrib4fv(0, new Array(20000).fill(0)), () => g.readPixels(2 ** 31 - 2, 0, 2, 1, 6408, 5121, a), () => g.getBufferSubData(34962, 0, gone), () => g.drawRangeElements(0, 2, 1, 0, 5123, 0), () => g.bufferData(34962, 2 ** 64, 35044)].map(f => { try { f(); return g.getError() } catch (e) { return e.name } }); r.join(' ')", "TypeError TypeError 0 0 1282 0 1282 0")? == true
+}
+
+test "with a profile only a read that is done keeps the shown picture for drawImage" {
+    let p = budget_page()?
+    defer p.close()
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(SHOWN)?
+    let _ = p.evaluate("""
+        const px = new Uint8Array(4), after = async read => { const g = canvas(document).getContext('webgl2'); red(g); let got = seen(g); await frames(); read(g); return got + seen(g) };
+        (async () => {
+            const got = [];
+            for (const read of [g => g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px), g => g.readPixels(0, 0, 1, 1, 1, g.UNSIGNED_BYTE, px), g => g.readPixels(0, 0, -1, 1, g.RGBA, g.UNSIGNED_BYTE, px),
+                    g => { g.bindTexture(g.TEXTURE_2D, g.createTexture()); g.copyTexImage2D(g.TEXTURE_2D, 0, g.RGBA, 0, 0, 1, 1, 0) }, g => g.copyTexImage2D(g.TEXTURE_2D, 0, g.RGBA, 0, 0, 1, 1, 0)]) got.push(await after(read));
+            window.done = got.join(' ');
+        })()
+        """)?
+    p.wait(.Function("window.done"), 5000)?
+    assert p.evaluate("done")? == "\"RR R- R- RR R-\""
+}
+
+priv const SHOWN: str = """
+function red(g) { g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT) }
+function read(g) { const p = new (g.canvas.ownerDocument || document).defaultView.Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, p); return p[0] ? 'R' : p[3] ? 'B' : '-' }
+function seen(g) { const x = g.canvas.ownerDocument.createElement('canvas').getContext('2d'); x.drawImage(g.canvas, 0, 0); const p = x.getImageData(0, 0, 1, 1).data; return p[0] ? 'R' : p[3] ? 'B' : '-' }
+function frames() { return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))) }
+function canvas(doc) { const c = doc.createElement('canvas'); c.width = c.height = 2; return doc.body.appendChild(c) }
+"""
+
+test "without a profile a shown frame leaves the drawing buffer" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<body></body>", "https://a.test/")
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(SHOWN)?
+    let _ = p.evaluate("""
+        var g = canvas(document).getContext('webgl'); red(g);
+        var f = new OffscreenCanvas(2, 2).getContext('webgl', { preserveDrawingBuffer: true }); red(f); f.canvas.transferToImageBitmap();
+        requestAnimationFrame(() => requestAnimationFrame(() => window.got = read(g) + seen(g)))
+        """)?
+    p.wait(.Function("window.got"), 5000)?
+    assert p.evaluate("got")? == "\"RR\""
+}
+
+test "with a profile only a canvas whose frame is shown is emptied" {
+    let p = budget_page()?
+    defer p.close()
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(SHOWN)?
+    // As Chrome 159: what drawImage gives before the frame, then after it drawImage, whether toDataURL is
+    // what it was, and readPixels.
+    let _ = p.evaluate("""
+        const style = css => c => c.style.cssText = css;
+        const within = css => c => { const d = document.createElement('div'); d.style.cssText = css; c.replaceWith(d); d.appendChild(c) };
+        const rows = {
+            shown: style(''), covered: style('position:relative;top:10px;margin-bottom:-10px'), opaque: [style(''), { alpha: false }],
+            preserved: [style(''), { preserveDrawingBuffer: true }], undisplayed: style('display:none'), invisible: style('visibility:hidden'),
+            transparent: within('opacity:0'), below: style('margin-top:5000px'), narrow: style('width:0'), clipped: within('height:0;overflow:hidden'),
+            detached: c => c.remove(), framed: '', 'framed undisplayed': 'display:none', 'framed invisible': 'visibility:hidden',
+            'framed below': 'margin-top:5000px'
+        };
+        var got = [], all = {};
+        (async () => {
+            for (const [name, row] of Object.entries(rows)) {
+                let [setup, options] = [].concat(row), doc = document;
+                if (typeof setup === 'string') {
+                    const f = document.createElement('iframe'); f.style.cssText = setup; f.srcdoc = '<body></body>';
+                    await new Promise(r => { f.onload = r; document.body.appendChild(f) });
+                    doc = f.contentDocument; setup = style('');
+                }
+                const c = canvas(doc); c.id = name; const g = all[name] = c.getContext('webgl', options); setup(c);
+                await frames(); red(g);
+                const before = seen(g), url = c.toDataURL();
+                await frames();
+                got.push(name + ' ' + before + seen(g) + (c.toDataURL() === url ? '=' : '!') + read(g));
+                if (name !== 'shown') (doc === document ? c.closest('body > *') || c : doc.defaultView.frameElement).remove();
+            }
+            window.done = true;
+        })();
+        0
+        """)?
+    p.wait(.Function("window.done"), 20000)?
+    assert p.evaluate("got.join()")? == "\"shown R-!-,covered R-!-,opaque RB!B,preserved RR=R,undisplayed RR=R,invisible RR=R,transparent RR=R,below RR=R,narrow RR=R,clipped RR=R,detached RR=R,framed R-!-,framed undisplayed RR=R,framed invisible RR=R,framed below RR=R\""
+    // The screen keeps the frame that was shown.
+    let shot = p.screenshot(ShotOptions { selector: "#shown" })?
+    assert shot.px[0] == 255 && shot.px[1] == 0
+    // A frame that wasn't shown stays until one is, with nothing drawn in between.
+    let _ = p.evaluate("""
+        const c = all.undisplayed.canvas; document.body.appendChild(c); c.style.display = '';
+        frames().then(() => window.later = read(all.undisplayed))
+        """)?
+    p.wait(.Function("window.later"), 5000)?
+    assert p.evaluate("later")? == "\"-\""
+    // As Chrome 159: a canvas read before the frame still reads as that after it, if readPixels comes first.
+    // A texture takes the emptied buffer all the same. A transferred canvas's element shows its frame.
+    let _ = p.evaluate("""
+        function taken(c) {
+            const g = document.createElement('canvas').getContext('webgl'), x = g.createTexture();
+            g.bindTexture(g.TEXTURE_2D, x); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, c);
+            g.bindFramebuffer(g.FRAMEBUFFER, g.createFramebuffer()); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, x, 0);
+            return read(g);
+        }
+        (async () => {
+            const k = canvas(document).getContext('webgl'), u = canvas(document).getContext('webgl'), o = canvas(document);
+            const t = o.transferControlToOffscreen().getContext('webgl');
+            await frames(); red(k); red(u); red(t); const url = k.canvas.toDataURL(); seen(u);
+            await frames(); read(k); await frames();
+            window.kept = seen(k) + (k.canvas.toDataURL() === url ? '=' : '!') + taken(k.canvas) + read(k) + ' ' + seen(u) + read(u) + seen(u) + ' ' + seen({ canvas: o });
+        })();
+        0
+        """)?
+    p.wait(.Function("window.kept"), 5000)?
+    assert p.evaluate("kept")? == "\"R=-- --- R\""
+    // A clear that writes less than everything finds the buffer wiped.
+    let _ = p.evaluate("""
+        const w = canvas(document).getContext('webgl');
+        (async () => {
+            await frames(); red(w); await frames();
+            w.colorMask(false, true, false, false); w.clearColor(1, 1, 1, 1); w.clear(w.COLOR_BUFFER_BIT);
+            const b = new Uint8Array(4); w.readPixels(0, 0, 1, 1, w.RGBA, w.UNSIGNED_BYTE, b); window.wiped = b.join();
+        })();
+        0
+        """)?
+    p.wait(.Function("window.wiped"), 5000)?
+    assert p.evaluate("wiped")? == "\"0,255,0,0\""
+    // A hidden page shows none; a transferred canvas is shown whatever its placeholder's style.
+    p.host.tools.minimized = true
+    let _ = p.evaluate("""
+        const h = canvas(document).getContext('webgl'); red(h);
+        const d = canvas(document); d.style.display = 'none';
+        const t = d.transferControlToOffscreen().getContext('webgl'); red(t);
+        setTimeout(() => window.hidden = read(h) + read(t), 200)
+        """)?
+    p.wait(.Function("window.hidden"), 5000)?
+    assert p.evaluate("hidden")? == "\"R-\""
+    assert p.evaluate("""
+        var o = new OffscreenCanvas(2, 2).getContext('webgl', { preserveDrawingBuffer: true }); red(o);
+        o.canvas.transferToImageBitmap(); const b = new Uint8Array(4); o.readPixels(0, 0, 1, 1, o.RGBA, o.UNSIGNED_BYTE, b); b.join()
+        """)? == "\"0,0,0,0\""
+}

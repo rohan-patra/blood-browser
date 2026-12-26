@@ -7,7 +7,7 @@ priv const CHROME_ON_MAC: bool = std.os.target() is .MacOs
 /// Whether this whole interface is absent: what Chrome lacks under a Chrome profile, and without one
 /// what is only there to be Chrome.
 pub fn chrome_hides(h: Host, name: str) -> bool {
-    if !h.tools.browser { return name == "DevicePosture" }
+    if !h.tools.browser { return name == "DevicePosture" || name == "WebGLContextEvent" }
     let scope = h.platform.realm.worker_cls
     match name {
         "CSSStyleProperties" | "CSSColorValue" | "CSSRGB" | "CSSHSL" | "CSSHWB" | "CSSLab" | "CSSLCH" |

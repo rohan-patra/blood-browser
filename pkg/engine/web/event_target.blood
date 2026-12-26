@@ -51,6 +51,8 @@ pub fn target_trace(h: Host, r: Ref, mut m: Trace) {
 
 pub fn target_free(mut h: Host, r: Ref) {
     if r.cls >= CLS_AUDIO_NODE && r.cls <= CLS_AUDIO_NODE_END { audio_node_freed(mut h, r.ix) }
+    if r.cls == CLS_CANVAS_RENDERING_CONTEXT2_D || r.cls == CLS_OFFSCREEN_CANVAS_RENDERING_CONTEXT2_D ||
+        r.cls == CLS_IMAGE_BITMAP_RENDERING_CONTEXT { cv_freed(mut h, r) }
     if h.events.index.remove(event_key(r)) is .Some(i) {
         h.events.lists[i] = []
         // An event on its way may still go through this list: nobody else gets the place before that ends.
