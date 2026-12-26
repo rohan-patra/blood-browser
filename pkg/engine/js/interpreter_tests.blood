@@ -315,3 +315,8 @@ test "this, new.target and super in arrow functions and evals inside a direct ev
 test "the source text of a class without a constructor" {
     verify_script("class A{x=1} class B extends A{} var C=class{},D=eval('(class { static z = 1 })'); var out=[A,B,C,D,new Proxy(B,{})].map(String); out.push(A.bind().toString()); out.join('|')", "class A{x=1}|class B extends A{}|class{}|class { static z = 1 }|function () { [native code] }|function () { [native code] }")?
 }
+
+/// Checked against Node 22.
+test "a native function's source text carries its whole name" {
+    verify_script("[Object.getOwnPropertyDescriptor(Map.prototype,'size').get, Object.getOwnPropertyDescriptor(Map,Symbol.species).get, String.prototype[Symbol.iterator], Object.getOwnPropertyDescriptor(Object.prototype,'__proto__').set, Object.getOwnPropertyDescriptor(RegExp,'$$1').get, Object.getOwnPropertyDescriptor(RegExp,'$$&').get, (()=>{let r;new Promise(a=>r=a);return r})(), Math.max.bind(), Symbol.prototype[Symbol.toPrimitive]].map(String).join('|')", "function get size() { [native code] }|function get [Symbol.species]() { [native code] }|function [Symbol.iterator]() { [native code] }|function set __proto__() { [native code] }|function get $$1() { [native code] }|function get $$&() { [native code] }|function () { [native code] }|function () { [native code] }|function [Symbol.toPrimitive]() { [native code] }")?
+}

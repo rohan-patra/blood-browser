@@ -12,8 +12,13 @@ test "every name has a profile that can be written" {
 }
 
 test "a family is its newest profile" {
-    assert (find("chrome") ?? return).name == "chrome_154"
-    assert (find("safari-ios") ?? return).name == "safari_ios_26_0"
+    for family in ["chrome", "brave", "firefox", "safari", "safari-ios"] {
+        let .Some(best) = find(family) else { assert false; return }
+        for name in names() {
+            let .Some(p) = find(name) else { assert false; return }
+            if p.family == best.family { assert p.major < best.major || p.major == best.major && p.minor <= best.minor }
+        }
+    }
     assert find("netscape") is .None
     assert known("") && known("firefox") && !known("chrome_1")
 }
@@ -30,4 +35,12 @@ test "hints are JSON" {
     let p = find("chrome") ?? return
     let v = std.json.Value.parse(p.client_hints()) ?? { assert false; return }
     assert v.get_view("brands").is_some()
+}
+
+test "Chrome's full versions are real ones" {
+    for name in names() {
+        let .Some(p) = find(name) else { assert false; return }
+        // The index begins at 113. Fix for a new version: tools/profiles/versions.py
+        if p.is_chromium() && p.major >= 113 { assert !p.full_version().ends_with(".0.0.0") }
+    }
 }

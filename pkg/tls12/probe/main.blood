@@ -5,6 +5,7 @@
 ///   --ca FILE         trust these PEM certificates instead of the system's
 ///   --extra FILE      an intermediate the server may forget (DER or PEM)
 ///   --insecure  --only12  --only13  --alpn a,b
+///   --profile NAME    say the hello of this browser profile
 ///   --get PATH        send an HTTP/1.1 request and read the answer to its end
 ///   --show            also print the answer
 ///   --times N         N connections in a row, sharing one client, so later ones may resume
@@ -24,6 +25,7 @@ priv struct Args {
     priv versions: tls12.Versions = .Both
     priv alpn: Vec<str> = []
     priv get: str = ""
+    priv profile: str = ""
     priv show: bool = false
     priv times: u64 = 1
     priv now: i64 = 0
@@ -48,6 +50,7 @@ priv fn read_args(a: Vec<str>) -> Args {
             "--ca" => { out.ca = v; i += 1 }
             "--extra" => { out.extra = v; i += 1 }
             "--alpn" => { out.alpn = v.split(","); i += 1 }
+            "--profile" => { out.profile = v; i += 1 }
             "--get" => { out.get = v; i += 1 }
             "--times" => { out.times = std.num.parse_u64(v) ?? 1; i += 1 }
             "--now" => { out.now = std.num.parse_i64(v) ?? 0; i += 1 }
@@ -86,6 +89,10 @@ priv fn run(a: Args) -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys
     let load = std.sys.Clock.now() - t0
     let client = tls12.Client.new(move roots, tls12.Options { insecure: a.insecure, versions: a.versions })
     if !a.extra.is_empty() { let _ = client.add_intermediate(std.sys.Fs.read(a.extra)?) }
+    if !a.profile.is_empty() {
+        let .Some(p) = profile.find(a.profile) else { return say("error=unknown_profile name=${a.profile}", 2) }
+        client.imitate(.Some(p.hello))
+    }
     let addr = if a.connect.is_empty() {
         let found = try { std.sys.Dns.resolve(a.host)? } catch { e => return say("error=dns host=${a.host} detail=$e", 2) }
         if found.is_empty() { return say("error=dns host=${a.host}", 2) }

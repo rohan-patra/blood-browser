@@ -1,0 +1,194 @@
+/// ML-KEM-768 (FIPS 203): k = 3, eta = 2, du = 10, dv = 4. A client calls `generate`,
+/// `Key.public` and `Key.open`; `seal` is the other side.
+///
+/// Secrets never steer a branch, an index or a division, and a bad ciphertext is rejected with a
+/// masked select. Temporaries are wiped where they are easy to reach, not exhaustively.
+namespace mlkem
+
+priv const PUBLIC_LEN: u64 = 1184
+priv const CIPHERTEXT_LEN: u64 = 1088
+/// Three polynomials of 12-bit coefficients, the part of the public key before rho.
+priv const T_LEN: u64 = 1152
+
+/// A decapsulation key, with its public key already expanded.
+pub struct Key {
+    priv s: [[u32; 256]; 3]
+    priv t: [[u32; 256]; 3]
+    /// The matrix A, row by row.
+    priv a: Vec<[u32; 256]>
+    priv public: Vec<u8>
+    /// H(public).
+    priv h: [u8; 32]
+    priv z: [u8; 32]
+}
+
+/// ML-KEM.KeyGen_internal. `d` and `z` must be fresh random bytes outside tests.
+pub fn generate(d: [u8; 32], z: [u8; 32]) -> Key {
+    // (rho, sigma) = G(d || k)
+    let g = std.crypto.Sha3_512.new()
+    g.update(d[0..32])
+    let rank: [u8; 1] = [3]
+    g.update(rank[0..1])
+    let seeds: [u8; 64] = [0; 64]
+    g.finish_into_wipe(mut seeds[0..64])
+
+    let a = expand(seeds[0..32])
+    let s: [[u32; 256]; 3] = [[0; 256]; 3]
+    let e: [[u32; 256]; 3] = [[0; 256]; 3]
+    for i in 0u64..3 {
+        sample_noise(seeds[32..64], i.to_u8(), mut s[i])
+        ntt(mut s[i])
+        sample_noise(seeds[32..64], (3 + i).to_u8(), mut e[i])
+        ntt(mut e[i])
+    }
+    let t: [[u32; 256]; 3] = e
+    for i in 0u64..3 {
+        for j in 0u64..3 { mul_add(mut t[i], a[3 * i + j], s[j]) }
+    }
+    let public: Vec<u8> = Vec.with_capacity(PUBLIC_LEN)
+    for i in 0u64..PUBLIC_LEN { public.push(if i < T_LEN { 0 } else { seeds[i - T_LEN] }) }
+    for i in 0u64..3 { encode(t[i], 12, mut public.items.slice_mut(384 * i, 384 * i + 384)) }
+    std.mem.volatile_zero(mut seeds[0..64])
+    for i in 0u64..3 { std.mem.volatile_zero_slice(mut e[i][0..256]) }
+    let h = std.crypto.sha3_256(public.view_of())
+    Key { s, t, a, public, h, z }
+}
+
+/// The 1184-byte encapsulation key.
+pub fn Key.public(k: Key) -> Vec<u8> { k.public.clone() }
+
+/// ML-KEM.Decaps_internal. `.None` only for a ciphertext of the wrong length: any other bad one
+/// gets a key derived from `z`, which its sender cannot tell from a real one.
+pub fn Key.open(k: Key, ciphertext: [u8]) -> Option<[u8; 32]> {
+    if ciphertext.len != CIPHERTEXT_LEN { return .None }
+    let m = decrypt(k.s, ciphertext)
+    let shared: [u8; 32] = [0; 32]
+    let coins: [u8; 32] = [0; 32]
+    derive(m[0..32], k.h[0..32], mut shared, mut coins)
+
+    let rejection = std.crypto.Shake256.new()
+    rejection.update(k.z[0..32])
+    rejection.update(ciphertext)
+    let rejected: [u8; 32] = [0; 32]
+    rejection.squeeze(mut rejected[0..32])
+    rejection.wipe()
+
+    let again = encrypt(k.t, k.a, m, coins[0..32])
+    let same = std.crypto.ct_eq_fixed(again.view_of(), ciphertext)
+    let differs = std.u8.black_box(if same { 0 } else { 1 })
+    std.crypto.ct_copy_if(differs, mut shared[0..32], rejected[0..32])
+
+    std.mem.volatile_zero(mut m[0..32])
+    std.mem.volatile_zero(mut coins[0..32])
+    std.mem.volatile_zero(mut rejected[0..32])
+    .Some(shared)
+}
+
+/// Overwrites the secrets. The key cannot open anything afterwards.
+pub fn Key.wipe(mut k: Key) {
+    for i in 0u64..3 { std.mem.volatile_zero_slice(mut k.s[i][0..256]) }
+    std.mem.volatile_zero(mut k.z[0..32])
+}
+
+/// ML-KEM.Encaps_internal: the ciphertext and the shared key. `.None` for a public key of the
+/// wrong length or with a coefficient not reduced mod q (FIPS 203 7.2). `m` must be fresh random
+/// bytes outside tests.
+pub fn seal(public: [u8], m: [u8; 32]) -> Option<(Vec<u8>, [u8; 32])> {
+    if public.len != PUBLIC_LEN { return .None }
+    let t: [[u32; 256]; 3] = [[0; 256]; 3]
+    let back: [u8; 384] = [0; 384]
+    for i in 0u64..3 {
+        let part = public[384 * i..384 * i + 384]
+        decode(part, 12, mut t[i])
+        encode(t[i], 12, mut back[0..384])
+        if !std.crypto.ct_eq_fixed(back[0..384], part) { return .None }
+    }
+    let h = std.crypto.sha3_256(public)
+    let shared: [u8; 32] = [0; 32]
+    let coins: [u8; 32] = [0; 32]
+    derive(m[0..32], h[0..32], mut shared, mut coins)
+    let a = expand(public[T_LEN..PUBLIC_LEN])
+    let ciphertext = encrypt(t, a, m, coins[0..32])
+    std.mem.volatile_zero(mut coins[0..32])
+    .Some((ciphertext, shared))
+}
+
+priv fn expand(rho: [u8]) -> Vec<[u32; 256]> {
+    let a: Vec<[u32; 256]> = Vec.with_capacity(9)
+    for i in 0u64..3 {
+        for j in 0u64..3 {
+            let f: [u32; 256] = [0; 256]
+            sample_ntt(rho, j.to_u8(), i.to_u8(), mut f)
+            a.push(f)
+        }
+    }
+    a
+}
+
+/// (K, r) = G(m || H(public))
+priv fn derive(m: [u8], h: [u8], mut shared: [u8; 32], mut coins: [u8; 32]) {
+    let g = std.crypto.Sha3_512.new()
+    g.update(m)
+    g.update(h)
+    let out: [u8; 64] = [0; 64]
+    g.finish_into_wipe(mut out[0..64])
+    for i in 0u64..32 {
+        shared[i] = out[i]
+        coins[i] = out[32 + i]
+    }
+    std.mem.volatile_zero(mut out[0..64])
+}
+
+/// K-PKE.Encrypt
+priv fn encrypt(t: [[u32; 256]; 3], a: Vec<[u32; 256]>, m: [u8; 32], coins: [u8]) -> Vec<u8> {
+    let y: [[u32; 256]; 3] = [[0; 256]; 3]
+    for i in 0u64..3 {
+        sample_noise(coins, i.to_u8(), mut y[i])
+        ntt(mut y[i])
+    }
+    let out: Vec<u8> = Vec.with_capacity(CIPHERTEXT_LEN)
+    for _ in 0u64..CIPHERTEXT_LEN { out.push(0) }
+    let noise: [u32; 256] = [0; 256]
+    // u = A^T y + e1
+    for i in 0u64..3 {
+        let u: [u32; 256] = [0; 256]
+        for j in 0u64..3 { mul_add(mut u, a[3 * j + i], y[j]) }
+        inverse_ntt(mut u)
+        sample_noise(coins, (3 + i).to_u8(), mut noise)
+        poly_add(mut u, noise)
+        encode(u, 10, mut out.items.slice_mut(320 * i, 320 * i + 320))
+    }
+    // v = t^T y + e2 + mu
+    let v: [u32; 256] = [0; 256]
+    for j in 0u64..3 { mul_add(mut v, t[j], y[j]) }
+    inverse_ntt(mut v)
+    sample_noise(coins, 6, mut noise)
+    poly_add(mut v, noise)
+    decode(m[0..32], 1, mut noise)
+    poly_add(mut v, noise)
+    encode(v, 4, mut out.items.slice_mut(960, CIPHERTEXT_LEN))
+
+    for i in 0u64..3 { std.mem.volatile_zero_slice(mut y[i][0..256]) }
+    std.mem.volatile_zero_slice(mut noise[0..256])
+    out
+}
+
+/// K-PKE.Decrypt
+priv fn decrypt(s: [[u32; 256]; 3], ciphertext: [u8]) -> [u8; 32] {
+    let sum: [u32; 256] = [0; 256]
+    let u: [u32; 256] = [0; 256]
+    for i in 0u64..3 {
+        decode(ciphertext[320 * i..320 * i + 320], 10, mut u)
+        ntt(mut u)
+        mul_add(mut sum, s[i], u)
+    }
+    inverse_ntt(mut sum)
+    let w: [u32; 256] = [0; 256]
+    decode(ciphertext[960..CIPHERTEXT_LEN], 4, mut w)
+    poly_sub(mut w, sum)
+    let m: [u8; 32] = [0; 32]
+    encode(w, 1, mut m[0..32])
+    std.mem.volatile_zero_slice(mut sum[0..256])
+    std.mem.volatile_zero_slice(mut w[0..256])
+    m
+}

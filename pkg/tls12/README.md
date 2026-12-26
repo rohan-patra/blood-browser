@@ -77,6 +77,7 @@ blood test pkg/netio
 blood build tls12.probe.main -o /tmp/bb-tls12-probe
 python3 pkg/tls12/tools/matrix.py /tmp/bb-tls12-probe
 python3 pkg/tls12/tools/bench.py /tmp/bb-tls12-probe
+python3 tools/profiles/compare.py /tmp/bb-tls12-probe  # profile hellos against tls-client; needs Go
 ```
 
 29/29 package tests, 14/14 netio tests, zero package lint findings. Four fuzz tests

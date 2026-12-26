@@ -5,5 +5,10 @@ Package {
     // `tls` declares `.Fs` for reading the system trust store. Nothing here names a host service.
     caps: [.Fs]
     test_caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock, .Random]
-    deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
+    deps: [
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "brotli", source: .Blood }
+        Dep { name: "mlkem" }
+        Dep { name: "profile" }
+    ]
 }

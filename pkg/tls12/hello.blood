@@ -26,10 +26,25 @@ priv fn scalar384(seed: [u8; 32]) -> [u8; 48] {
     k
 }
 
+priv fn hybrid_key(seed: [u8; 32]) -> mlkem.Key {
+    let d = expand(seed, "mlkem d")
+    let z = expand(seed, "mlkem z")
+    let key = mlkem.generate(d, z)
+    wipe(mut d)
+    wipe(mut z)
+    key
+}
+
 /// Append our public key for `group`.
 priv fn push_share(seed: [u8; 32], group: u16, mut out: std.bytes.Bytes) {
     if group == G_X25519 {
         let k = expand(seed, "x25519")
+        out.push_bytes(std.crypto.x25519_public(k))
+        wipe(mut k)
+    } else if group == G_HYBRID {
+        let key = hybrid_key(seed)
+        out.push_bytes(key.public())
+        let k = expand(seed, "hybrid x25519")
         out.push_bytes(std.crypto.x25519_public(k))
         wipe(mut k)
     } else if group == G_P256 {
@@ -44,7 +59,8 @@ priv fn push_share(seed: [u8; 32], group: u16, mut out: std.bytes.Bytes) {
 }
 
 /// The (EC)DHE secret with the server's public key. Answers its length.
-priv fn agree(seed: [u8; 32], group: u16, peer: [u8], mut out: [u8; 48]) -> u64 fails { Error } {
+priv fn agree(seed: [u8; 32], group: u16, peer: [u8], mut out: [u8; 64]) -> u64 fails { Error } {
+    if group == G_HYBRID { return agree_hybrid(seed, peer, mut out)? }
     let want: u64 = if group == G_X25519 { 32 } else if group == G_P256 { 65 } else if group == G_P384 { 97 } else { 0 }
     let ok = if want == 0 || peer.len != want {
         false
@@ -74,8 +90,10 @@ priv fn agree(seed: [u8; 32], group: u16, peer: [u8], mut out: [u8; 48]) -> u64 
         let k = scalar384(seed)
         let ok = try {
             let s = tls.p384_shared(k, peer)?
-            out = s.expose()
+            let b = s.expose()
             s.wipe()
+            for i in 0u64..48u64 { out[i] = b[i] }
+            wipe(mut b)
             true
         } catch { tls.BadKeyShare { .. } => false }
         wipe(mut k)
@@ -83,6 +101,26 @@ priv fn agree(seed: [u8; 32], group: u16, peer: [u8], mut out: [u8; 48]) -> u64 
     }
     if !ok { fail broken(AL_ILLEGAL, "The server sent a key exchange value that isn't valid.") }
     if group == G_P384 { 48 } else { 32 }
+}
+
+/// X25519MLKEM768: the ML-KEM secret, then the X25519 one (draft-ietf-tls-ecdhe-mlkem).
+priv fn agree_hybrid(seed: [u8; 32], peer: [u8], mut out: [u8; 64]) -> u64 fails { Error } {
+    let bad = "The server sent a key exchange value that isn't valid."
+    if peer.len != 1120 { fail broken(AL_ILLEGAL, bad) }
+    let key = hybrid_key(seed)
+    let first = key.open(peer[0..1088]) ?? fail broken(AL_ILLEGAL, bad)
+    for i in 0u64..32u64 { out[i] = first[i] }
+    wipe(mut first)
+    let k = expand(seed, "hybrid x25519")
+    let ok = try {
+        let s = std.crypto.x25519_shared(k, tls.array32(peer[1088..1120]))?
+        for i in 0u64..32u64 { out[32 + i] = s[i] }
+        wipe(mut s)
+        true
+    } catch { std.crypto.X25519Error.LowOrderPoint => false }
+    wipe(mut k)
+    if !ok { fail broken(AL_ILLEGAL, bad) }
+    64
 }
 
 priv fn open_ext(mut out: std.bytes.Bytes, ty: u16) -> u64 {
@@ -93,8 +131,6 @@ priv fn open_ext(mut out: std.bytes.Bytes, ty: u16) -> u64 {
 /// Write a ClientHello to `wire` and to the transcript. A second one, after HelloRetryRequest,
 /// carries `cookie` and a share for `c.group`.
 priv fn write_hello(mut c: Conn, cookie: [u8], mut wire: std.bytes.Bytes) {
-    let with12 = !(c.versions is .Only13)
-    let with13 = !(c.versions is .Only12)
     let out = std.bytes.Bytes.with_capacity(512)
     out.push_byte(HS_CLIENT_HELLO)
     let body = open(mut out, 3)
@@ -102,6 +138,23 @@ priv fn write_hello(mut c: Conn, cookie: [u8], mut wire: std.bytes.Bytes) {
     out.push_bytes(c.client_random)
     out.push_byte(32)
     out.push_bytes(c.session_id)
+    let binder = if c.look is .Some(look) { offer_as(c, look, cookie, mut out) } else { offer_own(c, cookie, mut out) }
+    shut(mut out, body, 3)
+    if binder > 0 && c.offer is .Some(t) {
+        let mac: [u8; 48] = [0; 48]
+        make_binder(t, c.raw.view_of(), out.view_range(0, out.len() - binder - 3), mut mac)
+        let at = out.len() - binder
+        for i in 0..binder { out.set(at + i, mac[i]) }
+    }
+    push_plain(REC_HANDSHAKE, if c.retried { 0x0303 } else { 0x0301 }, out.view_of(), mut wire)
+    c.raw.push_bytes(out.view_of())
+}
+
+/// Cipher suites, compression and extensions as this browser sends them. Answers the length of the binder that
+/// ends them, or 0.
+priv fn offer_own(c: Conn, cookie: [u8], mut out: std.bytes.Bytes) -> u64 {
+    let with12 = !(c.versions is .Only13)
+    let with13 = !(c.versions is .Only12)
     let suites = open(mut out, 2)
     for i in 0u64..SUITES.len {
         let s = SUITES[i]
@@ -169,33 +222,30 @@ priv fn write_hello(mut c: Conn, cookie: [u8], mut wire: std.bytes.Bytes) {
             shut(mut out, e, 2)
         }
         // pre_shared_key comes last (RFC 8446 4.2.11).
-        if c.offer is .Some(t) && t.v13 {
-            let n = SUITES[t.suite].hash.len()
-            let e = open_ext(mut out, EXT_PRE_SHARED_KEY)
-            let list = open(mut out, 2)
-            let one = open(mut out, 2)
-            out.push_bytes(t.ticket.view_of())
-            shut(mut out, one, 2)
-            let age = ((c.now - t.issued).to_u64().wrapping_mul(1000)).to_u32()
-            out.push_u32_be(age.wrapping_add(t.age_add))
-            shut(mut out, list, 2)
-            out.push_u16_be((n + 1).to_u16())
-            out.push_byte(n.to_u8())
-            for _ in 0..n { out.push_byte(0) }
-            shut(mut out, e, 2)
-            binder = n
-        }
+        binder = push_psk(c, mut out)
     }
     shut(mut out, exts, 2)
-    shut(mut out, body, 3)
-    if binder > 0 && c.offer is .Some(t) {
-        let mac: [u8; 48] = [0; 48]
-        make_binder(t, c.raw.view_of(), out.view_range(0, out.len() - binder - 3), mut mac)
-        let at = out.len() - binder
-        for i in 0..binder { out.set(at + i, mac[i]) }
-    }
-    push_plain(REC_HANDSHAKE, if c.retried { 0x0303 } else { 0x0301 }, out.view_of(), mut wire)
-    c.raw.push_bytes(out.view_of())
+    binder
+}
+
+/// The session on offer, with room for its binder. Answers the binder's length, 0 without a session.
+priv fn push_psk(c: Conn, mut out: std.bytes.Bytes) -> u64 {
+    let .Some(t) = c.offer else { return 0 }
+    if !t.v13 { return 0 }
+    let n = SUITES[t.suite].hash.len()
+    let e = open_ext(mut out, EXT_PRE_SHARED_KEY)
+    let list = open(mut out, 2)
+    let one = open(mut out, 2)
+    out.push_bytes(t.ticket.view_of())
+    shut(mut out, one, 2)
+    let age = ((c.now - t.issued).to_u64().wrapping_mul(1000)).to_u32()
+    out.push_u32_be(age.wrapping_add(t.age_add))
+    shut(mut out, list, 2)
+    out.push_u16_be((n + 1).to_u16())
+    out.push_byte(n.to_u8())
+    for _ in 0..n { out.push_byte(0) }
+    shut(mut out, e, 2)
+    n
 }
 
 /// Proof that we hold the ticket's key, over the hello up to the binders (RFC 8446 4.2.11.2).
@@ -246,6 +296,9 @@ priv struct HelloExts {
     /// An extension only TLS 1.2 answers here was seen.
     priv old: bool = false
     priv sni: bool = false
+    /// Extensions only a profile offers, to be checked against it.
+    priv others: Vec<u16> = []
+    priv limit: Option<u16> = .None
 }
 
 priv fn read_hello_exts(msg: [u8], exts: Reader) -> HelloExts fails { Error } {
@@ -301,6 +354,15 @@ priv fn read_hello_exts(msg: [u8], exts: Reader) -> HelloExts fails { Error } {
                 out.old = true
             }
             10 => { check_pairs(msg, b)?; out.old = true }
+            EXT_STATUS | EXT_SCT | EXT_RECORD_LIMIT => {
+                if ty == EXT_STATUS { done(b)? }
+                if ty == EXT_RECORD_LIMIT {
+                    out.limit = .Some(get16(mut b, msg)?)
+                    done(b)?
+                }
+                out.others.push(ty)
+                out.old = true
+            }
             _ => fail broken(AL_UNSUPPORTED_EXT, "The server answered a TLS extension nobody offered.")
         }
     }
@@ -341,12 +403,13 @@ priv fn on_hello(mut c: Conn, msg: [u8], last: bool, mut wire: std.bytes.Bytes) 
     if compression != 0 { fail broken(AL_ILLEGAL, "The server chose TLS compression, which nobody offered.") }
     let x = read_hello_exts(msg, exts)?
     if x.sni && !(c.name is .Dns { .. }) { fail broken(AL_UNSUPPORTED_EXT, "The server acknowledged an unoffered name.") }
+    for ty in x.others { if !asked(c, ty) { fail broken(AL_UNSUPPORTED_EXT, "The server answered a TLS extension nobody offered.") } }
     let echoed = std.bytes.eq(of(msg, echo), c.session_id)
     if x.version is .Some(v) {
         if v != 0x0304 || c.versions is .Only12 { fail broken(AL_ILLEGAL, "The server chose a TLS version nobody offered.") }
         if !echoed { fail broken(AL_ILLEGAL, "The server didn't echo the session id.") }
         if x.old { fail broken(AL_UNSUPPORTED_EXT, "The server sent a TLS 1.2 extension in a TLS 1.3 hello.") }
-        let suite = suite_at(code, true) ?? fail broken(AL_ILLEGAL, "The server chose a cipher suite nobody offered.")
+        let suite = suite_for(c, code, true)?
         if std.bytes.eq(msg[random..random + 32], RETRY_RANDOM) { retry13(mut c, msg, suite, x, last, mut wire)? } else { accept13(mut c, msg, suite, x, last)? }
         return
     }
@@ -360,12 +423,14 @@ priv fn on_hello(mut c: Conn, msg: [u8], last: bool, mut wire: std.bytes.Bytes) 
     if (std.bytes.eq(mark, b"DOWNGRD\x01") && c.versions is .Both) || std.bytes.eq(mark, b"DOWNGRD\x00") {
         fail broken(AL_ILLEGAL, "Something between here and the server forced an older TLS version.")
     }
-    let suite = suite_at(code, false) ?? fail broken(AL_ILLEGAL, "The server chose a cipher suite nobody offered.")
+    let suite = suite_for(c, code, false)?
     c.v13 = false
     c.suite = suite
     for i in 0u64..32u64 { c.server_random[i] = msg[random + i] }
     c.extended = x.extended
     c.wants_ticket = x.ticket
+    c.stapled = x.others.contains(EXT_STATUS)
+    if x.limit is .Some(n) { limit_records(mut c, n.to_u64())? }
     if x.alpn is .Some(b) { read_alpn(mut c, msg, b)? }
     c.transcript = transcript_new(SUITES[suite].hash)
     absorb(mut c.transcript, c.raw.view_of())

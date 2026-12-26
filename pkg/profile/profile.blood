@@ -33,6 +33,8 @@ pub struct Hello {
     pub compression: Vec<u16> = []
     /// Chromium puts its extensions in a new order for each connection.
     pub shuffle: bool = false
+    /// Chrome 153 and earlier list their trust anchors (0xca34) in an order that holds for a process.
+    pub shuffle_anchors: bool = false
     /// What a GREASE encrypted_client_hello picks from: AEAD ids (the KDF is HKDF-SHA256) and
     /// payload lengths before the 16-byte tag. Empty when the extension isn't sent.
     pub ech_aeads: Vec<u16> = []
