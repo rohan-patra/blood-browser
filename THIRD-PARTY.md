@@ -9,7 +9,7 @@ The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. 
 | [Blood Browser](https://github.com/context-dot-dev/blood-browser), which this is a fork of | most of the program | MIT, copyright 2026 Context.dev and Blood Browser contributors ([text](LICENSE-MIT)) |
 | Unicode character data, CLDR names and formats, ICU4X calendar data, the ICU word lists for Thai, Khmer and Burmese | `pkg/fonts/unidata.blood`, `pkg/unorm`, `pkg/engine/js/intl_data.blood`, `temporal_data.blood`, `date_names.blood`, `pkg/layout/thai_data.blood`, `sea_words_data.blood` | [Unicode License V3](UNICODE-LICENSE.txt); the word lists' own notices are in the same file |
 | Built-in fallback font, a renamed subset of Liberation Sans | `pkg/fonts/fallback_data.blood` | [SIL Open Font License 1.1](pkg/fonts/OFL.txt) |
-| Browser connection profiles, generated from [bogdanfinn/tls-client](https://github.com/bogdanfinn/tls-client) | `pkg/profile/table.blood` | BSD 3-Clause, copyright 2023 Bogdan Finn ([text](pkg/profile/LICENSE-tls-client)) |
+| Browser connection profiles, generated from [bogdanfinn/tls-client](https://github.com/bogdanfinn/tls-client) and the ClientHello specifications of [bogdanfinn/utls](https://github.com/bogdanfinn/utls) | `pkg/profile/table.blood` | BSD 3-Clause, copyright 2023 Bogdan Finn ([text](pkg/profile/LICENSE-tls-client)); BSD 3-Clause, copyright 2009 The Go Authors ([text](#utls)) |
 | Public Suffix List | `pkg/netio/suffixes.blood` | [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/); that file stays under it |
 | Blood's standard library and packages, and cryptography adapted from its TLS package | the compiled program, `pkg/webcrypto` | MIT, copyright 2026 Anomaly ([text](pkg/webcrypto/LICENSE)); [Blood's own third-party notices](packaging/blood-notices.md) |
 | MinGW-w64 runtime | Windows executable | Public domain and ZPL-2.1 (notice below) |
@@ -20,6 +20,7 @@ The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. 
 | Encoding tables and named characters of the WHATWG standards | `pkg/html/encoding_tables.blood`, `entities_table.blood` | BSD 3-Clause, copyright WHATWG (Apple, Google, Mozilla, Microsoft) |
 | Head related impulse responses: Chromium's `Composite.flac`, made from the LISTEN HRTF database of IRCAM and AKG | `pkg/webaudio/hrtf_data.blood` | BSD 3-Clause as distributed by Chromium ([text and source](pkg/webaudio/LICENSE-chromium)) |
 | Audio processing after Chromium's source | `pkg/webaudio` | BSD 3-Clause, copyright The Chromium Authors and Google Inc. ([text](pkg/webaudio/LICENSE-chromium)) |
+| The FFT of rustfft's AVX planner, which Chrome runs | `pkg/webaudio/fft.blood` | MIT or Apache-2.0, taken under MIT, copyright 2015 The RustFFT Developers ([text](#rustfft)) |
 | `log10f` after Sun's fdlibm and `logf` after Arm's optimized-routines (commit 6798b50) | `pkg/webaudio/math.blood` | [Sun's notice](#fdlibm); MIT, copyright 2017-2019 Arm Limited ([text](#arm-optimized-routines)) |
 | Interface definitions of the web standards, from web-platform-tests | `tools/idl/*.idl` and the bindings generated from them | BSD 3-Clause, copyright web-platform-tests contributors; W3C and WHATWG specification terms |
 
@@ -159,3 +160,62 @@ Developed at SunPro, a Sun Microsystems, Inc. business.
 Permission to use, copy, modify, and distribute this
 software is freely granted, provided that this notice
 is preserved.
+
+## rustfft
+
+`pkg/webaudio/fft.blood` follows the AVX planner of [rustfft](https://github.com/ejmahler/RustFFT), which is
+licensed under MIT or Apache-2.0. We take it under MIT.
+
+Copyright (c) 2015 The RustFFT Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## utls
+
+The TLS hellos in `pkg/profile/table.blood` are read from the specifications of
+[bogdanfinn/utls](https://github.com/bogdanfinn/utls) v1.8.3-barnius, a fork of refraction-networking/utls
+and of Go's crypto/tls.
+
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
