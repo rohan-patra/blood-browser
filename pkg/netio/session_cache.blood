@@ -8,6 +8,32 @@ priv struct SavedResponse { meta: Metadata, body: str }
 
 priv const SESSION_LIMIT: u64 = 524288
 
+@derive(std.Json)
+struct SavedHints { origin: str, set: u64 }
+
+/// What goes on to a session's next job: the cache, and before it, on a line of its own, what origins
+/// asked for with `Accept-CH`.
+priv fn snapshot_session(io: Io) -> Vec<u8> {
+    let cache = snapshot_http(io.cache)
+    if io.hint_prefs.is_empty() { return cache }
+    let asked: Vec<SavedHints> = []
+    for p in io.hint_prefs { asked.push(SavedHints { origin: p.0.clone(), set: p.1 }) }
+    let out = std.bytes.of_str("hints:${std.json.encode<Vec<SavedHints>>(asked)}\n")
+    out.push_bytes(cache)
+    out
+}
+
+priv fn restore_session(mut io: Io, text: str) needs { std.sys.Fs } {
+    let rest: str = text.clone()
+    if text.starts_with("hints:") && (try text.split_once("\n")).ok() is .Some(parts) {
+        let line = own(parts.before[6..])
+        rest = own(parts.after)
+        let asked = std.json.decode<Vec<SavedHints>>(line) catch { std.json.Bad { .. } => return }
+        for a in asked { io.hints_remember(a.origin, a.set) }
+    }
+    restore_http(mut io.cache, rest)
+}
+
 priv fn snapshot_http(cache: Cache) -> Vec<u8> {
     let list: Vec<SavedResponse> = []
     let cost: u64 = 2

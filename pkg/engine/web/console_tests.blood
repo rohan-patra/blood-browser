@@ -1,0 +1,174 @@
+namespace web
+
+/// Everything a page can find out about `console`: keys and their order, descriptors, prototypes,
+/// names, lengths, source text, and what a call runs of its arguments.
+priv const SHAPE: str = """
+function shape() {
+  var seen = new Map(), out = [], root = Function.prototype;
+  var tag = function (v) { return Object.prototype.toString.call(v) };
+  function walk(v, path, depth) {
+    if (v === null || (typeof v !== 'object' && typeof v !== 'function')) { out.push(path + ' = ' + typeof v + ' ' + String(v)); return }
+    if (seen.has(v)) { out.push(path + ' = ' + seen.get(v)); return }
+    seen.set(v, path);
+    out.push(path + ' ' + typeof v + ' ' + tag(v) + (Object.isExtensible(v) ? '' : ' fixed'));
+    if (typeof v === 'function') out.push(path + ' text ' + root.call.call(root.toString, v));
+    if (depth > 4) return;
+    Reflect.ownKeys(v).forEach(function (k) {
+      var d = Object.getOwnPropertyDescriptor(v, k), p = path + '.' + String(k);
+      out.push(p + ' ' + (d.enumerable ? 'e' : '') + (d.configurable ? 'c' : '') + (d.writable ? 'w' : ''));
+      if ('value' in d) walk(d.value, p, depth + 1);
+      else { walk(d.get, p + '.get', depth + 1); walk(d.set, p + '.set', depth + 1) }
+    });
+    var proto = Object.getPrototypeOf(v);
+    if (proto === Object.prototype) out.push(path + ' proto Object');
+    else if (proto === root) out.push(path + ' proto Function');
+    else walk(proto, path + ' proto', depth + 1);
+  }
+  walk(console, 'console', 0);
+  walk(console.context(), 'context', 0);
+  var task = console.createTask('a');
+  walk(task, 'task', 0);
+  out.push('same run ' + (task.run === console.createTask('b').run));
+  out.push('run returns ' + task.run(function () { return 7 }));
+  [function () { console.createTask() }, function () { console.createTask('') }, function () { task.run() }, function () { task.run.call({}, root) }].forEach(function (f) {
+    try { f(); out.push('no error') } catch (e) { out.push(String(e)) }
+  });
+  if ('memory' in console) out.push('memory ' + tag(console.memory) + ' ' + (console.memory !== console.memory));
+  var d = Object.getOwnPropertyDescriptor(globalThis, 'console');
+  if (d) out.push('global ' + (d.enumerable ? 'e' : '') + (d.configurable ? 'c' : '') + (d.writable ? 'w' : '') + ' ' + Object.keys(d).join());
+
+  // What a call runs of its arguments.
+  var ran = [];
+  var note = function (what) { return function () { ran.push(what); return what } };
+  var thing = function () {
+    var o = { toString: note('toString'), valueOf: note('valueOf'), toJSON: note('toJSON') };
+    Object.defineProperty(o, 'got', { enumerable: true, get: note('getter') });
+    Object.defineProperty(o, Symbol.toStringTag, { get: note('tag') });
+    return o;
+  };
+  var list = [1]; Object.defineProperty(list, 0, { enumerable: true, get: note('element') });
+  var error = new Error('m'); Object.defineProperty(error, 'stack', { get: note('stack') }); Object.defineProperty(error, 'name', { get: note('name') });
+  var fn = function () {}; fn.toString = note('function toString');
+  var date = new Date(0); date.toString = note('date toString');
+  var re = /a/g; Object.defineProperty(re, 'source', { get: note('source') });
+  var proxy = new Proxy({}, new Proxy({}, { get: function (t, trap) { ran.push('trap ' + trap); return undefined } }));
+  var values = [thing(), list, error, fn, date, re, proxy, new Map([[thing(), thing()]])];
+  var calls = function (c, who) {
+    Object.keys(c).forEach(function (m) {
+      if (m === 'context' || m === 'createTask' || m === 'memory') return;
+      var shapes = [values, ['%s %o %O %d %i %f %c', thing(), thing(), thing(), thing(), thing(), thing(), thing()], [thing(), thing()], [false, '%s', thing()]];
+      shapes.forEach(function (a, i) {
+        ran = [];
+        var said;
+        try { said = String(c[m].apply(c, a)) } catch (e) { said = 'threw ' + e.constructor.name }
+        out.push(who + m + ' ' + i + ' ' + said + ' ' + ran.join());
+      });
+    });
+  };
+  calls(console, 'call ');
+  calls(console.context('c'), 'context call ');
+  return out.join(';;');
+}
+"""
+
+priv fn console_page(tools: bool) -> Page fails { std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    p.host.tools.on = tools
+    let _ = p.set_content("<p>x", "https://a.test/p")
+    p
+}
+
+/// `shape()` as the page, a frame, a worker and an isolated world see it.
+priv fn console_shapes(tools: bool) -> Vec<str> fails { ScriptError, LoadError, std.sys.IoError } {
+    let p = console_page(tools)?
+    defer p.close()
+    let _ = p.evaluate(SHAPE)?
+    let out: Vec<str> = [p.evaluate("shape()")?]
+    out.push(p.evaluate("var f = document.body.appendChild(document.createElement('iframe')); f.contentWindow.eval(String(shape) + '; shape()')")?)
+    let _ = p.evaluate("var got, w = new Worker(URL.createObjectURL(new Blob([String(shape) + ';postMessage(shape())']))); w.onmessage = e => got = e.data")?
+    p.wait(.Function("got !== undefined"), 5000)?
+    out.push(p.evaluate("got")?)
+    let .Some(h) = p.open_world(0, "side") else { return out }
+    let seen = try { let v = p.runtimes[h.ix].eval_script("$SHAPE; shape()", "side.js")?; p.runtimes[h.ix].to_text(v)? } catch {
+        js.Throw { v } => p.runtimes[h.ix].format_uncaught(v)
+    }
+    p.close_heap(h)
+    out.push(seen)
+    out
+}
+
+/// The console calls a client heard of: the kind, the arguments, and `world` for one of another world.
+priv fn console_heard(mut p: Page, mut stacks: Vec<str>) -> Vec<str> {
+    let events = std.mem.take(mut p.host.tools.events)
+    let out: Vec<str> = []
+    for i in 0..events.len() {
+        match events[i] {
+            .Console { doc, world, kind, args, stack, at } => {
+                let line = base.own(kind)
+                if p.open_heap(doc) is .Some(h) {
+                    for a in args {
+                        let v = p.runtimes[h.ix].rooted(a)
+                        line.push(" ")
+                        line.push(p.runtimes[h.ix].to_text(v) catch { js.Throw { .. } => "?" })
+                        p.runtimes[h.ix].unroot(a)
+                    }
+                    p.close_heap(h)
+                }
+                if !world.is_empty() { line.push(" in $world") }
+                out.push(line)
+                stacks.push(base.own(stack))
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+test "a page sees the same console with a client listening as without" {
+    let off = console_shapes(false)?
+    let on = console_shapes(true)?
+    assert off.len() == 4 && on.len() == 4
+    for i in 0..4 {
+        assert off[i].contains("console.createTask") && off[i].contains("context call assert 3")
+        if on[i] != off[i] {
+            let a = off[i].split(";;")
+            let b = on[i].split(";;")
+            for j in 0..std.num.min(a.len(), b.len()) { if a[j] != b[j] { let _ = dbg("$i: ${a[j]} | ${b[j]}"); break } }
+        }
+        assert on[i] == off[i]
+    }
+}
+
+test "every console call reaches a client, in order, with its arguments and stack" {
+    let p = console_page(false)?
+    defer p.close()
+    // A client that comes late finds the console the page already holds.
+    let _ = p.evaluate("var kept = console, log = console.log")?
+    p.host.tools.on = true
+    assert p.evaluate("console === kept && console.log === log")? == "true"
+    let _ = p.evaluate("""
+        function named() { log('a %s', 1) }
+        named();
+        kept.warn('b');
+        console.context('c').info('d');
+        console.createTask('t').run(() => console.error('e'));
+        console.debug(); console.dir('f', 2); console.table('g'); console.trace('h');
+        console.count('k'); console.countReset('none');
+        console.group('i'); console.groupCollapsed(); console.groupEnd();
+        console.clear(); console.assert(true, 'no'); console.assert(false, 'j'); console.assert();
+        console.profile('p'); console.profileEnd('p'); console.timeStamp('s');
+        var f = document.body.appendChild(document.createElement('iframe'));
+        f.contentWindow.console.log('frame');
+        var w = new Worker(URL.createObjectURL(new Blob(['console.log("worker");postMessage(1)']))), done;
+        w.onmessage = e => done = 1;
+    """)?
+    p.wait(.Function("done === 1"), 5000)?
+    let .Some(h) = p.open_world(0, "side") else { assert false; return }
+    let said = try p.runtimes[h.ix].eval_script("console.log('side')", "side.js")
+    assert said is .Ok(_)
+    p.close_heap(h)
+    let stacks: Vec<str> = []
+    let heard = std.text.join(console_heard(mut p, mut stacks), "|")
+    assert heard == "log a %s 1|warn b|info d|error e|debug|dir f 2|table g|trace h|count k: 1|warn Count for 'none' does not exist|group i|groupCollapsed|groupEnd console.groupEnd|clear console.clear|assert j|assert console.assert|timeStamp s|log frame|log worker|log side in side"
+    assert stacks[0].contains("named")
+}

@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
-"""Bring the Chrome builds in pkg/profile/versions.blood up to date with the Chrome for Testing index."""
+"""Add the newest builds in the Chrome for Testing index to chrome-versions.json, the snapshot that the
+generator reads. Only update.sh runs this: nothing else looks at the index."""
 import json, os, re, urllib.request
 
-URL = "https://googlechromelabs.github.io/chrome-for-testing/latest-versions-per-milestone.json"
-FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../pkg/profile/versions.blood")
+URL = os.environ.get("CHROME_INDEX_URL",
+                     "https://googlechromelabs.github.io/chrome-for-testing/latest-versions-per-milestone.json")
+FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chrome-versions.json")
 
 with urllib.request.urlopen(URL, timeout=30) as r:
-    index = {int(k): v["version"] for k, v in json.load(r)["milestones"].items()}
-text = open(FILE).read()
-line = re.compile(r'^        (\d+) => "([\d.]+)"\n', re.M)
-old = {int(k): v for k, v in line.findall(text)}
+    index = {k: v["version"] for k, v in json.load(r)["milestones"].items()}
+assert index, "the index lists no version"
 for k, v in index.items():
-    assert re.fullmatch(rf"{k}(\.\d+){{3}}", v), f"the index says {v!r} for Chrome {k}"
+    assert re.fullmatch(rf"\d+", k) and re.fullmatch(rf"{k}(\.\d+){{3}}", v), f"the index says {v!r} for Chrome {k}"
+with open(FILE) as f:
+    old = json.load(f)
 # What the index has dropped stays.
 new = {**old, **index}
-if new == old:
-    print("pkg/profile/versions.blood is current.")
-else:
-    at = line.search(text).start()
-    rows = "".join(f'        {k} => "{new[k]}"\n' for k in sorted(new))
-    open(FILE, "w").write(text[:at] + rows + line.sub("", text[at:]))
-    print("Wrote pkg/profile/versions.blood:", ", ".join(new[k] for k in sorted(new) if old.get(k) != new[k]))
+with open(FILE, "w") as f:
+    f.write(json.dumps({k: new[k] for k in sorted(new, key=int)}, indent=1) + "\n")

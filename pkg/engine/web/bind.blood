@@ -24,7 +24,6 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         if flags & mask == 0 || flags & VISIBLE == 0 || insecure && flags & SECURE != 0 { continue }
         let name = IFACES[i].name
         if i == CLS_MODEL_CONTEXT && !rt.host.platform.model_context { continue }
-        if foreign(rt.host, name) { continue }
         let key = rt.key(name)
         // Without names: there are over a thousand of these on every page, gone at the first use.
         let get = rt.new_native(m, 0x4000 | i.to_u32(), "", 0)
@@ -42,7 +41,7 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         let _ = rt.ordinary_define(g.ix(), key, js.Desc.accessor(get, set, js.CONFIGURABLE))
     }
     gl_names(mut rt)
-    install_console(mut rt)
+    install_console(mut rt, worker)
     if !worker {
         let p = prototype(mut rt, CLS_WINDOW)
         install_window_names(mut rt, p)
@@ -212,7 +211,8 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
         if !rt.host.tools.touch && d.name.starts_with("ontouch") { continue }
         // Pages ask `'modelContext' in document` and then use it. It is there only for an embedder that takes the tools.
         if !rt.host.platform.model_context && d.name == "modelContext" { continue }
-        if web.foreign(rt.host, d.name) { continue }
+        // Chrome has no `oscpu`, and scripts tell browsers apart by what exists.
+        if rt.host.tools.browser && d.name == "oscpu" { continue }
         if d.flags & 128 != 0 {
             if insecure.is_none() {
                 insecure = .Some(rt.host.doc.url.starts_with("http:") && !web.WindowOrWorkerGlobalScope_is_secure_context(rt.host.doc))

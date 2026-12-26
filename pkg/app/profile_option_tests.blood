@@ -5,48 +5,45 @@ priv fn profile_refusal(name: str) -> str {
     try { let _ = profile_named(name)?; "accepted" } catch { ApiError { message, .. } => message.clone() }
 }
 
-test "a profile is named in full, by family or not at all" {
+test "a profile is named in full, as the newest or not at all" {
     assert profile_named("chrome_154")? == "chrome_154"
     assert profile_named("chrome")?.starts_with("chrome_")
-    assert profile_named("safari-ios")?.starts_with("safari_ios_")
+    assert profile_named("chrome-154")? == "chrome_154"
     assert profile_named("none")? == "" && profile_named("")? == ""
     let why = profile_refusal("netscape")
-    assert why.contains("netscape") && why.contains("chrome, brave, firefox, safari, safari_ios")
-    assert why.contains("blood-browser profiles")
+    assert why.contains("netscape") && why.contains("write chrome, a name that `blood-browser profiles` lists")
+    assert profile_refusal("firefox") == why.replace("netscape", "firefox")
 }
 
-test "the profiles list names every profile and what a family stands for" {
+test "the profiles list names every profile and what chrome stands for" {
     let v = std.json.Value.parse(profiles_json()) ?? .Null
     assert j_at(v, "profiles").len() == profile.names().len()
-    let aliases = j_at(v, "aliases")
-    for short in ["chrome", "brave", "firefox", "safari", "safari_ios"] {
-        assert j_str(aliases, short) == profile_named(short)?
-    }
+    assert j_str(j_at(v, "aliases"), "chrome") == profile_named("chrome")?
     let text = profiles_json()
-    assert text.contains("{\"name\":\"safari_27_2\",\"family\":\"safari\",\"version\":\"27.2\",\"userAgent\":")
+    assert text.contains("{\"name\":\"chrome_103\",\"version\":\"103\",\"userAgent\":")
 }
 
 test "a user agent wins over the profile's" {
-    let .Some(p) = profile.find("firefox_148") else { assert false; return }
-    assert wire_agent("firefox_148", "") == p.user_agent()
-    assert wire_agent("firefox_148", "Mine/1.0") == "Mine/1.0"
+    let .Some(p) = profile.find("chrome_120") else { assert false; return }
+    assert wire_agent("chrome_120", "") == p.user_agent()
+    assert wire_agent("chrome_120", "Mine/1.0") == "Mine/1.0"
     assert wire_agent("", "") == net.DEFAULT_USER_AGENT
 }
 
 test "command lines, requests and the service take a profile" {
     provide { std.sys.Host, std.os.Libc } {
-        let shot = parse_batch(.Text, ["text", "https://example.test", "--profile", "firefox"])?
-        assert shot.job.profile.starts_with("firefox_")
+        let shot = parse_batch(.Text, ["text", "https://example.test", "--profile", "chrome_120"])?
+        assert shot.job.profile == "chrome_120"
         assert parse_batch(.Text, ["text", "https://example.test", "--profile=none"])?.job.profile == ""
         let wrong: Option<Batch> = try parse_batch(.Text, ["text", "https://example.test", "--profile", "netscape"])
         assert wrong.is_none()
 
-        assert cdp_config(["serve", "--cdp", "--profile=safari"], "")?.page.profile.starts_with("safari_")
+        assert cdp_config(["serve", "--cdp", "--profile=chrome"], "")?.page.profile.starts_with("chrome_")
         assert (try cdp_config(["serve", "--cdp", "--profile=netscape"], "")).is_err()
-        assert config(cli.matches(service_spec(), ["--profile", "brave"])?)?.profile.starts_with("brave_")
+        assert config(cli.matches(service_spec(), ["--profile", "chrome-120"])?)?.profile == "chrome_120"
         assert tool_config(["mcp", "--profile", "chrome_154"])?.page.profile == "chrome_154"
         assert (try tool_config(["mcp", "--profile", "netscape"])).is_err()
-        assert agent_options(["agent", "--profile", "firefox"], 1)?.flags.contains("--profile=firefox")
+        assert agent_options(["agent", "--profile", "chrome_120"], 1)?.flags.contains("--profile=chrome_120")
 
         // `--profile` beats the environment, "none" too.
         assert profile_from_env(["serve", "--profile", "none"], "")? == ""
@@ -56,9 +53,9 @@ test "command lines, requests and the service take a profile" {
 
 test "a request's profile wins over the server's" {
     assert read_request(.Text, "", "url=example.test", "chrome_154")?.job.profile == "chrome_154"
-    assert read_request(.Text, "", "url=example.test&profile=firefox_148", "chrome_154")?.job.profile == "firefox_148"
+    assert read_request(.Text, "", "url=example.test&profile=chrome_120", "chrome_154")?.job.profile == "chrome_120"
     assert read_request(.Text, "", "url=example.test&profile=none", "chrome_154")?.job.profile == ""
-    assert read_request(.Text, r#"{"url":"example.test","profile":"safari_27_2"}"#, "")?.job.profile == "safari_27_2"
+    assert read_request(.Text, r#"{"url":"example.test","profile":"chrome_133"}"#, "")?.job.profile == "chrome_133"
     assert (try read_request(.Text, r#"{"url":"example.test","profile":"netscape"}"#, "")).is_err()
     let r = read_request(.Text, r#"{"url":"example.test","profile":"chrome","user_agent":"Mine/1.0"}"#, "")?
     assert r.job.user_agent == "Mine/1.0"
@@ -67,8 +64,8 @@ test "a request's profile wins over the server's" {
 test "WebDriver and BiDi take blood:profile" {
     provide { std.sys.Host, std.os.Libc } {
         let d = Driver { id: "d", contexts: ["c"], config: cdp_config(["serve", "--profile=chrome"], "")?.page.clone() }
-        assert wd_caps(mut d, std.json.Value.parse(r#"{"blood:profile":"firefox"}"#)?)?
-        assert d.config.profile.starts_with("firefox_")
+        assert wd_caps(mut d, std.json.Value.parse(r#"{"blood:profile":"chrome_120"}"#)?)?
+        assert d.config.profile == "chrome_120"
         assert wd_caps(mut d, std.json.Value.parse(r#"{"blood:profile":"none"}"#)?)?
         assert d.config.profile == ""
         assert (try wd_caps(mut d, std.json.Value.parse(r#"{"blood:profile":"netscape"}"#)?)).is_err()
@@ -81,10 +78,10 @@ test "tools that open a browser take a profile, described for a model" {
         let .Some(t) = tool_named(name) else { assert false; return }
         let schema = t.schema()
         assert schema.contains("\"profile\":{\"type\":\"string\",\"description\":")
-        assert schema.contains("safari_27_2") && schema.contains("honest identity")
+        assert schema.contains("chrome_154") && schema.contains("honest identity")
     }
     let .Some(goto) = tool_named("goto") else { assert false; return }
-    let args = std.json.Value.parse(r#"{"url":"https://example.test","profile":"firefox"}"#)?
+    let args = std.json.Value.parse(r#"{"url":"https://example.test","profile":"chrome_120"}"#)?
     assert tool_validate(goto, args) == ""
 }
 

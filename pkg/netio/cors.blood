@@ -150,7 +150,7 @@ pub fn Io.preflight_headers(io: Io, j: u64, origin: str, h2: bool = false) -> Ve
     if !io.config.accept_language.is_empty() { h.push(Header { name: "accept-language", value: net.own(io.config.accept_language) }) }
     let p = who.priority(.Fetch, h2)
     if !p.is_empty() { h.push(Header { name: "priority", value: p }) }
-    arrange(h, who.preflight_order())
+    arrange(h, CHROME_PREFLIGHT)
 }
 
 pub fn Io.preflight_answer(mut io: Io, j: u64, status: u16, h: Vec<Header>) -> Option<str> {

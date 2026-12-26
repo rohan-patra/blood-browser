@@ -5,19 +5,19 @@ namespace web
 /// user set, "" for none, and wins over the profile's `User-Agent`.
 pub fn Tools.identify(mut t: Tools, name: str, agent: str) {
     t.agent = base.own(agent)
-    t.browser = .None
+    t.browser = false
     t.profile = ""
     t.vendor = ""
     t.own_platform = ""
     t.own_agent = ""
     t.own_hints = .Null
     if profile.find(name) is .Some(p) {
-        t.browser = .Some(p.family)
+        t.browser = true
         t.profile = base.own(name)
         t.vendor = p.vendor()
         t.own_platform = p.platform()
         t.own_agent = p.user_agent()
-        if p.is_chromium() { t.own_hints = std.json.Value.parse(p.client_hints()) ?? .Null }
+        t.own_hints = std.json.Value.parse(p.client_hints()) ?? .Null
     }
 }
 
@@ -31,23 +31,65 @@ pub fn Tools.user_agent(t: Tools) -> str {
 /// What `navigator.userAgentData` says: the hints the user gave, else the profile's. Under a user
 /// agent that isn't the profile's they are empty, as Chrome's are. null is our own browser's.
 pub fn Tools.hints(t: Tools) -> std.json.Value {
-    if t.client_hints.is_object() || t.browser.is_none() { return t.client_hints.clone() }
+    if t.client_hints.is_object() || !t.browser { return t.client_hints.clone() }
     if t.agent.is_empty() || t.agent == t.own_agent { return t.own_hints.clone() }
     std.json.Value.parse(r#"{"brands":[],"fullVersionList":[],"mobile":false,"platform":"","architecture":"","bitness":"","platformVersion":"","model":"","uaFullVersion":"","wow64":false,"formFactors":[]}"#) ?? .Null
 }
 
-priv fn chromium(h: Host) -> bool { h.tools.browser == .Some(.Chrome) || h.tools.browser == .Some(.Brave) }
-priv fn firefox(h: Host) -> bool { h.tools.browser == .Some(.Firefox) }
+/// A string of `userAgentData`, else what we say without one.
+pub fn Tools.hint_text(t: Tools, key: str) -> str {
+    let fallback = match key { "platform" => "Linux", "architecture" => "x86", "bitness" => "64", "uaFullVersion" => "0.1", _ => "" }
+    let data = t.hints()
+    if data.get_view(key) is .Some(value) { return value.as_str() ?? base.own(fallback) }
+    base.own(fallback)
+}
 
-/// Whether pages are told of a PDF viewer: every desktop browser we can look like has one.
-pub fn pdf_viewer(h: Host) -> bool { h.tools.browser.is_some() && h.tools.browser != .Some(.SafariIos) }
+pub fn Tools.hint_flag(t: Tools, key: str) -> bool {
+    let data = t.hints()
+    if data.get_view(key) is .Some(value) { return value.as_bool() ?? false }
+    false
+}
 
-/// Whether the chosen browser lacks this member or interface. Scripts tell browsers apart by what
-/// exists, so it must be absent, not merely empty. Without a profile nothing changes.
-pub fn foreign(h: Host, name: str) -> bool {
-    // `buildID` is Firefox's alone, so our own browser doesn't have it either.
-    if name == "buildID" { return !firefox(h) }
-    if h.tools.browser.is_none() { return false }
-    if name == "userAgentData" || name == "NavigatorUAData" { return !chromium(h) }
-    name == "oscpu" && !firefox(h)
+/// The brands and versions under `key`.
+pub fn Tools.hint_brands(t: Tools, key: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let data = t.hints()
+    if data.get_view(key) is .Some(items) {
+        for i in 0..items.len() {
+            let .Some(item) = items.at_view(i) else { continue }
+            let .Some(brand) = item.get_view("brand") else { continue }
+            let .Some(v) = item.get_view("version") else { continue }
+            out.push((brand.as_str() ?? "", v.as_str() ?? ""))
+        }
+    } else { out.push(("blood-browser", if key == "brands" { "0" } else { "0.1" })) }
+    out
+}
+
+pub fn Tools.hint_form_factors(t: Tools) -> Vec<str> {
+    let out: Vec<str> = []
+    let data = t.hints()
+    if data.get_view("formFactors") is .Some(items) {
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(x) { out.push(x.as_str() ?? "") }
+        }
+    } else { out.push("Desktop") }
+    out
+}
+
+/// `navigator.connection.downlink`. Megabits per second, at most 10: more would tell connections apart. The
+/// network isn't measured, so without an emulated one it's taken for a good one.
+pub fn Tools.downlink(t: Tools) -> f64 {
+    if t.net_down <= 0.0 { return 10.0 }
+    std.f64.min(10.0, std.f64.round(t.net_down * 8.0 / 1_000_000.0 / 0.05) * 0.05)
+}
+
+pub fn Tools.rtt(t: Tools) -> f64 {
+    if t.net_delay <= 0.0 { 50.0 } else { std.f64.min(3000.0, std.f64.round(t.net_delay / 50.0) * 50.0) }
+}
+
+/// By the limits of the Network Information API.
+pub fn Tools.effective_type(t: Tools) -> str {
+    let delay = t.net_delay
+    let kbit = if t.net_down <= 0.0 { 1.0e9 } else { t.net_down * 8.0 / 1000.0 }
+    if delay >= 2010.0 || kbit < 50.0 { "slow-2g" } else if delay >= 1420.0 || kbit < 70.0 { "2g" } else if delay >= 272.0 || kbit < 700.0 { "3g" } else { "4g" }
 }

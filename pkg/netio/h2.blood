@@ -75,8 +75,7 @@ pub struct H2 {
     priv draining: bool = false
     /// The next header block starts by saying that our encoder keeps no table.
     priv table_reset: bool = true
-    /// The largest frame we take and the largest header list, as advertised.
-    priv frame_max: u64 = 16_384
+    /// The largest header list we take, as advertised.
     priv list_max: u64 = 262_144
     /// Whether our settings leave the server free to push, and the last stream it promised.
     priv pushes: bool = false
@@ -135,13 +134,12 @@ pub fn H2.open(stream_window: u32, conn_window: u32, mut out: std.bytes.Bytes) -
     H2 { stream_window, conn_window, credit: conn_window, held: std.bytes.Bytes.new(), decoder: HpackDecoder.new(HPACK_SIZE) }
 }
 
-/// Start a connection the way a browser does: its settings in its order, its window and its priority frames,
-/// and from then on we hold the server to what was advertised.
+/// Start a connection the way Chrome does: its settings in its order and its window, and from then on we
+/// hold the server to what was advertised.
 pub fn H2.open_as(p: profile.Http2, mut out: std.bytes.Bytes) -> H2 {
     out.push_str("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
     let s = std.bytes.Bytes.new()
     let stream_window = H2_FIRST_WINDOW
-    let frame_max = H2_FRAME
     let list_max = H2_LIST
     let table = HPACK_SIZE
     let pushes = true
@@ -155,27 +153,20 @@ pub fn H2.open_as(p: profile.Http2, mut out: std.bytes.Bytes) -> H2 {
             1 => table = v.to_u64()
             2 => pushes = v != 0
             4 => stream_window = v
-            5 => frame_max = std.num.min(std.num.max(v.to_u64(), H2_FRAME), 16_777_215)
             6 => list_max = std.num.min(v.to_u64(), H2_BLOCK)
             _ => {}
         }
     }
     h2_frame(mut out, 4, 0, 0, s)
     if p.window_update > 0 { h2_number(mut out, 8, 0, p.window_update) }
-    for f in p.priorities {
-        let b = std.bytes.Bytes.new()
-        h2_put_u32(mut b, f.parent | (if f.exclusive { 0x8000_0000 } else { 0 }))
-        b.push_byte(f.weight)
-        h2_frame(mut out, 2, 0, f.stream, b)
-    }
-    // A browser that says nothing about priority has all these at zero.
+    // All at zero stands for no priority.
     let h = p.headers
     let priority: Option<H2Priority> = if h.parent == 0 && !h.exclusive && h.weight == 0 { .None }
         else { .Some(H2Priority { depends: h.parent | (if h.exclusive { 0x8000_0000 } else { 0 }), weight: h.weight }) }
     let conn_window = H2_FIRST_WINDOW + p.window_update
     H2 {
-        stream_window, conn_window, credit: conn_window, frame_max, list_max, pushes, priority
-        next: p.first_stream | 1, encoder: [HpackEncoder.new()], held: std.bytes.Bytes.new(), decoder: HpackDecoder.new(table)
+        stream_window, conn_window, credit: conn_window, list_max, pushes, priority
+        encoder: [HpackEncoder.new()], held: std.bytes.Bytes.new(), decoder: HpackDecoder.new(table)
     }
 }
 
@@ -278,7 +269,7 @@ pub fn H2.receive(mut h: H2, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -
     while at < src.len() {
         if h.held.is_empty() && src.len() - at >= 9 {
             let n = (h2_u32(src, at) >> 8).to_u64()
-            if n <= h.frame_max && src.len() - at >= 9 + n {
+            if n <= H2_FRAME && src.len() - at >= 9 + n {
                 let from = at
                 at += 9 + n
                 if h.frame(src[from..from + 9], src[from + 9..from + 9 + n], mut out)? is .Some(ev) { return .Some(ev) }
@@ -288,13 +279,13 @@ pub fn H2.receive(mut h: H2, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -
         // A frame in parts: first its head, then as much as that says.
         let want: u64 = 9
         if h.held.len() >= 9 { want += (h2_u32(h.held, 0) >> 8).to_u64() }
-        if want > 9 + h.frame_max { fail h.fault(H2_FRAME_SIZE, "a frame is too large", mut out) }
+        if want > 9 + H2_FRAME { fail h.fault(H2_FRAME_SIZE, "a frame is too large", mut out) }
         let n = std.num.min(want - h.held.len(), src.len() - at)
         h.held.push_bytes(src[at..at + n])
         at += n
         if h.held.len() < 9 { continue }
         let size = (h2_u32(h.held, 0) >> 8).to_u64()
-        if size > h.frame_max { fail h.fault(H2_FRAME_SIZE, "a frame is too large", mut out) }
+        if size > H2_FRAME { fail h.fault(H2_FRAME_SIZE, "a frame is too large", mut out) }
         if h.held.len() < 9 + size { continue }
         let whole = std.mem.replace(mut h.held, std.bytes.Bytes.new())
         if h.frame(whole.view_range(0, 9), whole.view_range(9, 9 + size), mut out)? is .Some(ev) { return .Some(ev) }
@@ -337,7 +328,7 @@ priv fn H2.frame(mut h: H2, head: [u8], p: [u8], mut out: std.bytes.Bytes) -> Op
         }
         4 => h.settings(flags, p, mut out)?
         5 => {
-            // We never want one, but only some profiles say so.
+            // We never want one, but Chrome before 106 does not say so.
             if !h.pushes { fail h.fault(H2_PROTOCOL, "the server pushed, which we said we don't take", mut out) }
             let .Some((a, b)) = h2_unpad(flags, p, 4) else { fail h.fault(H2_PROTOCOL, "a frame's padding is malformed", mut out) }
             let promised = h2_u32(p, a - 4) & 0x7fff_ffff

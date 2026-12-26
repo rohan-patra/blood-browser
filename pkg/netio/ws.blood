@@ -83,7 +83,7 @@ pub fn Io.ws_connected(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, s
     headers.push(("User-Agent", user_agent_for(asker.profile, asker.user_agent)))
     let who = browser_as(asker.profile)
     if who.named {
-        for h in who.ws_headers(u.scheme == "wss", rel) { headers.push((h.name.clone(), h.value.clone())) }
+        for h in who.ws_headers(u.scheme == "wss") { headers.push((h.name.clone(), h.value.clone())) }
         if !io.config.accept_language.is_empty() { headers.push(("Accept-Language", io.config.accept_language.clone())) }
     }
     ws_extra(mut headers, io.config.headers)
@@ -98,7 +98,7 @@ pub fn Io.ws_connected(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, s
         scratch.truncate(scratch.len() - 2)
         scratch.push_str("Sec-WebSocket-Protocol: ${std.text.join(io.sockets[i].protocols, ", ")}\r\n\r\n")
     }
-    if who.named { scratch = who.ws_arrange(scratch) }
+    if who.named { scratch = ws_arrange(scratch) }
     if io.sockets[i].inspect {
         let id = io.sockets[i].id
         io.emit(.WsHandshake { id, status: 0, reason: "", raw: header_text(scratch) })

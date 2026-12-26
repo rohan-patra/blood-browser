@@ -217,11 +217,6 @@ pub struct Conn {
     priv alps: u16
     /// A TLS 1.2 server said it would send its certificate's status.
     priv stapled: bool
-    /// The most content the server takes in one record.
-    priv most: u64
-    /// A delegated credential's key (SubjectPublicKeyInfo) and the one scheme it signs with (RFC 9345).
-    priv delegate: Vec<u8>
-    priv delegate_scheme: u16
 }
 
 /// Start a connection and append its ClientHello to `wire`.
@@ -247,7 +242,7 @@ pub fn Conn.new(mut cl: Client, host: str, alpn: [str], seed: [u8; 32], now: i64
         read: half_off(), write: half_off(), secret: [0; 48], read_secret: [0; 48], write_secret: [0; 48],
         resumption: [0; 48], shared: [0; 64], shared_len: 0, share: [], extended: false, wants_ticket: false,
         asked_cert: false, offer: .None, resumed: false, leaf: [], key: .None, not_after: 0, truncated: false, idle: 0,
-        era: cl.era, look: cl.look.clone(), alps: 0, stapled: false, most: MAX_PLAIN, delegate: [], delegate_scheme: 0,
+        era: cl.era, look: cl.look.clone(), alps: 0, stapled: false,
     }
     if now < -9223372036 || now > 9223372036 {
         c.state = .Failed
@@ -281,15 +276,15 @@ pub fn Conn.receive(mut c: Conn, mut cl: Client, bytes: [u8], mut plain: std.byt
 /// false, appends no application bytes and leaves an error in the connection.
 pub fn Conn.send(mut c: Conn, plain: [u8], mut wire: std.bytes.Bytes) -> bool {
     if !(c.state is .Open) { return false }
-    let count = plain.len / c.most + (if plain.len % c.most == 0 { 0 } else { 1 })
+    let count = plain.len / MAX_PLAIN + (if plain.len % MAX_PLAIN == 0 { 0 } else { 1 })
     if !c.v13 && c.write.seq + count >= RECORD_LIMIT {
         fail_with(mut c, key_limit(), mut wire)
         return false
     }
-    wire.reserve(plain.len + (plain.len / c.most + 1) * 32)
+    wire.reserve(plain.len + (plain.len / MAX_PLAIN + 1) * 32)
     let at: u64 = 0
     while at < plain.len {
-        let n = std.num.min<u64>(plain.len - at, c.most)
+        let n = std.num.min<u64>(plain.len - at, MAX_PLAIN)
         if c.write.seq >= REKEY_AFTER && c.v13 { update_keys(mut c, false, mut wire) }
         half_seal(mut c.write, REC_DATA, plain[at..at + n], mut wire)
         at += n

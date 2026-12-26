@@ -71,7 +71,7 @@ page shows anywhere.
 
 ## Choose what sites see
 
-`--profile firefox` (or `BLOOD_PROFILE`) starts the browser with a
+`--profile chrome` (or `BLOOD_PROFILE`) starts the browser with a
 [connection profile](PROFILES.md). A model can also pass `profile` to `goto`,
 `search` or `tabs` while no tab is open.
 

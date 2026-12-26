@@ -26,13 +26,22 @@ priv fn scalar384(seed: [u8; 32]) -> [u8; 48] {
     k
 }
 
-priv fn hybrid_key(seed: [u8; 32]) -> mlkem.Key {
+/// The ML-KEM key pair of a hello. Linear, so that the compiler refuses any path that drops it without
+/// `wipe`, the failing ones included.
+priv linear struct Hybrid { priv key: mlkem.Key }
+
+priv fn Hybrid.wipe(move h: Hybrid) {
+    let Hybrid { key } = h
+    key.wipe()
+}
+
+priv fn hybrid_key(seed: [u8; 32]) -> Hybrid {
     let d = expand(seed, "mlkem d")
     let z = expand(seed, "mlkem z")
     let key = mlkem.generate(d, z)
     wipe(mut d)
     wipe(mut z)
-    key
+    Hybrid { key }
 }
 
 /// Append our public key for `group`.
@@ -43,7 +52,8 @@ priv fn push_share(seed: [u8; 32], group: u16, mut out: std.bytes.Bytes) {
         wipe(mut k)
     } else if group == G_HYBRID {
         let key = hybrid_key(seed)
-        out.push_bytes(key.public())
+        out.push_bytes(key.key.public())
+        key.wipe()
         let k = expand(seed, "hybrid x25519")
         out.push_bytes(std.crypto.x25519_public(k))
         wipe(mut k)
@@ -51,7 +61,7 @@ priv fn push_share(seed: [u8; 32], group: u16, mut out: std.bytes.Bytes) {
         let k = scalar256(seed)
         tls.p256_public(k, mut out)
         wipe(mut k)
-    } else {
+    } else if group == G_P384 {
         let k = scalar384(seed)
         tls.p384_public(k, mut out)
         wipe(mut k)
@@ -108,9 +118,14 @@ priv fn agree_hybrid(seed: [u8; 32], peer: [u8], mut out: [u8; 64]) -> u64 fails
     let bad = "The server sent a key exchange value that isn't valid."
     if peer.len != 1120 { fail broken(AL_ILLEGAL, bad) }
     let key = hybrid_key(seed)
-    let first = key.open(peer[0..1088]) ?? fail broken(AL_ILLEGAL, bad)
-    for i in 0u64..32u64 { out[i] = first[i] }
-    wipe(mut first)
+    let opened = if key.key.open(peer[0..1088]) is .Some(first) {
+        let copy = first
+        for i in 0u64..32u64 { out[i] = copy[i] }
+        wipe(mut copy)
+        true
+    } else { false }
+    key.wipe()
+    if !opened { fail broken(AL_ILLEGAL, bad) }
     let k = expand(seed, "hybrid x25519")
     let ok = try {
         let s = std.crypto.x25519_shared(k, tls.array32(peer[1088..1120]))?
@@ -119,7 +134,11 @@ priv fn agree_hybrid(seed: [u8; 32], peer: [u8], mut out: [u8; 64]) -> u64 fails
         true
     } catch { std.crypto.X25519Error.LowOrderPoint => false }
     wipe(mut k)
-    if !ok { fail broken(AL_ILLEGAL, bad) }
+    if !ok {
+        // The ML-KEM half is already in `out`.
+        wipe(mut out)
+        fail broken(AL_ILLEGAL, bad)
+    }
     64
 }
 
@@ -298,7 +317,6 @@ priv struct HelloExts {
     priv sni: bool = false
     /// Extensions only a profile offers, to be checked against it.
     priv others: Vec<u16> = []
-    priv limit: Option<u16> = .None
 }
 
 priv fn read_hello_exts(msg: [u8], exts: Reader) -> HelloExts fails { Error } {
@@ -354,12 +372,8 @@ priv fn read_hello_exts(msg: [u8], exts: Reader) -> HelloExts fails { Error } {
                 out.old = true
             }
             10 => { check_pairs(msg, b)?; out.old = true }
-            EXT_STATUS | EXT_SCT | EXT_RECORD_LIMIT => {
+            EXT_STATUS | EXT_SCT => {
                 if ty == EXT_STATUS { done(b)? }
-                if ty == EXT_RECORD_LIMIT {
-                    out.limit = .Some(get16(mut b, msg)?)
-                    done(b)?
-                }
                 out.others.push(ty)
                 out.old = true
             }
@@ -430,7 +444,6 @@ priv fn on_hello(mut c: Conn, msg: [u8], last: bool, mut wire: std.bytes.Bytes) 
     c.extended = x.extended
     c.wants_ticket = x.ticket
     c.stapled = x.others.contains(EXT_STATUS)
-    if x.limit is .Some(n) { limit_records(mut c, n.to_u64())? }
     if x.alpn is .Some(b) { read_alpn(mut c, msg, b)? }
     c.transcript = transcript_new(SUITES[suite].hash)
     absorb(mut c.transcript, c.raw.view_of())

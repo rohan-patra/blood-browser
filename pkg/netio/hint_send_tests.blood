@@ -1,0 +1,55 @@
+/// Where client hints go among a request's headers. The orders were read off Chrome 159.
+namespace net
+
+/// A request from `https://a.test/` under a profile, or the navigation itself.
+priv fn hinted(profile: str, req: Request, stored: u64, hops: u32 = 0, restarted: bool = false, agent: str = "") -> Vec<Header> {
+    let url = std.url.parse(req.url) ?? return []
+    let page = (try std.url.parse("https://a.test/")).ok()
+    let extra: Vec<Header> = []
+    let config = Config { profile: base.own(profile), user_agent: base.own(agent) }
+    request_headers(HeaderInput { url, req, method: "GET", config, page, rel: .Same, origin: "", cookie: "", h2: true, extra, stored, hops, restarted })
+}
+
+priv fn order_of(h: Vec<Header>) -> str {
+    let out: Vec<str> = []
+    for x in h { out.push(x.name.clone()) }
+    std.text.join(out, " ")
+}
+
+priv const ALL: u64 = (1u64 << 25) - 1
+
+/// Everything the engine would say, for every hint but the three of the profile.
+priv fn everything() -> Hints {
+    let values: Vec<Header> = []
+    for i in 0..25u32 {
+        if (HINT_DEFAULTS & (1u64 << i)) != 0 || HINTS[i.to_u64()] == "save-data" { continue }
+        values.push(Header { name: base.own(HINTS[i.to_u64()]), value: "1" })
+    }
+    Hints { values: move values, enabled: ALL, origin: "https://a.test" }
+}
+
+test "a navigation has its hints together in front, elsewhere after a redirect or a second attempt" {
+    let req = Request { url: "https://a.test/p", mode: .Navigate, dest: .Document, hints: .Some(everything()) }
+    let hints = "device-memory sec-ch-device-memory dpr sec-ch-dpr viewport-width sec-ch-viewport-width sec-ch-viewport-height rtt downlink ect sec-ch-ua sec-ch-ua-mobile sec-ch-ua-full-version sec-ch-ua-arch sec-ch-ua-platform sec-ch-ua-platform-version sec-ch-ua-model sec-ch-ua-bitness sec-ch-ua-wow64 sec-ch-ua-full-version-list sec-ch-ua-form-factors sec-ch-prefers-color-scheme sec-ch-prefers-reduced-motion sec-ch-prefers-reduced-transparency"
+    let first = order_of(hinted("chrome_154", req, ALL))
+    assert first.starts_with("$hints upgrade-insecure-requests user-agent accept sec-fetch-site")
+    assert order_of(hinted("chrome_154", req, ALL, 0, true)).contains("accept $hints sec-fetch-site")
+    assert order_of(hinted("chrome_154", req, ALL, 1)).contains("sec-fetch-dest $hints referer accept-encoding")
+    // Nothing stored: the three everybody gets, where they always were.
+    assert order_of(hinted("chrome_154", req, 0)).starts_with("sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform upgrade-insecure-requests user-agent")
+}
+
+test "a subresource's hints lie where Blink's table puts their names" {
+    let req = Request { url: "https://a.test/i", mode: .NoCors, dest: .Image, hints: .Some(everything()) }
+    assert order_of(hinted("chrome_154", req, 0)).starts_with("sec-ch-ua-full-version-list sec-ch-ua-platform viewport-width device-memory sec-ch-ua sec-ch-dpr sec-ch-ua-model sec-ch-ua-mobile sec-ch-ua-form-factors sec-ch-ua-bitness sec-ch-ua-wow64 sec-ch-ua-arch sec-ch-prefers-reduced-transparency sec-ch-ua-full-version sec-ch-viewport-width downlink sec-ch-viewport-height ect sec-ch-device-memory sec-ch-prefers-reduced-motion dpr sec-ch-prefers-color-scheme user-agent rtt sec-ch-ua-platform-version accept sec-fetch-site sec-fetch-mode sec-fetch-dest")
+}
+
+test "no hints without a profile, under another User-Agent, insecure origins and workers" {
+    let req = Request { url: "https://a.test/p", mode: .Navigate, dest: .Document, hints: .Some(everything()) }
+    assert !order_of(hinted("", req, ALL)).contains("sec-ch-")
+    assert !order_of(hinted("chrome_154", req, ALL, 0, false, "Mine")).contains("sec-ch-")
+    let plain = Request { url: "http://a.test/p", mode: .Navigate, dest: .Document }
+    assert !order_of(hinted("chrome_154", plain, ALL)).contains("sec-ch-")
+    let worker = Request { url: "https://a.test/w.js", dest: .Worker, mode: .SameOrigin }
+    assert !order_of(hinted("chrome_154", worker, ALL)).contains("sec-ch-")
+}

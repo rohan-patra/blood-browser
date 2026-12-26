@@ -1,0 +1,193 @@
+/// Client hints as Chromium has them: the names, `Accept-CH`, and the `ch-*` features of
+/// `Permissions-Policy`. The engine says what a document's requests may carry and the values; the I/O
+/// thread remembers what each origin asked for and writes the headers.
+namespace net
+
+/// Every hint we know, in the order Chrome adds them to a request. A hint's place is its bit in a set.
+pub const HINTS: [str; 27] = ["device-memory", "sec-ch-device-memory", "rtt", "downlink", "ect", "sec-ch-ua", "sec-ch-ua-mobile"
+    "sec-ch-ua-arch", "sec-ch-ua-platform", "sec-ch-ua-platform-version", "sec-ch-ua-model", "sec-ch-ua-full-version"
+    "sec-ch-ua-full-version-list", "sec-ch-ua-bitness", "sec-ch-ua-wow64", "sec-ch-ua-form-factors", "save-data"
+    "sec-ch-prefers-reduced-transparency", "sec-ch-prefers-reduced-motion", "sec-ch-prefers-color-scheme", "dpr", "sec-ch-dpr"
+    "viewport-width", "sec-ch-viewport-width", "sec-ch-viewport-height", "width", "sec-ch-width"]
+
+/// `sec-ch-ua`, `sec-ch-ua-mobile` and `sec-ch-ua-platform`, which go unasked.
+pub const HINT_DEFAULTS: u64 = (1u64 << 5) | (1u64 << 6) | (1u64 << 8)
+
+/// Those every origin gets unless a policy says otherwise; the others only the document's own.
+priv const HINT_OPEN: u64 = (1u64 << 5) | (1u64 << 6) | (1u64 << 8) | (1u64 << 16)
+
+/// The set holding `name`, in any case; empty when it's no hint.
+pub fn hint_bit(name: str) -> u64 {
+    for i in 0..27u32 { if std.text.eq_ignore_ascii_case(HINTS[i.to_u64()], name) { return 1u64 << i } }
+    0
+}
+
+/// The policy feature that rules over the hint `name`: `ch-ua-arch` for `sec-ch-ua-arch`.
+priv fn hint_feature(name: str) -> str { "ch-${name.strip_prefix("sec-ch-") ?? name}" }
+
+/// One `ch-*` member of a document's `Permissions-Policy`.
+pub struct HintRule {
+    pub feature: str
+    pub all: bool = false
+    pub own: bool = false
+    /// As written: an origin, or `https://*.example`.
+    pub origins: Vec<str> = []
+}
+
+/// What the document behind a request lets it carry. A top-level navigation has no document: the I/O
+/// thread goes by what the target's origin asked for.
+pub struct Hints {
+    /// The values the engine has, under the hints' names. A hint without one isn't sent.
+    pub values: Vec<Header> = []
+    /// What was asked for: by the top document's origin, or by `<meta>`.
+    pub enabled: u64 = 0
+    /// Features the document wasn't given by the one that embeds it.
+    pub disabled: u64 = 0
+    /// `<meta http-equiv=delegate-ch>`: a set of hints and an origin that gets them.
+    pub delegated: Vec<(u64, str)> = []
+    pub policy: Vec<HintRule> = []
+    /// The document's origin.
+    pub origin: str = ""
+    /// A worker's requests carry no hints at all.
+    pub none: bool = false
+}
+
+priv fn origin_listed(pattern: str, origin: str) -> bool {
+    if (try pattern.split_once("://")).ok() is .Some(parts) {
+        if parts.after.starts_with("*.") {
+            let host = own(parts.after[1..])
+            return origin.starts_with("${parts.before}://") && origin.ends_with(host)
+        }
+    }
+    let .Ok(u) = try std.url.parse(pattern) else { return false }
+    u.origin() == origin
+}
+
+/// The hints of `set` that a document allows requests to `origin` to carry.
+pub fn Hints.allowed(h: Hints, set: u64, origin: str) -> u64 {
+    let out: u64 = 0
+    for i in 0..27u32 {
+        let bit = 1u64 << i
+        if (set & bit) == 0 || (h.disabled & bit) != 0 { continue }
+        let feature = hint_feature(HINTS[i.to_u64()])
+        let rule: Option<u64> = h.policy.find_index({ r => r.feature == feature })
+        let given = h.delegated.any({ d => (d.0 & bit) != 0 && d.1 == origin })
+        let yes = if rule is .Some(k) {
+            let r: view HintRule = h.policy[k]
+            r.all || r.own && origin == h.origin || r.origins.any({ p => origin_listed(p, origin) })
+        } else { (HINT_OPEN & bit) != 0 || origin == h.origin }
+        if yes || given { out |= bit }
+    }
+    out
+}
+
+priv fn alpha(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn token_byte(c: u8) -> bool {
+    alpha(c) || digit(c) || c is '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~' | ':' | '/'
+}
+
+priv fn skip_space(v: str, mut i: u64) {
+    while i < v.len() && (v.byte(i) == ' ' || v.byte(i) == '\t') { i += 1 }
+}
+
+/// An `Accept-CH` value: the set it asks for, or `None` when it isn't a list of tokens and so says
+/// nothing. An empty one, or one of unknown names, asks for nothing.
+pub fn parse_accept_ch(v: str) -> Option<u64> {
+    let set: u64 = 0
+    let i: u64 = 0
+    skip_space(v, mut i)
+    while i < v.len() {
+        let c = v.byte(i)
+        if !(alpha(c) || c == '*') { return .None }
+        let start = i
+        while i < v.len() && token_byte(v.byte(i)) { i += 1 }
+        set |= hint_bit(v[start..i])
+        // Parameters change nothing.
+        while i < v.len() && v.byte(i) == ';' {
+            i += 1
+            skip_space(v, mut i)
+            let key = i
+            while i < v.len() && (alpha(v.byte(i)) || digit(v.byte(i)) || v.byte(i) is '_' | '-' | '.' | '*') { i += 1 }
+            if i == key { return .None }
+            if i >= v.len() || v.byte(i) != '=' { continue }
+            i += 1
+            if i < v.len() && v.byte(i) == '"' {
+                i += 1
+                while i < v.len() && v.byte(i) != '"' { if v.byte(i) == '\\' { i += 1 }; i += 1 }
+                if i >= v.len() { return .None }
+                i += 1
+            } else {
+                let from = i
+                while i < v.len() && (token_byte(v.byte(i)) || v.byte(i) is '?' | '=') { i += 1 }
+                if i == from { return .None }
+            }
+        }
+        skip_space(v, mut i)
+        if i >= v.len() { break }
+        if v.byte(i) != ',' { return .None }
+        i += 1
+        skip_space(v, mut i)
+        if i >= v.len() { return .None }
+    }
+    .Some(set)
+}
+
+/// The pieces of `v` between each `sep` that stands outside quotes and brackets.
+priv fn split_outside(v: str, sep: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let deep: u32 = 0
+    let quoted = false
+    for i in 0..v.len() {
+        let c = v.byte(i)
+        if c == '"' { quoted = !quoted }
+        else if !quoted && c == '(' { deep += 1 }
+        else if !quoted && c == ')' && deep > 0 { deep -= 1 }
+        else if !quoted && deep == 0 && c == sep {
+            out.push(own(v[from..i].trim()))
+            from = i + 1
+        }
+    }
+    out.push(own(v[from..].trim()))
+    out
+}
+
+/// The client hint features of a `Permissions-Policy` value.
+pub fn parse_hint_policy(v: str) -> Vec<HintRule> {
+    let out: Vec<HintRule> = []
+    for member in split_outside(v, ',') {
+        let .Ok(pair) = try member.split_once("=") else { continue }
+        let feature = own(pair.before.trim())
+        if !feature.starts_with("ch-") { continue }
+        let value = split_outside(own(pair.after.trim()), ';')[0].clone()
+        let items = if value.starts_with("(") && value.ends_with(")") { own(value[1..value.len() - 1]) } else { value }
+        let rule = HintRule { feature: move feature }
+        for item in items.split_whitespace() {
+            if item == "*" { rule.all = true }
+            else if item == "self" { rule.own = true }
+            else if item.len() > 1 && item.starts_with("\"") && item.ends_with("\"") { rule.origins.push(own(item[1..item.len() - 1])) }
+        }
+        // The last of a name counts.
+        out.retain({ r => r.feature != rule.feature })
+        out.push(move rule)
+    }
+    out
+}
+
+/// The `content` of `<meta http-equiv=delegate-ch>`: `name origin…; name origin…`.
+pub fn parse_delegate_ch(content: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for part in content.split(";") {
+        let set: u64 = 0
+        let first = true
+        for word in part.split_whitespace() {
+            if first { set = hint_bit(word); first = false; continue }
+            if set == 0 { break }
+            let .Ok(u) = try std.url.parse(word) else { continue }
+            out.push((set, u.origin()))
+        }
+    }
+    out
+}

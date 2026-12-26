@@ -108,7 +108,7 @@ test "entries for long tasks, first input and the largest text" {
     assert p.evaluate("[seen['first-input'].length, seen['first-input'][0].entryType, seen['first-input'][0].processingStart>0].join()")? == "\"1,first-input,true\""
 }
 test "a desktop profile tells of the PDF viewer the HTML standard describes, the same objects each time" {
-    for name in ["chrome_154", "brave_146", "firefox_148", "safari_27_2"] {
+    for name in ["chrome_103", "chrome_154"] {
         let rt = nav_lab()?
         defer rt.close()
         rt.host.tools.identify(name, "")
@@ -119,11 +119,9 @@ test "a desktop profile tells of the PDF viewer the HTML standard describes, the
         assert nav_gives(mut rt, "put(navigator.plugins[2].seen+navigator.mimeTypes[1].seen)", "3")?
     }
 }
-test "without a profile, and as iOS Safari, there is no PDF viewer and the lists are empty" {
-    for name in ["", "safari_ios_26_0"] {
-        let rt = nav_lab()?
-        defer rt.close()
-        rt.host.tools.identify(name, "")
-        assert nav_gives(mut rt, "var P=navigator.plugins, M=navigator.mimeTypes; put([navigator.pdfViewerEnabled, P.length, M.length, Object.getOwnPropertyNames(P).length, Object.getOwnPropertyNames(M).length].join()); put([P.item(0), P.namedItem('PDF Viewer'), M.item(0), M.namedItem('application/pdf'), P[0], P['PDF Viewer'], M['application/pdf']].map(String).join())", "false,0,0,0,0|null,null,null,null,undefined,undefined,undefined")?
-    }
+test "without a profile there is no PDF viewer and the lists are empty" {
+    let rt = nav_lab()?
+    defer rt.close()
+    rt.host.tools.identify("", "")
+    assert nav_gives(mut rt, "var P=navigator.plugins, M=navigator.mimeTypes; put([navigator.pdfViewerEnabled, P.length, M.length, Object.getOwnPropertyNames(P).length, Object.getOwnPropertyNames(M).length].join()); put([P.item(0), P.namedItem('PDF Viewer'), M.item(0), M.namedItem('application/pdf'), P[0], P['PDF Viewer'], M['application/pdf']].map(String).join())", "false,0,0,0,0|null,null,null,null,undefined,undefined,undefined")?
 }

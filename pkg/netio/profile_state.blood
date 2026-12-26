@@ -1,0 +1,23 @@
+/// Which browser a job speaks as, and where what an origin asked of a profile is kept. A request keeps
+/// the profile it was made under, so an answer that arrives after a switch is filed with that one.
+namespace net
+
+/// The profile job `ji` goes under: its own, else the current one.
+priv fn Io.job_profile(io: Io, ji: u64) -> str {
+    if io.jobs[ji].req.who is .Some(w) { w.profile.clone() } else { io.config.profile.clone() }
+}
+
+fn Io.job_browser(io: Io, ji: u64) -> Browser { browser_as(io.job_profile(ji)) }
+
+/// Whether job `ji` goes out under the `User-Agent` of its profile.
+fn Io.job_agent_fits(io: Io, ji: u64) -> bool {
+    let agent = if io.jobs[ji].req.who is .Some(w) { user_agent_for(w.profile, w.user_agent) } else { user_agent_of(io.config) }
+    agent == io.job_browser(ji).agent
+}
+
+/// The key of what the origin of job `ji` asked for with `Accept-CH`: each profile has its own answers.
+fn Io.hint_key(io: Io, ji: u64) -> str {
+    let origin = origin_of(io.jobs[ji].url)
+    let profile = io.job_profile(ji)
+    if profile.is_empty() { origin } else { "$profile $origin" }
+}

@@ -103,12 +103,6 @@ priv fn on_extensions(mut c: Conn, msg: [u8]) fails { Error } {
             10 => check_pairs(msg, b)?
             16 => read_alpn(mut c, msg, b)?
             EXT_ALPS | EXT_ALPS_OLD if asked(c, ty) => c.alps = ty
-            EXT_RECORD_LIMIT if asked(c, ty) => {
-                let n = get16(mut b, msg)?.to_u64()
-                done(b)?
-                // In TLS 1.3 the limit counts the byte for the content's type (RFC 8449 4).
-                limit_records(mut c, if n > 0 { n - 1 } else { 0 })?
-            }
             // Keys for a real ECH, in answer to the made-up one, and the server's trust anchors: neither is for us.
             EXT_ECH | EXT_TRUST_ANCHORS if asked(c, ty) => ()
             _ => fail broken(AL_UNSUPPORTED_EXT, "The server answered a TLS extension nobody offered.")
@@ -158,10 +152,13 @@ priv fn on_verify13(mut c: Conn, msg: [u8]) fails { Error } {
     let code = get16(mut r, msg)?
     let sig = get_vec(mut r, msg, 2)?
     done(r)?
+    // Profiles offer signatures their browsers can check and we can't, such as ML-DSA.
+    if tls.SigScheme.from_code(code) is .None && signature12(code) is .None && offers_signature(c, code) {
+        fail unsupported(AL_HANDSHAKE, "The server signed with an algorithm this browser can't check.")
+    }
     let scheme = tls.SigScheme.from_code(code) ?? fail broken(AL_ILLEGAL, "The server signed with an algorithm nobody offered.")
     let .Some(key) = c.key else { fail broken(AL_BAD_CERT, "Missing server public key.") }
-    let delegated = !c.delegate.is_empty()
-    if if delegated { code != c.delegate_scheme } else { !offers_signature(c, code) } { fail broken(AL_ILLEGAL, "The server used an unadvertised signature scheme.") }
+    if !offers_signature(c, code) { fail broken(AL_ILLEGAL, "The server used an unadvertised signature scheme.") }
     if !scheme.takes(key) { fail broken(AL_ILLEGAL, "The server's signature doesn't fit its certificate's key.") }
     let input = std.bytes.Bytes.with_capacity(160)
     for _ in 0..64 { input.push_byte(0x20) }
@@ -170,7 +167,7 @@ priv fn on_verify13(mut c: Conn, msg: [u8]) fails { Error } {
     let sum: [u8; 48] = [0; 48]
     let n = digest(c.transcript, mut sum)
     input.push_bytes(sum[0..n])
-    check_signature(scheme.alg(), key, if delegated { c.delegate.view_of() } else { c.leaf.view_of() }, input.view_of(), of(msg, sig))?
+    check_signature(scheme.alg(), key, c.leaf.view_of(), input.view_of(), of(msg, sig))?
     absorb(mut c.transcript, msg)
     c.step = .Fin13
 }

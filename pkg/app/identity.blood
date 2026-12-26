@@ -1,7 +1,7 @@
-/// Which browser a session looks like: the `profile` name as every surface takes it.
+/// Which Chrome release a session looks like: the `profile` name as every surface takes it.
 namespace app
 
-priv const PROFILE_HELP: str = "write chrome, brave, firefox, safari, safari_ios, a name that `blood-browser profiles` lists, or none"
+priv const PROFILE_HELP: str = "write chrome, a name that `blood-browser profiles` lists, or none"
 
 /// The canonical name, "" for our own identity, which "none" asks for over a default. A wrong name fails
 /// here, where it was given.
@@ -15,23 +15,15 @@ priv fn profile_named(name: str) -> str fails { ApiError } {
 /// wire and as `navigator.userAgent` says it.
 priv fn wire_agent(name: str, agent: str) -> str { net.user_agent_of(net.Config { profile: base.own(name), user_agent: base.own(agent) }) }
 
-priv fn family_name(f: profile.Family) -> str {
-    match f { .Chrome => "chrome", .Brave => "brave", .Firefox => "firefox", .Safari => "safari", .SafariIos => "safari_ios" }
-}
-
-/// Every profile, and what each family's name alone stands for.
+/// Every profile, and what "chrome" alone stands for.
 priv fn profiles_json() -> str {
     let all: Vec<str> = []
     for name in profile.names() {
         let .Some(p) = profile.find(name) else { continue }
-        let version = if p.family is .Safari | .SafariIos { "${p.major}.${p.minor}" } else { "${p.major}" }
-        all.push("{\"name\":${q(p.name)},\"family\":\"${family_name(p.family)}\",\"version\":\"$version\",\"userAgent\":${q(p.user_agent())}}")
+        all.push("{\"name\":${q(p.name)},\"version\":\"${p.major}\",\"userAgent\":${q(p.user_agent())}}")
     }
-    let aliases: Vec<str> = []
-    for short in ["chrome", "brave", "firefox", "safari", "safari_ios"] {
-        if profile.find(short) is .Some(p) { aliases.push("\"$short\":${q(p.name)}") }
-    }
-    "{\"profiles\":[${std.text.join(all, ",")}],\"aliases\":{${std.text.join(aliases, ",")}}}"
+    let newest = if profile.find("chrome") is .Some(p) { p.name } else { "" }
+    "{\"profiles\":[${std.text.join(all, ",")}],\"aliases\":{\"chrome\":${q(newest)}}}"
 }
 
 /// `BLOOD_PROFILE`, the default of every command.

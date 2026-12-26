@@ -50,6 +50,9 @@ pub struct Chain {
     pub tainted: bool = false
     pub cors: bool = false
     pub end_ns: u64 = 0
+    /// The client hints the first hop carried, which order the later ones, and those the last one did.
+    pub first: u64 = 0
+    pub kept: u64 = 0
 }
 
 /// Who a request goes out as: the connection profile, "" for none, and the `User-Agent` the user set,
@@ -62,6 +65,8 @@ pub struct Request {
     /// as it was: its headers, its connection, and where its answer is kept. None: as the I/O thread is.
     pub who: Option<Identity> = .None
     pub chain: Chain = Chain {}
+    /// What the asking document allows of client hints, and their values.
+    pub hints: Option<Hints> = .None
     pub inspect: bool = false
     /// Observer-only metadata. Do not copy a blob upload into each event.
     pub blob_upload: bool = false
@@ -174,6 +179,8 @@ pub struct Head {
     pub corp_blocked: bool = false
     /// The redirect chain crossed origins, even if the final URL came back.
     pub cors: bool = false
+    /// The client hints the origin of a document has asked for.
+    pub hints: u64 = 0
 }
 
 pub enum Cmd {

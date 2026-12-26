@@ -36,6 +36,12 @@ pub struct HeaderInput {
     pub extra: view Vec<net.Header>
     /// Who asks, if not whom `config` names.
     pub who: Option<net.Identity> = .None
+    /// The hints the target's origin asked for, for a navigation of the top window.
+    pub stored: u64 = 0
+    /// Redirects behind this request.
+    pub hops: u32 = 0
+    /// The navigation is the second attempt that `Critical-CH` asks for.
+    pub restarted: bool = false
 }
 
 priv fn input_profile(i: HeaderInput) -> str {
@@ -129,7 +135,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     let mine: Vec<net.Header> = []
     let body = i.req.body.len()
     if !i.req.non_replayable && (body > 0 || i.method == "POST" || i.method == "PUT" || i.method == "PATCH") { mine.push(net.Header { name: "content-length", value: "$body" }) }
-    if who.chromium && nav && i.method == "POST" && !has_header(i.extra, "cache-control") { mine.push(net.Header { name: "cache-control", value: "max-age=0" }) }
+    if who.named && nav && i.method == "POST" && !has_header(i.extra, "cache-control") { mine.push(net.Header { name: "cache-control", value: "max-age=0" }) }
     for k in 0..i.extra.len() { mine.push(i.extra[k].clone()) }
     if body > 0 && !i.h2 {
         for h in i.req.headers {
@@ -139,25 +145,21 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
             }
         }
     }
-    if nav && !who.safari { mine.push(net.Header { name: "upgrade-insecure-requests", value: "1" }) }
-    // Chromium gives its low-entropy client hints to secure origins, though not for a worker's script.
-    if who.chromium && secure && i.req.dest != .Worker && hints_fit(i, who) {
-        mine.push(net.Header { name: "sec-ch-ua", value: who.hints.clone() })
-        mine.push(net.Header { name: "sec-ch-ua-mobile", value: "?0" })
-        mine.push(net.Header { name: "sec-ch-ua-platform", value: who.platform.clone() })
-    }
+    if nav { mine.push(net.Header { name: "upgrade-insecure-requests", value: "1" }) }
+    // Chrome gives client hints to secure origins: three unasked, the others as `hint_set` says.
+    let set = hint_set(i, who, secure)
+    for h in hint_headers(i, who, set) { mine.push(h.clone()) }
     mine.push(net.Header { name: "user-agent", value: input_agent(i) })
     let accept = if i.config.prefer_markdown && i.req.dest is .Document {
         "text/markdown, text/html;q=0.9, */*;q=0.8"
-    } else { who.accept(i.req.dest) }
+    } else { accept_for(i.req.dest) }
     mine.push(net.Header { name: "accept", value: move accept })
-    if who.brave { mine.push(net.Header { name: "sec-gpc", value: "1" }) }
     if !i.origin.is_empty() { mine.push(net.Header { name: "origin", value: net.own(i.origin) }) }
     if secure {
         let site = if i.page is .None { "none" } else { match i.rel { .Same => "same-origin", .SameSite => "same-site", .Cross => "cross-site" } }
         mine.push(net.Header { name: "sec-fetch-site", value: site })
         mine.push(net.Header { name: "sec-fetch-mode", value: fetch_mode(i.req.mode, i.req.dest) })
-        if i.req.dest == .Document && !who.safari { mine.push(net.Header { name: "sec-fetch-user", value: "?1" }) }
+        if i.req.dest == .Document { mine.push(net.Header { name: "sec-fetch-user", value: "?1" }) }
         mine.push(net.Header { name: "sec-fetch-dest", value: fetch_dest(i.req.dest) })
     }
     if i.page is .Some(p) {
@@ -173,10 +175,6 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     if !i.cookie.is_empty() { mine.push(net.Header { name: "cookie", value: net.own(i.cookie) }) }
     let p = who.priority(i.req.dest, i.h2)
     if !p.is_empty() { mine.push(net.Header { name: "priority", value: p }) }
-    if who.firefox {
-        // It says these itself, and not where Chrome does.
-        mine.push(if i.h2 { net.Header { name: "te", value: "trailers" } } else { net.Header { name: "connection", value: "keep-alive" } })
-    }
     for m in move mine {
         let over: Option<net.Header> = .None
         for k in 0..i.config.headers.len() {
@@ -196,7 +194,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     for h in i.config.headers {
         if !client_reserved(net.lower(h.name), i.h2) { add_header(mut out, h, true) }
     }
-    if who.named { return arrange(out, who.order(i.req, nav, secure)) }
+    if who.named { return arrange(out, chromium_order(i, who, secure, set)) }
     out
 }
 
@@ -280,7 +278,7 @@ pub fn push_http_name(mut out:std.bytes.Bytes,h:Header,req:Request,browser:bool 
         out.push_str(entry.name)
         return true
     }
-    if browser && h.name.starts_with("sec-ch-ua") { out.push_str(h.name) } else { push_title(mut out,h.name) }
+    if browser && (h.name.starts_with("sec-ch-") || hint_bit(h.name) != 0) { out.push_str(h.name) } else { push_title(mut out,h.name) }
     false
 }
 priv fn push_http_field(mut out:std.bytes.Bytes,h:Header,req:Request,browser:bool = false) {

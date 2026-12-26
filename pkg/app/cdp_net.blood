@@ -110,7 +110,7 @@ priv fn shown_body(r: net.Request) -> Vec<u8> {
 /// `whole`: for whoever holds the request, who gets all but files from disk.
 priv fn request_json(c: Cdp, r: net.Request, most: u64 = std.u64.MAX, whole: bool = false) -> str {
     let hs: Vec<net.Header> = r.headers.clone()
-    if !hs.any({ x => std.text.eq_ignore_ascii_case(x.name, "accept") }) { put_header(mut hs, "Accept", net.accept_of(net.Config { profile: if r.who is .Some(w) { w.profile.clone() } else { c.config.profile.clone() } }, r.dest)) }
+    if !hs.any({ x => std.text.eq_ignore_ascii_case(x.name, "accept") }) { put_header(mut hs, "Accept", net.accept_for(r.dest)) }
     if r.probe.is_none() && r.dest is .Fetch | .Xhr && ((r.mode == .Cors && net.inspector_cross(r)) || !(r.method is "GET" | "HEAD")) {
         put_header(mut hs, "Origin", net.inspector_origin(r))
     }

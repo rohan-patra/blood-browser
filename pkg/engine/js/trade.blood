@@ -44,7 +44,6 @@ pub fn Runtime.trade(mut a: Runtime, mut b: Runtime) {
     swap(mut a.quick, mut b.quick)
     swap(mut a.mod_next, mut b.mod_next)
     swap(mut a.regexp_cache, mut b.regexp_cache)
-    swap(mut a.native_lines, mut b.native_lines)
     swap(mut a.realm, mut b.realm)
     swap(mut a.worlds, mut b.worlds)
     swap(mut a.intrinsics, mut b.intrinsics)

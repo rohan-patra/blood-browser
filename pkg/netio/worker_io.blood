@@ -46,6 +46,7 @@ priv fn park_page(mut io:Io, ticket:u64) needs { std.sys.Net, std.sys.Poll, std.
         io.groups = []
         io.group_of = std.SecureMap.with_key(sip)
         io.cache = Cache.new(io.config.cache_bytes,"")
+        io.hint_prefs = []
     }
     io.parked = if save { ticket } else { 0 }
 }
@@ -55,7 +56,7 @@ priv fn begin_page(mut io:Io,id:ReqId,previous:u64,move config:Config)
     let hit = previous != 0 && previous == io.parked && reusable_policy(io.config,config)
     if !hit && io.parked != 0 { park_page(mut io,0) }
     io.parked = 0
-    if !hit { io.cache = Cache.new(config.cache_bytes,config.cache_dir) }
+    if !hit { io.cache = Cache.new(config.cache_bytes,config.cache_dir); io.hint_prefs = [] }
     // Worker paths are captured from its environment once, before fork.
     config.home = io.config.home.clone()
     config.data_home = io.config.data_home.clone()
