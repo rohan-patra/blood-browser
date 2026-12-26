@@ -36,7 +36,9 @@ priv fn park_page(mut io:Io, ticket:u64) needs { std.sys.Net, std.sys.Poll, std.
     io.permissions = []
     io.jars = []
     io.dirty = []
-    for g in mut io.groups { g.waiting = []; g.dirty = false }
+    // The requests for issuers' certificates went with the jobs: nobody may wait for them.
+    for g in mut io.groups { g.waiting = []; g.dirty = false; g.paused = false }
+    io.issuers.retain({ i => i.done_ns != 0 })
     if !save {
         let key = [0u8;16]
         io.rng.take(mut key)
@@ -47,6 +49,8 @@ priv fn park_page(mut io:Io, ticket:u64) needs { std.sys.Net, std.sys.Poll, std.
         io.group_of = std.SecureMap.with_key(sip)
         io.cache = Cache.new(io.config.cache_bytes,"")
         io.hint_prefs = []
+        io.issuers = []
+        io.intermediates = []
     }
     io.parked = if save { ticket } else { 0 }
 }

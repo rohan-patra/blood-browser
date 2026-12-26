@@ -42,7 +42,7 @@ priv fn take_profile(mut c: Cdp, mut p: web.Page, who: net.Identity) {
         // This jar may have had the new document's cookies before anyone heard.
         p.host.tools.cookies_dirty = true
     }
-    // A page from the history would come back with the other browser's names.
+    // A page from the history would come back with the other profile's names.
     p.evict_history()
     c.parkable = false
 }
