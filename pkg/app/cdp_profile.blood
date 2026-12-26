@@ -49,6 +49,8 @@ priv fn take_profile(mut c: Cdp, mut p: web.Page, who: net.Identity) {
     p.host.adopt_features()
     p.host.io.set_profile(who.profile, who.user_agent)
     send_headers(c, p)
+    // What a synchronous request goes by was taken down with the profile before.
+    if p.host.tools.sync_net.windows.contains(c.window) { sync_policy(c, mut p) }
     if changed {
         c.tell_front("{\"op\":\"profile\",\"name\":${q(who.profile)}}")
         // This jar may have had the new document's cookies before anyone heard.
