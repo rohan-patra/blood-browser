@@ -73,7 +73,12 @@ test "mixed content: blocked, upgraded and let through as Chrome does" {
     assert verdict("http://192.168.1.2/x.js", net.Request { url: "", dest: .Script, referrer: "https://10.0.0.1/" }) == "pass"
     let picture = net.Request { url: "", dest: .Image, referrer: page.clone() }
     assert verdict("http://b.test:80/i.png?q=1#f", picture) == "https://b.test/i.png?q=1#f"
-    assert verdict("http://93.184.216.34/i.png", picture) == "pass"
+    // Chrome 159: a public address in figures is blocked, a near one and a `.local` name are not touched.
+    assert verdict("http://93.184.216.34/i.png", picture) == "block"
+    assert verdict("http://[2606:4700:4700::1111]/i.png", picture) == "block"
+    assert verdict("http://192.168.1.2/i.png", picture) == "pass"
+    assert verdict("http://[fd00::1]/i.png", picture) == "pass"
+    assert verdict("http://printer.local/i.png", picture) == "pass"
     assert verdict("http://b.test/i.png", net.Request { url: "", dest: .Image, referrer: page.clone(), image_set: true }) == "block"
     assert verdict("http://b.test:8080/v.mp4", net.Request { url: "", dest: .Media, referrer: page.clone() }) == "https://b.test:8080/v.mp4"
     // Neither a top-level navigation nor an http page is touched.

@@ -701,7 +701,8 @@ priv fn Io.file_url(io: Io, id: net.ReqId, req: net.Request, url: std.url.Url) n
 
 // Mixed content: what a page loaded over https may not fetch over plain http. Scripts, sheets, frames, fonts
 // and script requests are blocked; pictures and sound named by a plain attribute are asked for over https.
-// Loopback stays as it is, and a near address is open to a page that is near itself.
+// Loopback stays as it is, and a near address is open to a page that is near itself. An address in figures
+// is not upgraded: a public one is blocked, a near one lets pictures and sound through to any page.
 pub fn secure_client(url: str) -> bool { url.starts_with("https:") || url.starts_with("blob:https:") }
 
 /// This machine, or an address or name that only a local network has.
@@ -728,8 +729,9 @@ pub fn mixed_verdict(url: std.url.Url, req: net.Request) -> Mixed {
     if !restricted && !upgrade || is_trustworthy(url) { return .Pass }
     let passive = req.dest is .Image && !req.image_set || req.dest is .Media
     let named = host_ip(url.host) is .None
-    if upgrade || passive && named { return .Upgrade(https_address(url)) }
-    if passive || near_host(url.host) && near_host(client_host(top)) { .Pass } else { .Block }
+    // Chrome leaves a `.local` name on plain http, having no certificate to expect there.
+    if upgrade || passive && named && !near_host(url.host) { return .Upgrade(https_address(url)) }
+    if near_host(url.host) && (passive || near_host(client_host(top))) { .Pass } else { .Block }
 }
 
 priv fn https_address(u: std.url.Url) -> str {
