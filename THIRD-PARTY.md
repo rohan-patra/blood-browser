@@ -8,6 +8,7 @@ The [MIT licence](LICENSE) covers our own code. What comes from others keeps its
 |---|---|---|
 | Unicode character data, CLDR names and formats, the ICU word lists for Thai, Khmer and Burmese | `pkg/fonts/unidata.blood`, `pkg/unorm`, `pkg/engine/js/intl_data.blood`, `date_names.blood`, `pkg/layout/thai_data.blood`, `sea_words_data.blood` | [Unicode License V3](UNICODE-LICENSE.txt); the word lists' own notices are in the same file |
 | Built-in fallback font, a renamed subset of Liberation Sans | `pkg/fonts/fallback_data.blood` | [SIL Open Font License 1.1](pkg/fonts/OFL.txt) |
+| Browser connection profiles, generated from [bogdanfinn/tls-client](https://github.com/bogdanfinn/tls-client) | `pkg/profile/table.blood` | BSD 3-Clause, copyright 2023 Bogdan Finn ([text](pkg/profile/LICENSE-tls-client)) |
 | Public Suffix List | `pkg/netio/suffixes.blood` | [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/); that file stays under it |
 | Blood's standard library and packages, and cryptography adapted from its TLS package | the compiled program, `pkg/webcrypto` | MIT, copyright 2026 Anomaly ([text](pkg/webcrypto/LICENSE)); [Blood's own third-party notices](packaging/blood-notices.md) |
 | Elementary functions after Sun's fdlibm | `pkg/engine/js/num_math.blood` | Free to use, with the notice kept in the file |

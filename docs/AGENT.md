@@ -69,6 +69,12 @@ broken until you add them. With `--allow-actions` on a page you don't
 fully trust, use it: allowed JavaScript could otherwise send what the
 page shows anywhere.
 
+## Choose what sites see
+
+`--profile firefox` (or `BLOOD_PROFILE`) starts the browser with a
+[connection profile](PROFILES.md). A model can also pass `profile` to `goto`,
+`search` or `tabs` while no tab is open.
+
 ## Drive a page
 
 Use `/goto https://example.org` and then `/tree` or `/elements`. Try

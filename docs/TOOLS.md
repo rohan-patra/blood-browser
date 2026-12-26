@@ -48,3 +48,7 @@ tool validation, actions, results and page-side waits. The single private
 frame kind is distinct from CDP, WebDriver and public HTTP messages.
 `tools_page.blood` runs only on the owning page thread; no waits call
 `Page.pump` recursively.
+
+`goto`, `search` and `tabs` take `profile`, a [connection profile](PROFILES.md)
+name. It is accepted only while the `ToolBrowser` has no tab; otherwise the
+call fails and the profile stays as it was.

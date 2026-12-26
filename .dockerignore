@@ -8,6 +8,7 @@
 !UNICODE-LICENSE.txt
 !pkg/fonts/OFL.txt
 !pkg/avif/NOTICE
+!pkg/profile/LICENSE-tls-client
 !packaging/blood-notices.md
 !workspace.blood
 !package.lock
