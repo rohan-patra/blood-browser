@@ -348,11 +348,7 @@ pub fn call_window(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 }
             }
             131 => window_131(mut rt, a)?
-            // console.clear
-            132 => {
-                web.console_clear(mut rt)
-                rt.ret = js.UNDEFINED
-            }
+            132 => window_132(mut rt, a)?
             133 => window_133(mut rt, a)?
             134 => window_134(mut rt, a)?
             135 => window_135(mut rt, a)?
@@ -366,11 +362,7 @@ pub fn call_window(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             143 => window_143(mut rt, a)?
             144 => window_144(mut rt, a)?
             145 => window_145(mut rt, a)?
-            // console.groupEnd
-            146 => {
-                web.console_group_end(mut rt)
-                rt.ret = js.UNDEFINED
-            }
+            146 => window_146(mut rt, a)?
             147 => window_147(mut rt, a)?
             148 => window_148(mut rt, a)?
             149 => window_149(mut rt, a)?
@@ -723,79 +715,100 @@ priv fn window_130_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     rt.ret = web.Scheduler_yield(mut rt)
 }
 
-/// console.assert
-@inline(never)
-priv fn window_131(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.console_assert(mut rt, a)
-    rt.ret = js.UNDEFINED
-}
-
 /// console.debug
 @inline(never)
-priv fn window_133(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_131(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.console_debug(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 
 /// console.error
 @inline(never)
-priv fn window_134(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_132(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.console_error(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 
 /// console.info
 @inline(never)
-priv fn window_135(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_133(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.console_info(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 
 /// console.log
 @inline(never)
-priv fn window_136(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_134(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.console_log(mut rt, a)
-    rt.ret = js.UNDEFINED
-}
-
-/// console.table
-@inline(never)
-priv fn window_137(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.console_table(mut rt, a)
-    rt.ret = js.UNDEFINED
-}
-
-/// console.trace
-@inline(never)
-priv fn window_138(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.console_trace(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 
 /// console.warn
 @inline(never)
-priv fn window_139(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_135(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.console_warn(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 
 /// console.dir
 @inline(never)
-priv fn window_140(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_136(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.console_dir(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 
 /// console.dirxml
 @inline(never)
-priv fn window_141(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_137(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.console_dirxml(mut rt, a)
+    rt.ret = js.UNDEFINED
+}
+
+/// console.table
+@inline(never)
+priv fn window_138(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.console_table(mut rt, a)
+    rt.ret = js.UNDEFINED
+}
+
+/// console.trace
+@inline(never)
+priv fn window_139(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.console_trace(mut rt, a)
+    rt.ret = js.UNDEFINED
+}
+
+/// console.group
+@inline(never)
+priv fn window_140(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.console_group(mut rt, a)
+    rt.ret = js.UNDEFINED
+}
+
+/// console.groupCollapsed
+@inline(never)
+priv fn window_141(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.console_group_collapsed(mut rt, a)
+    rt.ret = js.UNDEFINED
+}
+
+/// console.groupEnd
+@inline(never)
+priv fn window_142(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.console_group_end(mut rt, a)
+    rt.ret = js.UNDEFINED
+}
+
+/// console.clear
+@inline(never)
+priv fn window_143(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.console_clear(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 
 /// console.count
 @inline(never)
-priv fn window_142(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_144(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = if v0 == js.UNDEFINED { "default" } else { web.bind.to_text(mut rt, v0)? }
     web.console_count(mut rt, x0)
@@ -804,30 +817,37 @@ priv fn window_142(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// console.countReset
 @inline(never)
-priv fn window_143(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_145(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = if v0 == js.UNDEFINED { "default" } else { web.bind.to_text(mut rt, v0)? }
     web.console_count_reset(mut rt, x0)
     rt.ret = js.UNDEFINED
 }
 
-/// console.group
+/// console.assert
 @inline(never)
-priv fn window_144(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.console_group(mut rt, a)
+priv fn window_146(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.console_assert(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 
-/// console.groupCollapsed
+/// console.profile
 @inline(never)
-priv fn window_145(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.console_group_collapsed(mut rt, a)
+priv fn window_147(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.console_profile(mut rt, a)
+    rt.ret = js.UNDEFINED
+}
+
+/// console.profileEnd
+@inline(never)
+priv fn window_148(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    web.console_profile_end(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 
 /// console.time
 @inline(never)
-priv fn window_147(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_149(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = if v0 == js.UNDEFINED { "default" } else { web.bind.to_text(mut rt, v0)? }
     web.console_time(mut rt, x0)
@@ -836,7 +856,7 @@ priv fn window_147(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// console.timeLog
 @inline(never)
-priv fn window_148(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_150(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = if v0 == js.UNDEFINED { "default" } else { web.bind.to_text(mut rt, v0)? }
     let x1 = js.Args { base: a.base + 1, argc: if a.argc > 1 { a.argc - 1 } else { 0 } }
@@ -846,7 +866,7 @@ priv fn window_148(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// console.timeEnd
 @inline(never)
-priv fn window_149(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn window_151(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = if v0 == js.UNDEFINED { "default" } else { web.bind.to_text(mut rt, v0)? }
     web.console_time_end(mut rt, x0)
@@ -855,22 +875,8 @@ priv fn window_149(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// console.timeStamp
 @inline(never)
-priv fn window_150(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.console_time_stamp(mut rt, a)
-    rt.ret = js.UNDEFINED
-}
-
-/// console.profile
-@inline(never)
-priv fn window_151(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.console_profile(mut rt, a)
-    rt.ret = js.UNDEFINED
-}
-
-/// console.profileEnd
-@inline(never)
 priv fn window_152(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.console_profile_end(mut rt, a)
+    web.console_time_stamp(mut rt, a)
     rt.ret = js.UNDEFINED
 }
 

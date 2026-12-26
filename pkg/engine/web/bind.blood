@@ -42,7 +42,7 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         let _ = rt.ordinary_define(g.ix(), key, js.Desc.accessor(get, set, js.CONFIGURABLE))
     }
     gl_names(mut rt)
-    install_console(mut rt)
+    install_console(mut rt, worker)
     if !worker {
         let p = prototype(mut rt, CLS_WINDOW)
         install_window_names(mut rt, p)

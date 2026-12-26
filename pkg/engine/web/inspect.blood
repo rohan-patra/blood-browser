@@ -455,16 +455,12 @@ priv fn stack_here(mut rt: js.Runtime) -> str {
     rt.format_uncaught(e)
 }
 
-const CONSOLE_CALLS: [str; 20] = [
-    "log", "debug", "info", "warn", "error", "dir", "dirxml", "table", "trace", "clear", "group", "groupCollapsed", "groupEnd"
-    "assert", "count", "countReset", "time", "timeLog", "timeEnd", "timeStamp"
-]
 const TOOL_DIALOGS: u32 = 100
 const TOOL_BINDING: u32 = 200
 const TOOL_AVAILABILITY: u32 = 201
 const TOOL_REQUEST_DEVICE: u32 = 202
 
-/// A heap was just set up: the console, dialogs, bindings, then the preload scripts.
+/// A heap was just set up: dialogs, bindings, then the preload scripts.
 priv fn tools_fresh(mut rt: js.Runtime) {
     if !rt.host.tools.on { return }
     if rt.host.tools.zone is .Some(z) { rt.date_zone = z.clone() }
@@ -508,14 +504,6 @@ priv fn tools_world(mut rt: js.Runtime) {
     let window = rt.host.platform.realm.worker_cls == 0
     let m = rt.add_mod(js.NativeMod { f: tool_call })
     let g = rt.global()
-    let c = rt.new_object()
-    for i in 0..CONSOLE_CALLS.len() {
-        let f = rt.new_native(m, i.to_u32(), CONSOLE_CALLS[i], 0)
-        let k = rt.key(CONSOLE_CALLS[i])
-        rt.define(c, k, f)
-    }
-    rt.set_tag(c, "console")
-    rt.define_global("console", c)
     if window && (rt.host.tools.local_identity || !rt.host.tools.test_devices.is_empty()) { expose_test_credentials(mut rt) }
     if window && rt.host.tools.radios.contains(rt.host.window_of(rt.host.at)) { expose_adapter(mut rt) }
     if window { rt.install(g, m, [
@@ -590,41 +578,20 @@ priv fn tool_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails {
             _ => if d.accepted { rt.str(d.text) } else { js.NULL }
         }
     }
-    let kind: str = CONSOLE_CALLS[id].clone()
-    let from: u32 = 0
-    // Counters and timers say something themselves, or nothing.
-    let said: Option<str> = .None
-    if kind is "count" | "countReset" | "time" | "timeLog" | "timeEnd" {
-        let first = rt.arg(a, 0)
-        let label = if first.is_undefined() { "default" } else { rt.to_text(first)? }
-        let kept = rt.host.platform.output.len()
-        match kind {
-            "count" => console_count(mut rt, label), "countReset" => console_count_reset(mut rt, label), "time" => console_time(mut rt, label)
-            "timeLog" => timer_line(mut rt, label, "", false), _ => timer_line(mut rt, label, "", true)
-        }
-        if rt.host.platform.output.len() <= kept { return js.UNDEFINED }
-        let text = rt.host.platform.output[rt.host.platform.output.len() - 1].text.trim()
-        rt.host.platform.output.truncate(kept)
-        if text.contains("does not exist") || text.contains("already exists") { kind = "warn" }
-        said = .Some(text)
-        from = if kind == "timeLog" { 1 } else { a.argc }
-    }
-    if kind == "assert" {
-        if rt.truthy(rt.arg(a, 0)) { return js.UNDEFINED }
-        from = 1
-    }
+    js.UNDEFINED
+}
+
+/// A console call, for the clients that listen.
+priv fn tool_console(mut rt: js.Runtime, kind: str, values: Vec<js.Value>) {
     // A page that logs in a loop must not fill memory.
-    if rt.host.tools.events.len() > 10_000 { return js.UNDEFINED }
+    if rt.host.tools.events.len() > 10_000 { return }
     let args: Vec<js.Root> = []
-    if said is .Some(t) { let v = rt.str(t); args.push(rt.root(v)) }
-    for i in from..std.num.max(from, a.argc) { args.push(rt.root(rt.arg(a, i))) }
-    if kind is "clear" | "groupEnd" && args.is_empty() { let v = rt.str("console.$kind"); args.push(rt.root(v)) }
-    if kind == "assert" && args.is_empty() { let v = rt.str("console.assert"); args.push(rt.root(v)) }
+    for v in values { args.push(rt.root(v)) }
     let stack = stack_here(mut rt)
     let at = rt.host.io.now_ms()
     let world = world_key(rt)
-    rt.host.tools.events.push(.Console { doc, world, kind, args, stack, at })
-    js.UNDEFINED
+    let doc = rt.host.at
+    rt.host.tools.events.push(.Console { doc, world, kind: base.own(kind), args, stack, at })
 }
 
 /// Tell the front process something at once, from inside a script. `kind` and `session` as in
