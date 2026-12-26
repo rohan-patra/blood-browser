@@ -336,7 +336,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     if !cookies.is_empty() { page.host.io.send(.LoadCookies(move cookies)) }
     let stores = j_at(open, "storage")
     for i in 0..stores.len() {
-        if stores.at_view(i) is .Some(s) { if s.at_view(0) is .Some(o) && s.at_view(1) is .Some(items) { load_storage(mut page, o.as_str() ?? "", items) } }
+        if stores.at_view(i) is .Some(s) { if s.at_view(0) is .Some(o) && s.at_view(1) is .Some(items) { load_storage(mut page, o.as_str() ?? "", items, config.profile) } }
     }
     let loader = c.fresh_id()
     c.frames.push(FrameRec { id: c.id.clone(), doc: 0, loader })
@@ -662,11 +662,13 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
             if url != "" && url != "about:blank" { let _ = try navigate(mut c, mut p, 0, url, "", 0, 0) }
         }
         "cookies" => {
-            p.load_cookies(cookies_of(j_at(v, "list")))
+            let who = j_str(v, "profile")
+            let list = cookies_of(j_at(v, "list"))
+            if who == p.host.tools.profile { p.load_cookies(move list) } else { p.host.io.send(.ReplaceCookies { profile: who, list }) }
         }
         "database" => { let _ = web.replace_image(mut p.host.tools.databases, database_image(v)) }
         "permissions" => load_grants(mut p, v)
-        "storage" => load_storage(mut p, j_str(v, "origin"), j_at(v, "items"))
+        "storage" => load_storage(mut p, j_str(v, "origin"), j_at(v, "items"), j_str(v, "profile"))
         _ => {}
     }
 }

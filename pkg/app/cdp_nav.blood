@@ -430,7 +430,7 @@ priv fn share_page_storage(mut c:Cdp,mut p:web.Page) {
     if p.host.tools.cookies_dirty {
         p.host.tools.cookies_dirty = false
         let all = p.all_cookies()
-        c.tell_front("{\"op\":\"cookies\",\"list\":${cookies_json(all)}}")
+        c.tell_front("{\"op\":\"cookies\",\"profile\":${q(p.host.tools.profile)},\"list\":${cookies_json(all)}}")
     }
 
 }

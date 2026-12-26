@@ -96,7 +96,7 @@ priv fn context_profile(params: str) -> str {
 
 test "a profile of the wrong type is refused, and null is as good as absent, on every surface" {
     provide { std.sys.Host, std.os.Libc } {
-        for wrong in ["42", "true", "[]", "{}", "[\"firefox\"]"] {
+        for wrong in ["42", "true", "[]", "{}", "[\"chrome\"]"] {
             // DevTools: `createBrowserContext` and `Blood.setProfile` read it here.
             assert context_profile("{\"bloodProfile\":$wrong}").starts_with("refused: ")
             // WebDriver.
