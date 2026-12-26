@@ -841,13 +841,13 @@ pub fn call_events(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             }
             558 => events_558(mut rt, a)?
             // Window.event
-            1027 => {
+            1059 => {
                 web.bind.check_global(mut rt, a)?
                 rt.ret = web.Window_event(rt)
             }
-            1028 => events_1028(mut rt, a)?
+            1060 => events_1060(mut rt, a)?
             // Navigator.maxTouchPoints
-            1263 => {
+            1299 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_NAVIGATOR, web.CLS_NAVIGATOR)?
                 rt.ret = web.bind.int(web.Navigator_max_touch_points(rt))
             }
@@ -1642,6 +1642,6 @@ priv fn events_558(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// set Window.event
 @inline(never)
-priv fn events_1028(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn events_1060(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.replace(mut rt, a, "event")?
 }

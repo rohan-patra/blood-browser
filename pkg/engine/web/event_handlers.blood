@@ -3,7 +3,7 @@ namespace web
 /// Body handler content attributes for window events have a Window receiver.
 priv fn window_handler(name: str) -> bool {
     match name {
-        "afterprint" | "beforeprint" | "beforeunload" | "blur" | "error" | "focus" | "hashchange" | "languagechange" |
+        "afterprint" | "beforeprint" | "beforeunload" | "blur" | "error" | "focus" | "gamepadconnected" | "gamepaddisconnected" | "hashchange" | "languagechange" |
         "load" | "message" | "messageerror" | "offline" | "online" | "pagehide" | "pagereveal" | "pageshow" | "pageswap" | "popstate" |
         "rejectionhandled" | "resize" | "scroll" | "storage" | "unhandledrejection" | "unload" => true
         _ => false

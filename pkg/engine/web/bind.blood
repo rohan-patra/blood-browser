@@ -66,7 +66,7 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     sync_world(mut rt)
     let old = rt.host.bindings.proto[cls]
     if old.is_object() { return old }
-    let parent = IFACES[cls].parent
+    let parent = chrome_parent(rt, cls)
     // Chrome has no interface between a style object and `CSSStyleDeclaration`.
     if cls == CLS_CSS_STYLE_PROPERTIES && rt.host.tools.browser {
         let base_proto = prototype(mut rt, parent)
@@ -80,8 +80,12 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     rt.set_tag(p, IFACES[cls].name)
     let id = IFACES[cls].ctor
     let c = p
-    if flags & NAMESPACE == 0 {
-        c = rt.new_ctor(rt.host.bindings.modules[id >> 16], id & 65535, IFACES[cls].name, IFACES[cls].ctor_len, p)
+    // `NodeFilter` is a callback interface: its constants, and no prototype.
+    let plain = cls == web.CLS_NODE_FILTER
+    if plain {
+        c = rt.new_ctor(rt.host.bindings.modules[id >> 16], id & 65535, IFACES[cls].name, 0, js.UNDEFINED)
+    } else if flags & NAMESPACE == 0 {
+        c = rt.new_late_ctor(rt.host.bindings.modules[id >> 16], id & 65535, IFACES[cls].name, IFACES[cls].ctor_len, p)
         if parent != 0 { rt.change_proto(c.ix(), rt.host.bindings.ctor[parent].ix()) }
     }
     rt.host.bindings.proto[cls] = p
@@ -89,6 +93,8 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     let _ = rt.root(c)
     web.bind.members(mut rt, cls, p, c, false)
     chrome_style_float(mut rt, cls, p, c)
+    chrome_nesting_members(mut rt, cls, p, c)
+    if flags & NAMESPACE == 0 && !plain { rt.name_ctor(p, c) }
     p
 }
 
@@ -272,9 +278,11 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
             let _ = rt.ordinary_define(dest.ix(), key, js.Desc.accessor(get, set, flags))
         } else {
             let f = native(mut rt, d.get, d.name, d.len)
+            // A setlike's `keys` answers as `values` does, under its own name.
             if d.get >> 16 == 3 && d.name == "values" && d.flags & 4 != 0 {
                 let keys = rt.key("keys")
-                rt.define(dest, keys, f)
+                let own = native(mut rt, d.get, "keys", d.len)
+                rt.define(dest, keys, own)
             }
             rt.define_flags(dest, key, f, if fixed { flags } else { js.PLAIN })
             if d.flags & 4 != 0 { rt.define_flags(dest, js.sym.AT_ITERATOR, f, js.HIDDEN) }

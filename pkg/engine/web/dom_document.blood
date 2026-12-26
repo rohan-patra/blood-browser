@@ -80,7 +80,6 @@ priv fn make_pi(mut rt: js.Runtime, target: str, data: str, owner: base.NodeId) 
     owned_by(mut rt, n, owner)
 }
 pub fn Document_create_processing_instruction(mut rt: js.Runtime, this: base.NodeId, target: str, data: str) -> base.NodeId fails { js.Throw } { make_pi(mut rt, target, data, this)? }
-pub fn ProcessingInstruction_new(mut rt: js.Runtime, target: str, data: str) -> base.NodeId fails { js.Throw } { make_pi(mut rt, target, data, dom.PAGE)? }
 
 /// A character of the `NCName` production of XML; `first` for the first one.
 pub fn xml_name_char(c: u32, first: bool) -> bool {

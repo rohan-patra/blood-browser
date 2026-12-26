@@ -364,7 +364,21 @@ interface mixin GlobalEventHandlers {
   attribute EventHandler onwheel;
 };
 
+/** The handlers Chrome names again on `body` and `frameset`, where they are the window's. */
+interface mixin ChromeBodyEventHandlers {
+  attribute EventHandler onblur;
+  attribute OnErrorEventHandler onerror;
+  attribute EventHandler onfocus;
+  attribute EventHandler onload;
+  attribute EventHandler onresize;
+  attribute EventHandler onscroll;
+};
+HTMLBodyElement includes ChromeBodyEventHandlers;
+HTMLFrameSetElement includes ChromeBodyEventHandlers;
+
 interface mixin WindowEventHandlers {
+  attribute EventHandler ongamepadconnected;
+  attribute EventHandler ongamepaddisconnected;
   attribute EventHandler onafterprint;
   attribute EventHandler onbeforeprint;
   attribute OnBeforeUnloadEventHandler onbeforeunload;

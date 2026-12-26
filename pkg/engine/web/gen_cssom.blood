@@ -36,7 +36,6 @@ pub fn call_cssom(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 rt.ret = web.bind.text(mut rt, r)
             }
             30 => cssom_30(mut rt, a)?
-            31 => cssom_31(mut rt, a)?
             32 => cssom_32(mut rt, a)?
             34 => cssom_34(mut rt, a)?
             35 => cssom_35(mut rt, a)?
@@ -1003,13 +1002,6 @@ priv fn cssom_30(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let r = web.CSSFontFaceRule_style(mut rt, this)
     rt.ret = web.wrap_css_style_declaration(mut rt, r)
     web.bind.cache(mut rt, a, web.MOD_CSSOM | 30)
-}
-
-/// set CSSFontFaceRule.style
-@inline(never)
-priv fn cssom_31(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    let _ = web.bind.this_ref(mut rt, a, web.CLS_CSS_FONT_FACE_RULE, web.CLS_CSS_FONT_FACE_RULE)?
-    web.bind.put_forwards(mut rt, a, "style", "cssText")?
 }
 
 /// CSSGroupingRule.cssRules

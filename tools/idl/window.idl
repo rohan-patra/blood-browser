@@ -179,3 +179,14 @@ interface SpeechSynthesisErrorEvent : SpeechSynthesisEvent {
 dictionary SpeechSynthesisErrorEventInit : SpeechSynthesisEventInit {
   required DOMString error;
 };
+
+// ---- device-posture ----
+partial interface Navigator {
+  [SecureContext, SameObject] readonly attribute DevicePosture devicePosture;
+};
+[SecureContext, Exposed=Window]
+interface DevicePosture : EventTarget {
+  readonly attribute DevicePostureType type;
+  attribute EventHandler onchange;
+};
+enum DevicePostureType { "continuous", "folded" };

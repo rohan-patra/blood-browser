@@ -53,112 +53,111 @@ pub fn call_observers(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool
                 let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER, web.CLS_INTERSECTION_OBSERVER)?
                 rt.ret = web.IntersectionObserver_take_records(mut rt, this)
             }
-            17 => observers_17(mut rt, a)?
             // IntersectionObserverEntry.time
-            18 => {
+            17 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER_ENTRY, web.CLS_INTERSECTION_OBSERVER_ENTRY)?
                 rt.ret = web.bind.number(web.IntersectionObserverEntry_time(rt, this))
             }
             // IntersectionObserverEntry.rootBounds
-            20 => {
+            19 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER_ENTRY, web.CLS_INTERSECTION_OBSERVER_ENTRY)?
                 let r = web.IntersectionObserverEntry_root_bounds(rt, this)
                 rt.ret = web.wrap_dom_rect_read_only(mut rt, r)
             }
             // IntersectionObserverEntry.boundingClientRect
-            22 => {
+            21 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER_ENTRY, web.CLS_INTERSECTION_OBSERVER_ENTRY)?
                 let r = web.IntersectionObserverEntry_bounding_client_rect(rt, this)
                 rt.ret = web.wrap_dom_rect_read_only(mut rt, r)
             }
             // IntersectionObserverEntry.intersectionRect
-            24 => {
+            23 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER_ENTRY, web.CLS_INTERSECTION_OBSERVER_ENTRY)?
                 let r = web.IntersectionObserverEntry_intersection_rect(rt, this)
                 rt.ret = web.wrap_dom_rect_read_only(mut rt, r)
             }
             // IntersectionObserverEntry.isIntersecting
-            26 => {
+            25 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER_ENTRY, web.CLS_INTERSECTION_OBSERVER_ENTRY)?
                 rt.ret = web.bind.boolean(web.IntersectionObserverEntry_is_intersecting(rt, this))
             }
             // IntersectionObserverEntry.isVisible
-            28 => {
+            27 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER_ENTRY, web.CLS_INTERSECTION_OBSERVER_ENTRY)?
                 rt.ret = web.bind.boolean(web.IntersectionObserverEntry_is_visible(rt, this))
             }
             // IntersectionObserverEntry.intersectionRatio
-            30 => {
+            29 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER_ENTRY, web.CLS_INTERSECTION_OBSERVER_ENTRY)?
                 rt.ret = web.bind.number(web.IntersectionObserverEntry_intersection_ratio(rt, this))
             }
             // IntersectionObserverEntry.target
-            32 => {
+            31 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER_ENTRY, web.CLS_INTERSECTION_OBSERVER_ENTRY)?
                 let r = web.IntersectionObserverEntry_target(rt, this)
                 rt.ret = web.wrap_node(mut rt, r)
             }
-            34 => observers_34(mut rt, a)?
+            33 => observers_33(mut rt, a)?
             // ReportingObserver.observe
-            35 => {
+            34 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_REPORTING_OBSERVER, web.CLS_REPORTING_OBSERVER)?
                 web.ReportingObserver_observe()
                 rt.ret = js.UNDEFINED
             }
             // ReportingObserver.disconnect
-            36 => {
+            35 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_REPORTING_OBSERVER, web.CLS_REPORTING_OBSERVER)?
                 web.ReportingObserver_disconnect()
                 rt.ret = js.UNDEFINED
             }
             // ReportingObserver.takeRecords
-            37 => {
+            36 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_REPORTING_OBSERVER, web.CLS_REPORTING_OBSERVER)?
                 rt.ret = web.ReportingObserver_take_records(mut rt)
             }
+            37 => observers_37(mut rt, a)?
             38 => observers_38(mut rt, a)?
             39 => observers_39(mut rt, a)?
-            40 => observers_40(mut rt, a)?
             // ResizeObserver.disconnect
-            41 => {
+            40 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER, web.CLS_RESIZE_OBSERVER)?
                 web.ResizeObserver_disconnect(mut rt, this)
                 rt.ret = js.UNDEFINED
             }
             // ResizeObserverEntry.target
-            42 => {
+            41 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER_ENTRY, web.CLS_RESIZE_OBSERVER_ENTRY)?
                 let r = web.ResizeObserverEntry_target(rt, this)
                 rt.ret = web.wrap_node(mut rt, r)
             }
             // ResizeObserverEntry.contentRect
-            44 => {
+            43 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER_ENTRY, web.CLS_RESIZE_OBSERVER_ENTRY)?
                 let r = web.ResizeObserverEntry_content_rect(rt, this)
                 rt.ret = web.wrap_dom_rect_read_only(mut rt, r)
             }
             // ResizeObserverEntry.borderBoxSize
-            46 => {
+            45 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER_ENTRY, web.CLS_RESIZE_OBSERVER_ENTRY)?
                 rt.ret = web.ResizeObserverEntry_border_box_size(rt, this)
             }
             // ResizeObserverEntry.contentBoxSize
-            48 => {
+            47 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER_ENTRY, web.CLS_RESIZE_OBSERVER_ENTRY)?
                 rt.ret = web.ResizeObserverEntry_content_box_size(rt, this)
             }
             // ResizeObserverEntry.devicePixelContentBoxSize
-            50 => {
+            49 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER_ENTRY, web.CLS_RESIZE_OBSERVER_ENTRY)?
                 rt.ret = web.ResizeObserverEntry_device_pixel_content_box_size(rt, this)
             }
             // ResizeObserverSize.inlineSize
-            52 => {
+            51 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER_SIZE, web.CLS_RESIZE_OBSERVER_SIZE)?
                 rt.ret = web.bind.number(web.ResizeObserverSize_inline_size(rt, this))
             }
             // ResizeObserverSize.blockSize
-            54 => {
+            53 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER_SIZE, web.CLS_RESIZE_OBSERVER_SIZE)?
                 rt.ret = web.bind.number(web.ResizeObserverSize_block_size(rt, this))
             }
@@ -204,21 +203,9 @@ priv fn observers_14(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     rt.ret = js.UNDEFINED
 }
 
-/// new IntersectionObserverEntry
-@inline(never)
-priv fn observers_17(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    web.bind.need_new(mut rt, a, "IntersectionObserverEntry")?
-    web.bind.need(mut rt, a, 1, "IntersectionObserverEntry")?
-    let target = rt.new_target
-    let v0 = web.bind.arg(rt, a, 0)
-    let x0: web.IntersectionObserverEntryInit = web.IntersectionObserverEntryInit.from_js(mut rt, v0)?
-    let r = web.IntersectionObserverEntry_new(mut rt, x0)
-    rt.ret = web.bind.construct_slot(mut rt, target, web.CLS_INTERSECTION_OBSERVER_ENTRY, r)?
-}
-
 /// new ReportingObserver
 @inline(never)
-priv fn observers_34(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_33(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "ReportingObserver")?
     web.bind.need(mut rt, a, 1, "ReportingObserver")?
     let target = rt.new_target
@@ -232,7 +219,7 @@ priv fn observers_34(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new ResizeObserver
 @inline(never)
-priv fn observers_38(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_37(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "ResizeObserver")?
     web.bind.need(mut rt, a, 1, "ResizeObserver")?
     let target = rt.new_target
@@ -244,7 +231,7 @@ priv fn observers_38(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// ResizeObserver.observe
 @inline(never)
-priv fn observers_39(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_38(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER, web.CLS_RESIZE_OBSERVER)?
     web.bind.need(mut rt, a, 1, "ResizeObserver.observe")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -257,7 +244,7 @@ priv fn observers_39(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// ResizeObserver.unobserve
 @inline(never)
-priv fn observers_40(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_39(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER, web.CLS_RESIZE_OBSERVER)?
     web.bind.need(mut rt, a, 1, "ResizeObserver.unobserve")?
     let v0 = web.bind.arg(rt, a, 0)

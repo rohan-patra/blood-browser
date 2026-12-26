@@ -386,8 +386,6 @@ interface CDATASection : Text {
 
 [Exposed=Window]
 interface ProcessingInstruction : CharacterData {
-  constructor(DOMString target, optional DOMString data = "");
-
   readonly attribute DOMString target;
 
   boolean hasAttributes();

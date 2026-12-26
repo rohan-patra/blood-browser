@@ -1,0 +1,15 @@
+/// Constructors whose prototype names them only once it has its members: Chrome defines `constructor`
+/// last, and scripts read the order.
+namespace js
+
+/// `new_ctor`, without `constructor` on `proto` yet. `name_ctor` puts it there.
+pub fn Runtime.new_late_ctor(mut rt: Runtime, m: u32, id: u32, name: str, len: u32, proto: Value) -> Value {
+    let f = rt.new_ctor(m, id, name, len, js.UNDEFINED)
+    rt.unlazy(f.ix())
+    rt.define_flags(f, js.sym.PROTOTYPE, proto, 0)
+    f
+}
+
+pub fn Runtime.name_ctor(mut rt: Runtime, proto: Value, f: Value) {
+    rt.define_flags(proto, js.sym.CONSTRUCTOR, f, HIDDEN)
+}

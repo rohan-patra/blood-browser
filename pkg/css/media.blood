@@ -154,6 +154,7 @@ priv fn discrete(name:str, m:Media) -> Option<(str,str)> {
         "inverted-colors" => .Some(("none inverted","none"))
         "display-mode" => .Some(("fullscreen standalone minimal-ui browser picture-in-picture application window-controls-overlay",if m.standalone { "standalone" } else { "browser" }))
         "scripting" => .Some(("enabled initial-only none",if m.scripting { "enabled" } else { "none" }))
+        "device-posture" => .Some(("continuous folded","continuous"))
         "dynamic-range" | "video-dynamic-range" => .Some(("standard high","standard"))
         "update" => .Some(("none slow fast",if m.print { "none" } else { "fast" }))
         "overflow-block" => .Some(("none scroll paged",if m.print { "paged" } else { "scroll" }))

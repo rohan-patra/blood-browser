@@ -68,6 +68,7 @@ priv fn run_job(job: Job, move io: net.Handle, mut cache: web.WorkerFonts, retai
     page.host.o.data_cap_ms = cap
     // Use the same identity in script feature selection and HTTP requests.
     page.host.tools.identify(job.profile, job.user_agent)
+    page.host.adopt_screen()
     page.host.borrow_fonts(mut cache)
     let reuse = cache.scripts.enabled && job.session_ticket != 0 && share && job.cookies.is_empty()
     if reuse { std.mem.swap(mut page.host.script_cache, mut cache.scripts) }

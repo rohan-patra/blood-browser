@@ -55,3 +55,93 @@ test "without a profile the engine keeps its own names" {
         assert std.text.from_utf8(o.body)? == "[true,true,true]"
     }
 }
+
+/// What style objects and an `@font-face` rule say about descriptors.
+priv const DESCRIPTOR_PROBE: str = r##"(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('@font-face { font-family: x; src: url(a.woff); font-display: swap }')
+    const face = sheet.cssRules[0].style
+    const out = [face.fontDisplay, face['font-display'], face.getPropertyValue('font-display')]
+    face.fontDisplay = 'nonsense'
+    out.push(face.fontDisplay)
+    face.setProperty('font-display', 'optional')
+    out.push(face.cssText)
+    face.removeProperty('font-display')
+    out.push(face.fontDisplay, face.length)
+    face.sizeAdjust = '50%'
+    out.push(face.cssText)
+    const el = document.body.style
+    el.fontDisplay = 'swap'
+    out.push('fontDisplay' in el, el.fontDisplay, el.length, el.cssText, el.getPropertyValue('font-display'),
+        CSS.supports('font-display', 'swap'), 'size' in el, el.src)
+    const computed = getComputedStyle(document.body)
+    out.push('fontDisplay' in computed, computed.fontDisplay)
+    try { computed.fontDisplay = 'swap'; out.push('wrote') } catch (e) { out.push(e.name) }
+    const keys = Object.keys(el)
+    out.push(keys.includes('fontDisplay'), keys.includes('webkitTransform'), keys.indexOf('accentColor'),
+        keys.indexOf('additiveSymbols'), keys.at(-1))
+    out.push(face.fontFamily, face.getPropertyValue('font-family'))
+    face.fontFamily = 'y'
+    out.push(face.fontFamily, face.getPropertyValue('font-family'), face.cssText)
+    return out
+})()"##
+
+test "with a Chrome profile style objects name the descriptors of at-rules" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:DESCRIPTOR_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        // As retail Chrome 159 answers the same probe.
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"["swap","swap","swap","swap","font-family: x; src: url(\"a.woff\"); font-display: optional;","",2,"font-family: x; src: url(\"a.woff\"); size-adjust: 50%;",true,"",0,"","",false,true,"",true,"","NoModificationAllowedError",true,true,0,1,"zoom","x","x","y","y","font-family: y; src: url(\"a.woff\"); size-adjust: 50%;"]"##
+    }
+}
+
+/// Where a page is told its window and screen are.
+priv const SCREEN_PROBE: str = r##"[innerWidth, innerHeight, outerWidth, outerHeight, screen.width, screen.height,
+    screen.availWidth, screen.availHeight, navigator.devicePosture.type,
+    matchMedia('(device-width: 1920px)').matches, matchMedia('(device-posture: continuous)').matches,
+    matchMedia('(device-posture)').matches, matchMedia('(device-posture: folded)').matches]"##
+
+fn screen_answer(profile: str) -> str needs { std.sys.Host, std.tasks.PoolTasks } {
+    let o = render(Job { what:.Evaluate, source:SCREEN_PROBE, profile:base.own(profile), url:"https://surface.test/",
+        html:.Some("<body></body>") })
+    assert o.ok()
+    std.text.from_utf8(o.body) ?? ""
+}
+
+test "with a Chrome profile the window has a frame and the screen holds it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert screen_answer("chrome") == "[1280,720,1280,807,1920,1080,1920,1080,\"continuous\",true,true,true,false]"
+        assert screen_answer("") == "[1280,720,1280,720,1280,720,1280,720,\"continuous\",false,true,true,false]"
+    }
+}
+
+priv const SHAPE_PROBE: str = r##"(() => {
+    const names = o => Object.getOwnPropertyNames(o)
+    const t = f => { try { return String(f()) } catch (e) { return e.name } }
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('.a { color: red; .b { color: blue } }')
+    const rule = sheet.cssRules[0]
+    return [
+        names(DOMRect.prototype).join(), names(DOMRectReadOnly).join(), names(Storage.prototype).join(),
+        names(CSSStyleRule.prototype).join(), Object.getPrototypeOf(CSSStyleRule.prototype) === CSSRule.prototype, rule.cssRules.length,
+        t(() => new ProcessingInstruction('a', 'b')), t(() => new IntersectionObserverEntry({})), 'prototype' in NodeFilter,
+        t(() => new NodeFilter()), FontFaceSet.prototype.keys === FontFaceSet.prototype.values, FontFaceSet.prototype.keys.name,
+        names(chrome).join(), chrome.loadTimes.name, Object.getOwnPropertyDescriptor(window, 'chrome').configurable,
+        Object.keys(Error).join(), names(HTMLBodyElement.prototype).filter(n => n.startsWith('on')).join(),
+        t(() => { document.body.onblur = () => 1; return window.onblur === document.body.onblur }),
+    ]
+})()"##
+
+/// Scripts read the order members were defined in, and what an interface does and doesn't allow.
+test "with a Chrome profile interfaces list their members in Chrome's order" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:SHAPE_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        // As retail Chrome 159 answers the same probe.
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"["x,y,width,height,constructor","length,name,prototype,fromRect","length,clear,getItem,key,removeItem,setItem,constructor","selectorText,style,styleMap,cssRules,deleteRule,insertRule,constructor",true,1,"TypeError","TypeError",false,"TypeError",false,"keys","loadTimes,csi,app","",true,"stackTraceLimit","onblur,onerror,onfocus,onload,onresize,onscroll,onafterprint,onbeforeprint,onbeforeunload,onhashchange,onlanguagechange,onmessage,onmessageerror,onoffline,ononline,onpagehide,onpageshow,onpopstate,onrejectionhandled,onstorage,onunhandledrejection,onunload,ongamepadconnected,ongamepaddisconnected","true"]"##
+    }
+}

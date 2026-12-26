@@ -12,6 +12,7 @@ MISSING.md. How to use it: docs/bindings.md.
 import os, re, sys
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chrome_order
 from model import Model, NUM, HANDLERS, VIEWS, camel, ident, norm, scan_hand, snake
 from webidl import STRINGS, Type
 
@@ -1300,7 +1301,7 @@ class Gen:
             table, at = [], 0
             for i in self.all:
                 if i.area == a:
-                    r = self.dedupe(i, rows[i.name])
+                    r = chrome_order.sort(i.name, self.dedupe(i, rows[i.name]), F_STATIC, K_ARRAY_ITER)
                     idents[i.name] = (at, at + len(r))
                     at += len(r)
                     if r:

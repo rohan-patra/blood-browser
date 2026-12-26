@@ -4909,6 +4909,7 @@ priv fn html_308(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 @inline(never)
 priv fn html_311(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_ELEMENT_INTERNALS, web.CLS_ELEMENT_INTERNALS)?
+    web.bind.need(mut rt, a, 1, "ElementInternals.setValidity")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: web.ValidityStateFlags = web.ValidityStateFlags.from_js(mut rt, v0)?
     let v1 = web.bind.arg(rt, a, 1)

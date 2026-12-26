@@ -96,6 +96,17 @@ pub fn chrome_style_float(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value
     web.bind.members(mut rt, CLS_CSS_STYLE_PROPERTIES, p, c, false)
 }
 
+/// Chrome's style rules aren't grouping rules, though nested rules live in them: `CSSStyleRule` has its
+/// own `cssRules`.
+pub fn chrome_parent(rt: js.Runtime, cls: u16) -> u16 {
+    if cls == CLS_CSS_STYLE_RULE && rt.host.tools.browser { CLS_CSS_RULE } else { web.IFACES[cls].parent }
+}
+
+pub fn chrome_nesting_members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value) {
+    if cls != CLS_CSS_STYLE_RULE || !rt.host.tools.browser { return }
+    web.bind.members(mut rt, CLS_CSS_GROUPING_RULE, p, c, false)
+}
+
 /// What the engine itself defines and Chrome doesn't. `SharedArrayBuffer` is a global only for an
 /// isolated page; `WebAssembly.Memory` makes its buffers anyway.
 pub fn chrome_hide_intrinsics(mut rt: js.Runtime) {
@@ -106,6 +117,19 @@ pub fn chrome_hide_intrinsics(mut rt: js.Runtime) {
     for n in ["allKeyed", "allSettledKeyed"] { chrome_delete_in(mut rt, "Promise", false, n) }
     for n in ["chunks", "windows"] { chrome_delete_in(mut rt, "Iterator", true, n) }
     for n in ["immutable", "sliceToImmutable", "transferToImmutable"] { chrome_delete_in(mut rt, "ArrayBuffer", true, n) }
+    chrome_show_trace_limit(mut rt)
+}
+
+/// `Object.keys(Error)` names `stackTraceLimit` in Chrome.
+priv fn chrome_show_trace_limit(mut rt: js.Runtime) {
+    try {
+        let error = rt.get_str(rt.global(), "Error")?
+        let key = rt.key("stackTraceLimit")
+        let limit = rt.get(error, key) ?? js.UNDEFINED
+        if !error.is_object() || limit == js.UNDEFINED { return }
+        chrome_delete(mut rt, error, "stackTraceLimit")
+        rt.define_flags(error, key, limit, js.ENUMERABLE | js.WRITABLE | js.CONFIGURABLE)
+    } catch { js.Throw { v: _ } => {} }
 }
 
 priv fn chrome_delete(mut rt: js.Runtime, o: js.Value, name: str) {
