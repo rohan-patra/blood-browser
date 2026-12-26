@@ -469,7 +469,8 @@ priv fn tail_offset(t: Tail, seconds: i64) -> i32 {
 /// Common en-US display names. For other zones keep the supplied IANA
 /// identifier; the abbreviation in TZif is not a localized long name.
 pub fn Zone.label(zone: Zone, offset: i64) -> str {
-    if zone.name == "" { return "Coordinated Universal Time" }
+    // The usual zone of a server, without a search through every name.
+    if zone.name == "" || zone.name == "UTC" { return "Coordinated Universal Time" }
     // Winter and summer of 2026 tell which offset is the standard one.
     let standard = std.num.min(zone.offset_at(1_768_435_200), zone.offset_at(1_784_073_600)).to_i64()
     let name = long_name(zone.name, offset > standard)
