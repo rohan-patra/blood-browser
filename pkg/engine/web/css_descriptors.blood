@@ -12,23 +12,37 @@ priv const DESCRIPTORS: [str; 26] = ["additiveSymbols", "ascentOverride", "baseP
 /// The descriptor `name` means, as CSS spells it, under a Chrome profile.
 pub fn chrome_descriptor(rt: js.Runtime, name: str) -> Option<str> {
     if !rt.host.tools.browser { return .None }
-    for d in DESCRIPTORS {
-        let css_name = dashed(d)
-        if name == d || name == css_name { return .Some(css_name) }
+    // Asked of every property a page reads or writes: a name that is no descriptor must cost next to nothing.
+    let css_name: str = match name {
+        "additiveSymbols" | "additive-symbols" => "additive-symbols"
+        "ascentOverride" | "ascent-override" => "ascent-override"
+        "basePalette" | "base-palette" => "base-palette"
+        "descentOverride" | "descent-override" => "descent-override"
+        "fallback" => "fallback"
+        "fontDisplay" | "font-display" => "font-display"
+        "inherits" => "inherits"
+        "initialValue" | "initial-value" => "initial-value"
+        "lineGapOverride" | "line-gap-override" => "line-gap-override"
+        "navigation" => "navigation"
+        "negative" => "negative"
+        "overrideColors" | "override-colors" => "override-colors"
+        "pad" => "pad"
+        "prefix" => "prefix"
+        "range" => "range"
+        "result" => "result"
+        "size" => "size"
+        "sizeAdjust" | "size-adjust" => "size-adjust"
+        "speakAs" | "speak-as" => "speak-as"
+        "src" => "src"
+        "suffix" => "suffix"
+        "symbols" => "symbols"
+        "syntax" => "syntax"
+        "system" => "system"
+        "types" => "types"
+        "unicodeRange" | "unicode-range" => "unicode-range"
+        _ => return .None
     }
-    .None
-}
-
-priv fn dashed(name: str) -> str {
-    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(name.len() + 4)
-    let b: [u8] = name
-    for c in b {
-        if c >= 'A' && c <= 'Z' {
-            out.push_byte('-')
-            out.push_byte(c + 32)
-        } else { out.push_byte(c) }
-    }
-    out.to_str() ?? ""
+    .Some(base.own(css_name))
 }
 
 /// Whether style object `ix` is that of an `@font-face` rule, whose properties are descriptors too.
