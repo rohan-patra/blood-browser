@@ -1,6 +1,7 @@
 /// The headers a request carries, in the order and with the values Chrome gives each kind of
 /// request. What we are not is not claimed: there are no `Sec-CH-UA` headers unless the caller
-/// adds them, and the default `User-Agent` names this browser.
+/// adds them, and the default `User-Agent` names this browser. A connection profile changes that: then
+/// the names, values and order are those of its browser (`browser.blood`).
 namespace net
 
 /// scheme, host and port the way origins compare. "null" for anything without one.
@@ -57,13 +58,6 @@ priv fn fetch_mode(m: net.Mode, d: net.Dest) -> str {
     match m { .Navigate => "navigate", .SameOrigin => "same-origin", .NoCors => "no-cors", .Cors => "cors" }
 }
 
-priv fn priority_for(d: net.Dest) -> str {
-    match d {
-        .Document | .Frame => "u=0, i", .Style => "u=0", .Script => "u=1", .Font => "u=1"
-        .Image => "u=2, i", .Fetch | .Xhr => "u=1, i", _ => ""
-    }
-}
-
 /// `Referer` under `strict-origin-when-cross-origin`, the default policy. "" for none.
 pub fn referer_for(page: std.url.Url, url: std.url.Url) -> str {
     if page.scheme != "http" && page.scheme != "https" { return "" }
@@ -111,10 +105,12 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     let out: Vec<net.Header> = []
     let nav = i.req.mode == .Navigate || i.req.dest == .Document || i.req.dest == .Frame
     let secure = is_trustworthy(i.url)
+    let who = browser_of(i.config)
     // What the caller sets replaces what we would have sent, and keeps our place for it.
     let mine: Vec<net.Header> = []
     let body = i.req.body.len()
     if !i.req.non_replayable && (body > 0 || i.method == "POST" || i.method == "PUT" || i.method == "PATCH") { mine.push(net.Header { name: "content-length", value: "$body" }) }
+    if who.chromium && nav && i.method == "POST" && !has_header(i.extra, "cache-control") { mine.push(net.Header { name: "cache-control", value: "max-age=0" }) }
     for k in 0..i.extra.len() { mine.push(i.extra[k].clone()) }
     if body > 0 && !i.h2 {
         for h in i.req.headers {
@@ -124,18 +120,25 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
             }
         }
     }
-    if nav { mine.push(net.Header { name: "upgrade-insecure-requests", value: "1" }) }
-    mine.push(net.Header { name: "user-agent", value: if i.config.user_agent.is_empty() { DEFAULT_USER_AGENT } else { net.own(i.config.user_agent) } })
+    if nav && !who.safari { mine.push(net.Header { name: "upgrade-insecure-requests", value: "1" }) }
+    // Chromium gives its low-entropy client hints to secure origins, though not for a worker's script.
+    if who.chromium && secure && i.req.dest != .Worker {
+        mine.push(net.Header { name: "sec-ch-ua", value: who.hints.clone() })
+        mine.push(net.Header { name: "sec-ch-ua-mobile", value: "?0" })
+        mine.push(net.Header { name: "sec-ch-ua-platform", value: who.platform.clone() })
+    }
+    mine.push(net.Header { name: "user-agent", value: user_agent_of(i.config) })
     let accept = if i.config.prefer_markdown && i.req.dest is .Document {
         "text/markdown, text/html;q=0.9, */*;q=0.8"
-    } else { accept_for(i.req.dest) }
+    } else { who.accept(i.req.dest) }
     mine.push(net.Header { name: "accept", value: move accept })
+    if who.brave { mine.push(net.Header { name: "sec-gpc", value: "1" }) }
     if !i.origin.is_empty() { mine.push(net.Header { name: "origin", value: net.own(i.origin) }) }
     if secure {
         let site = if i.page is .None { "none" } else { match i.rel { .Same => "same-origin", .SameSite => "same-site", .Cross => "cross-site" } }
         mine.push(net.Header { name: "sec-fetch-site", value: site })
         mine.push(net.Header { name: "sec-fetch-mode", value: fetch_mode(i.req.mode, i.req.dest) })
-        if i.req.dest == .Document { mine.push(net.Header { name: "sec-fetch-user", value: "?1" }) }
+        if i.req.dest == .Document && !who.safari { mine.push(net.Header { name: "sec-fetch-user", value: "?1" }) }
         mine.push(net.Header { name: "sec-fetch-dest", value: fetch_dest(i.req.dest) })
     }
     if i.page is .Some(p) {
@@ -146,12 +149,14 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     // stream a script reads: they are decoded at the end.
     let live = i.req.stream && (i.req.dest == .Fetch || i.req.dest == .Xhr)
     let ranged = i.req.headers.any({ h => std.text.eq_ignore_ascii_case(h.name,"range") })
-    mine.push(net.Header { name: "accept-encoding", value: if ranged { "identity" } else if secure && !live { "gzip, deflate, br, zstd" } else if live { "gzip" } else { "gzip, deflate" } })
+    mine.push(net.Header { name: "accept-encoding", value: if ranged { "identity" } else if secure && !live { who.encodings() } else if live { "gzip" } else { "gzip, deflate" } })
     if !i.config.accept_language.is_empty() { mine.push(net.Header { name: "accept-language", value: net.own(i.config.accept_language) }) }
     if !i.cookie.is_empty() { mine.push(net.Header { name: "cookie", value: net.own(i.cookie) }) }
-    if i.h2 {
-        let p = priority_for(i.req.dest)
-        if !p.is_empty() { mine.push(net.Header { name: "priority", value: p }) }
+    let p = who.priority(i.req.dest, i.h2)
+    if !p.is_empty() { mine.push(net.Header { name: "priority", value: p }) }
+    if who.firefox {
+        // It says these itself, and not where Chrome does.
+        mine.push(if i.h2 { net.Header { name: "te", value: "trailers" } } else { net.Header { name: "connection", value: "keep-alive" } })
     }
     for m in move mine {
         let over: Option<net.Header> = .None
@@ -172,6 +177,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     for h in i.config.headers {
         if !client_reserved(net.lower(h.name), i.h2) { add_header(mut out, h, true) }
     }
+    if who.named { return arrange(out, who.order(i.req, nav, secure)) }
     out
 }
 
@@ -230,19 +236,20 @@ priv fn policy_referer(policy: str, page: std.url.Url, target: std.url.Url) -> s
 
 /// Only the HTTP/1 serializer needs original casing. Values supplied by
 /// fetch are ByteStrings, not UTF-8. Never apply this to user agent headers
-/// after a redirect has stripped the corresponding caller field.
-pub fn push_http_name(mut out:std.bytes.Bytes,h:Header,req:Request) -> bool {
+/// after a redirect has stripped the corresponding caller field. With a profile
+/// (`browser`), client hints stay in lower case, as Chrome writes them.
+pub fn push_http_name(mut out:std.bytes.Bytes,h:Header,req:Request,browser:bool = false) -> bool {
     for entry in req.byte_fields {
         if !std.text.eq_ignore_ascii_case(entry.name,h.name) { continue }
         if !req.headers.any({ field => field.name == h.name && field.value == h.value }) { break }
         out.push_str(entry.name)
         return true
     }
-    push_title(mut out,h.name)
+    if browser && h.name.starts_with("sec-ch-ua") { out.push_str(h.name) } else { push_title(mut out,h.name) }
     false
 }
-priv fn push_http_field(mut out:std.bytes.Bytes,h:Header,req:Request) {
-    let literal = push_http_name(mut out,h,req)
+priv fn push_http_field(mut out:std.bytes.Bytes,h:Header,req:Request,browser:bool = false) {
+    let literal = push_http_name(mut out,h,req,browser)
     out.push_str(": ")
     if literal {
         for c in h.value.chars() {

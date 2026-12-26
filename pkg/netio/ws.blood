@@ -75,7 +75,12 @@ pub fn Io.ws_connected(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, s
     let rel: SiteRel = if page is .Some(p) && site_of(p.host) == site_of(u.host) && ((p.scheme == "https") == (u.scheme == "wss")) { .SameSite } else { .Cross }
     let cookie = io.jar.header(u, rel, false, io.unix)
     if !cookie.is_empty() { headers.push(("Cookie", move cookie)) }
-    headers.push(("User-Agent", if io.config.user_agent.is_empty() { DEFAULT_USER_AGENT } else { io.config.user_agent.clone() }))
+    headers.push(("User-Agent", user_agent_of(io.config)))
+    let who = browser_of(io.config)
+    if who.named {
+        for h in who.ws_headers(u.scheme == "wss", rel) { headers.push((h.name.clone(), h.value.clone())) }
+        if !io.config.accept_language.is_empty() { headers.push(("Accept-Language", io.config.accept_language.clone())) }
+    }
     ws_extra(mut headers, io.config.headers)
     let scratch = std.bytes.Bytes.new()
     let cfg = http.WsClientConfig { max_frame_bytes: io.config.max_body, max_message_bytes: io.config.max_body }
@@ -88,6 +93,7 @@ pub fn Io.ws_connected(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, s
         scratch.truncate(scratch.len() - 2)
         scratch.push_str("Sec-WebSocket-Protocol: ${std.text.join(io.sockets[i].protocols, ", ")}\r\n\r\n")
     }
+    if who.named { scratch = who.ws_arrange(scratch) }
     if io.sockets[i].inspect {
         let id = io.sockets[i].id
         io.emit(.WsHandshake { id, status: 0, reason: "", raw: header_text(scratch) })

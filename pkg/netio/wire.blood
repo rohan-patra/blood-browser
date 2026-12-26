@@ -16,7 +16,8 @@ pub fn Io.conn_ready(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std
     let g = io.conns[c].group
     if !io.conns[c].inner.is_empty() && io.conns[c].inner[0].alpn == "h2" {
         let out = std.bytes.Bytes.new()
-        let h = H2.open(H2_WINDOW, H2_CONN_WINDOW, mut out)
+        let h = if profile.find(io.conns[c].profile) is .Some(p) { H2.open_as(p.http2, mut out) }
+            else { H2.open(H2_WINDOW, H2_CONN_WINDOW, mut out) }
         io.conns[c].h2.push(move h)
         io.conn_put(c, out)
         if g != NONE { io.groups[g.to_u64()].proto = .H2 }
@@ -46,6 +47,8 @@ pub fn Io.dispatch(mut io: Io, g: u32)
             let ci = io.groups[gi].conns[k]
             let c = ci.to_u64()
             if io.conns[c].stage != .Ready { connecting += 1; usable += 1; continue }
+            // A server would see the other browser's handshake under this one's headers.
+            if io.conns[c].profile != io.config.profile { continue }
             if !io.conns[c].h2.is_empty() {
                 if io.conns[c].h2[0].draining() { continue }
                 usable += 1
@@ -149,7 +152,7 @@ priv fn Io.h1_send(mut io: Io, ci: u32, j: u32) needs { std.sys.Net, std.sys.Pol
         m.push_str("Proxy-Authorization: ${basic_auth(p.user, p.password)}\r\n")
     }
     for h in headers {
-        push_http_field(mut m,h,io.jobs[ji].req)
+        push_http_field(mut m,h,io.jobs[ji].req,!io.conns[c].profile.is_empty())
     }
     m.push_str("\r\n")
     if !io.jobs[ji].preflight && !io.jobs[ji].req.body.is_empty() {
@@ -169,16 +172,27 @@ priv fn Io.h1_send(mut io: Io, ci: u32, j: u32) needs { std.sys.Net, std.sys.Pol
     let _ = io.conn_flush(ci)
 }
 
+/// The pseudo headers in a browser's order, given as their initials: "masp" is Chrome's.
+fn pseudo_fields(order: str, method: str, authority: str, scheme: str, path: str) -> Vec<http.H2Field> {
+    let fields: Vec<http.H2Field> = []
+    for initial in order.chars() {
+        fields.push(match initial {
+            'm' => http.H2Field.new(":method", method)
+            'a' => http.H2Field.new(":authority", authority)
+            's' => http.H2Field.new(":scheme", scheme)
+            _ => http.H2Field.new(":path", path)
+        })
+    }
+    fields
+}
+
 /// `false` when the server allows no more streams at once.
 priv fn Io.h2_send(mut io: Io, ci: u32, j: u32) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     let c = ci.to_u64()
     let ji = j.to_u64()
-    let fields: Vec<http.H2Field> = [
-        http.H2Field.new(":method", if io.jobs[ji].preflight { "OPTIONS" } else { io.jobs[ji].method.clone() })
-        http.H2Field.new(":authority", url_authority(io.jobs[ji].url))
-        http.H2Field.new(":scheme", io.jobs[ji].url.scheme)
-        http.H2Field.new(":path", url_target(io.jobs[ji].url))
-    ]
+    let fields = pseudo_fields(if profile.find(io.conns[c].profile) is .Some(p) { p.http2.pseudo } else { "masp" },
+        if io.jobs[ji].preflight { "OPTIONS" } else { io.jobs[ji].method.clone() },
+        url_authority(io.jobs[ji].url), io.jobs[ji].url.scheme, url_target(io.jobs[ji].url))
     let headers = io.job_headers(ji, true)
     for h in headers { fields.push(http.H2Field.new(h.name, h.value)) }
     let out = std.bytes.Bytes.new()

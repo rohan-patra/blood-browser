@@ -1,0 +1,319 @@
+/// HPACK (RFC 7541) as a browser does it. `http.Hpack` keeps a table of 4096 bytes and no more, and our
+/// profiles advertise 65536, so the decoder is our own. The encoder is only for profiles: without one we send
+/// `http`'s stateless form.
+namespace net
+
+/// The table until somebody says otherwise.
+priv const HPACK_SIZE: u64 = 4096
+/// The largest table we keep for a server, whatever we advertised.
+priv const HPACK_MOST: u64 = 1_048_576
+/// And the largest one our encoder keeps for a server that offers more.
+priv const HPACK_OURS: u64 = 65_536
+/// Bytes one header block may make us copy. A two-byte field can name a whole table entry.
+priv const HPACK_WORK: u64 = 8_388_608
+
+priv const HPACK_STATIC: [(str, str); 61] = [
+    (":authority", ""), (":method", "GET"), (":method", "POST"), (":path", "/"), (":path", "/index.html"),
+    (":scheme", "http"), (":scheme", "https"), (":status", "200"), (":status", "204"), (":status", "206"),
+    (":status", "304"), (":status", "400"), (":status", "404"), (":status", "500"), ("accept-charset", ""),
+    ("accept-encoding", "gzip, deflate"), ("accept-language", ""), ("accept-ranges", ""), ("accept", ""),
+    ("access-control-allow-origin", ""), ("age", ""), ("allow", ""), ("authorization", ""), ("cache-control", ""),
+    ("content-disposition", ""), ("content-encoding", ""), ("content-language", ""), ("content-length", ""),
+    ("content-location", ""), ("content-range", ""), ("content-type", ""), ("cookie", ""), ("date", ""),
+    ("etag", ""), ("expect", ""), ("expires", ""), ("from", ""), ("host", ""), ("if-match", ""),
+    ("if-modified-since", ""), ("if-none-match", ""), ("if-range", ""), ("if-unmodified-since", ""),
+    ("last-modified", ""), ("link", ""), ("location", ""), ("max-forwards", ""), ("proxy-authenticate", ""),
+    ("proxy-authorization", ""), ("range", ""), ("referer", ""), ("refresh", ""), ("retry-after", ""),
+    ("server", ""), ("set-cookie", ""), ("strict-transport-security", ""), ("transfer-encoding", ""),
+    ("user-agent", ""), ("vary", ""), ("via", ""), ("www-authenticate", "")
+]
+
+/// Code lengths of the Huffman code (appendix B) for the 256 bytes and EOS. The code is canonical, so the
+/// lengths are all there is to it.
+priv const HPACK_LENGTHS: [u8; 257] = [
+    13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28,
+    28, 28, 28, 28, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+    6, 10, 10, 12, 13, 6, 8, 11, 10, 10, 8, 11, 8, 6, 6, 6,
+    5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 8, 15, 6, 12, 10,
+    13, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 8, 13, 19, 13, 14, 6,
+    15, 5, 6, 5, 6, 5, 6, 6, 6, 5, 7, 7, 6, 6, 6, 5,
+    6, 7, 6, 5, 5, 6, 7, 7, 7, 7, 7, 15, 11, 14, 13, 28,
+    20, 22, 20, 20, 22, 22, 22, 23, 22, 23, 23, 23, 23, 23, 24, 23,
+    24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23, 23, 24,
+    22, 21, 20, 22, 22, 23, 23, 21, 23, 22, 22, 24, 21, 22, 23, 23,
+    21, 21, 22, 21, 23, 22, 23, 23, 20, 22, 22, 22, 23, 22, 22, 23,
+    26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25,
+    19, 21, 26, 27, 27, 26, 27, 24, 21, 21, 26, 26, 28, 27, 27, 27,
+    20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23,
+    26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26,
+    30
+]
+
+priv struct HpackSlot { name: Vec<u8>, value: Vec<u8> }
+
+/// A dynamic table: oldest entry first, from `first` on.
+priv struct HpackTable {
+    slots: Vec<HpackSlot> = []
+    first: u64 = 0
+    used: u64 = 0
+    capacity: u64 = 4096
+}
+
+priv fn hpack_copy(src: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = []
+    v.push_bytes(src)
+    v
+}
+
+priv fn HpackTable.count(t: HpackTable) -> u64 { t.slots.len() - t.first }
+
+priv fn HpackTable.evict(mut t: HpackTable, spare: u64) {
+    while t.first < t.slots.len() && t.used + spare > t.capacity {
+        let old = std.mem.replace(mut t.slots[t.first], HpackSlot { name: [], value: [] })
+        t.used -= 32 + old.name.len() + old.value.len()
+        t.first += 1
+    }
+    // Drop the dead front now and then, not on every eviction.
+    if t.first > 32 && t.first * 2 > t.slots.len() {
+        t.slots.reverse()
+        t.slots.truncate(t.count())
+        t.slots.reverse()
+        t.first = 0
+    }
+}
+
+/// An entry larger than the table empties it and isn't kept.
+priv fn HpackTable.add(mut t: HpackTable, move name: Vec<u8>, move value: Vec<u8>) {
+    let size = 32 + name.len() + value.len()
+    t.evict(size)
+    if size > t.capacity { return }
+    t.used += size
+    t.slots.push(HpackSlot { name: move name, value: move value })
+}
+
+/// Where index `n` is, past the static entries.
+priv fn HpackTable.at(t: HpackTable, n: u64) -> Option<u64> {
+    if n <= 61 || n - 61 > t.count() { .None } else { .Some(t.slots.len() - (n - 61)) }
+}
+
+/// A server's header blocks, for as long as its connection lives.
+struct HpackDecoder {
+    priv table: HpackTable
+    /// What we advertised: the most a server may ask for.
+    priv most: u64
+}
+
+fn HpackDecoder.new(advertised: u64) -> HpackDecoder {
+    HpackDecoder { table: HpackTable {}, most: std.num.min(advertised, HPACK_MOST) }
+}
+
+/// An integer with its first bits in the low part of the byte at `at` (5.1).
+priv fn hpack_int(src: [u8], mut at: u64, mask: u8) -> u64 fails { http.HpackError } {
+    if at >= src.len() { fail http.HpackError.Compression }
+    let n = (src[at] & mask).to_u64()
+    at += 1
+    if n < mask.to_u64() { return n }
+    for i in 0u64..5u64 {
+        if at >= src.len() { break }
+        let b = src[at]
+        at += 1
+        n += (b & 127).to_u64() << (7 * i)
+        if n > 0xffff_ffff { break }
+        if b < 128 { return n }
+    }
+    fail http.HpackError.Compression
+}
+
+priv fn hpack_string(src: [u8], mut at: u64) -> Vec<u8> fails { http.HpackError } {
+    if at >= src.len() { fail http.HpackError.Compression }
+    let coded = src[at] >= 128
+    let n = hpack_int(src, mut at, 127)?
+    if n > src.len() - at { fail http.HpackError.Compression }
+    let from = at
+    at += n
+    if !coded { return hpack_copy(src[from..from + n]) }
+    let out = std.bytes.Bytes.new()
+    let _ = http.hpack_huffman_decode(src[from..from + n], mut out)?
+    hpack_copy(out)
+}
+
+priv fn HpackDecoder.name(d: HpackDecoder, n: u64) -> Vec<u8> fails { http.HpackError } {
+    if n >= 1 && n <= 61 { return hpack_copy(HPACK_STATIC[n - 1].0) }
+    let .Some(i) = d.table.at(n) else { fail http.HpackError.Compression }
+    hpack_copy(d.table.slots[i].name.view_of())
+}
+
+priv fn HpackDecoder.field(d: HpackDecoder, n: u64) -> http.H2Field fails { http.HpackError } {
+    if n >= 1 && n <= 61 {
+        let e = HPACK_STATIC[n - 1]
+        return http.H2Field.new(e.0, e.1)
+    }
+    let .Some(i) = d.table.at(n) else { fail http.HpackError.Compression }
+    http.H2Field.new(d.table.slots[i].name.view_of(), d.table.slots[i].value.view_of())
+}
+
+/// One whole header block. Over the caller's limits it is still read to its end, so that the table stays
+/// what the server thinks it is, and then fails with `ListTooLarge`.
+fn HpackDecoder.decode(mut d: HpackDecoder, src: [u8], max_fields: u64, max_list: u64) -> Vec<http.H2Field> fails { http.HpackError } {
+    let fields: Vec<http.H2Field> = []
+    let at: u64 = 0
+    let size: u64 = 0
+    let work: u64 = 0
+    let updates: u32 = 0
+    let began = false
+    let over = false
+    while at < src.len() {
+        let tag = src[at]
+        if (tag & 0xe0) == 0x20 {
+            // Table size updates belong in front of the first field, and a second one only goes back up.
+            if began || updates == 2 { fail http.HpackError.Compression }
+            let cap = hpack_int(src, mut at, 31)?
+            // Until the server has our settings it may still go by the initial size.
+            if cap > std.num.max(d.most, HPACK_SIZE) || (updates == 1 && cap < d.table.capacity) {
+                fail http.HpackError.Compression
+            }
+            d.table.capacity = cap
+            d.table.evict(0)
+            updates += 1
+            continue
+        }
+        began = true
+        let indexed = tag >= 128
+        let keep = !indexed && tag >= 64
+        let n = hpack_int(src, mut at, if indexed { 127 } else if keep { 63 } else { 15 })?
+        let field = if indexed {
+            d.field(n)?
+        } else {
+            let name = if n == 0 { hpack_string(src, mut at)? } else { d.name(n)? }
+            let value = hpack_string(src, mut at)?
+            http.H2Field { name: move name, value: move value, never_index: !keep && (tag & 16) != 0 }
+        }
+        let cost = 32 + field.name.len() + field.value.len()
+        work += cost
+        if work > HPACK_WORK { fail http.HpackError.Compression }
+        if keep { d.table.add(hpack_copy(field.name.view_of()), hpack_copy(field.value.view_of())) }
+        size += cost
+        if over || fields.len() >= max_fields || size > max_list { over = true } else { fields.push(move field) }
+    }
+    if over { fail http.HpackError.ListTooLarge }
+    fields
+}
+
+/// Our header blocks, written the way Chrome writes them: every field goes into the table except the pseudo
+/// headers that change from request to request, and strings are Huffman coded when that is shorter.
+struct HpackEncoder {
+    priv table: HpackTable
+    priv codes: Vec<u32>
+    /// The smallest size since the last block, when the size has changed and not been said.
+    priv low: Option<u64> = .None
+}
+
+fn HpackEncoder.new() -> HpackEncoder {
+    let codes: Vec<u32> = []
+    for _ in 0..257 { codes.push(0) }
+    let code: u32 = 0
+    for len in 5u8..31u8 {
+        for s in 0..257 {
+            if HPACK_LENGTHS[s] == len {
+                codes[s] = code
+                code += 1
+            }
+        }
+        if len < 30 { code = code << 1 }
+    }
+    HpackEncoder { table: HpackTable {}, codes: move codes }
+}
+
+/// The server's SETTINGS_HEADER_TABLE_SIZE.
+fn HpackEncoder.resize(mut e: HpackEncoder, offered: u64) {
+    let cap = std.num.min(offered, HPACK_OURS)
+    if cap == e.table.capacity { return }
+    e.low = .Some(if e.low is .Some(l) { std.num.min(l, cap) } else { cap })
+    e.table.capacity = cap
+    e.table.evict(0)
+}
+
+priv fn hpack_put_int(mut out: std.bytes.Bytes, first: u8, mask: u8, n: u64) {
+    if n < mask.to_u64() { out.push_byte(first | n.to_u8()); return }
+    out.push_byte(first | mask)
+    let rest = n - mask.to_u64()
+    while rest >= 128 {
+        out.push_byte((rest & 127).to_u8() | 128)
+        rest = rest >> 7
+    }
+    out.push_byte(rest.to_u8())
+}
+
+priv fn HpackEncoder.string(e: HpackEncoder, s: [u8], mut out: std.bytes.Bytes) {
+    let bits: u64 = 0
+    for c in s { bits += HPACK_LENGTHS[c.to_u64()].to_u64() }
+    let short = (bits + 7) / 8
+    if short >= s.len() {
+        hpack_put_int(mut out, 0, 127, s.len())
+        out.push_bytes(s)
+        return
+    }
+    hpack_put_int(mut out, 128, 127, short)
+    let held: u64 = 0
+    let have: u64 = 0
+    for c in s {
+        let len = HPACK_LENGTHS[c.to_u64()].to_u64()
+        held = ((held & 255) << len) | e.codes[c.to_u64()].to_u64()
+        have += len
+        while have >= 8 {
+            have -= 8
+            out.push_byte(((held >> have) & 255).to_u8())
+        }
+    }
+    // The last byte is filled with the start of EOS, which is all ones.
+    if have > 0 { out.push_byte((((held << (8 - have)) | (255 >> have)) & 255).to_u8()) }
+}
+
+priv fn HpackEncoder.put(mut e: HpackEncoder, name: [u8], value: [u8], mut out: std.bytes.Bytes) {
+    let by_name: u64 = 0
+    for i in 0..61 {
+        if !std.bytes.eq(HPACK_STATIC[i].0, name) { continue }
+        if std.bytes.eq(HPACK_STATIC[i].1, value) {
+            hpack_put_int(mut out, 128, 127, i + 1)
+            return
+        }
+        if by_name == 0 { by_name = i + 1 }
+    }
+    for k in 0..e.table.count() {
+        let i = e.table.slots.len() - 1 - k
+        if !std.bytes.eq(e.table.slots[i].name.view_of(), name) { continue }
+        if std.bytes.eq(e.table.slots[i].value.view_of(), value) {
+            hpack_put_int(mut out, 128, 127, 62 + k)
+            return
+        }
+        if by_name == 0 { by_name = 62 + k }
+    }
+    let keep = name.len() == 0 || name[0] != ':' || std.bytes.eq(name, ":authority")
+    hpack_put_int(mut out, if keep { 64 } else { 0 }, if keep { 63 } else { 15 }, by_name)
+    if by_name == 0 { e.string(name, mut out) }
+    e.string(value, mut out)
+    if keep { e.table.add(hpack_copy(name), hpack_copy(value)) }
+}
+
+/// One header block.
+fn HpackEncoder.encode(mut e: HpackEncoder, fields: Vec<http.H2Field>, mut out: std.bytes.Bytes) {
+    if e.low is .Some(low) {
+        if low < e.table.capacity { hpack_put_int(mut out, 32, 31, low) }
+        hpack_put_int(mut out, 32, 31, e.table.capacity)
+        e.low = .None
+    }
+    for f in fields {
+        if !f.named("cookie") { e.put(f.name.view_of(), f.value.view_of(), mut out); continue }
+        // Each cookie is a field of its own, so the ones that don't change stay in the table.
+        let v: [u8] = f.value.view_of()
+        let from: u64 = 0
+        for i in 0..v.len() {
+            if v[i] == ';' && i + 1 < v.len() && v[i + 1] == ' ' {
+                e.put(f.name.view_of(), v[from..i], mut out)
+                from = i + 2
+            }
+        }
+        e.put(f.name.view_of(), v[from..v.len()], mut out)
+    }
+}
