@@ -25,7 +25,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Test release tooling
-        run: node --test packaging/publish.test.mjs
+        run: |
+          node --test packaging/publish.test.mjs
+          node packaging/npm/test/windows.mjs
       - name: Test upstream sync tooling
         run: |
           python3 tools/upstream/rename_html_test.py
