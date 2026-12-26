@@ -189,6 +189,9 @@ pub linear struct Runtime {
     /// Address of a cell that always holds undefined: what caches of absent properties point at.
     pub absent: u32 = 0
     pub depth: u32
+    /// The built-ins that are running, for error stacks: where their arguments start in `stack`,
+    /// how many script frames were below them (bits 32..61) and whether `new` called them (bit 63).
+    pub natives: Vec<u64> = []
     /// Page realms raise a catchable RangeError before the VM runs
     /// out of stack. Reserve headroom for handlers.
     pub recursion_guard: bool = false
@@ -779,6 +782,7 @@ pub fn Runtime.unlazy(mut rt: Runtime, o: u32) {
 /// An error object of the kind whose prototype is intrinsic `which`, with `message` and `stack`.
 pub fn Runtime.new_error(mut rt: Runtime, which: u32, message: str) -> Value {
     let e = rt.new_object_with(rt.proto(which), CLASS_ERROR, 1)
+    rt.stack_slot(e)
     let m = rt.str(message)
     rt.define_flags(e, js.sym.MESSAGE, m, HIDDEN)
     rt.capture_stack(e)

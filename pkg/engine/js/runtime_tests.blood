@@ -282,3 +282,35 @@ test "the shared ThrowTypeError intrinsic is frozen, not its callers" {
          Reflect.deleteProperty(f,'length'),Reflect.deleteProperty(Function.prototype,'caller')].join()
         """, "true,true,false,false,true")?
 }
+
+test "stacks name built-ins and receivers as V8 does" {
+    verify_script("""
+        const at = e => e.stack.split('\\n').slice(1).map(l => l.trim().slice(3))
+            .filter(l => !/:[0-9]+:[0-9]+[)]?$/.test(l) || l.startsWith('get y') || l.startsWith('Object.f') || l.startsWith('Array.<'))
+            .map(l => l.split(' (')[0]);
+        const of = f => { try { f() } catch (e) { return at(e).join('/') } return 'none' };
+        [of(() => Function.prototype.toString.call({})),
+         of(() => [1].map(x => ({ get y() { throw Error() } }).y)),
+         of(() => ({}) instanceof Object.defineProperty(function () {}, 'prototype', { value: 1 })),
+         of(() => [1].map(function () { new Map(1) })),
+         of(() => ({ f: () => { throw Error() } }).f()),
+         of(() => JSON.parse('[1]', () => { throw Error() })),
+         of(() => 'a'.replace(/a/, () => { throw Error() }))].join('|')
+        """, "Object.toString|get y/Array.map|[Symbol.hasInstance]|new Map/Array.map|Object.f|Array.<anonymous>/JSON.parse|String.replace")?
+}
+
+test "a stack has the async functions waiting for the one that threw" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let _ = rt.eval_script("""
+        var out = '';
+        async function a() { await 0; throw Error('x') }
+        async function b() { await a() }
+        async function c() { await Promise.all([b()]) }
+        c().catch(e => { out = e.stack.split('\\n').slice(1).map(l => l.trim().replace(/ [(].*:[0-9]+:[0-9]+[)]$/, '')).join('/') })
+        """, "test.js")?
+    rt.run_jobs()?
+    let out = rt.eval_script("out", "check.js")?
+    let text = rt.to_text(out)?
+    assert text == "at a/at async b/at async Promise.all (index 0)/at async c"
+}
