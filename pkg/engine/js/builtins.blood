@@ -99,10 +99,7 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
         let result = rt.new_object()
         while rt.step(entries)? is .Some(pair) {
             try {
-                if !pair.is_object() {
-                    let s = rt.shown(pair)
-                    fail rt.type_error("Iterator value $s is not an entry object")
-                }
+                if !pair.is_object() { fail rt.type_error("Iterator value ${rt.shown(pair)} is not an entry object") }
                 let name = rt.get(pair, Key.index(0))?
                 let value = rt.get(pair, Key.index(1))?
                 let key = rt.to_key(name)?
@@ -234,10 +231,7 @@ pub fn Runtime.from_descriptor(mut rt: Runtime, d: Desc) -> Value {
 }
 
 pub fn Runtime.to_descriptor(mut rt: Runtime, o: Value) -> Desc fails { Throw } {
-    if !o.is_object() {
-        let s = rt.shown(o)
-        fail rt.type_error("Property description must be an object: $s")
-    }
+    if !o.is_object() { fail rt.type_error("Property description must be an object: ${rt.shown(o)}") }
     let d = Desc { value: UNDEFINED, get: UNDEFINED, set: UNDEFINED, flags: 0 }
     for k in [js.sym.ENUMERABLE, js.sym.CONFIGURABLE, js.sym.VALUE, js.sym.WRITABLE, js.sym.GET, js.sym.SET] {
         if !rt.has(o, k)? { continue }

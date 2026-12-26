@@ -72,10 +72,7 @@ priv fn add_collection_item(mut rt: Runtime, o: Value, adder: Value, item: Value
     if set {
         let _ = rt.call(adder, o, [item])?
     } else {
-        if !item.is_object() {
-            let s = rt.shown(item)
-            fail rt.type_error("Iterator value $s is not an entry object")
-        }
+        if !item.is_object() { fail rt.type_error("Iterator value ${rt.shown(item)} is not an entry object") }
         let k = rt.get(item, Key.index(0))?
         let v = rt.get(item, Key.index(1))?
         let _ = rt.call(adder, o, [k, v])?

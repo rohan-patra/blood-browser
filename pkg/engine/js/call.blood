@@ -404,14 +404,6 @@ pub fn Runtime.capture_stack(mut rt: Runtime, e: Value) {
     } else { rt.define_flags(e, js.sym.STACK, stack, HIDDEN) }
 }
 
-/// Leaves an error with the first line of its stack only.
-pub fn Runtime.bare_stack(mut rt: Runtime, e: Value) {
-    let summary = rt.error_summary(e)
-    let stack = rt.str(summary)
-    if !rt.proto(F_STACK_GET).is_undefined() { rt.set_hidden(e, 0, stack) }
-    else { rt.define_flags(e, js.sym.STACK, stack, HIDDEN) }
-}
-
 /// The `stack` accessor of an error. An error gets it before its message, the order V8 lists them in.
 pub fn Runtime.stack_slot(mut rt: Runtime, e: Value) {
     let get = rt.proto(F_STACK_GET)
