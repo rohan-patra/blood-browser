@@ -89,7 +89,7 @@ priv fn more_helpers(mut rt: Runtime, id: u32, o: Value, x: Value, y: Value) -> 
 
 priv fn step_only(mut rt: Runtime, it: Iter) -> bool fails { Throw } {
     let v = rt.call(it.next, it.object, [])?
-    if !v.is_object() { fail rt.type_error("Iterator result must be an object") }
+    if !v.is_object() { fail rt.not_result(v) }
     let done = rt.get(v, js.sym.DONE)?
     !rt.truthy(done)
 }

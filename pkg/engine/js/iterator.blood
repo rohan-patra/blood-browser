@@ -12,13 +12,13 @@ pub fn Runtime.iterate(mut rt: Runtime, v: Value, syntax: bool = false) -> Iter 
         fail rt.not_iterable(v)
     }
     let object = rt.call(f, v, [])?
-    if !object.is_object() { fail rt.type_error("Iterator is not an object") }
+    if !object.is_object() { fail rt.type_error("Result of the Symbol.iterator method is not an object") }
     Iter { object, next: rt.get(object, js.sym.NEXT)? }
 }
 
 pub fn Runtime.step(mut rt: Runtime, it: Iter) -> Option<Value> fails { Throw } {
     let o = rt.call(it.next, it.object, [])?
-    if !o.is_object() { fail rt.type_error("Iterator result is not an object") }
+    if !o.is_object() { fail rt.not_result(o) }
     let done = rt.get(o, js.sym.DONE)?
     if rt.truthy(done) { return .None }
     .Some(rt.get(o, js.sym.VALUE)?)

@@ -1165,6 +1165,7 @@ priv fn array_items(mut b: Builder, u: Unit, items: u32, dst: u32) {
         let spread = item.op is .Spread
         expr(mut b, u, if spread { item.a } else { x }, r)
         b.emit(if spread { SPREAD } else { APPEND }, dst, r, 0)
+        if spread { b.call_positions.push((b.here(), if u.tree.nodes[item.a].op is .Ident | .Member { u.tree.nodes[item.a].pos } else { item.pos })) }
     }
 }
 

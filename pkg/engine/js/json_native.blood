@@ -239,8 +239,7 @@ priv fn json_write(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key) -> bo
 priv fn json_circle(mut rt: Runtime, w: view JsonWriter, v: Value, last: Key) -> Throw {
     let start = 0
     while start < w.path.len() && w.path[start] != v { start += 1 }
-    let from = rt.shown(v)
-    let text = "Converting circular structure to JSON\n    --> starting at object with constructor ${circle_name(from)}"
+    let text = "Converting circular structure to JSON\n    --> starting at object with constructor ${circle_name(mut rt, v)}"
     let steps = w.path.len() - start - 1
     for i in 0..steps {
         if steps > 3 && i >= 2 && i + 1 < steps {
@@ -249,8 +248,7 @@ priv fn json_circle(mut rt: Runtime, w: view JsonWriter, v: Value, last: Key) ->
         }
         let child = w.path[start + i + 1]
         let step = circle_step(mut rt, w.path[start + i], w.at[start + i + 1])
-        let shown = rt.shown(child)
-        text.push("\n    |     $step -> object with constructor ${circle_name(shown)}")
+        text.push("\n    |     $step -> object with constructor ${circle_name(mut rt, child)}")
     }
     let step = circle_step(mut rt, w.path[w.path.len() - 1], last)
     text.push("\n    --- $step closes the circle")
@@ -262,10 +260,9 @@ priv fn circle_step(mut rt: Runtime, holder: Value, k: Key) -> str {
     if rt.class_of(holder) == CLASS_ARRAY { "index $name" } else { "property '$name'" }
 }
 
-priv fn circle_name(shown: view str) -> str {
-    if shown == "[object Array]" { return "'Array'" }
-    if shown.starts_with("#<") { return "'${base.own(shown[2..shown.len() - 1])}'" }
-    "'Function'"
+priv fn circle_name(mut rt: Runtime, v: Value) -> str {
+    let name = if rt.class_of(v) == CLASS_ARRAY { "Array" } else { constructor_name(mut rt, v, false) }
+    "'$name'"
 }
 
 priv fn json_container(mut rt: Runtime, mut w: JsonWriter, v: Value, at: Key) fails { Throw } {

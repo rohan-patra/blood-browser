@@ -154,7 +154,7 @@ pub fn callee_text(mut rt: Runtime, made: bool) -> str {
     loop {
         let k = from
         while k > 0 && b[k - 1] <= ' ' { k -= 1 }
-        if made || k == 0 || b[k - 1] != '.' { break }
+        if made || k == 0 || b[k - 1] != '.' || (k > 2 && b[k - 2] == '.' && b[k - 3] == '.') { break }
         k -= 1
         if k > 0 && b[k - 1] == '?' { k -= 1 }
         while k > 0 && b[k - 1] <= ' ' { k -= 1 }
@@ -486,7 +486,7 @@ priv fn async_frames(mut rt: Runtime, mut text: str, room: u32) {
         else if rt.is_state(job.a, STATE_CAPABILITY) { rt.hidden(job.a, 1) }
         else { job.a }
     for _ in 0..64 {
-        if left == 0 || rt.class_of(p) != CLASS_PROMISE || rt.hidden(p, 0).bits != 0 { break }
+        if left == 0 || text.len() > 1048576 || rt.class_of(p) != CLASS_PROMISE || rt.hidden(p, 0).bits != 0 { break }
         let reaction = rt.hidden(p, 2)
         if !reaction.is_cell() || rt.list_get(reaction.ix(), 3).is_cell() { break }
         let child = rt.list_get(reaction.ix(), 0)
@@ -589,7 +589,7 @@ pub fn Runtime.typed_value(mut rt: Runtime, v: Value) -> str {
 
 /// The `name` of the constructor of `v` or of what it inherits from, reading data only. A stack also
 /// takes a `@@toStringTag` for it.
-priv fn constructor_name(mut rt: Runtime, v: Value, tags: bool) -> str {
+pub fn constructor_name(mut rt: Runtime, v: Value, tags: bool) -> str {
     let o = v
     for _i in 0..64 {
         if !o.is_object() || rt.class_of(o) == CLASS_PROXY { break }
@@ -601,7 +601,7 @@ priv fn constructor_name(mut rt: Runtime, v: Value, tags: bool) -> str {
             let n = stack_data(mut rt, c.value, js.sym.NAME)
             if n.is_string() && rt.str_len(n) != 0 { return rt.to_utf8(n) }
         }
-        o = rt.proto_of(o.ix()) catch { Throw { .. } => break }
+        o = rt.plain_proto(o)
     }
     "Object"
 }
@@ -627,6 +627,11 @@ pub fn Runtime.not_constructor(mut rt: Runtime, v: Value) -> Throw {
 pub fn Runtime.not_function(mut rt: Runtime, v: Value) -> Throw {
     let t = rt.typed_value(v)
     rt.type_error("$t is not a function")
+}
+
+pub fn Runtime.not_result(mut rt: Runtime, v: Value) -> Throw {
+    let t = rt.shown(v)
+    rt.type_error("Iterator result $t is not an object")
 }
 
 /// What a built-in says of an argument it can't iterate.

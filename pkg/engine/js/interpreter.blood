@@ -1013,6 +1013,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         OBJECT => { out = rt.new_object() }
         SPREAD => {
             let v = rt.stack[base + b]
+            if v.is_nullish() { fail rt.type_error("${callee_text(mut rt, false)} is not iterable") }
             let it = rt.iterate(v, true)?
             while rt.step(it)? is .Some(item) { rt.array_push(x, item) }
             return
@@ -1223,7 +1224,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         ASYNC_DELEGATE => { out = async_delegate(mut rt, rt.stack[base + b], x, base + c)? }
         NO_THROW => { fail rt.type_error("Missing throw method") }
         CHECK_RESULT => {
-            if !x.is_object() { fail rt.type_error("Iterator result is not an object") }
+            if !x.is_object() { fail rt.not_result(x) }
             return
         }
         START_GEN => { out = start_generator(mut rt, frame, b, c)? }
@@ -1233,7 +1234,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             out = delegate_step(mut rt, state, x, mode)?
         }
         UNWRAP_ITER => {
-            if !x.is_object() { fail rt.type_error("Iterator result is not an object") }
+            if !x.is_object() { fail rt.not_result(x) }
             let done = rt.get(x, js.sym.DONE)?
             let finished = rt.truthy(done)
             rt.stack[base + b] = Value.bool(finished)
@@ -1289,7 +1290,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
                 } else if c == 3 {
                     // An elision consumes the step but never observes result.value.
                     let result = rt.call(it.next, it.object, [])?
-                    if !result.is_object() { fail rt.type_error("Iterator result must be an object") }
+                    if !result.is_object() { fail rt.not_result(result) }
                     let done = rt.get(result, js.sym.DONE)?
                     if !rt.truthy(done) { rt.set_hidden(state, 3, FALSE) }
                 } else if rt.step(it)? is .Some(v) {

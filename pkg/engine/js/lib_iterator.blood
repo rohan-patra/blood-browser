@@ -204,7 +204,7 @@ priv fn helper_advance(mut rt: Runtime, o: Value, it: Iter) -> Option<Value> fai
         let n = arg.as_num()
         while n > 0.0 {
             let step = rt.call(it.next, it.object, [])?
-            if !step.is_object() { fail rt.type_error("Iterator result must be an object") }
+            if !step.is_object() { fail rt.not_result(step) }
             let finished = rt.get(step, js.sym.DONE)?
             if rt.truthy(finished) { return .None }
             n -= 1.0
