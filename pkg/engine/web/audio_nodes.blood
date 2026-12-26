@@ -101,7 +101,7 @@ priv fn audio_finish_node(mut rt: js.Runtime, ctx: Handle, cls: u16, shape: Audi
         let node = wrap_audio_node(mut rt, h)
         for i in 0..params.len() {
             let pid = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].params[i]
-            let ph = add_audio_param(mut rt, AudioParam { context: ctx, id: pid, owner: node, name: params[i].name, fixed_rate: params[i].fixed })
+            let ph = add_audio_param(mut rt, AudioParam { context: ctx, id: pid, owner: node, name: params[i].name.clone(), fixed_rate: params[i].fixed })
             let pv = wrap_audio_param(mut rt, ph)
             rt.host.slots.audio_node.at[h.ix].params.push(pv)
         }

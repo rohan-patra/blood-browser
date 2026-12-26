@@ -45,7 +45,7 @@ pub fn AudioContext_new(mut rt: js.Runtime, context_options: AudioContextOptions
         match id {
             .Text(name) => {
                 if name.len() > 0 { fail dom_error(mut rt, "NotFoundError", "The provided sinkId ($name) is not found.") }
-                sink = name
+                sink = name.clone()
             }
             .AudioSinkOptions(_) => { none = true }
         }
@@ -305,7 +305,7 @@ pub fn BaseAudioContext_listener(mut rt: js.Runtime, this: Handle) -> js.Value {
     ]
     for i in 0..9 {
         let id = rt.host.slots.base_audio_context.at[this.ix].graph[0].listener_params[i]
-        let ph = add_audio_param(mut rt, AudioParam { context: this, id: id, owner: wrapper, name: names[i] })
+        let ph = add_audio_param(mut rt, AudioParam { context: this, id: id, owner: wrapper, name: names[i].clone() })
         let v = wrap_audio_param(mut rt, ph)
         rt.host.slots.audio_listener.at[h.ix].params.push(v)
     }
@@ -346,7 +346,7 @@ pub fn BaseAudioContext_create_oscillator(mut rt: js.Runtime, this: Handle) -> H
 pub fn BaseAudioContext_create_constant_source(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw } { audio_constant_node(mut rt, this)? }
 pub fn BaseAudioContext_create_buffer_source(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw } { audio_buffer_source_node(mut rt, this)? }
 pub fn BaseAudioContext_create_periodic_wave(mut rt: js.Runtime, this: Handle, real: Vec<f32>, imag: Vec<f32>, constraints: PeriodicWaveConstraints) -> Handle fails { js.Throw } {
-    periodic_wave_create(mut rt, .Some(move real), .Some(move imag), constraints.disable_normalization)?
+    periodic_wave_create(mut rt, .Some(real.clone()), .Some(imag.clone()), constraints.disable_normalization)?
 }
 pub fn BaseAudioContext_create_script_processor(mut rt: js.Runtime, this: Handle, buffer_size: u32, number_of_input_channels: u32, number_of_output_channels: u32) -> Handle fails { js.Throw } {
     script_create(mut rt, this, buffer_size, number_of_input_channels, number_of_output_channels)?
