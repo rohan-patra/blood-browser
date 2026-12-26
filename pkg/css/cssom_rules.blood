@@ -232,6 +232,7 @@ priv fn property_ok(r: RawRule) -> bool {
 }
 priv fn page_body(s: Src, start: u32, end: u32, mut r: RawRule) {
     let i = start
+    let read: u64 = 0
     while i < end {
         if s.toks[i].kind is .Ws | .Semi { i += 1; continue }
         let a = i
@@ -246,13 +247,18 @@ priv fn page_body(s: Src, start: u32, end: u32, mut r: RawRule) {
             }
             continue
         }
-        if parse_decl(s, a, i) is .Some(d) { let _ = r.decls.add(d, true) }
+        if parse_decl(s, a, i) is .Some(d) {
+            if s.paged { read += longhands(d).len() }
+            let _ = r.decls.add(d, true)
+        }
         else if !s.paged {
             for d in descriptors(s, a, i) {
                 if d.0 == "size" || d.0 == "page-orientation" || d.0 == "marks" || d.0 == "bleed" { r.descs.push((d.0.clone(), d.1.clone())) }
             }
         }
     }
+    // Chrome sorts a parsed block only past two longhands.
+    if read > 2 { r.decls.important_last() }
 }
 priv fn frames(s: Src, start: u32, end: u32, mut out: Vec<RawRule>) {
     let i = start
