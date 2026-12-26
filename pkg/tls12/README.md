@@ -79,6 +79,7 @@ blood test pkg/tls12/fuzz_tests.blood --release --seeds 0:4096
 blood test pkg/netio
 blood build tls12.probe.main -o /tmp/bb-tls12-probe
 python3 pkg/tls12/tools/matrix.py /tmp/bb-tls12-probe
+python3 pkg/tls12/tools/loopback.py /tmp/bb-tls12-probe  # browser profiles against crypto/tls; needs Go 1.27
 python3 pkg/tls12/tools/bench.py /tmp/bb-tls12-probe
 python3 tools/profiles/compare.py /tmp/bb-tls12-probe  # profile hellos against tls-client; needs Go
 ```
@@ -98,6 +99,14 @@ exchange speaks nothing else): the secret we send is only as safe as the server'
 its encryption is not constant-time. An additional netprobe smoke run
 in a temporary workspace with the test root in `net.Config.ca_files` returned HTTP 200
 on both versions for a loopback IP SAN and Certificate errors for a mismatched SAN.
+
+`loopback.py` covers what a browser profile negotiates, against Go's `crypto/tls` on
+loopback (the OpenSSL used by `matrix.py` has no X25519MLKEM768): the hybrid handshake,
+hello retry, compressed certificates up to their limits, ALPS under both codes, delegated
+credentials, a corrupted ML-KEM ciphertext, resumption before and after a profile change,
+and wrong-host and untrusted certificates under each profile family. It builds the server
+itself, patching into a copy of `crypto/tls` what Go lacks. The first run fetches two Go
+modules.
 
 `tools/record.py /tmp/bb-tls12-probe` (run with Python 3) emits new replay fixtures
 for [recorded_tests.blood](recorded_tests.blood). They contain only test server

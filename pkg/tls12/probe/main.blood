@@ -6,6 +6,7 @@
 ///   --extra FILE      an intermediate the server may forget (DER or PEM)
 ///   --insecure  --only12  --only13  --alpn a,b
 ///   --profile NAME    say the hello of this browser profile
+///   --then NAME       switch to this profile before the third connection
 ///   --get PATH        send an HTTP/1.1 request and read the answer to its end
 ///   --show            also print the answer
 ///   --times N         N connections in a row, sharing one client, so later ones may resume
@@ -26,6 +27,7 @@ priv struct Args {
     priv alpn: Vec<str> = []
     priv get: str = ""
     priv profile: str = ""
+    priv then: str = ""
     priv show: bool = false
     priv times: u64 = 1
     priv now: i64 = 0
@@ -51,6 +53,7 @@ priv fn read_args(a: Vec<str>) -> Args {
             "--extra" => { out.extra = v; i += 1 }
             "--alpn" => { out.alpn = v.split(","); i += 1 }
             "--profile" => { out.profile = v; i += 1 }
+            "--then" => { out.then = v; i += 1 }
             "--get" => { out.get = v; i += 1 }
             "--times" => { out.times = std.num.parse_u64(v) ?? 1; i += 1 }
             "--now" => { out.now = std.num.parse_i64(v) ?? 0; i += 1 }
@@ -100,6 +103,10 @@ priv fn run(a: Args) -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys
     } else { std.sys.SocketAddr.parse_ip(a.connect, a.port)? }
     let code: u8 = 0
     for n in 0..a.times {
+        if n == 2 && !a.then.is_empty() {
+            let .Some(p) = profile.find(a.then) else { return say("error=unknown_profile name=${a.then}", 2) }
+            client.imitate(.Some(p.hello))
+        }
         let status = connect(a, mut client, addr, load, n)?
         if status != 0 { code = status }
     }
