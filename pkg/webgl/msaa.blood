@@ -99,6 +99,20 @@ priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0
     let dzdy = ((c.x-b.x)*a.z+(a.x-c.x)*b.z+(b.x-a.x)*c.z)*inv.lane(0)
     let dx = std.simd.f32x4.from_array([0.5,1.5,0.5,1.5])
     let dy = std.simd.f32x4.from_array([0.5,0.5,1.5,1.5])
+    // How far each edge's value can be from the one at the pixel's corner: most pixels are inside or outside by
+    // more than that, and only the ones an edge crosses are tested sample by sample.
+    let least = [0i64;3]
+    let most = [0i64;3]
+    for i in 0u32..3 {
+        let first = ea_a[i]*SAMPLE_X[0]+ea_b[i]*SAMPLE_Y[0]+bias[i]
+        least[i] = first
+        most[i] = first
+        for k in 1u32..4 {
+            let v = ea_a[i]*SAMPLE_X[k]+ea_b[i]*SAMPLE_Y[k]+bias[i]
+            least[i] = std.num.min(least[i],v)
+            most[i] = std.num.max(most[i],v)
+        }
+    }
     let coverage = [0u32;4]
     let ty = bottom & ~1
     while ty < top {
@@ -111,6 +125,15 @@ priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0
                 let y = ty+(j/2).to_i64()
                 coverage[j] = 0
                 if x < left || x >= right || y < bottom || y >= top { continue }
+                let e0 = ea_a[0]*x*16+ea_b[0]*y*16+origin[0]
+                let e1 = ea_a[1]*x*16+ea_b[1]*y*16+origin[1]
+                let e2 = ea_a[2]*x*16+ea_b[2]*y*16+origin[2]
+                if e0+most[0] <= 0 || e1+most[1] <= 0 || e2+most[2] <= 0 { continue }
+                if e0+least[0] > 0 && e1+least[1] > 0 && e2+least[2] > 0 {
+                    coverage[j] = 15
+                    any = 15
+                    continue
+                }
                 for k in 0u32..4 {
                     let sx = x*16+SAMPLE_X[k]
                     let sy = y*16+SAMPLE_Y[k]
