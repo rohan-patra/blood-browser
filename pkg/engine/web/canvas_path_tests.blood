@@ -41,9 +41,12 @@ test "canvas JS: an arc of whole turns against its direction is a full circle, a
         // ellipse() has no such shortcut for equal angles, and an angle too large for a float draws nothing.
         const oval = new Path2D(); oval.ellipse(20, 20, 15, 15, 0, -3 * turn, -3 * turn, false);
         const far = new Path2D(); far.arc(20, 20, 15, 0, 1e39);
-        [drawn(0, turn, true), drawn(turn, 0, false), drawn(1, 1 + turn, true), drawn(0, -turn, false),
+        // A small sweep of a small radius is still an arc, however far the transform scales it up.
+        ctx.setTransform(1e5, 0, 0, 1e5, -990, 10); ctx.beginPath(); ctx.arc(0, 0, .01, 0, .01); ctx.resetTransform();
+        ctx.lineWidth = 2;
+        [+ctx.isPointInStroke(10, 15), drawn(0, turn, true), drawn(turn, 0, false), drawn(1, 1 + turn, true), drawn(0, -turn, false),
          drawn(0, 3 * turn, true), drawn(0, 1.5 * turn, true), drawn(0, 0, true), drawn(0, turn, false),
          drawn(-3 * turn, -3 * turn, false), +ctx.isPointInPath(oval, 20, 20), +ctx.isPointInPath(far, 20, 20)].join()
-        === "1111,1111,1111,1111,0000,1110,0000,1111,0000,1,0"
+        === "1,1111,1111,1111,1111,0000,1110,0000,1111,0000,1,0"
         ""","canvas")? == js.TRUE
 }

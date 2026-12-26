@@ -183,7 +183,13 @@ priv const CV_TAU: f64 = 6.283185307179586
 /// Blink's `kTwoPiFloat`.
 priv const CV_TURN: f32 = 6.2831855
 
-priv fn cv_turns(v: f32) -> f32 { js.num.fmod(v.to_f64(), CV_TURN.to_f64()).to_f32() }
+priv fn cv_turns(v: f32) -> f32 { if v.abs() < CV_TURN { v } else { js.num.fmod(v.to_f64(), CV_TURN.to_f64()).to_f32() } }
+
+/// The point of the unit circle at `angle` as Skia has it: what is all but zero is zero.
+priv fn cv_unit(angle: f32) -> (f32, f32) {
+    let (c, s) = (angle.cos(), angle.sin())
+    (if c.abs() <= 1.0 / 4096.0 { 0.0 } else { c }, if s.abs() <= 1.0 / 4096.0 { 0.0 } else { s })
+}
 
 /// Where an arc starts and how far it goes. Blink's `CanonicalizeAngle` and `AdjustEndAngle`, in f32 as
 /// there: the rounding decides what a whole number of turns or more draws.
@@ -213,9 +219,9 @@ priv fn cv_ellipse(mut rt: js.Runtime, this: Ref, x: f64, y: f64, rx: f64, ry: f
     if rx < 0.0 || ry < 0.0 { fail dom_error(mut rt, "IndexSizeError", if rx < 0.0 && ry == rx { "The radius provided ($rx) is negative." } else if rx < 0.0 { "The major-axis radius provided ($rx) is negative." } else { "The minor-axis radius provided ($ry) is negative." }) }
     let (from, sweep) = cv_sweep(start.to_f32(), end.to_f32(), ccw)
     // `arc()`, unlike `ellipse()`, takes angles that are equal as floats for an empty arc, whatever the sum
-    // above rounds to. Nor is a sweep the rasterizer can't tell from nothing a segment: a stroke would
-    // make a miter spike of it.
-    if circle && start.to_f32() == end.to_f32() || sweep.abs().to_f64() * std.num.max(rx, ry) < 1.0 / 4096.0 { sweep = 0.0 }
+    // above rounds to. Nor does Skia draw a curve between two angles it can't tell apart, whatever the
+    // radius: a stroke would make a miter spike of it.
+    if circle && start.to_f32() == end.to_f32() || sweep.abs() < 1.0 / 1024.0 && cv_unit(from) == cv_unit(from + sweep) { sweep = 0.0 }
     cv_path_edit(mut rt.host.slots, this) { mut p, m =>
         cv_arc(mut p,m,x,y,rx,ry,rotation,from.to_f64(),sweep.to_f64())
     }
@@ -223,7 +229,7 @@ priv fn cv_ellipse(mut rt: js.Runtime, this: Ref, x: f64, y: f64, rx: f64, ry: f
 
 priv fn cv_arc(mut p: raster.Path, m: base.Affine, x: f64, y: f64, rx: f64, ry: f64, rotation: f64, start: f64, sweep: f64) {
     let i = p.pts.len()
-    p.ellipse_arc(x.to_f32(), y.to_f32(), rx.to_f32(), ry.to_f32(), rotation.to_f32(), start.sin().atan2(start.cos()).to_f32(), sweep.to_f32())
+    p.ellipse_arc(x.to_f32(), y.to_f32(), rx.to_f32(), ry.to_f32(), rotation.to_f32(), start.to_f32(), sweep.to_f32())
     for k in i..p.pts.len() { p.pts[k] = m.apply(p.pts[k].x,p.pts[k].y) }
 }
 
