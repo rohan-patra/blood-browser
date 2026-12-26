@@ -5,16 +5,22 @@
 #
 #   tools/profiles/update.sh          the newest commit of tls-client, and Chrome's newest build numbers
 #   tools/profiles/update.sh v1.18.1  a tag or commit, with the build numbers in the repository
+#   tools/profiles/update.sh --allow-older v1.17.0   the same, also when it is older than the one checked out
 #   tools/profiles/update.sh --help
 #
 # Blood comes from PATH, or else from ~/.blood/bin, where ./install.sh toolchain puts the pinned version.
 set -eu
-usage() { sed -n '6,10p' "$0" | sed 's/^# \{0,1\}//'; }
-case ${1:-} in
-    -h|--help) usage; exit 0 ;;
-    -*) echo "Unknown option $1." >&2; usage >&2; exit 2 ;;
-esac
-test $# -le 1 || { usage >&2; exit 2; }
+usage() { sed -n '6,11p' "$0" | sed 's/^# \{0,1\}//'; }
+older=
+want=
+for arg; do
+    case $arg in
+        -h|--help) usage; exit 0 ;;
+        --allow-older) older=1 ;;
+        -*) echo "Unknown option $arg." >&2; usage >&2; exit 2 ;;
+        *) test -z "$want" || { usage >&2; exit 2; }; want=$arg ;;
+    esac
+done
 cd "$(dirname "$0")/../.."
 root=$PWD
 lib=third_party/tls-client
@@ -32,9 +38,30 @@ clean() {
     git update-index -q --refresh >/dev/null || true
     # shellcheck disable=SC2086
     git diff --quiet HEAD -- $paths || { echo "There are changes in: $paths. Fix: commit or undo them first." >&2; exit 1; }
+    # The submodule's own files, untracked ones too, which the diff above doesn't see.
+    if test -e $lib/.git && test -n "$(git -C $lib status --porcelain --untracked-files=normal)"; then
+        echo "$lib has files that differ from its commit. Fix: commit, undo or remove them first." >&2
+        exit 1
+    fi
 }
 clean
 test -e $lib/go.mod || git submodule update --init $lib
+
+# Never back to an older commit unless asked: nothing has changed yet when this stops.
+from=$(git -C $lib rev-parse --short HEAD)
+git -C $lib fetch --quiet --tags origin
+git -C $lib remote set-head origin --auto >/dev/null
+to=$(git -C $lib rev-parse --verify --quiet "${want:-origin/HEAD}^{commit}") ||
+    { echo "tls-client has no commit ${want:-origin/HEAD}." >&2; exit 1; }
+short=$(git -C $lib rev-parse --short "$to")
+if ! git -C $lib merge-base --is-ancestor HEAD "$to"; then
+    if test -z "$older"; then
+        echo "tls-client $short doesn't come after $from, the commit checked out (it is older, or on another branch), so nothing was changed. Fix: to go there anyway, run tools/profiles/update.sh --allow-older ${want:-}" >&2
+        exit 1
+    fi
+    echo "tls-client goes back from $from to $short (--allow-older)."
+fi
+echo "tls-client: $from -> $short"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/profiles.XXXXXXXX")
 stage=$work/stage
@@ -55,14 +82,6 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-from=$(git -C $lib rev-parse --short HEAD)
-git -C $lib fetch --quiet --tags origin
-git -C $lib remote set-head origin --auto >/dev/null
-to=$(git -C $lib rev-parse --verify --quiet "${1:-origin/HEAD}^{commit}") ||
-    { echo "tls-client has no commit ${1:-origin/HEAD}." >&2; exit 1; }
-short=$(git -C $lib rev-parse --short "$to")
-echo "tls-client: $from -> $short"
-
 # The copy: what Git knows or would add, and the submodule at the new commit.
 mkdir -p "$stage"
 { echo $lib; git ls-files --deleted; } >"$work/skip"
@@ -76,7 +95,7 @@ git -C "$stage/$lib" checkout --quiet --detach "$to"
 cd "$stage"
 # utls and fhttp in the versions this tls-client asks for.
 (cd tools/profiles && go mod tidy)
-test $# -gt 0 || python3 tools/profiles/versions.py
+test -n "$want" || python3 tools/profiles/versions.py
 tools/profiles/generate.sh
 echo
 python3 tools/profiles/changes.py "$root/$table" $table

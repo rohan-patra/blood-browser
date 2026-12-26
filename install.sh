@@ -121,14 +121,41 @@ test -f workspace.blood || { echo 'Building needs a checkout of the repository.'
 if test "$action" = update-build; then
     # Re-read the installer and pins after advancing the checked-out branch. The profile table is made from the
     # tls-client submodule, so it has to move to the commit the pulled tree records, but never over local work.
+    # Both checkouts are checked before either changes, and a submodule that goes back says so.
     lib=third_party/tls-client
+    git fetch --quiet || { echo "Fetching failed, so nothing was changed." >&2; exit 1; }
+    up=$(git rev-parse --verify --quiet '@{u}') ||
+        { echo "This branch follows no remote branch, so there is nothing to update from. Nothing was changed." >&2; exit 1; }
+    if ! git merge-base --is-ancestor HEAD "$up"; then
+        echo "This branch has commits that $(git rev-parse --abbrev-ref '@{u}') doesn't, and update only fast-forwards, so nothing was changed. Fix: merge or rebase it yourself, then run ./install.sh build." >&2
+        exit 1
+    fi
+    move=
     if test -e "$lib/.git"; then
-        if test -n "$(git -C "$lib" status --porcelain)" || ! git diff --quiet HEAD -- "$lib"; then
+        if test -n "$(git -C "$lib" status --porcelain --untracked-files=normal)"; then
             echo "$lib has changes that aren't committed in this checkout, so nothing was pulled. Fix: commit or undo them, then run this again." >&2
             exit 1
         fi
+        cur=$(git -C "$lib" rev-parse HEAD)
+        if ! git diff --quiet HEAD -- "$lib"; then
+            echo "$lib is at $(git -C "$lib" rev-parse --short HEAD), not at $(git rev-parse --short HEAD:"$lib"), the commit this checkout records, so nothing was pulled. Fix: git submodule update $lib to go back to the recorded commit, or commit it to keep yours, then run this again." >&2
+            exit 1
+        fi
+        next=$(git rev-parse --verify --quiet "$up:$lib") || next=$cur
+        if test "$next" != "$cur"; then
+            git -C "$lib" cat-file -e "$next^{commit}" 2>/dev/null || git -C "$lib" fetch --quiet origin || true
+            from=$(git -C "$lib" rev-parse --short "$cur")
+            to=$(git -C "$lib" rev-parse --short "$next" 2>/dev/null || echo "$next")
+            if git -C "$lib" merge-base --is-ancestor "$cur" "$next" 2>/dev/null; then :
+            elif git -C "$lib" merge-base --is-ancestor "$next" "$cur" 2>/dev/null; then
+                move="$lib goes back from $from to $to, the commit the pulled tree records and was tested with."
+            else
+                move="$lib moves from $from to $to, which doesn't descend from it: the commit the pulled tree records."
+            fi
+        fi
     fi
-    git pull --ff-only
+    git merge --ff-only --quiet "$up" || { echo "Git couldn't fast-forward (see above), so nothing was changed." >&2; exit 1; }
+    test -z "$move" || echo "$move"
     if test -e "$lib/.git"; then git submodule sync --quiet -- "$lib" && git submodule update --quiet -- "$lib"; fi
     exec ./install.sh build --prefix "$prefix"
 fi

@@ -132,6 +132,8 @@ trusted root and resident memory counts, then [render a page](/docs/cli).
 
 In your clone, `./install.sh build update` pulls the current branch
 (fast-forward only), moves the tls-client submodule with it and builds
-again. Once there are releases, run the install line again to update, or
+again. It stops before changing anything if the branch has commits of its
+own or the submodule has local changes, and says so when the submodule
+goes back to an older commit. Once there are releases, run the install line again to update, or
 `./install.sh update` in a clone. `./install.sh uninstall`, with the same prefix, removes
 just the program.

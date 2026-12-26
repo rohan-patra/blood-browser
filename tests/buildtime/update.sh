@@ -1,6 +1,7 @@
 #!/bin/sh
 # `./install.sh build update` builds what it pulled: the profile table from the tls-client commit the pulled tree
-# records, not the one checked out before. Local changes in the submodule stop it before it pulls. A clone without
+# records, not the one checked out before, and says so when that is an older one. Local changes in the submodule,
+# a moved submodule or a branch with commits of its own stop it before anything changes. A clone without
 # the submodule builds from the tables in the repository. Local only: made-up repositories, stand-ins for Blood,
 # Go and the generator.
 set -eu
@@ -80,8 +81,37 @@ test ! -e "$HOME/generated"
 q -C "$dir/mine/third_party/tls-client" checkout -q -- go.mod
 q -C "$dir/mine/third_party/tls-client" checkout -q "$old"
 if update "$dir/mine"; then echo 'built over a moved submodule'; exit 1; fi
-grep -q 'third_party/tls-client has changes' "$dir/out" || { cat "$dir/out"; exit 1; }
+grep -q 'third_party/tls-client is at .*git submodule update' "$dir/out" || { cat "$dir/out"; exit 1; }
 test "$(git -C "$dir/mine/third_party/tls-client" rev-parse HEAD)" = "$old"
+# An untracked file in the submodule stops it too.
+q -C "$dir/mine" submodule update third_party/tls-client
+echo stray >"$dir/mine/third_party/tls-client/stray"
+if update "$dir/mine"; then echo 'built over an untracked file in the submodule'; exit 1; fi
+grep -q 'third_party/tls-client has changes' "$dir/out" || { cat "$dir/out"; exit 1; }
+test -e "$dir/mine/third_party/tls-client/stray"
+test "$(git -C "$dir/mine/third_party/tls-client" rev-parse HEAD)" = "$new"
+rm "$dir/mine/third_party/tls-client/stray"
+
+# The pulled tree records an older tls-client: it follows, and says so.
+update "$dir/mine" || { cat "$dir/out"; exit 1; }
+short_old=$(git -C "$dir/lib" rev-parse --short "$old")
+short_new=$(git -C "$dir/lib" rev-parse --short "$new")
+grep -q "tls-client goes back from $short_new to $short_old" "$dir/out" || { echo 'went back without saying so'; cat "$dir/out"; exit 1; }
+test "$(git -C "$dir/mine/third_party/tls-client" rev-parse HEAD)" = "$old"
+test "$(cat "$HOME/generated")" = "$old"
+rm "$HOME/generated"
+
+# A branch with commits of its own: refused before anything changes.
+echo mine >"$dir/mine/local"
+q -C "$dir/mine" add local && q -C "$dir/mine" commit -m local
+here=$(git -C "$dir/mine" rev-parse HEAD)
+q -C "$up/third_party/tls-client" checkout -q "$new"
+q -C "$up" commit -qam 'forward again'
+if update "$dir/mine"; then echo 'built a branch that diverged'; exit 1; fi
+grep -q 'update only fast-forwards, so nothing was changed' "$dir/out" || { cat "$dir/out"; exit 1; }
+test "$(git -C "$dir/mine" rev-parse HEAD)" = "$here"
+test "$(git -C "$dir/mine/third_party/tls-client" rev-parse HEAD)" = "$old"
+test ! -e "$HOME/generated"
 
 # A clone without the submodule: the tables in the repository, and no submodule fetched.
 update "$dir/bare" || { cat "$dir/out"; exit 1; }

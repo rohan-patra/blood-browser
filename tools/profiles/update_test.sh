@@ -123,8 +123,33 @@ run "$new" || wrong 'a given commit: the update asked for the index'
 git diff --quiet -- tools/profiles/chrome-versions.json || wrong 'a given commit: the build numbers changed'
 echo 'ok   a given commit: the build numbers in the repository are used'
 
+# An older commit than the one checked out: refused, unless --allow-older says so.
 fresh
-run --help && grep -q 'update.sh v1.18.1' "$base/log" || wrong '--help: no usage'
+git -C third_party/tls-client checkout -q "$new"
+git commit -qam 'at the new commit'
+here=$(git rev-parse HEAD)
+if run "$old"; then wrong 'an older commit: went back without --allow-older'; fi
+grep -q 'allow-older' "$base/log" || wrong 'an older commit: no message'
+test -z "$(git status --porcelain --untracked-files=all)" && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$new" ||
+    wrong 'an older commit: the checkout changed'
+echo 'ok   an older commit: refused'
+run --allow-older "$old" || wrong 'an older commit with --allow-older: failed'
+test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" || wrong 'an older commit with --allow-older: the submodule did not move'
+grep -q 'goes back from' "$base/log" || wrong 'an older commit with --allow-older: went back without saying so'
+test "$(git rev-parse HEAD)" = "$here"
+echo 'ok   an older commit with --allow-older: goes back, and says so'
+
+# An untracked file in the submodule: refused, and kept.
+fresh
+echo stray >third_party/tls-client/stray
+if run "$new"; then wrong 'an untracked file in the submodule: the update went on'; fi
+grep -q 'third_party/tls-client has files' "$base/log" || wrong 'an untracked file in the submodule: no message'
+test -e third_party/tls-client/stray && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" ||
+    wrong 'an untracked file in the submodule: the checkout changed'
+echo 'ok   an untracked file in the submodule: refused'
+
+fresh
+run --help && grep -q 'update.sh v1.18.1' "$base/log" && grep -q -- '--allow-older' "$base/log" || wrong '--help: no usage'
 unchanged '--help: prints the usage and changes nothing'
 fresh
 if run --newest; then wrong 'an unknown option: taken as a commit'; fi
