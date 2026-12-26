@@ -8,8 +8,11 @@ cd "$dir"
 git init -q -b fork
 git config user.name 'Sync fixture'
 git config user.email 'sync@example.test'
-mkdir -p tools/upstream pkg/html
+mkdir -p tools/upstream tools/order tools/idl pkg/html
 cp "$here/sync.sh" "$here/rename_html.py" tools/upstream/
+: >tools/idl/gen.py
+order=tools/order/functions.txt
+printf '%s\n' 'fork profile' >"$order"
 printf '%s\n' 'workspace.blood merge=union' >.gitattributes
 workspace() { printf 'Workspace {\n    toolchain: "%s"\n}\n' "$1" >workspace.blood; }
 workspace 0.0.21
@@ -31,6 +34,19 @@ printf '%s\n' 'namespace html' >pkg/html/new.blood
 git add pkg/html/new.blood
 refused 'pkg/html/new.blood' --check
 git reset -q HEAD -- pkg/html/new.blood
+# Keep the profiled list whether upstream's edit merges cleanly or conflicts.
+for version in first second; do
+    git checkout -q original
+    printf 'original profile %s\n' "$version" >"$order"
+    git commit -qam "original profile $version"
+    git checkout -q fork
+    sync --check
+    grep -F 'record it again after merging' report
+    if test "$version" = second; then grep -F "$order (kept from the fork)" report; fi
+    sync
+    grep -F 'record it again after merging' report
+    test "$(git show "HEAD:$order")" = 'fork profile'
+done
 workspace 0.0.23
 git commit -qam 'fork pin'
 git checkout -q original
