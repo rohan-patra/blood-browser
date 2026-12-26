@@ -33,7 +33,7 @@ def build(tmp, tool="runner"):
     pkg = tmp / "pkg/html"
     manifest = pkg / "package.blood"
     caps = ".Fs, .Env, .Clock, .Stdio" if bench else ".Stdio"
-    manifest.write_text(manifest.read_text().replace("caps: []", f'entry: "html.main", caps: [{caps}]'))
+    manifest.write_text(manifest.read_text().replace("caps: []", f'entry: "webhtml.main", caps: [{caps}]'))
     if not bench:
         edit(pkg / "parser.blood", r"pub struct Parser \{",
              "\n    priv capture: bool = false\n    priv tokens: Vec<Vec<str>> = []")
@@ -51,7 +51,7 @@ def build(tmp, tool="runner"):
     shutil.copy(HERE / (tool + ".blood"), pkg)
     subprocess.run(["blood", "pkg", "lock", "--offline"], cwd=tmp, check=True, timeout=60)
     exe = tmp / "probe"
-    subprocess.run(["blood", "build", "html.main", "-o", str(exe)], cwd=tmp, check=True, timeout=180)
+    subprocess.run(["blood", "build", "webhtml.main", "-o", str(exe)], cwd=tmp, check=True, timeout=180)
     return exe
 
 

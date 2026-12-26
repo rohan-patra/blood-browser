@@ -1,4 +1,4 @@
-namespace html
+namespace webhtml
 
 test "streaming errors are distinct from literal replacement characters" {
     let d = Decoder.for_label("utf-8")

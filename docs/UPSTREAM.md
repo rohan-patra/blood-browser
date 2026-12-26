@@ -14,6 +14,12 @@ When it stops at a conflict, resolve the files it names, `git add` them, and run
 `tools/upstream/sync.sh --continue`. Files made by `tools/idl/gen.py` and `tools/profiles/generate.sh` are written
 again from the merged sources, so never resolve those by hand.
 
+The browser parser stays in `pkg/html`, but its package and namespace are
+`webhtml` so it can coexist with Blood's `html` dependency. The sync script
+runs `python3 tools/upstream/rename_html.py` after resolving conflicts to
+rename references brought in by the original project. The encoding and entity
+table generators already emit the `webhtml` namespace.
+
 Then check the result:
 
 ```sh
