@@ -203,7 +203,7 @@ priv fn Io.h2_send(mut io: Io, ci: u32, j: u32) -> bool needs { std.sys.Net, std
     io.jobs[ji].sent = move headers
     let uploading = io.jobs[ji].req.non_replayable && !io.jobs[ji].preflight
     let empty = !uploading && (io.jobs[ji].preflight || io.jobs[ji].req.body.is_empty())
-    let .Some(id) = io.conns[c].h2[0].request(fields, empty, mut out) else { return false }
+    let .Some(id) = io.conns[c].h2[0].request_at(urgency(io.jobs[ji].req), fields, empty, mut out) else { return false }
     if !empty && !uploading { let _ = io.conns[c].h2[0].send(id, io.jobs[ji].req.body, true, mut out) }
     io.conn_put(c, out)
     io.conns[c].streams.push((id, j))

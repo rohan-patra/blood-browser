@@ -53,6 +53,8 @@ priv struct H2Stream {
     closing: bool
     sent_end: bool = false
     answered: bool = false
+    /// The weight of its HEADERS, where those carry a priority.
+    weight: u8 = 0
 }
 
 /// A header block that isn't complete yet. `promised` is the stream of a push that it announces.
@@ -183,8 +185,17 @@ priv fn H2.find(h: H2, id: u32) -> Option<u64> {
 
 priv fn H2.drop(mut h: H2, i: u64) { let _ = try h.streams.remove(i) }
 
+/// Chrome's weights, less one, for urgencies 0 to 4.
+priv const H2_WEIGHTS: [u8; 5] = [255, 219, 182, 146, 109]
+
 /// Open a stream with its request. `None` when the server allows no more at once.
 pub fn H2.request(mut h: H2, fields: Vec<http.H2Field>, end: bool, mut out: std.bytes.Bytes) -> Option<u32> {
+    h.request_at(0, fields, end, mut out)
+}
+
+/// `request` at one of Chrome's urgencies. Its streams depend on each other: a new one on the last
+/// opened of those that are at least as urgent.
+pub fn H2.request_at(mut h: H2, urgency: u8, fields: Vec<http.H2Field>, end: bool, mut out: std.bytes.Bytes) -> Option<u32> {
     if h.draining() || h.streams.len() >= h.peer_streams { return .None }
     let id = h.next
     h.next += 2
@@ -193,10 +204,20 @@ pub fn H2.request(mut h: H2, fields: Vec<http.H2Field>, end: bool, mut out: std.
         if h.table_reset { b.push_byte(0x20); h.table_reset = false }
         http.hpack_encode_stateless(fields, mut b)
     } else { h.encoder[0].encode(fields, mut b) }
+    let weight = H2_WEIGHTS[std.num.min(urgency, 4).to_u64()]
+    let priority = h.priority
+    if priority is .Some(p) {
+        let parent = 0u32
+        let least = 255u8
+        for s in h.streams {
+            if s.weight >= weight && s.weight <= least { parent = s.id; least = s.weight }
+        }
+        priority = .Some(H2Priority { depends: parent | (p.depends & 0x8000_0000), weight })
+    }
     let at: u64 = 0
     while true {
         let lead = std.bytes.Bytes.new()
-        if at == 0 && h.priority is .Some(p) {
+        if at == 0 && priority is .Some(p) {
             h2_put_u32(mut lead, p.depends)
             lead.push_byte(p.weight)
         }
@@ -209,7 +230,7 @@ pub fn H2.request(mut h: H2, fields: Vec<http.H2Field>, end: bool, mut out: std.
         at += n
         if last { break }
     }
-    h.streams.push(H2Stream { id, credit: h.stream_window, window: h.peer_window, queue: std.bytes.Bytes.new(), closing: end, sent_end: end })
+    h.streams.push(H2Stream { id, credit: h.stream_window, window: h.peer_window, queue: std.bytes.Bytes.new(), closing: end, sent_end: end, weight })
     .Some(id)
 }
 

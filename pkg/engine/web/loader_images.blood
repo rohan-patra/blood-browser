@@ -250,7 +250,8 @@ priv const MOST_REPEATS: u32 = 100
 priv fn show_image(mut h: Host, n: base.NodeId, url: str, density: f32, again: bool = false) {
     let abs = if url.is_empty() { Option<str>.None } else { h.resolve(url) }
     if abs is .Some(u) {
-        let priority = fetch_priority(h.doc, n, .Auto)
+        let lazy = std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.LOADING), "lazy")
+        let priority = fetch_priority(h.doc, n, if lazy { .Low } else { .Auto })
         let shared = !h.doc.has_attr(n, base.atom.CROSSORIGIN) || u.starts_with("data:") || u.starts_with("blob:")
         let rule = referrer_rule(h.doc, n)
         let width = if h.doc.nodes[n.ix].name == base.atom.IMG { element_width(h, n) } else { Option<net.Hints>.None }

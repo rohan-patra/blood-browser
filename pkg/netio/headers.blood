@@ -173,7 +173,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     mine.push(net.Header { name: "accept-encoding", value: if ranged { "identity" } else if secure && !live { who.encodings() } else if live { "gzip" } else { "gzip, deflate" } })
     if !i.config.accept_language.is_empty() { mine.push(net.Header { name: "accept-language", value: net.own(i.config.accept_language) }) }
     if !i.cookie.is_empty() { mine.push(net.Header { name: "cookie", value: net.own(i.cookie) }) }
-    let p = who.priority(i.req.dest, i.h2)
+    let p = who.priority(i.req, i.h2)
     if !p.is_empty() { mine.push(net.Header { name: "priority", value: p }) }
     for m in move mine {
         let over: Option<net.Header> = .None
