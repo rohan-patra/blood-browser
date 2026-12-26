@@ -18,12 +18,26 @@ fetch() {
     git fetch --quiet upstream
 }
 generated() { test "$1" = tools/idl/MISSING.md || git show "$from:$1" 2>/dev/null | head -n 1 | grep -q "$marker"; }
+# The union merge driver can keep both toolchain lines without a conflict.
+require_toolchain() {
+    count=$(awk '/^[[:blank:]]*toolchain[[:blank:]]*:/ { n++ } END { print n+0 }')
+    if test "$count" -ne 1; then
+        echo "workspace.blood must have exactly one toolchain pin (found $count). Keep the fork pin matching install.sh." >&2
+        return 1
+    fi
+}
 
 case ${1:-} in
 --check)
+    python3 tools/upstream/rename_html.py --check
+    require_toolchain < workspace.blood
     fetch
     echo "$(git rev-list --count "HEAD..$from") new commits in $from"
-    out=$(git merge-tree --write-tree --name-only --no-messages HEAD "$from") && { echo 'No conflicts'; exit; }
+    if out=$(git merge-tree --write-tree --name-only --no-messages HEAD "$from"); then
+        git show "$out:workspace.blood" | require_toolchain
+        echo 'No conflicts'
+        exit
+    fi
     echo "$out" | sed 1d | while read -r f; do
         if generated "$f"; then echo "  $f (generated, resolved for you)"; else echo "  $f"; fi
     done
@@ -49,6 +63,7 @@ if test -n "$left"; then
     echo "$left" | sed 's/^/  /' >&2
     exit 1
 fi
+require_toolchain < workspace.blood
 python3 tools/upstream/rename_html.py
 python3 tools/idl/gen.py
 if command -v go >/dev/null && test -f third_party/tls-client/go.mod; then tools/profiles/generate.sh

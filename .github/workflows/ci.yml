@@ -26,6 +26,10 @@ jobs:
           persist-credentials: false
       - name: Test release tooling
         run: node --test packaging/publish.test.mjs
+      - name: Test upstream sync tooling
+        run: |
+          python3 tools/upstream/rename_html_test.py
+          sh tools/upstream/sync_test.sh
       - name: Validate GitHub community files
         run: |
           ruby -e 'require "yaml"; ARGV.each { |path| data = YAML.load_file(path, aliases: true); abort "#{path}: expected a YAML mapping" unless data.is_a?(Hash) }' \
