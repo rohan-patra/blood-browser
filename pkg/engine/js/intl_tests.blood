@@ -192,6 +192,10 @@ priv fn in_zone(zone: str, src: str) -> str fails { std.sys.IoError } {
     rt.set_deadline(std.perf.now_ns() + 30000000000)
     rt.date_zone = builtin_zone(zone)
     rt.host.tools.zone_name = base.own(zone)
+    text_of(mut rt,src)
+}
+
+priv fn text_of(mut rt: Runtime, src: str) -> str {
     try { let v = rt.eval_script(src, "test.js")?; rt.to_text(v)? } catch {
         Throw { v } => rt.format_uncaught(v)
     }
@@ -205,4 +209,26 @@ test "Intl leaves Temporal plain values alone under an emulated zone" {
     for zone in ["America/New_York","America/Los_Angeles","Asia/Tokyo","Pacific/Kiritimati"] {
         assert in_zone(zone,src)? == plain
     }
+}
+
+test "an Intl formatter keeps the zone and rules it was made with" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.set_deadline(std.perf.now_ns() + 30000000000)
+    // Four minutes off New York in 1880, as its zone file is and the built-in data isn't.
+    let file = js.date.Zone.history("America/New_York",-296,[],"")
+    let make = "const o={hour:'numeric',minute:'numeric',hourCycle:'h23'}; const at=-2840140800000; globalThis.f=new Intl.DateTimeFormat('en',o); f.format(at)"
+    let again = "[f.format(at), f.formatToParts(at).map(p=>p.value).join(''), f.format(Temporal.Instant.fromEpochMilliseconds(at))].join()"
+    rt.date_zone = file.clone()
+    rt.host.tools.zone_name = "America/New_York"
+    assert text_of(mut rt,make) == "19:04"
+    rt.date_zone = js.date.Zone.utc()
+    assert text_of(mut rt,again) == "19:04,19:04,19:04"
+    rt.date_zone = builtin_zone("Asia/Tokyo")
+    assert text_of(mut rt,again) == "19:04,19:04,19:04"
+    // Made without the override, it doesn't take it up.
+    rt.date_zone = js.date.Zone.utc()
+    assert text_of(mut rt,"globalThis.g=new Intl.DateTimeFormat('en',{...o,timeZone:'America/New_York'}); g.format(at)") == "19:00"
+    rt.date_zone = file.clone()
+    assert text_of(mut rt,"g.format(at)") == "19:00"
 }
