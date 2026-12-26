@@ -721,6 +721,8 @@ pub fn audio_put_curve(mut rt: js.Runtime, c: u32, s: u64, move curve: Vec<f32>)
 
 pub fn WaveShaperNode_new(mut rt: js.Runtime, context: Handle, options: WaveShaperOptions) -> Handle fails { js.Throw } {
     let c = audio_prepare(mut rt, context, 16384)?
+    // Before the node exists: making room may collect, and nothing holds the node yet. The same below.
+    if options.curve is .Some(curve) && curve.len() <= AUDIO_MAX_CURVE { rt.make_room(curve.len() * 4) }
     let shape = AudioShape { kind: webaudio.NODE_SHAPER }
     let old = audio_take_released(mut rt, c, shape)
     let at = audio_state_of(rt, c, old)
@@ -758,6 +760,7 @@ pub fn WaveShaperNode_set_curve(mut rt: js.Runtime, this: Handle, v: js.Value) f
         return
     }
     if js.float_span(rt, v) is .Some(span) {
+        if span.len <= AUDIO_MAX_CURVE { rt.make_room(span.len * 4) }
         audio_claim_curve(mut rt, this, span.len)?
         let curve: Vec<f32> = Vec.with_capacity(span.len)
         for i in 0..span.len { curve.push(rt.load_float(span, i)) }
@@ -833,6 +836,12 @@ pub fn audio_drop_reverb(mut rt: js.Runtime, c: u32, s: u64) {
 
 pub fn ConvolverNode_new(mut rt: js.Runtime, context: Handle, options: ConvolverOptions) -> Handle fails { js.Throw } {
     let c = audio_prepare(mut rt, context, 16384)?
+    if !options.buffer.is_none() {
+        // It may have come from a getter, with nothing else holding it.
+        let held = wrap_audio_buffer(mut rt, options.buffer)
+        let _ = rt.push(held)
+        audio_make_reverb_room(mut rt, options.buffer)
+    }
     let shape = AudioShape { kind: webaudio.NODE_CONVOLVER, mode: webaudio.COUNT_CLAMPED_MAX }
     let old = audio_take_released(mut rt, c, shape)
     let at = audio_state_of(rt, c, old)
@@ -846,7 +855,15 @@ pub fn ConvolverNode_new(mut rt: js.Runtime, context: Handle, options: Convolver
 }
 
 pub fn ConvolverNode_buffer(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.audio_node.at[this.ix].buffer }
-pub fn ConvolverNode_set_buffer(mut rt: js.Runtime, this: Handle, buffer: Handle) fails { js.Throw } { audio_convolver_set(mut rt, this, buffer)? }
+pub fn ConvolverNode_set_buffer(mut rt: js.Runtime, this: Handle, buffer: Handle) fails { js.Throw } {
+    if !buffer.is_none() { audio_make_reverb_room(mut rt, buffer) }
+    audio_convolver_set(mut rt, this, buffer)?
+}
+
+priv fn audio_make_reverb_room(mut rt: js.Runtime, buffer: Handle) {
+    let length = rt.host.slots.audio_buffer.at[buffer.ix].length
+    if length <= webaudio.MAX_IMPULSE_FRAMES { rt.make_room(audio_reverb_bytes(length, rt.host.slots.audio_buffer.at[buffer.ix].channels.len())) }
+}
 
 pub fn ConvolverNode_normalize(rt: js.Runtime, this: Handle) -> bool {
     let p = audio_spot(rt, this)
@@ -1120,6 +1137,7 @@ priv fn audio_count_hrtf(mut rt: js.Runtime, c: u32) fails { js.Throw } {
         audio_evict_hrtf(mut rt)
         if rt.host.platform.realm.audio_hrtf.bytes + bytes > AUDIO_MAX_HRTF { fail rt.range_error("Page memory limit exceeded") }
     }
+    rt.make_room(bytes)
     rt.room(bytes)?
     rt.host.platform.realm.audio_hrtf.count(rate)
 }

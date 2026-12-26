@@ -142,6 +142,7 @@ pub fn AudioParam_set_value_curve_at_time(mut rt: js.Runtime, this: Handle, move
     if rt.host.slots.base_audio_context.at[c].graph[0].bytes + held + bytes > webaudio.MAX_GRAPH_BYTES {
         fail rt.range_error("Page memory limit exceeded")
     }
+    rt.make_room(bytes)
     rt.room(bytes)?
     let at = std.f64.max(time, param_clock(rt, c).time())
     let last = values[values.len() - 1]

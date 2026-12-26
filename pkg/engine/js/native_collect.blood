@@ -13,3 +13,9 @@ pub fn Runtime.collect_in_native(mut rt: Runtime) -> bool {
     let _ = std.mem.trim_heap()
     true
 }
+
+/// Collects now if `room` would refuse `bytes`, for a native that can collect here (as
+/// `collect_in_native` says). The `room` that follows gives the answer.
+pub fn Runtime.make_room(mut rt: Runtime, bytes: u64) {
+    rt.room(bytes) catch { Throw { .. } => { let _ = rt.collect_in_native() } }
+}
