@@ -6,8 +6,9 @@ namespace webaudio
 //
 // `logf` and its table are `math/logf.c` and `math/logf_data.c` of Arm's optimized-routines at
 // commit 6798b507248ad22a289d40668848fc49b2ca5c29 (v21.02), MIT, copyright (c) 2017-2019 Arm
-// Limited. The licence text is in THIRD-PARTY.md. `log10f` is fdlibm's single precision
-// `e_log10f.c`:
+// Limited. The licence text is in THIRD-PARTY.md. `log10f` is `newlib/libm/math/ef_log10.c` of
+// Newlib at commit 81b36b7f0f3a2807a49a3401a318734cb1953a5e, fdlibm's `e_log10.c` converted to
+// float by Ian Lance Taylor, Cygnus Support, ian@cygnus.com:
 //
 // Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
 // Developed at SunPro, a Sun Microsystems, Inc. business.
@@ -47,7 +48,7 @@ priv fn logf(x: f32) -> f32 {
     (y * r2 + (y0 + r)).to_f32()
 }
 
-/// fdlibm's `log10f`, on the `logf` above.
+/// Newlib's `log10f`, on the `logf` above.
 pub fn log10f(x: f32) -> f32 {
     let hx = x.to_bits()
     let k: i64 = 0
