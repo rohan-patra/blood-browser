@@ -62,38 +62,60 @@ priv fn convolve(r: Resampler, buffer: Vec<f32>, start: u64, offset: u64, fracti
     (h[2] + h[0]) + (h[3] + h[1])
 }
 
+/// Where a conversion stands between calls of `step`.
+pub struct Resampling {
+    buffer: Vec<f32>
+    taken: u64
+    load: u64
+    block: u64
+    index: f64
+    primed: bool
+}
+
+pub fn Resampling.new() -> Resampling {
+    Resampling {
+        buffer: zeros(SINC_REQUEST + SINC_KERNEL)
+        taken: 0
+        load: SINC_KERNEL / 2
+        block: SINC_REQUEST - SINC_KERNEL / 2
+        index: 0.0
+        primed: false
+    }
+}
+
 /// Fills `out` from `source`, reading zeros past its end.
 pub fn Resampler.run(r: Resampler, source: [f32], mut out: [f32]) {
-    let size = SINC_REQUEST + SINC_KERNEL
-    let buffer = zeros(size)
-    let taken: u64 = 0
-    let load: u64 = SINC_KERNEL / 2
-    let block: u64 = SINC_REQUEST - SINC_KERNEL / 2
-    let index: f64 = 0.0
+    let state = Resampling.new()
+    r.step(source, mut state, mut out)
+}
+
+/// Fills `out` with what follows the earlier calls for the same `source` and `s`.
+pub fn Resampler.step(r: Resampler, source: [f32], mut s: Resampling, mut out: [f32]) {
     let written: u64 = 0
-    let primed = false
     while written < out.len() {
-        if primed {
-            index -= block.to_f64()
-            let tail = load + SINC_REQUEST - SINC_KERNEL
-            for i in 0..SINC_KERNEL { buffer[i] = buffer[tail + i] }
-            if load == SINC_KERNEL / 2 {
-                load = SINC_KERNEL
-                block = SINC_REQUEST
+        if !s.primed || s.index >= s.block.to_f64() {
+            if s.primed {
+                s.index -= s.block.to_f64()
+                let tail = s.load + SINC_REQUEST - SINC_KERNEL
+                for i in 0..SINC_KERNEL { s.buffer[i] = s.buffer[tail + i] }
+                if s.load == SINC_KERNEL / 2 {
+                    s.load = SINC_KERNEL
+                    s.block = SINC_REQUEST
+                }
             }
+            for i in 0..SINC_REQUEST {
+                s.buffer[s.load + i] = if s.taken < source.len() { source[s.taken] } else { 0.0 }
+                if s.taken < source.len() { s.taken += 1 }
+            }
+            s.primed = true
         }
-        for i in 0..SINC_REQUEST {
-            buffer[load + i] = if taken < source.len() { source[taken] } else { 0.0 }
-            if taken < source.len() { taken += 1 }
-        }
-        primed = true
-        while index < block.to_f64() && written < out.len() {
-            let at = index.to_u64()
-            let virtual = (index - at.to_f64()) * SINC_OFFSETS.to_f64()
+        while s.index < s.block.to_f64() && written < out.len() {
+            let at = s.index.to_u64()
+            let virtual = (s.index - at.to_f64()) * SINC_OFFSETS.to_f64()
             let offset = virtual.to_u64()
-            out[written] = convolve(r, buffer, at, offset, virtual - offset.to_f64())
+            out[written] = convolve(r, s.buffer, at, offset, virtual - offset.to_f64())
             written += 1
-            index += r.ratio
+            s.index += r.ratio
         }
     }
 }

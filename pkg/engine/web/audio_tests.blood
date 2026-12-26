@@ -78,3 +78,21 @@ c.suspend().then(() => {
     p.wait(.Function("out !== ''"), 20000)?
     assert p.evaluate("out")? == "\"true true true 0 running\""
 }
+
+test "decodeAudioData stops at the page's time limit" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    // 65,536 samples at 3 kHz are 16.7 million at 768 kHz, several seconds of converting.
+    audio_load(mut p, "var done = false;
+const n = 65536, w = new Uint8Array(44 + n), v = new DataView(w.buffer);
+const tag = (at, s) => { for (let i = 0; i < 4; i++) w[at + i] = s.charCodeAt(i) };
+tag(0, 'RIFF'); v.setUint32(4, 36 + n, true); tag(8, 'WAVE'); tag(12, 'fmt '); v.setUint32(16, 16, true);
+v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 3000, true); v.setUint32(28, 3000, true);
+v.setUint16(32, 1, true); v.setUint16(34, 8, true); tag(36, 'data'); v.setUint32(40, n, true);
+setTimeout(() => new OfflineAudioContext(1, 128, 768000).decodeAudioData(w.buffer).then(() => done = true), 20); 1")?
+    let began = std.perf.now_ns()
+    p.wait(.Function("done"), 200) catch { LoadError { .. } => {} }
+    let took = (std.perf.now_ns() - began) / 1000000
+    assert p.evaluate("done")? == "false"
+    assert took < 2000
+}
