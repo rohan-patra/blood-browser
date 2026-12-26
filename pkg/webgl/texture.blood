@@ -42,6 +42,8 @@ priv struct Textures {
     formats: Vec<u32> = []
     /// The context has no Chrome profile.
     plain: bool = false
+    /// The deadline of the call being made, for `late`.
+    until: u64 = 0
 }
 priv fn tex_slot(target: u32) -> u32 {
     match target {
@@ -181,6 +183,7 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
     let plain_bytes = kept.store == 0 && kept.channels == 4 && fmt == 6408 && kind == 5121 && (!st.premul || a.bitmap)
     for layer in 0u32..d {
         for j in 0u32..h {
+            if late(st.until) { return 0 }
             let fy = if st.flip && !a.bitmap { h-1-j } else { j }
             let at = start+(layer*h+fy).to_u64()*pitch
             if plain_bytes {
@@ -216,7 +219,7 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
 }
 
 
-priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32, plain: bool) -> u32 {
+priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32, plain: bool, until: u64) -> u32 {
     let faces: u32 = if t.target == 34067 { 6 } else { 1 }
     for face in 0u32..faces {
         if face >= t.levels.len() || t.levels[face].w == 0 || t.levels[face].h == 0 || t.levels[face].d == 0 { return 1282 }
@@ -236,6 +239,7 @@ priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32, plain: b
             if !storage {
                 for z in 0u32..nd {
                     for y in 0u32..nh {
+                        if late(until) { return 0 }
                         for x in 0u32..nw {
                             let uv = [(x.to_f32()+0.5)/nw.to_f32(),(y.to_f32()+0.5)/nh.to_f32(),
                                 if volume { (z.to_f32()+0.5)/nd.to_f32() } else { z.to_f32() }]
@@ -331,7 +335,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
             if g.tex.textures[i].levels.len() <= j { g.tex.textures[i].levels.push(Level {}) }
             if !allocate(mut g.tex.textures[i].levels[j],u[3],u[4],d,format,mut g.bytes,g.tex.plain) { return error(mut g,1285) }
         }
-        let code = mip(mut g.tex.textures[i],mut g.bytes,true,u[1],g.tex.plain)
+        let code = mip(mut g.tex.textures[i],mut g.bytes,true,u[1],g.tex.plain,g.deadline_ns)
         if code != 0 { return error(mut g,code) }
         g.tex.textures[i].immutable = true
     } else if name == "generateMipmap" {
@@ -340,7 +344,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
             let srgb = g.settings.chrome && f.srgb && (!g.settings.two || f.channels < 4)
             if f.store >= 3 || f.compressed != 0 || srgb { return error(mut g,1282) }
         }
-        let code = mip(mut g.tex.textures[i],mut g.bytes,false,14,g.tex.plain)
+        let code = mip(mut g.tex.textures[i],mut g.bytes,false,14,g.tex.plain,g.deadline_ns)
         if code != 0 { return error(mut g,code) }
     } else if u[1] == 0x84fe && !g.settings.chrome {
         if name == "getTexParameter" { return .Float(1.0) }

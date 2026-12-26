@@ -341,7 +341,7 @@ priv fn blit(mut g: Context, a: Args) -> Reply {
         let same = !s.color.is_empty() && !t.color.is_empty() && s.format.srgb == t.format.srgb
         let bits = if n == 0 { mask } else { mask & 16384 }
         if dx != 0.0 && dy != 0.0 && bits != 0 {
-            blit_plane(s,mut t,a,r,bits,has,same,smooth)
+            blit_plane(s,mut t,a,r,bits,has,same,smooth,g.deadline_ns)
         }
         if n > 0 {
             t.more[n-1].color = std.mem.take(mut t.color)
@@ -362,7 +362,7 @@ priv fn blit(mut g: Context, a: Args) -> Reply {
     if draw == 0 { g.target = move t } else { target_out(mut g,into,move t) }
     .Void
 }
-priv fn blit_plane(s: Target, mut t: Target, a: Args, r: [i32;4], mask: u32, has: bool, same: bool, smooth: bool) {
+priv fn blit_plane(s: Target, mut t: Target, a: Args, r: [i32;4], mask: u32, has: bool, same: bool, smooth: bool, until: u64) {
     let x0 = a.u[4].to_i32()
     let x1 = a.u[6].to_i32()
     let y0 = a.u[5].to_i32()
@@ -373,6 +373,7 @@ priv fn blit_plane(s: Target, mut t: Target, a: Args, r: [i32;4], mask: u32, has
     let right = std.num.min(r[2],std.num.max(x0,x1))
     let y = std.num.max(r[1],std.num.min(y0,y1))
     while y < top {
+        if late(until) { return }
         let fy = a.f[1]+(y.to_f32()+0.5-y0.to_f32())*scale_y
         let x = std.num.max(r[0],std.num.min(x0,x1))
         while x < right {

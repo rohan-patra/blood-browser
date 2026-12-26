@@ -239,7 +239,10 @@ priv fn clip_rect(t: Target, s: State) -> [i32;4] {
         std.num.min(t.w.to_i64(),a[0].to_i64()+a[2].to_i64()).to_i32(),
         std.num.min(t.h.to_i64(),a[1].to_i64()+a[3].to_i64()).to_i32()]
 }
-priv fn clear(mut t: Target, s: State, mask: u32) {
+/// Whether a call has run past the script's deadline. Long loops look once a row and stop there; the
+/// script is ended when the call returns, so what is left undone is never read. Zero is no deadline.
+priv fn late(until: u64) -> bool { until != 0 && std.perf.now_ns() >= until }
+priv fn clear(mut t: Target, s: State, mask: u32, until: u64) {
     let r = clip_rect(t,s)
     if r[0] >= r[2] || r[1] >= r[3] { return }
     let color = (mask & 16384) != 0
@@ -248,6 +251,7 @@ priv fn clear(mut t: Target, s: State, mask: u32) {
     let stencil = (mask & 1024) != 0 && !t.stencil.is_empty()
     if depth || stencil {
         for y in r[1].to_u32()..r[3].to_u32() {
+            if late(until) { return }
             for x in r[0].to_u32()..r[2].to_u32() {
                 let first = (y*t.w+x)*t.multi
                 for at in first..first+t.multi {
@@ -261,21 +265,22 @@ priv fn clear(mut t: Target, s: State, mask: u32) {
         }
     }
     if !color { return }
-    if !t.skip { clear_color(mut t.color,mut t.fp,t.format,t.opaque,s,r,t.w,t.multi) }
+    if !t.skip { clear_color(mut t.color,mut t.fp,t.format,t.opaque,s,r,t.w,t.multi,until) }
     for i in 0..t.more.len() {
         let format = t.more[i].format
-        clear_color(mut t.more[i].color,mut t.more[i].fp,format,false,s,r,t.w,t.multi)
+        clear_color(mut t.more[i].color,mut t.more[i].fp,format,false,s,r,t.w,t.multi,until)
     }
     if !t.color.is_empty() {
         t.dirty = true
         if !t.resolved.is_empty() {
             for y in r[1].to_u32()..r[3].to_u32() {
+                if late(until) { return }
                 for x in r[0].to_u32()..r[2].to_u32() { resolve(mut t,y*t.w+x) }
             }
         }
     }
 }
-priv fn clear_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, r: [i32;4], w: u32, multi: u32) {
+priv fn clear_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, r: [i32;4], w: u32, multi: u32, until: u64) {
     let c = s.clear
     if format.srgb { for j in 0..3 { c[j] = to_srgb(c[j]) } }
     let rgba = [byte(c[0]),byte(c[1]),byte(c[2]),byte(c[3])]
@@ -284,6 +289,7 @@ priv fn clear_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool
     let floats = !fp.is_empty()
     if !bytes && !floats { return }
     for y in r[1].to_u32()..r[3].to_u32() {
+        if late(until) { return }
         for x in r[0].to_u32()..r[2].to_u32() {
             let first = (y*w+x)*multi
             for at in first..first+multi {

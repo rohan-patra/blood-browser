@@ -426,3 +426,22 @@ test "one image under two framebuffers is kept, and a blit can't read and write 
         assert canvas_gives(mut rt, "shared()", "1282 0 9.9.0 1282 5.5.0 0 7 1282 ${none} 9.9.0 0 9.9.0 0 0")? == true
     }
 }
+
+// Each blit fills 2048 by 2048 pixels, so forty take far longer than the second the script has. The
+// clock is otherwise read only every few thousand calls.
+test "slow WebGL calls don't outlast the script's deadline" {
+    let rt = canvas_lab("")?
+    defer rt.close()
+    let _ = win_eval(mut rt, """
+var g = document.createElement('canvas').getContext('webgl2');
+for (const [target, size] of [[g.READ_FRAMEBUFFER, 2], [g.DRAW_FRAMEBUFFER, 2048]]) {
+    const r = g.createRenderbuffer(); g.bindRenderbuffer(g.RENDERBUFFER, r); g.renderbufferStorage(g.RENDERBUFFER, g.RGBA8, size, size);
+    g.bindFramebuffer(target, g.createFramebuffer()); g.framebufferRenderbuffer(target, g.COLOR_ATTACHMENT0, g.RENDERBUFFER, r);
+}
+""")?
+    let began = std.perf.now_ns()
+    rt.set_deadline(began + 1_000_000_000)
+    let ran = try win_eval(mut rt, "for (let i = 0; i < 40; i++) g.blitFramebuffer(0, 0, 1, 1, 0, 0, 2048, 2048, g.COLOR_BUFFER_BIT, g.LINEAR)")
+    assert ran is .Err(_)
+    assert std.perf.now_ns() - began < 5_000_000_000
+}

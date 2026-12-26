@@ -189,3 +189,34 @@ test "a canvas has an allowance for long draws, and after it a short limit" {
     let _ = call(mut g,"drawArrays",[4,0,3])
     assert g.state.until < std.perf.now_ns()+400000000
 }
+
+test "a call past the deadline stops before the work is done" {
+    let g = Context.new(Attributes { two:true },4,4)
+    g.deadline_ns = 1
+    let a = Args {}
+    a.f[0] = 1.0
+    a.f[3] = 1.0
+    let _ = execute(mut g,"clearColor",a)
+    let _ = call(mut g,"clear",[16384])
+    assert g.target.color[0] == 0
+    let _ = call(mut g,"createTexture",[])
+    let t = Args { id:[0,1,0] }
+    t.u[0] = 3553
+    let _ = execute(mut g,"bindTexture",t)
+    t.u = [3553,0,6408,2,2,0,6408,5121,0,0,0,0]
+    t.bytes = [255,0,0,255,0,255,0,255,0,0,255,255,255,255,255,255]
+    let _ = execute(mut g,"texImage2D",t)
+    assert g.tex.textures[1].levels[0].rgba[0] == 0
+    g.deadline_ns = 0
+    let _ = execute(mut g,"texImage2D",t)
+    g.deadline_ns = 1
+    let _ = call(mut g,"generateMipmap",[3553])
+    assert g.tex.textures[1].levels.len() == 1
+    let read = Args { count:64 }
+    read.u = [0,0,4,4,6408,5121,0,0,0,0,0,0]
+    g.deadline_ns = 0
+    let _ = execute(mut g,"clear",Args { u:[16384,0,0,0,0,0,0,0,0,0,0,0] })
+    g.deadline_ns = 1
+    let .Bytes(px) = execute(mut g,"readPixels",read) else { assert false; return }
+    assert px[0] == 0
+}

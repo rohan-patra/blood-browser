@@ -179,10 +179,14 @@ priv fn gl_apply(mut c: Drawing, name: str, args: webgl.Args, deadline: u64) -> 
     move result
 }
 priv fn gl_run(mut rt: js.Runtime, r: Ref, name: str, args: webgl.Args) -> webgl.Reply {
-    if r.cls == CLS_CANVAS_RENDERING_CONTEXT2_D {
-        return gl_apply(mut rt.host.slots.canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
+    let reply = if r.cls == CLS_CANVAS_RENDERING_CONTEXT2_D {
+        gl_apply(mut rt.host.slots.canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
+    } else {
+        gl_apply(mut rt.host.slots.offscreen_canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
     }
-    gl_apply(mut rt.host.slots.offscreen_canvas_rendering_context2_d.at[r.ix].ctx,name,args,rt.deadline_ns)
+    // A blit or an upload can take seconds, and `poll` reads the clock only every few thousand calls.
+    if rt.deadline_ns != 0 && std.perf.now_ns() >= rt.deadline_ns { rt.terminated = true }
+    move reply
 }
 priv fn gl_key(kind: u32, id: u32) -> u64 { (kind.to_u64()<<32) | id.to_u64() }
 priv fn gl_remember(mut rt: js.Runtime, r: Ref, key: u64, v: js.Value) {
