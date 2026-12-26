@@ -76,7 +76,7 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
             let id = j_str(v, "timezoneId")
             // Chrome takes no offset alone: BiDi sends it here as `GMT+05:30`.
             let own = p.host.tools.browser
-            if own && (id.starts_with("+") || id.starts_with("-") || id.starts_with("UTC+") || id.starts_with("UTC-")) || !set_timezone(mut c, mut p, id) { fail cdp_fail(if own { "Invalid timezone id" } else { "Invalid timezone ID: $id" }) }
+            if own && (id.starts_with("+") || id.starts_with("-") || id.starts_with("UTC+") || id.starts_with("UTC-")) || !set_timezone(mut c, mut p, id, false) { fail cdp_fail(if own { "Invalid timezone id" } else { "Invalid timezone ID: $id" }) }
         }
         "Emulation.setLocaleOverride" => {
             let id = j_str(v, "locale")
@@ -193,8 +193,8 @@ priv fn set_online(mut c: Cdp, mut p: web.Page, on: bool) {
     }
 }
 
-priv fn set_timezone(mut c: Cdp, mut p: web.Page, id: str) -> bool {
-    if !p.set_zone(id) { return false }
+priv fn set_timezone(mut c: Cdp, mut p: web.Page, id: str, strict: bool) -> bool {
+    if !p.set_zone(id, strict) { return false }
     c.zone = base.own(id)
     true
 }

@@ -64,7 +64,7 @@ priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs {
         // Where `TZ` put the page is where a client's zone goes back to.
         p.host.tools.home_zone = "Asia/Tokyo"
         for zone in ["", "UTC", ""] {
-            let _ = p.set_zone(zone)
+            let _ = p.set_zone(zone, false)
             out.push(value_of(mut p, "new Date(0).getTimezoneOffset()"))
         }
         c.sess.push(PageSess { ix: 1, sid: "", runtime: true })

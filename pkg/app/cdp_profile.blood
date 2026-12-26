@@ -39,7 +39,7 @@ priv fn navigation_identity(c: Cdp, p: web.Page) -> Option<net.Identity> {
 priv fn follow_profile(mut c: Cdp, mut p: web.Page, was: str) {
     p.host.tools.home_zone = ""
     start_zone(mut p, c.config.tz)
-    if c.zone != "" || !p.host.tools.browser { let _ = p.set_zone(c.zone) }
+    if c.zone != "" || !p.host.tools.browser { let _ = p.set_zone(c.zone, false) }
     let home = if was == "" { 0 } else { web.CHROME_AT }
     let size = p.host.tools.outer_size ?? base.Size { w: c.config.width.to_f32(), h: c.config.height.to_f32() }
     let held = ClientWindow { t: 0, x: p.host.tools.window_x ?? home, y: p.host.tools.window_y ?? home, width: size.w.to_u32(), height: size.h.to_u32() }
