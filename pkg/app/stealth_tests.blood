@@ -195,7 +195,7 @@ priv fn told(mut c: Cdp, mut p: web.Page, method: str, params: str) fails { CdpE
 }
 
 priv fn switched(move io: net.Handle, site: str) -> Vec<str> needs { std.tasks.Tasks } {
-    let (c, p) = window_of_test(move io, CdpPageConfig { language: "fr-FR", tz: "Asia/Tokyo" })
+    let (c, p) = window_of_test(move io, CdpPageConfig { language: "fr-FR", tz: ":Asia/Tokyo" })
     p.host.tools.on = true
     let out: Vec<str> = []
     try {
