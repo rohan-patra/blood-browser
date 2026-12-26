@@ -263,7 +263,8 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
             let v = if d.flags & 64 != 0 { js.Value.num(-d.get.to_f64()) } else { js.Value.uint(d.get.to_u64()) }
             let key = rt.key(d.name)
             if !own { rt.define_flags(c, key, v, js.ENUMERABLE) }
-            if global == own { rt.define_flags(p, key, v, js.ENUMERABLE) }
+            // A global interface's constants are the global's own; Chrome leaves them on the prototype.
+            if (if rt.host.tools.browser { !own } else { global == own }) { rt.define_flags(p, key, v, js.ENUMERABLE) }
             continue
         }
         let stat = d.flags & 1 != 0

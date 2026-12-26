@@ -6,7 +6,7 @@ priv const SURFACE_PROBE: str = r##"(async () => {
         const names = ['ShadowRealm', 'SharedArrayBuffer', 'CSSStyleProperties', 'CSSColorValue', 'CSSRGB', 'CSSOKLCH', 'StyleMedia'];
         const have = names.filter(n => n in globalThis);
         if (typeof window === 'object') {
-            for (const n of ['orientation', 'onorientationchange', 'TEMPORARY', 'PERSISTENT', 'oncopy', 'oncut', 'onpaste']) if (n in window) have.push(n);
+            for (const n of ['orientation', 'onorientationchange', 'oncopy', 'oncut', 'onpaste']) if (n in window) have.push(n);
         } else {
             for (const n of ['CSS', 'FetchEvent', 'ServiceWorker', 'StylePropertyMapReadOnly']) if (n in globalThis) have.push(n);
             if ('vendor' in navigator) have.push('vendor');
@@ -44,6 +44,19 @@ test "with a Chrome profile the names Chrome lacks are absent" {
         let scope = r#"["",true,0,"SharedArrayBuffer"]"#
         let about = r#"["CSSStyleDeclaration","CSSStyleDeclaration",true,false,"[object StyleMedia]",true,false,"undefined",false,"left"]"#
         assert got == "{\"top\":$scope,\"frame\":$scope,\"worker\":$scope,\"about\":$about}"
+    }
+}
+
+/// The old file system's constants are still in Chrome, on a secure page or not.
+test "with a Chrome profile window has TEMPORARY and PERSISTENT" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for url in ["https://surface.test/", "http://surface.test/"] {
+            let o = render(Job { what:.Evaluate, source:"[window.TEMPORARY, window.PERSISTENT, Window.PERSISTENT, Object.keys(Window.prototype).join()]",
+                profile:"chrome", url:base.own(url), html:.Some("<body></body>") })
+            assert o.ok()
+            let got = std.text.from_utf8(o.body) ?? ""
+            assert got == r##"[0,1,1,"TEMPORARY,PERSISTENT"]"##
+        }
     }
 }
 

@@ -32,7 +32,7 @@ pub fn chrome_hides_member(h: Host, cls: u16, name: str) -> bool {
     if at == "SVGSVGElement" { return name.starts_with("on") }
     if h.platform.realm.worker_cls != 0 && chrome_window_only(h, at, name) { return true }
     match name {
-        "orientation" | "TEMPORARY" | "PERSISTENT" | "oncopy" | "oncut" | "onpaste" => at == "Window"
+        "orientation" | "oncopy" | "oncut" | "onpaste" => at == "Window"
         "onorientationchange" => at == "Window" || at == "HTMLBodyElement"
         "onpagereveal" | "onpageswap" => at == "HTMLBodyElement" || at == "HTMLFrameSetElement"
         "accessKeyLabel" | "htmlCustomElementRegistry" | "headingOffset" | "headingReset" => at == "HTMLElement"
