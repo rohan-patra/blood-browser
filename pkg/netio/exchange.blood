@@ -215,7 +215,8 @@ pub fn Io.job_headers(mut io: Io, ji: u64, h2: bool) -> Vec<net.Header> {
     if io.sends_cookies(ji) {
         let rel = io.cookie_rel(ji)
         let nav = io.jobs[ji].req.dest == .Document && (io.jobs[ji].method == "GET" || io.jobs[ji].method == "HEAD")
-        cookie = io.jar.header(io.jobs[ji].url, rel, nav, io.unix, false, cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url))
+        let k = io.jar_of(io.who(io.jobs[ji].req).profile)
+        cookie = io.jars[k].jar.header(io.jobs[ji].url, rel, nav, io.unix, false, cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url))
     }
     if io.jobs[ji].req.cookies is .Some(own) { cookie = own.clone() }
     request_headers(HeaderInput {
@@ -328,7 +329,8 @@ pub fn Io.job_head(mut io: Io, j: u32, status: u16, reason: str, headers: Vec<ne
     if io.sends_cookies(ji) {
         let rel = io.cookie_rel(ji)
         let nav = io.jobs[ji].req.dest == .Document
-        for h in headers { if h.name == "set-cookie" { io.jar.set_line(io.jobs[ji].url, h.value, CookieFrom.Http, rel, nav, io.unix,cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url)) } }
+        let k = io.jar_of(io.who(io.jobs[ji].req).profile)
+        for h in headers { if h.name == "set-cookie" { io.jars[k].jar.set_line(io.jobs[ji].url, h.value, CookieFrom.Http, rel, nav, io.unix,cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url)) } }
     }
     io.jobs[ji].hollow = false
     if status != 304 && !io.check_opaque(j,status,headers) { return false }

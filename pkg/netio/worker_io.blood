@@ -34,7 +34,7 @@ priv fn park_page(mut io:Io, ticket:u64) needs { std.sys.Net, std.sys.Poll, std.
     io.ids = Map.new()
     io.sockets = []
     io.permissions = []
-    io.jar = Jar.new()
+    io.jars = []
     io.dirty = []
     for g in mut io.groups { g.waiting = []; g.dirty = false }
     if !save {

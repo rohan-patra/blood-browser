@@ -189,6 +189,8 @@ pub enum Cmd {
     Cookie { id: ReqId, url: str, set: str, top: str, above: Vec<str> = [] }
     /// Replace or add cookies from automation: `Set-Cookie` lines with a URL.
     PutCookies(Vec<(str, str)>)
+    /// A `Set-Cookie` of an answer a client made up for a request: for the profile that asked.
+    AnsweredCookie { who: Option<Identity>, url: str, line: str }
     AllCookies(ReqId)
     /// Private worker protocol. The service passes a bounded HTTP cache
     /// between successful jobs in one session, independently of disk caching.
