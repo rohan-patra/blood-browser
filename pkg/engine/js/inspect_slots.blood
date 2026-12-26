@@ -1,0 +1,46 @@
+/// What a debugger shows of an object, read from the object itself. No getter, `toString` or proxy
+/// trap of the page runs: it could tell by that whether anyone is looking.
+namespace js
+
+/// The text of a function, a regular expression or a date.
+pub fn Runtime.inner_text(mut rt: Runtime, v: Value) -> Option<str> {
+    if rt.class_of(v) == CLASS_REGEXP {
+        let source = rt.hidden(v, 0)
+        let flags = rt.hidden(v, 1)
+        let s = rt.to_utf8(source)
+        if s.is_empty() { s = "(?:)" }
+        return .Some("/$s/${rt.to_utf8(flags)}")
+    }
+    if rt.class_of(v) == CLASS_DATE { return .Some(js.date.to_string(rt.hidden(v, 0).as_num(), rt.date_zone)) }
+    if !rt.is_callable(v) { return .None }
+    let text = function_text(mut rt, v)
+    .Some(rt.to_utf8(text))
+}
+
+/// The `size` of a map or set, the `length` of a typed array, the `byteLength` of a buffer or view.
+pub fn Runtime.inner_size(rt: Runtime, v: Value) -> Option<u64> {
+    match rt.class_of(v) {
+        CLASS_MAP | CLASS_SET => .Some(ordered_size(rt, v).to_u64())
+        CLASS_TYPED_ARRAY => .Some(typed_length(rt, v))
+        CLASS_DATA_VIEW => .Some((view_span(rt, v) ?? return .Some(0u64)).bytes)
+        CLASS_ARRAY_BUFFER => .Some(buffer_size(rt, v))
+        _ => .None
+    }
+}
+
+/// The value of a property `o` has or inherits as data. `undefined` for an accessor.
+pub fn Runtime.data_value(mut rt: Runtime, o: Value, k: Key) -> Value { stack_data(mut rt, o, k) }
+
+/// An error's `stack`: the engine's own accessor is read, one of the page's isn't.
+pub fn Runtime.inner_stack(mut rt: Runtime, e: Value) -> Value {
+    let o = e
+    for _ in 0..32 {
+        if !o.is_object() || rt.class_of(o) == CLASS_PROXY { break }
+        if ordinary_get_own(mut rt, o.ix(), sym.STACK) is .Some(d) {
+            if !d.is_accessor() { return d.value }
+            return if d.get == rt.proto(F_STACK_GET) && rt.class_of(e) == CLASS_ERROR { rt.hidden(e, 0) } else { UNDEFINED }
+        }
+        o = rt.plain_proto(o)
+    }
+    UNDEFINED
+}

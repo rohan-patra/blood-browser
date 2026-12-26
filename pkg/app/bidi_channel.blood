@@ -85,7 +85,7 @@ priv fn channel_events(mut c: Cdp, mut p: web.Page) {
 
 /// The arguments of a console call by value, as BiDi has them: null for one that can't be read.
 priv fn log_values(mut c: Cdp, mut rt: js.Runtime, doc: u32, world: u32, args: [js.Root]) -> str {
-    let mode = ScriptMode { frame: c.frame_of_doc(doc), world, bidi: true, own: false, depth: 48 }
+    let mode = ScriptMode { frame: c.frame_of_doc(doc), world, bidi: true, own: false, depth: 48, quiet: true }
     let out: Vec<str> = []
     rt.set_deadline(std.perf.now_ns() + 1000000000)
     for a in args {

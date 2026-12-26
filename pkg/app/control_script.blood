@@ -13,6 +13,8 @@ priv struct ScriptMode {
     bidi: bool
     own: bool
     depth: u64
+    /// Run nothing of the page's, as for what it writes to the console.
+    quiet: bool = false
 }
 
 priv struct ScriptPending { s: u32, id: i64, deadline: u64, mode: ScriptMode, root: js.Root }
@@ -256,13 +258,16 @@ priv fn script_nested(mut c: Cdp, mut rt: js.Runtime, mode: ScriptMode, x: js.Va
     let out: Vec<str> = []
     let size: u64 = 0
     if array || list_like {
-        let count = if array { rt.array_len(x.ix()) } else {
+        let count = if array { rt.array_len(x.ix()) } else if mode.quiet && nodes { web.NodeList_length(mut rt, web.Handle { ix: web.unwrap(rt, x).ix }) } else if mode.quiet && collection { web.HTMLCollection_length(mut rt, web.Handle { ix: web.unwrap(rt, x).ix }) } else {
             let length = rt.get_str(x, "length") ?? js.UNDEFINED
             if !length.is_number() || !(length.as_num() >= 0.0 && length.as_num() <= 100000.0) { fail script_error("Invalid collection length") }
             length.as_num().to_u32()
         }
         for i in 0..count {
-            let y = rt.get(x, js.Key.index(i)) ?? fail script_error("Reading array")
+            let y = if !mode.quiet || !array { rt.get(x, js.Key.index(i)) ?? fail script_error("Reading array") } else {
+                let d = rt.get_own(x.ix(), js.Key.index(i)) ?? fail script_error("Reading array")
+                match d { .Some(e) => if e.is_accessor() { js.UNDEFINED } else { e.value }, .None => js.UNDEFINED }
+            }
             let item = script_nested(mut c, mut rt, mode, y, mut seen, mut budget, mut graph)?
             size += item.len()
             if size > 16777216 { fail script_error("Result too large") }
@@ -275,7 +280,8 @@ priv fn script_nested(mut c: Cdp, mut rt: js.Runtime, mode: ScriptMode, x: js.Va
             let desc = rt.get_own(x.ix(), k) ?? fail script_error("Reading property descriptor")
             let .Some(a) = desc else { continue }
             if a.flags & js.ENUMERABLE == 0 { continue }
-            let y = rt.get(x, k) ?? fail script_error("Reading property")
+            // An accessor is shown as holding nothing rather than called.
+            let y = if !mode.quiet { rt.get(x, k) ?? fail script_error("Reading property") } else if a.is_accessor() { js.UNDEFINED } else { a.value }
             let value = script_nested(mut c, mut rt, mode, y, mut seen, mut budget, mut graph)?
             let name = q(rt.key_text(k))
             size += name.len() + value.len()

@@ -4,6 +4,12 @@ All notable changes to Blood Browser are documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- A page sees the same `console` with a client connected as without. It now has
+  Chrome's order, `context`, `createTask` and `memory`. Reading console arguments
+  for a client no longer calls the page's getters or `toString`.
+
 ### Changed
 
 - Updated the website header and Context.dev links, including a GitHub link and

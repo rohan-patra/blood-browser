@@ -57,8 +57,9 @@ priv fn bidi_special(mut c: Cdp, mut rt: js.Runtime, mode: ScriptMode, x: js.Val
     if repeated { return .Some("{\"type\":\"$kind\"$handle}") }
     let extra: str = ""
     if kind == "regexp" {
-        let pattern = rt.get_str(x, "source") ?? js.UNDEFINED
-        let flags = rt.get_str(x, "flags") ?? js.UNDEFINED
+        // Its own slots: the getters on the prototype can be the page's.
+        let pattern = rt.hidden(x, 0)
+        let flags = rt.hidden(x, 1)
         if pattern.is_string() && flags.is_string() { extra = ",\"value\":{\"pattern\":${q(rt.to_utf8(pattern))},\"flags\":${q(rt.to_utf8(flags))}}" }
     } else if kind == "date" {
         if js.date.iso_string(rt.hidden(x,0).as_num()) is .Some(iso) { extra = ",\"value\":${q(iso)}" }

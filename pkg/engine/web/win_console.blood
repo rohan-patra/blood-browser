@@ -80,18 +80,70 @@ priv fn console_format(mut rt: js.Runtime, a: js.Args, from: u32) -> str {
     s
 }
 
-priv fn print_args(mut rt: js.Runtime, level: str, a: js.Args) {
-    if a.argc == 0 { return }
-    let line = console_format(mut rt, a, 0)
-    console_line(mut rt, level, line)
+/// Chrome applies `%s` and its kin in these alone, so only these run the page's `toString` for them.
+priv fn console_list(mut rt: js.Runtime, a: js.Args, from: u32) -> str {
+    let s = ""
+    let i = from
+    while i < a.argc && s.len() < 65536 {
+        if !s.is_empty() { s.push(" ") }
+        s.push(preview(mut rt, rt.arg(a, i), 0))
+        i += 1
+    }
+    s
 }
+
+priv fn console_values(rt: js.Runtime, a: js.Args, from: u32) -> Vec<js.Value> {
+    let out: Vec<js.Value> = []
+    for i in from..std.num.max(from, a.argc) { out.push(rt.arg(a, i)) }
+    out
+}
+
+/// A call a client hears of, or a line of the page's output. The work before this is the same for
+/// both, so that a page can't tell which it was.
+priv fn print_args(mut rt: js.Runtime, kind: str, level: str, a: js.Args) {
+    let line = if kind is "log" | "debug" | "info" | "warn" | "error" | "trace" | "group" | "groupCollapsed" { console_format(mut rt, a, 0) } else { console_list(mut rt, a, 0) }
+    if rt.host.tools.on {
+        let values = console_values(rt, a, 0)
+        tool_console(mut rt, kind, values)
+        return
+    }
+    if a.argc != 0 { console_line(mut rt, level, line) }
+}
+
+/// What a counter or timer says, to the client or to the output.
+priv fn say(mut rt: js.Runtime, kind: str, level: str, text: str, a: js.Args) {
+    if rt.host.tools.on {
+        let values: Vec<js.Value> = [rt.str(text)]
+        for v in console_values(rt, a, 0) { values.push(v) }
+        tool_console(mut rt, kind, values)
+        return
+    }
+    console_line(mut rt, level, text)
+}
+
+priv fn no_args() -> js.Args { js.Args { base: 0, argc: 0 } }
 
 pub fn console_assert(mut rt: js.Runtime, a: js.Args) {
     if rt.truthy(rt.arg(a, 0)) { return }
     let text = console_format(mut rt, a, 1)
+    if rt.host.tools.on {
+        let values = console_values(rt, a, 1)
+        if values.is_empty() { values.push(rt.str("console.assert")) }
+        tool_console(mut rt, "assert", values)
+        return
+    }
     console_line(mut rt, "error", if text.is_empty() { "Assertion failed" } else { "Assertion failed: $text" })
 }
-pub fn console_clear(mut rt: js.Runtime) {
+
+/// `clear` and `groupEnd` say their own name to a client when given nothing.
+priv fn mark(mut rt: js.Runtime, kind: str, a: js.Args) {
+    let values = console_values(rt, a, 0)
+    if values.is_empty() { values.push(rt.str("console.$kind")) }
+    tool_console(mut rt, kind, values)
+}
+
+pub fn console_clear(mut rt: js.Runtime, a: js.Args) {
+    if rt.host.tools.on { mark(mut rt, "clear", a); return }
     rt.host.platform.output.clear()
     rt.host.platform.indent = 0
     rt.host.platform.console_bytes = 0
@@ -99,58 +151,166 @@ pub fn console_clear(mut rt: js.Runtime) {
 pub fn console_count(mut rt: js.Runtime, label: str) {
     let n = (rt.host.platform.counts.lookup(label) ?? 0u64).wrapping_add(1)
     if rt.host.platform.counts.len() < 10000 || n > 1 { rt.host.platform.counts.insert(base.own(label), n) }
-    console_line(mut rt, "count", "$label: $n")
+    say(mut rt, "count", "count", "$label: $n", no_args())
 }
 pub fn console_count_reset(mut rt: js.Runtime, label: str) {
-    if rt.host.platform.counts.remove(label).is_none() { console_line(mut rt, "warn", "Count for '$label' does not exist") }
+    if rt.host.platform.counts.remove(label).is_none() { say(mut rt, "warn", "warn", "Count for '$label' does not exist", no_args()) }
 }
-pub fn console_group(mut rt: js.Runtime, a: js.Args) {
-    print_args(mut rt, "group", a)
+priv fn open_group(mut rt: js.Runtime, kind: str, a: js.Args) {
+    print_args(mut rt, kind, "group", a)
     if rt.host.platform.indent < 64 { rt.host.platform.indent += 1 }
 }
-pub fn console_group_collapsed(mut rt: js.Runtime, a: js.Args) { console_group(mut rt, a) }
-pub fn console_group_end(mut rt: js.Runtime) {
+pub fn console_group(mut rt: js.Runtime, a: js.Args) { open_group(mut rt, "group", a) }
+pub fn console_group_collapsed(mut rt: js.Runtime, a: js.Args) { open_group(mut rt, "groupCollapsed", a) }
+pub fn console_group_end(mut rt: js.Runtime, a: js.Args) {
     if rt.host.platform.indent > 0 { rt.host.platform.indent -= 1 }
+    if rt.host.tools.on { mark(mut rt, "groupEnd", a) }
 }
 pub fn console_time(mut rt: js.Runtime, label: str) {
-    if rt.host.platform.timers.contains(label) { console_line(mut rt, "warn", "Timer '$label' already exists") }
+    if rt.host.platform.timers.contains(label) { say(mut rt, "warn", "warn", "Timer '$label' already exists", no_args()) }
     else if rt.host.platform.timers.len() < 10000 { rt.host.platform.timers.insert(base.own(label), now()) }
 }
-priv fn timer_line(mut rt: js.Runtime, label: str, suffix: str, end: bool) {
+priv fn timer_line(mut rt: js.Runtime, kind: str, label: str, a: js.Args, end: bool) {
+    // A client gets the arguments as values, the output gets them as text.
+    let suffix = console_list(mut rt, a, 0)
     let .Some(t) = rt.host.platform.timers.lookup(label) else {
-        console_line(mut rt, "warn", "Timer '$label' does not exist")
+        say(mut rt, "warn", "warn", "Timer '$label' does not exist", a)
         return
     }
     if end { let _ = rt.host.platform.timers.remove(label) }
     let ms = (now() - t).to_f64() / 1000000.0
     let text = "$label: ${ms} ms"
+    if rt.host.tools.on { say(mut rt, kind, "time", text, a); return }
     if !suffix.is_empty() { text.push(" "); text.push(suffix) }
     console_line(mut rt, "time", text)
 }
-pub fn console_time_log(mut rt: js.Runtime, label: str, a: js.Args) {
-    let text = console_format(mut rt, a, 0)
-    timer_line(mut rt, label, text, false)
-}
-pub fn console_time_end(mut rt: js.Runtime, label: str) { timer_line(mut rt, label, "", true) }
+pub fn console_time_log(mut rt: js.Runtime, label: str, a: js.Args) { timer_line(mut rt, "timeLog", label, a, false) }
+pub fn console_time_end(mut rt: js.Runtime, label: str) { timer_line(mut rt, "timeEnd", label, no_args(), true) }
 pub fn WindowOrWorkerGlobalScope_report_error(mut rt: js.Runtime, e: js.Value) { Window_report_error(mut rt, e) }
-pub fn console_debug(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "debug", a) }
-pub fn console_error(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "error", a) }
-pub fn console_info(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "info", a) }
-pub fn console_log(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "log", a) }
-pub fn console_table(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "table", a) }
-pub fn console_trace(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "trace", a) }
-pub fn console_warn(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "warn", a) }
-pub fn console_dir(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "dir", a) }
-pub fn console_dirxml(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "dirxml", a) }
-pub fn console_time_stamp(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "time_stamp", a) }
-pub fn console_profile(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "profile", a) }
-pub fn console_profile_end(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "profile_end", a) }
+pub fn console_debug(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "debug", "debug", a) }
+pub fn console_error(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "error", "error", a) }
+pub fn console_info(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "info", "info", a) }
+pub fn console_log(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "log", "log", a) }
+pub fn console_table(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "table", "table", a) }
+pub fn console_trace(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "trace", "trace", a) }
+pub fn console_warn(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "warn", "warn", a) }
+pub fn console_dir(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "dir", "dir", a) }
+pub fn console_dirxml(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "dirxml", "dirxml", a) }
+pub fn console_time_stamp(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "timeStamp", "time_stamp", a) }
+// Chrome sends a profile to its profiler, not to the console's listeners.
+pub fn console_profile(mut rt: js.Runtime, a: js.Args) { if !rt.host.tools.on && a.argc != 0 { let line = console_list(mut rt, a, 0); console_line(mut rt, "profile", line) } }
+pub fn console_profile_end(mut rt: js.Runtime, a: js.Args) { if !rt.host.tools.on && a.argc != 0 { let line = console_list(mut rt, a, 0); console_line(mut rt, "profile_end", line) } }
+
+priv const CONTEXT_CALLS: [str; 22] = [
+    "dir", "dirxml", "table", "groupEnd", "clear", "count", "countReset", "profile", "profileEnd", "debug", "error"
+    "info", "log", "warn", "trace", "group", "groupCollapsed", "time", "timeLog", "timeEnd", "timeStamp", "assert"
+]
+priv const CONSOLE_CONTEXT: u32 = 100
+priv const CONSOLE_CREATE_TASK: u32 = 101
+priv const CONSOLE_TASK_RUN: u32 = 102
+priv const CONSOLE_TASK: u32 = 103
+priv const CONSOLE_MEMORY: u32 = 104
+priv const CONSOLE_SET_MEMORY: u32 = 105
+
+/// The label of a counter or timer, as the bindings read it.
+priv fn context_label(mut rt: js.Runtime, a: js.Args) -> str fails { js.Throw } {
+    let v = rt.arg(a, 0)
+    if v.is_undefined() { "default" } else { rt.to_text(v)? }
+}
+
+/// The parts of `console` that are not in any IDL.
+priv fn console_extra(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { js.Throw } {
+    if id < CONSOLE_CONTEXT {
+        let rest = js.Args { base: a.base + 1, argc: if a.argc > 1 { a.argc - 1 } else { 0 } }
+        match CONTEXT_CALLS[id] {
+            "dir" => console_dir(mut rt, a), "dirxml" => console_dirxml(mut rt, a), "table" => console_table(mut rt, a)
+            "groupEnd" => console_group_end(mut rt, a), "clear" => console_clear(mut rt, a)
+            "count" => { let l = context_label(mut rt, a)?; console_count(mut rt, l) }, "countReset" => { let l = context_label(mut rt, a)?; console_count_reset(mut rt, l) }
+            "profile" => console_profile(mut rt, a), "profileEnd" => console_profile_end(mut rt, a)
+            "debug" => console_debug(mut rt, a), "error" => console_error(mut rt, a), "info" => console_info(mut rt, a)
+            "log" => console_log(mut rt, a), "warn" => console_warn(mut rt, a), "trace" => console_trace(mut rt, a)
+            "group" => console_group(mut rt, a), "groupCollapsed" => console_group_collapsed(mut rt, a)
+            "time" => { let l = context_label(mut rt, a)?; console_time(mut rt, l) }, "timeLog" => { let l = context_label(mut rt, a)?; console_time_log(mut rt, l, rest) }
+            "timeEnd" => { let l = context_label(mut rt, a)?; console_time_end(mut rt, l) }, "timeStamp" => console_time_stamp(mut rt, a)
+            _ => console_assert(mut rt, a)
+        }
+        return js.UNDEFINED
+    }
+    if id == CONSOLE_CONTEXT {
+        let c = rt.new_object()
+        let parent = rt.new_object()
+        rt.change_proto(c.ix(), parent.ix())
+        let m = rt.add_mod(js.NativeMod { f: console_call })
+        for i in 0..CONTEXT_CALLS.len() {
+            let f = rt.new_native(m, i.to_u32(), CONTEXT_CALLS[i], 1)
+            let key = rt.key(CONTEXT_CALLS[i])
+            rt.define(c, key, f)
+        }
+        return c
+    }
+    if id == CONSOLE_CREATE_TASK {
+        let name = rt.arg(a, 0)
+        if !name.is_string() || rt.str_len(name) == 0 {
+            let e = rt.new_error(js.P_ERROR, "First argument must be a non-empty string.")
+            fail js.Throw { v: e }
+        }
+        let callee = rt.callee(a)
+        let proto = rt.hidden(callee, 2)
+        let run = rt.hidden(callee, 3)
+        let task = rt.new_object_with(proto, js.CLASS_OBJECT, 0)
+        let key = rt.key("run")
+        rt.define(task, key, run)
+        return task
+    }
+    if id == CONSOLE_TASK_RUN {
+        let this = rt.this(a)
+        let proto = rt.hidden(rt.callee(a), 2)
+        if !this.is_object() || rt.plain_proto(this) != proto { fail rt.type_error("Illegal invocation") }
+        let f = rt.arg(a, 0)
+        if !rt.is_callable(f) {
+            let e = rt.new_error(js.P_ERROR, "First argument must be a function.")
+            fail js.Throw { v: e }
+        }
+        return rt.call(f, js.UNDEFINED, [])?
+    }
+    // A new object at every read, as in Chrome.
+    if id == CONSOLE_MEMORY { return js.Value.object(web.bind.new_wrapper(mut rt, CLS_MEMORY_INFO, 0)) }
+    js.UNDEFINED
+}
+
+priv fn console_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
+    rt.ret = console_extra(mut rt, id, js.Args { base, argc }) catch { js.Throw { v } => return rt.threw(v) }
+    true
+}
 
 /// Console is a data property even before the first read. The empty
 /// intermediate prototype is observable through Object.getPrototypeOf.
-pub fn install_console(mut rt: js.Runtime) {
+pub fn install_console(mut rt: js.Runtime, worker: bool) {
     let console = prototype(mut rt, CLS_CONSOLE)
     let parent = rt.new_object()
     rt.change_proto(console.ix(), parent.ix())
+    let m = rt.add_mod(js.NativeMod { f: console_call })
+    let context = rt.new_native(m, CONSOLE_CONTEXT, "context", 1)
+    let key = rt.key("context")
+    rt.define(console, key, context)
+    // Every task of a realm has one prototype and one `run`.
+    let task_proto = rt.new_object()
+    // What `task.constructor` finds: a nameless function that owns the prototype.
+    let task_ctor = rt.new_native_with(m, CONSOLE_TASK, "", 0, [])
+    rt.define_flags(task_ctor, js.sym.PROTOTYPE, task_proto, js.WRITABLE)
+    rt.define_flags(task_proto, js.sym.CONSTRUCTOR, task_ctor, js.WRITABLE | js.CONFIGURABLE)
+    let run_proto = rt.new_object()
+    let run = rt.new_native_with(m, CONSOLE_TASK_RUN, "run", 0, [task_proto])
+    rt.define_flags(run, js.sym.PROTOTYPE, run_proto, js.WRITABLE)
+    rt.define_flags(run_proto, js.sym.CONSTRUCTOR, run, js.WRITABLE | js.CONFIGURABLE)
+    let create = rt.new_native_with(m, CONSOLE_CREATE_TASK, "createTask", 0, [task_proto, run])
+    let key = rt.key("createTask")
+    rt.define(console, key, create)
+    if !worker {
+        let get = rt.new_native(m, CONSOLE_MEMORY, "", 0)
+        let set = rt.new_native(m, CONSOLE_SET_MEMORY, "", 1)
+        let key = rt.key("memory")
+        let _ = rt.ordinary_define(console.ix(), key, js.Desc.accessor(get, set, js.ENUMERABLE | js.CONFIGURABLE))
+    }
     rt.define_global("console", console)
 }
