@@ -166,3 +166,61 @@ test "Intl.DateTimeFormat checks Temporal endpoint types after coercing ordinary
     verify_script("try{Intl.DateTimeFormat().format(new Temporal.PlainMonthDay(3,4))}catch(e){e.name}","RangeError")?
     verify_script("let a=new Temporal.PlainDate(2025,2,3);Intl.DateTimeFormat('en',{timeZone:'-07:00'}).formatRangeToParts(a,a)[0].source","shared")?
 }
+
+/// Answers of Chrome 159. The built-in histories end with 2040.
+test "Intl keeps changing the clocks after its built-in history ends" {
+    let f = "(z,y,m)=>Intl.DateTimeFormat('en-GB',{timeZone:z,hour:'2-digit',minute:'2-digit'}).format(Date.UTC(y,m,15,12))"
+    verify_script("let f=$f; ['America/New_York','Europe/Dublin','Australia/Lord_Howe'].map(z=>f(z,2050,0)+' '+f(z,2100,6)).join()","07:00 08:00,12:00 13:00,23:00 22:30")?
+}
+
+test "time zone names resolve as in Chrome" {
+    assert (zone_identifier("US/Eastern") ?? "") == "America/New_York" && (zone_identifier("Asia/Kolkata") ?? "") == "Asia/Calcutta"
+    for bad in ["america/new_york","US/pacific","posixrules","localtime","Etc/GMT+15","Not/A/Zone"] { assert zone_identifier(bad).is_none() }
+}
+
+test "a time zone needs no file of the system's" {
+    let z = builtin_zone("America/New_York")
+    assert z.offset_at(1_768_478_400) == -18000 && z.offset_at(1_784_116_800) == -14400 && z.offset_at(4_118_000_000) == -14400
+    assert builtin_zone("EST5EDT").offset_at(1_784_116_800) == -14400
+    assert builtin_zone("Etc/GMT+5").offset_at(0) == -18000 && builtin_zone("Asia/Calcutta").offset_at(0) == 19800
+}
+
+/// What `src` gives in a runtime with `zone` as the emulated time zone.
+priv fn in_zone(zone: str, src: str) -> str fails { std.sys.IoError } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.set_deadline(std.perf.now_ns() + 30000000000)
+    rt.date_zone = builtin_zone(zone)
+    rt.host.tools.zone_name = base.own(zone)
+    text_of(mut rt,src)
+}
+
+test "Intl leaves Temporal plain values alone under an emulated zone" {
+    let src = "const o={calendar:'iso8601'},f=new Intl.DateTimeFormat('en-US',o),P=Temporal; [[new P.PlainDate(2024,7,1),new P.PlainDate(2024,7,3)],[new P.PlainTime(0,34),new P.PlainTime(23,34)],[new P.PlainDateTime(2024,7,1,0,34),new P.PlainDateTime(2024,7,1,23,34)],[new P.PlainYearMonth(2024,7),new P.PlainYearMonth(2024,9)],[new P.PlainMonthDay(7,1),new P.PlainMonthDay(7,3)]].map(([a,b])=>[f.format(a),f.formatToParts(a).map(p=>p.value).join(''),f.formatRange(a,b),a.toLocaleString('en-US',o)].join('; ')).join(' | ')"
+    let plain = in_zone("UTC",src)?
+    assert plain.contains("12:34:00 AM; 12:34:00 AM; 12:34:00 AM – 11:34:00 PM; 12:34:00 AM")
+    assert plain.contains("2024-07-01, 12:34:00 AM") && plain.contains("7/1 – 7/3; 07-01")
+    assert in_zone("America/New_York",src)? == plain
+}
+
+test "an Intl formatter keeps the zone and rules it was made with" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.set_deadline(std.perf.now_ns() + 30000000000)
+    // Four minutes off New York in 1880, as its zone file is and the built-in data isn't.
+    let file = js.date.Zone.history("America/New_York",-296,[],"")
+    let make = "const o={hour:'numeric',minute:'numeric',hourCycle:'h23'}; const at=-2840140800000; globalThis.f=new Intl.DateTimeFormat('en',o); f.format(at)"
+    let again = "[f.format(at), f.formatToParts(at).map(p=>p.value).join(''), f.format(Temporal.Instant.fromEpochMilliseconds(at))].join()"
+    rt.date_zone = file.clone()
+    rt.host.tools.zone_name = "America/New_York"
+    assert text_of(mut rt,make) == "19:04"
+    rt.date_zone = js.date.Zone.utc()
+    assert text_of(mut rt,again) == "19:04,19:04,19:04"
+    rt.date_zone = builtin_zone("Asia/Tokyo")
+    assert text_of(mut rt,again) == "19:04,19:04,19:04"
+    // Made without the override, it doesn't take it up.
+    rt.date_zone = js.date.Zone.utc()
+    assert text_of(mut rt,"globalThis.g=new Intl.DateTimeFormat('en',{...o,timeZone:'America/New_York'}); g.format(at)") == "19:00"
+    rt.date_zone = file.clone()
+    assert text_of(mut rt,"g.format(at)") == "19:00"
+}
