@@ -1,50 +1,24 @@
 namespace web
 
-priv const GL_EXTS: [str;17] = [
-    "WEBGL_debug_renderer_info","WEBGL_lose_context","OES_element_index_uint","OES_standard_derivatives",
-    "OES_vertex_array_object","ANGLE_instanced_arrays","OES_texture_float",
-    "OES_texture_half_float","OES_texture_half_float_linear","WEBGL_color_buffer_float","WEBGL_depth_texture","EXT_blend_minmax","EXT_frag_depth"
-    "OES_texture_float_linear","EXT_color_buffer_half_float","EXT_float_blend","EXT_color_buffer_float"
-]
-/// Whether a context of this version has the extension.
-priv fn gl_has(j: u64, two: bool) -> bool { j < 2 || (j >= 13 && j < 16) || (if two { j == 16 } else { j < 13 }) }
-priv fn gl_extension(mut rt: js.Runtime, r: Ref, ctx: js.Value, name: str) -> js.Value {
-    for j in 0..GL_EXTS.len() {
-        if !std.text.eq_ignore_ascii_case(GL_EXTS[j],name) { continue }
-        if !gl_has(j,gl_of(rt,r).state.settings.two) { return js.NULL }
-        let key = gl_key(255,j.to_u32())
-        if gl_of(rt,r).objects.lookup(key) is .Some(v) { return v }
-        if j == 2 { let _ = gl_run(mut rt,r,"indices32",webgl.Args {}) }
-        if j == 13 { let _ = gl_run(mut rt,r,"float_linear",webgl.Args {}) }
-        if j == 9 || j == 14 || j == 16 { let _ = gl_run(mut rt,r,"float_color",webgl.Args {}) }
-        let v = rt.new_object_with(rt.proto(js.P_OBJECT),GL_EXTENSION,1)
-        rt.set_hidden(v,0,ctx)
-        let m = gl_module(mut rt)
-        if j == 0 {
-            gl_set(mut rt,v,"UNMASKED_VENDOR_WEBGL",js.Value.int(37445))
-            gl_set(mut rt,v,"UNMASKED_RENDERER_WEBGL",js.Value.int(37446))
-        } else if j == 7 { gl_set(mut rt,v,"HALF_FLOAT_OES",js.Value.int(36193)) }
-        else if j == 3 { gl_set(mut rt,v,"FRAGMENT_SHADER_DERIVATIVE_HINT_OES",js.Value.int(35723)) }
-        else if j == 10 { gl_set(mut rt,v,"UNSIGNED_INT_24_8_WEBGL",js.Value.int(34042)) }
-        else if j == 11 { gl_set(mut rt,v,"MIN_EXT",js.Value.int(32775)); gl_set(mut rt,v,"MAX_EXT",js.Value.int(32776)) }
-        else if j == 1 {
-            rt.install(v,m,[js.Def { name:"loseContext",id:1004 },js.Def { name:"restoreContext",id:1005 }])
-        } else if j == 4 || j == 5 {
-            for i in 0..GL_METHOD_NAMES.len() {
-                let k = GL_METHOD_NAMES[i]
-                if (j == 4 && k.ends_with("VertexArray")) || (j == 5 && (k.ends_with("Instanced") || k == "vertexAttribDivisor")) {
-                    let method = if j == 4 { "${k}OES" } else { "${k}ANGLE" }
-                    let f = rt.new_native(m,i.to_u32(),method,GL_METHOD_VALUES[i])
-                    gl_set(mut rt,v,method,f)
-                }
-            }
-            if j == 4 { gl_set(mut rt,v,"VERTEX_ARRAY_BINDING_OES",js.Value.int(34229)) }
-            else { gl_set(mut rt,v,"VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE",js.Value.int(35070)) }
-        }
-        gl_remember(mut rt,r,key,v)
-        return v
+/// The arguments WebGL declares as 64 bits: 1 is GLintptr or GLsizeiptr, 2 is unsigned.
+priv fn gl_wide(name: str, i: u32) -> u32 {
+    match name {
+        "bufferData" | "bufferSubData" | "getBufferSubData" => if i == 1 { 1 } else if i == 3 { 2 } else { 0 }
+        "copyBufferSubData" => if i >= 2 { 1 } else { 0 }
+        "bindBufferRange" => if i >= 3 { 1 } else { 0 }
+        "drawElements" | "drawElementsInstanced" => if i == 3 { 1 } else { 0 }
+        "vertexAttribIPointer" => if i == 4 { 1 } else { 0 }
+        "drawRangeElements" | "vertexAttribPointer" => if i == 5 { 1 } else { 0 }
+        "clientWaitSync" => if i == 2 { 2 } else { 0 }
+        "readPixels" => if i == 7 { 2 } else { 0 }
+        // The source offset, or the offset into the unpack buffer.
+        "compressedTexImage2D" => if i == 7 { 2 } else { 0 }
+        "compressedTexSubImage2D" | "compressedTexImage3D" => if i == 8 { 2 } else { 0 }
+        "compressedTexSubImage3D" => if i == 10 { 2 } else { 0 }
+        // texImage3D's source offset is 32 bits.
+        "texImage2D" | "texSubImage2D" => if i == 9 { 2 } else { 0 }
+        _ => 0
     }
-    js.NULL
 }
 priv fn gl_kind(name: str, i: u32) -> u32 {
     if name == "bindTransformFeedback" { return if i == 1 { webgl.FEEDBACK } else { 0 } }
@@ -80,14 +54,62 @@ priv fn gl_kind(name: str, i: u32) -> u32 {
     if name.ends_with("Renderbuffer") { return webgl.RENDERBUFFER }
     0
 }
-priv fn gl_values(mut rt: js.Runtime, v: js.Value, mut values: Vec<f64>) fails { js.Throw } {
-    let len = rt.get_str(v,"length")?
-    let n = rt.to_length(len)?
-    if n > 16384 { fail rt.range_error("WebGL uniform array too large") }
-    for i in 0..n {
+/// What WebIDL makes of a `sequence` argument: whatever `v` iterates, and a TypeError for what can't be.
+priv fn gl_sequence(mut rt: js.Runtime, v: js.Value) -> Vec<js.Value> fails { js.Throw } {
+    let _ = web.bind.to_object(mut rt,v)?
+    let it = rt.iterate(v)?
+    let out: Vec<js.Value> = []
+    while rt.step(it)? is .Some(x) {
+        if out.len() >= 16384 { let _ = try rt.close_iter(it); fail rt.range_error("WebGL uniform array too large") }
+        out.push(x)
+    }
+    out
+}
+priv fn gl_read(mut rt: js.Runtime, v: js.Value, from: u64, to: u64, mut values: Vec<f64>) fails { js.Throw } {
+    for i in from..to {
         let k = rt.key_at(i)
         let x = rt.get(v,k)?
         values.push(rt.to_number(x)?)
+    }
+}
+priv fn gl_values(mut rt: js.Runtime, v: js.Value, chrome: bool, sequence: bool, a: js.Args, at: u32, counted: bool,
+        mut values: Vec<f64>) -> bool fails { js.Throw } {
+    // Arrays are read in place, and typed arrays where the method takes one of their kind; anything else
+    // Chrome asks to iterate.
+    let class = rt.class_of(v)
+    // A typed array's part is read in place too. A list is converted whole, before its offset and length.
+    let typed = class == js.CLASS_TYPED_ARRAY && !sequence
+    if chrome && class != js.CLASS_ARRAY && !typed {
+        for x in gl_sequence(mut rt,v)? { values.push(rt.to_number(x)?) }
+    } else if !typed {
+        let len = rt.get_str(v,"length")?
+        let n = rt.to_length(len)?
+        if n > 4194304 { fail rt.range_error("WebGL uniform array too large") }
+        gl_read(mut rt,v,0,n,mut values)?
+    }
+    let off = if at == 0 { 0 } else { rt.to_uint32(rt.arg(a,at))? }
+    let count = if at == 0 || !counted { 0 } else { rt.to_uint32(rt.arg(a,at+1))? }
+    let total = if typed { let len = rt.get_str(v,"length")?; rt.to_length(len)? } else { values.len() }
+    let .Some(p) = gl_part(total,off.to_u64(),count.to_u64()) else { return false }
+    // More than any uniform array holds is cut, keeping the remainder by every element size.
+    let end = p.0+(if p.1 > 16560 { 16416+p.1%144 } else { p.1 })
+    if typed { gl_read(mut rt,v,p.0,end,mut values)? }
+    else if end-p.0 != values.len() { values = values.slice(p.0,end) }
+    true
+}
+/// `len` elements of a view or list of `total` from `off`, or all the rest for 0, as start and count. None if they
+/// don't fit.
+priv fn gl_part(total: u64, off: u64, len: u64) -> Option<(u64,u64)> {
+    if off > total || len > total-off { return .None }
+    .Some((off,if len == 0 { total-off } else { len }))
+}
+/// The most arguments a call converts: WebGL 2's forms add an offset, or an offset and length.
+priv fn gl_most(name: str, least: u32, two: bool) -> u32 {
+    match name {
+        "texImage2D" | "texSubImage2D" => if two { 10 } else { 9 },
+        "readPixels" | "texImage3D" | "texSubImage3D" | "clearBufferfv" | "clearBufferiv" | "clearBufferuiv" => least+(if two { 1 } else { 0 }),
+        "bufferData" | "bufferSubData" | "getBufferSubData" | "compressedTexImage2D" | "compressedTexSubImage2D" | "compressedTexImage3D" | "compressedTexSubImage3D" => least+(if two { 2 } else { 0 }),
+        _ => least+(if two && name.starts_with("uniform") && name.ends_with("v") { 2 } else { 0 }),
     }
 }
 priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { js.Throw } {
@@ -96,7 +118,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         gl_loss_event(mut rt,captured,id == 1007)
         return js.UNDEFINED
     }
-    if id >= 1100 {
+    if id >= 1100 && id < 2000 {
         let ty = id%100
         let v = rt.arg(a,0)
         if id < 1200 {
@@ -107,6 +129,12 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         return v
     }
     if id == 1000 { fail rt.type_error("Illegal constructor") }
+    if id >= 1020 && id < 1040 {
+        let info = rt.this(a)
+        let kind: u32 = if id < 1030 { 11 } else { 12 }
+        if rt.class_of(info) != GL_INFO || rt.hidden(info,3).as_int() != kind.to_i32() { fail rt.type_error("Illegal invocation") }
+        return rt.hidden(info,id%10)
+    }
     let receiver = rt.this(a)
     let ctx = if rt.class_of(receiver) == GL_EXTENSION { rt.hidden(receiver,0) } else { receiver }
     if rt.class_of(ctx) != GL_CLASS { fail rt.type_error("Illegal invocation") }
@@ -115,6 +143,16 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     if id == 1001 { return js.Value.uint(gl_of(rt,r).state.width().to_u64()) }
     if id == 1002 { return js.Value.uint(gl_of(rt,r).state.height().to_u64()) }
     if id == 1003 { return rt.hidden(ctx,1) }
+    if id >= 2000 {
+        if receiver == ctx { fail rt.type_error("Illegal invocation") }
+        return gl_ext_call(mut rt,r,id,a)?
+    }
+    if id >= 1008 && id <= 1012 {
+        // The drawing buffer is sRGB and RGBA8. Chrome also takes display-p3, which isn't converted here, so it is
+        // ignored like any other value.
+        if id == 1012 { return js.Value.int(32856) }
+        return if id == 1009 || id == 1011 { js.UNDEFINED } else { rt.str("srgb") }
+    }
     let name: view str = if id == 1004 { "loseContext" } else if id == 1005 { "restoreContext" } else { GL_METHOD_NAMES[id] }
     if id < GL_METHOD_VALUES.len() && a.argc < GL_METHOD_VALUES[id] {
         fail rt.type_error("Not enough arguments to WebGL method")
@@ -145,18 +183,22 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         if name.starts_with("get") || name.starts_with("create") { return js.NULL }
         return js.UNDEFINED
     }
-    if name == "getContextAttributes" { return gl_report(mut rt,settings) }
+    if name == "getContextAttributes" {
+        let antialiased = gl_of(rt,r).state.antialiased()
+        return gl_report(mut rt,settings,antialiased)
+    }
     if name == "getSupportedExtensions" {
+        if !settings.chrome { return plain_names(mut rt,settings.two) }
         let exts: Vec<js.Value> = []
         for j in 0..GL_EXTS.len() {
             if !gl_has(j,settings.two) { continue }
-            exts.push(rt.str(GL_EXTS[j]))
+            exts.push(rt.str(GL_EXTS[j].split("|")[0]))
         }
         return rt.new_array(exts)
     }
     if name == "getExtension" {
         let text = rt.to_text(rt.arg(a,0))?
-        return gl_extension(mut rt,r,ctx,text)
+        return if settings.chrome { gl_extension(mut rt,r,ctx,text) } else { plain_extension(mut rt,r,ctx,text) }
     }
     if name == "getShaderPrecisionFormat" {
         let stage = rt.to_uint32(rt.arg(a,0))?
@@ -165,23 +207,39 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             let _ = gl_run(mut rt,r,"invalidEnum",webgl.Args {})
             return js.NULL
         }
-        let proto = gl_prototype(mut rt,12)
-        let obj = rt.new_object_with(proto,js.CLASS_OBJECT,0)
+        // Low and medium precision are 16 bits to Chrome's software renderer, though both engines work them out in 32.
         let fp = precision <= 36338
-        gl_set(mut rt,obj,"rangeMin",js.Value.int(if fp { 127 } else { 31 }))
-        gl_set(mut rt,obj,"rangeMax",js.Value.int(if fp { 127 } else { 30 }))
-        gl_set(mut rt,obj,"precision",js.Value.int(if fp { 23 } else { 0 }))
-        return obj
+        let high = precision == 36338 || precision == 36341 || !settings.chrome
+        return gl_info(mut rt,12,[
+            js.Value.int(if high { if fp { 127 } else { 31 } } else { 15 })
+            js.Value.int(if high { if fp { 127 } else { 30 } } else if fp { 15 } else { 14 })
+            js.Value.int(if !fp { 0 } else if high { 23 } else { 10 })
+        ])
     }
+    let at = gl_data_at(name,a.argc)
     let args = webgl.Args { count:a.argc }
     let invalid = false
+    let outside = false
+    // The client's data, which is copied once the part of it is known.
+    let held: u32 = 99
     let image = name == "texImage2D" || name == "texSubImage2D" || name == "texImage3D" || name == "texSubImage3D"
     let clears = name.starts_with("clearBuffer") && name.ends_with("v")
     let list = (name.starts_with("uniform") && name != "uniformBlockBinding") || (name.starts_with("vertexAttrib") && name.ends_with("v")) || clears
     let scalar = list || (name.starts_with("vertexAttrib") && (name.ends_with("f") || name.ends_with("4i") || name.ends_with("4ui")))
-    let data: u32 = if name.starts_with("uniformMatrix") || clears { 2 } else { 1 }
-    for i in 0u32..std.num.min(a.argc,12) {
+    // Without a profile there is one draw buffer, and the list is never read.
+    let buffers = name == "drawBuffers" && settings.chrome
+    if buffers && !rt.arg(a,0).is_object() { fail rt.type_error("Failed to execute 'drawBuffers': The provided value cannot be converted to a sequence.") }
+    let data: u32 = if buffers { 0 } else if name.starts_with("uniformMatrix") || clears { 2 } else { 1 }
+    let ignored = settings.chrome && name.starts_with("invalidate")
+    let sequence = buffers || ignored || (settings.chrome && list && name.ends_with("v"))
+    let buffer = name == "bufferData" || name == "bufferSubData"
+    for i in 0u32..std.num.min(a.argc,gl_most(name,GL_METHOD_VALUES[id],settings.two)) {
         let v = rt.arg(a,i)
+        if settings.chrome && js.gl_resizable(rt,v) { fail rt.type_error("The provided ArrayBufferView value must not be resizable.") }
+        // WebGL 2's forms with an offset or length after the data take a view only.
+        if settings.chrome && i == at && settings.two && a.argc > std.num.max(at+1,3) && (image || buffer) && !js.gl_is_view(rt,v) {
+            fail rt.type_error("Failed to execute '$name': parameter ${at+1} is not of type 'ArrayBufferView'.")
+        }
         let kind = gl_kind(name,i)
         if kind != 0 {
             let optional = name.starts_with("delete") || name.starts_with("is") || name == "useProgram" ||
@@ -207,6 +265,10 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         if (name == "shaderSource" && i == 1) || (name == "bindAttribLocation" && i == 2) ||
             ((name == "getFragDataLocation" || name == "getAttribLocation" || name == "getUniformLocation" || name == "getUniformBlockIndex") && i == 1) {
             args.text = rt.to_text(v)?
+        } else if (name == "getUniformIndices" || name == "transformFeedbackVaryings") && i == 1 && settings.chrome {
+            let names = gl_sequence(mut rt,v)?
+            if names.len() > 1024 { fail rt.range_error("WebGL uniform list too large") }
+            for x in names { args.names.push(rt.to_text(x)?) }
         } else if (name == "getUniformIndices" || name == "transformFeedbackVaryings") && i == 1 && v.is_object() {
             let len = rt.get_str(v,"length")?
             let n = rt.to_length(len)?
@@ -216,18 +278,20 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
                 let x = rt.get(v,key)?
                 args.names.push(rt.to_text(x)?)
             }
-        } else if (list || name == "getActiveUniforms") && i == data && v.is_object() {
-            gl_values(mut rt,v,mut args.values)?
+        } else if sequence && i == data && !v.is_object() {
+            fail rt.type_error("The provided value cannot be converted to a sequence.")
+        } else if (list || buffers || ignored || name == "getActiveUniforms") && i == data && v.is_object() {
+            // WebGL 2 takes uniforms from a part of the list, and clear values from an offset.
+            let part = list && settings.two && name.ends_with("v") && !name.starts_with("vertexAttrib")
+            if !gl_values(mut rt,v,settings.chrome,buffers || ignored,a,if part { i+1 } else { 0 },!clears,mut args.values)? { outside = true }
         } else if name == "getBufferSubData" && i == 2 {
             if !js.gl_write_view(rt,v) { invalid = true }
         } else if name == "readPixels" && i == 6 {
-            args.count = 0
-            if js.gl_writable(rt,v,args.u[5]) && js.platform_span(rt,v) is .Some(s) { args.count = s.2.to_u32() }
-            else { invalid = true }
-        } else if image && v.is_nullish() {
+            if !js.gl_writable(rt,v,args.u[5]) { invalid = true }
+        } else if image && v.is_nullish() && i == at {
             args.storage = true
-        } else if image && v.is_object() && !unwrap(rt,v).is_none() {
-            let source = cv_source(mut rt,v,true)?
+        } else if image && i == at && v.is_object() && webgl.bound_buffer(gl_of(rt,r).state,35052) == 0 && !unwrap(rt,v).is_none() {
+            let source = cv_source(mut rt,v,true,true)?
             if source.tainted { fail cv_error(mut rt,"SecurityError") }
             let sub = name == "texSubImage2D"
             if i == 5 || i == 6 {
@@ -238,6 +302,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
                 if !sub { args.u[5] = 0 }
             }
             args.source = true
+            args.count = source.bm.w
             args.bitmap = unwrap(rt,v).cls == CLS_IMAGE_BITMAP
             args.bytes = std.mem.take(mut source.bm.px)
             for pixel in 0..args.bytes.len()/4 {
@@ -250,31 +315,75 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
                     }
                 }
             }
-        } else if v.is_object() {
-            if js.platform_span(rt,v) is .Some(s) {
-                if s.2 > 134217728 { invalid = true; continue }
-                args.bytes = rt.buffers[s.0].view_of()[s.1..s.1+s.2].to_vec()
-            }
+        } else if i == at && v.is_object() && (image || js.platform_span(rt,v) is .Some(_)) {
+            held = i
+        } else if v.is_object() && ((list && name.ends_with("v") && i > data) ||
+                (!settings.chrome && ((name == "drawBuffers" && i == 0) || (name.starts_with("invalidate") && i == 1)))) {
+            // Read above, or never.
         } else if !v.is_nullish() {
             let x = rt.to_number(v)?
             args.u[i] = js.num.to_uint32(x)
+            // A compressed upload's offset into a view wraps; into the unpack buffer it doesn't.
+            let wide = if i == held+1 && name.starts_with("compressedTex") { 0 } else { gl_wide(name,i) }
+            if wide != 0 && x.is_finite() {
+                // A 64-bit argument wraps as a signed one; a negative or too large result stays so.
+                let m = x.trunc()%18446744073709551616.0
+                let n = if m < -9223372036854775808.0 { m+18446744073709551616.0 } else if m >= 9223372036854775808.0 { m-18446744073709551616.0 } else { m }
+                if n < 0.0 || n > 4294967295.0 { args.u[i] = 0xffffffff }
+                if wide == 1 && n > 2147483647.0 { invalid = true }
+            }
+            // Only -1 is TIMEOUT_IGNORED: no other number of the signed 64 bits may look like it.
+            if name == "waitSync" && i == 2 && x.trunc() != -1.0 { args.u[i] = 0 }
             args.f[i] = x.to_f32()
             if scalar && i >= data && !name.ends_with("v") { args.values.push(x) }
             if i == 1 && name == "bufferData" { args.storage = true }
         }
     }
-    if name == "getBufferSubData" || name == "bufferData" || name == "bufferSubData" {
-        let get = name == "getBufferSubData"
-        let v = rt.arg(a,if name == "bufferData" { 1 } else { 2 })
-        if !args.storage && js.platform_span(rt,v) is .Some(s) {
+    if outside {
+        // A null location takes anything.
+        if !name.starts_with("uniform") || !rt.arg(a,0).is_nullish() { let _ = gl_run(mut rt,r,"invalidValue",webgl.Args {}) }
+        return js.UNDEFINED
+    }
+    // With an unpack buffer bound an upload from the page is refused, whatever it holds, so nothing is copied.
+    if held != 99 && (buffer || webgl.bound_buffer(gl_of(rt,r).state,35052) == 0) && js.platform_span(rt,rt.arg(a,held)) is .Some(s) {
+        // Compressed uploads count in bytes, the others in elements.
+        let compressed = name.starts_with("compressedTex")
+        let width = if compressed { 1 } else { js.gl_width(rt,rt.arg(a,held)) }
+        let from = if buffer { 3 } else { held+1 }
+        // Without a profile an offset moves only a typed array's pixels.
+        let exact = settings.chrome || rt.class_of(rt.arg(a,held)) == js.CLASS_TYPED_ARRAY
+        let ranged = if compressed { settings.chrome } else { settings.two && (buffer || (image && exact)) }
+        let off = if ranged { args.u[from].to_u64() } else { 0 }
+        let len = if ranged && !image { args.u[from+1].to_u64() } else { 0 }
+        let .Some(p) = gl_part(s.2/width,off,len) else {
+            let _ = gl_run(mut rt,r,if image || !exact { "invalidOperation" } else { "invalidValue" },webgl.Args {})
+            return js.UNDEFINED
+        }
+        if p.1*width > 134217728 { invalid = true }
+        else { args.bytes = rt.buffers[s.0].view_of()[s.1+p.0*width..s.1+(p.0+p.1)*width].to_vec() }
+    }
+    if name.starts_with("compressedTex") && settings.chrome { gl_block_data(mut rt,a,name,settings.two,mut args)? }
+    let get = name == "getBufferSubData"
+    if get || name == "readPixels" {
+        // The destination, from an element of the view. readPixels has that in WebGL 2 only.
+        let v = rt.arg(a,if get { 2 } else { 6 })
+        let from = if get { 3 } else { 7 }
+        let off = if get || settings.two { args.u[from].to_u64() } else { 0 }
+        args.u[from] = 0
+        let span = js.platform_span(rt,v)
+        // A view of the wrong type, or a bound pack buffer, is refused before the offset is looked at. To
+        // getBufferSubData a detached view is an empty one.
+        if !invalid && (get || (span.is_some() && webgl.bound_buffer(gl_of(rt,r).state,35051) == 0)) {
             let width = js.gl_width(rt,v)
-            let off = args.u[3].to_u64()*width
-            let count = args.u[4].to_u64()*width
-            let n = if count == 0 { s.2.saturating_sub(off) } else { count }
-            if off+n > s.2 || n > 134217728 { invalid = true }
-            else if get { args.u[3] = off.to_u32(); args.u[4] = n.to_u32() }
-            else if off != 0 || n != s.2 { args.bytes = args.bytes.slice(off,off+n) }
-        } else if get { invalid = true }
+            let .Some(p) = gl_part(if span is .Some(s) { s.2/width } else { 0 },off,if get { args.u[4].to_u64() } else { 0 }) else {
+                let _ = gl_run(mut rt,r,"invalidValue",webgl.Args {})
+                return js.UNDEFINED
+            }
+            args.u[from] = (p.0*width).to_u32()
+            if !get { args.count = (p.1*width).to_u32() }
+            else if p.1*width > 134217728 { invalid = true }
+            else { args.u[4] = (p.1*width).to_u32() }
+        } else { invalid = true }
     }
     if name.starts_with("is") && name != "isContextLost" && name != "isEnabled" {
         if invalid || args.id[0] == 0 { return js.FALSE }
@@ -315,11 +424,16 @@ priv fn gl_loss_event(mut rt: js.Runtime, ctx: js.Value, restore: bool) {
     let owner = unwrap(rt,rt.hidden(ctx,1))
     if r.is_none() || owner.is_none() || cv(rt,r).gl.is_empty() || !gl_of(rt,r).state.lost { return }
     if !restore {
-        let canceled = !fire_event(mut rt,owner,"webglcontextlost",false,true,false)
+        let canceled = !gl_fire(mut rt,owner,false)
         rt.set_hidden(ctx,3,js.Value.bool(canceled))
         return
     }
     if rt.hidden(ctx,3) != js.TRUE { return }
+    // A lost context gave its storage back; it stays lost while the page has no room for it again.
+    let attrs = gl_of(rt,r).state.settings
+    let w = cv(rt,r).surface.w.to_u64()
+    let h = cv(rt,r).surface.h.to_u64()
+    if !cv_room_gl(mut rt,w,h,attrs) { return }
     rt.set_hidden(ctx,3,js.FALSE)
     rt.set_hidden(ctx,2,js.Value.int(rt.hidden(ctx,2).as_int().wrapping_add(1)))
     edit_cv(mut rt.host.slots,r) { mut c =>
@@ -338,5 +452,12 @@ priv fn gl_loss_event(mut rt: js.Runtime, ctx: js.Value, restore: bool) {
             c.surface.fill_rect(base.Rect { x:0.0,y:0.0,w:w.to_f32(),h:h.to_f32() },base.BLACK)
         }
     }
-    let _ = fire_event(mut rt,owner,"webglcontextrestored",false,false,false)
+    let _ = gl_fire(mut rt,owner,true)
+}
+/// False when a listener cancelled it. Without a profile it is a plain `Event`.
+priv fn gl_fire(mut rt: js.Runtime, target: Ref, restored: bool) -> bool {
+    let name = if restored { "webglcontextrestored" } else { "webglcontextlost" }
+    if !rt.host.tools.browser { return fire_event(mut rt,target,name,false,!restored,false) }
+    let h = WebGLContextEvent_new(mut rt,name,WebGLContextEventInit { base:EventInit { cancelable:true } })
+    dispatch_event(mut rt,target,h,true)
 }

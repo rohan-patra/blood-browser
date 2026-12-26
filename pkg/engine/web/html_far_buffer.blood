@@ -1,0 +1,32 @@
+/// `ArrayBuffer`s of other frames. Each document has its own heap, so what a script holds of another one's
+/// buffer is a proxy, and a view built over that had no bytes: `new Uint32Array(frameImageData.data.buffer)`
+/// read as empty. The two heaps can't share a store, so a view is a copy of the bytes it covers, as they
+/// are when it is made. Where Chrome shares the memory, a write through the view isn't seen in the frame,
+/// and a later write in the frame isn't seen through the view. The copy is all the view's `buffer` holds:
+/// `byteOffset` is 0 and `buffer.byteLength` is the view's own length.
+namespace web
+
+/// The length of the buffer behind `v`. None when `v` doesn't stand for an attached `ArrayBuffer` of a
+/// frame this one may use.
+pub fn far_buffer_length(mut rt: js.Runtime, v: js.Value) -> Option<u64> {
+    let visit = far_open(mut rt, v)?
+    let n: Option<u64> = if rt.class_of(visit.value) != js.CLASS_ARRAY_BUFFER { .None }
+        else if rt.buffer_span(visit.value) is .Some(s) { .Some(s.2) }
+        else { .None }
+    far_close(mut rt, visit)
+    n
+}
+
+/// A buffer of this heap holding `n` bytes from `off` of the buffer behind `v`.
+pub fn far_buffer_copy(mut rt: js.Runtime, v: js.Value, off: u64, n: u64) -> Option<js.Value> fails { js.Throw } {
+    rt.buffer_room(n)?
+    let visit = far_open(mut rt, v)?
+    let bytes: Option<Vec<u8>> = if rt.class_of(visit.value) != js.CLASS_ARRAY_BUFFER { .None }
+        else if rt.buffer_span(visit.value) is .Some(s) && off <= s.2 && n <= s.2 - off {
+            .Some(std.slice.to_vec(rt.buffers[s.0].view_of()[s.1 + off..s.1 + off + n]))
+        }
+        else { .None }
+    far_close(mut rt, visit)
+    let data = move bytes?
+    .Some(rt.bytes_object(move data, false)?)
+}

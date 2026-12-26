@@ -101,3 +101,37 @@ test "a shadow map: depth drawn into a texture, then compared and filtered" {
     // In the shadow, in the light, on its edge, and in front of what casts it.
     assert m.r[s.output].lane(0) == 0.0 && m.r[s.output+1].lane(0) == 1.0 && m.r[s.output+2].lane(0) == 0.5 && m.r[s.output+3].lane(0) == 1.0
 }
+
+test "with a Chrome profile, anisotropy keeps alpha and WebGL1 depth reads as gray" {
+    let g = Context.new(Attributes { chrome:true },8,8)
+    g.extra = g.extra | ANISOTROPIC
+    let _ = call(mut g,"createTexture",[])
+    let bind = Args { id:[0,1,0] }
+    bind.u[0] = 3553
+    let _ = execute(mut g,"bindTexture",bind)
+    let a = Args {}
+    a.u = [3553,0,6408,2,2,0,6408,5121,0,0,0,0]
+    a.bytes = [200,100,50,64,200,100,50,64,200,100,50,64,200,100,50,64]
+    let _ = execute(mut g,"texImage2D",a)
+    let _ = call(mut g,"generateMipmap",[3553])
+    let aniso = Args { u:[3553,34046,0,0,0,0,0,0,0,0,0,0] }
+    aniso.f[2] = 4.0
+    let _ = execute(mut g,"texParameterf",aniso)
+    assert g.error == 0
+    let s = compile("precision mediump float;uniform sampler2D tex;void main(){gl_FragColor=texture2D(tex,vec2(.5));}",false)?
+    let m = machine(s)
+    let fuel: i64 = 1000
+    assert run(mut m,s,g.tex,mut fuel)
+    assert m.r[s.output].lane(0) == 200.0/255.0 && m.r[s.output+3].lane(0) == 64.0/255.0
+    a.u = [3553,0,6402,2,2,0,6402,5123,0,0,0,0]
+    a.bytes = []
+    a.storage = true
+    let _ = execute(mut g,"texImage2D",a)
+    let _ = call(mut g,"texParameteri",[3553,10241,9728])
+    let _ = call(mut g,"texParameteri",[3553,10240,9728])
+    assert g.error == 0
+    for i in 0..4 { g.tex.textures[1].levels[0].depth[i] = 0.5 }
+    let d = machine(s)
+    assert run(mut d,s,g.tex,mut fuel)
+    assert d.r[s.output].lane(0) == 0.5 && d.r[s.output+1].lane(0) == 0.5 && d.r[s.output+2].lane(0) == 0.5 && d.r[s.output+3].lane(0) == 1.0
+}

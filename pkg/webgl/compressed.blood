@@ -1,0 +1,348 @@
+/// Compressed textures: S3TC (DXT), RGTC, and ETC1/ETC2/EAC, unpacked when uploaded.
+/// Chrome's software renderer does the same, so sampling reads the same texels.
+namespace webgl
+
+/// The families an extension turns on.
+priv fn compressed_family(family: str) -> [u32;10] {
+    match family {
+        "WEBGL_compressed_texture_s3tc" => [33776,33777,33778,33779,0,0,0,0,0,0]
+        "WEBGL_compressed_texture_s3tc_srgb" => [35916,35917,35918,35919,0,0,0,0,0,0]
+        "EXT_texture_compression_rgtc" => [36283,36284,36285,36286,0,0,0,0,0,0]
+        "WEBGL_compressed_texture_etc" => [37488,37489,37492,37493,37494,37495,37490,37491,37496,37497]
+        "WEBGL_compressed_texture_etc1" => [36196,0,0,0,0,0,0,0,0,0]
+        _ => [0;10]
+    }
+}
+/// Bytes of one 4x4 block, or 0 for a format that isn't compressed.
+priv fn block_bytes(format: u32) -> u32 {
+    match format {
+        33776 | 33777 | 35916 | 35917 | 36283 | 36284 | 36196 | 37488 | 37489 | 37492 | 37493 | 37494 | 37495 => 8
+        33778 | 33779 | 35918 | 35919 | 36285 | 36286 | 37490 | 37491 | 37496 | 37497 => 16
+        _ => 0
+    }
+}
+/// The DXT and RGTC formats take whole blocks in the first level.
+priv fn block_aligned(format: u32) -> bool { (format >= 33776 && format <= 33779) || (format >= 35916 && format <= 35919) || (format >= 36283 && format <= 36286) }
+/// Signed formats and 11-bit ones are kept as floats that filter like halves, the others as bytes.
+priv fn compressed_format(format: u32) -> Format {
+    let out = Format { compressed:format }
+    out.channels = match format { 36283 | 36284 | 37488 | 37489 => 1, 36285 | 36286 | 37490 | 37491 => 2, 33776 | 35916 | 36196 | 37492 | 37493 => 3, _ => 4 }
+    out.srgb = format == 37493 || format == 37495 || format == 37497 || (format >= 35916 && format <= 35919)
+    if format == 36284 || format == 36286 || (format >= 37488 && format <= 37491) { out.store = 2 }
+    out
+}
+priv fn compressed_size(format: u32, w: u32, h: u32, d: u32) -> u64 {
+    ((w.to_u64()+3)/4)*((h.to_u64()+3)/4)*d.to_u64()*block_bytes(format).to_u64()
+}
+/// `getExtension` for one of the families.
+priv fn enable_compressed(mut g: Context, family: str) {
+    for f in compressed_family(family) {
+        if f != 0 && !g.tex.formats.contains(f) { g.tex.formats.push(f) }
+    }
+}
+/// `compressedTexImage*` and `compressedTexSubImage*`, with Chrome's errors. `a.storage` says the data is in the
+/// unpack buffer, and then the two arguments at its place are the size and the offset.
+priv fn compressed_call(mut g: Context, name: str, a: Args) -> Reply {
+    let u = a.u
+    let sub = name.starts_with("compressedTexSub")
+    let three = name.ends_with("3D")
+    let target = u[0]
+    let level = u[1]
+    let format = if !sub { u[2] } else if three { u[8] } else { u[6] }
+    let w = if !sub { u[3] } else if three { u[5] } else { u[4] }
+    let h = if !sub { u[4] } else if three { u[6] } else { u[5] }
+    let d: u32 = if !three { 1 } else if sub { u[7] } else { u[5] }
+    let slot = tex_slot(target)
+    let good = if three { slot == 2 || slot == 3 } else { target == 3553 || (target >= 34069 && target <= 34074) }
+    if !good || !g.tex.formats.contains(format) { return error(mut g,1280) }
+    if level > (if g.tex.plain { 14u32 } else { deepest(target) }) || !fits(target,w,h,d) { return error(mut g,1281) }
+    if !sub && (u[if three { 6u32 } else { 5u32 }] != 0 || (slot == 1 && w != h)) { return error(mut g,1281) }
+    let i = g.tex.units[g.tex.active][slot]
+    // Blocks are two-dimensional.
+    // And ETC1 has no arrays.
+    if i == 0 || slot == 2 || (format == 36196 && three && !g.tex.plain) { return error(mut g,1282) }
+    let key = level_key(target,level)
+    let x: u32 = if sub { u[2] } else { 0 }
+    let y: u32 = if sub { u[3] } else { 0 }
+    let z: u32 = if sub && three { u[4] } else { 0 }
+    if sub {
+        if key >= g.tex.textures[i].levels.len() || format == 36196 { return error(mut g,1282) }
+        let l: view Level = g.tex.textures[i].levels[key]
+        if l.format.compressed != format { return error(mut g,1282) }
+        if x > l.w || y > l.h || z > l.d || w > l.w-x || h > l.h-y || d > l.d-z { return error(mut g,1281) }
+        if x%4 != 0 || y%4 != 0 || (w%4 != 0 && x+w != l.w) || (h%4 != 0 && y+h != l.h) { return error(mut g,1282) }
+    } else {
+        if g.tex.textures[i].immutable { return error(mut g,1282) }
+        if block_aligned(format) && !(whole_blocks(w,level) && whole_blocks(h,level)) { return error(mut g,1282) }
+    }
+    let need = compressed_size(format,w,h,d)
+    let from = bound_buffer(g,35052)
+    let at: u64 = 0
+    if a.storage {
+        let place: u32 = if !sub { if three { 7 } else { 6 } } else if three { 9 } else { 7 }
+        if from == 0 { return error(mut g,1282) }
+        if u[place].to_u64() != need { return error(mut g,1281) }
+        at = u[place+1].to_u64()
+        if at+need > g.buffers[from].data.len() { return error(mut g,1282) }
+    } else {
+        if from != 0 { return error(mut g,1282) }
+        if a.bytes.len() != need { return error(mut g,1281) }
+    }
+    if !sub {
+        while key >= g.tex.textures[i].levels.len() { g.tex.textures[i].levels.push(Level {}) }
+        if !allocate(mut g.tex.textures[i].levels[key],w,h,d,compressed_format(format),mut g.bytes,g.tex.plain,g.tex.limit) { return error(mut g,1285) }
+    }
+    if need != 0 {
+        if a.storage { unpack_blocks(mut g.tex.textures[i].levels[key],format,g.buffers[from].data,at,x,y,z,w,h,d,g.deadline_ns) }
+        else { unpack_blocks(mut g.tex.textures[i].levels[key],format,a.bytes,0,x,y,z,w,h,d,g.deadline_ns) }
+    }
+    measure(mut g.tex.textures[i])
+    .Void
+}
+/// The first level takes whole blocks; a smaller one may also be 1 or 2 texels.
+priv fn whole_blocks(n: u32, level: u32) -> bool { n%4 == 0 || (level != 0 && n <= 2) }
+/// Unpacks `w` by `h` by `d` texels of blocks into the level at `x`, `y`, `z`. The caller has checked the sizes.
+priv fn unpack_blocks(mut l: Level, format: u32, src: [u8], at: u64, x: u32, y: u32, z: u32, w: u32, h: u32, d: u32, until: u64) {
+    let size = block_bytes(format).to_u64()
+    let wide = l.format.store != 0
+    let next = at
+    let rgba: [u32;16] = [0;16]
+    let red: [f32;16] = [0.0;16]
+    let green: [f32;16] = [0.0;16]
+    for layer in 0u32..d {
+        for by in 0u32..(h+3)/4 {
+            if late(until) { return }
+            for bx in 0u32..(w+3)/4 {
+                if wide { wide_block(format,src,next,mut red,mut green) }
+                else { byte_block(format,src,next,mut rgba) }
+                next += size
+                for j in 0u32..std.num.min(4u32,h-by*4) {
+                    for i in 0u32..std.num.min(4u32,w-bx*4) {
+                        let to = (((z+layer)*l.h+y+by*4+j)*l.w+x+bx*4+i).to_u64()*4
+                        let t = j*4+i
+                        if wide {
+                            l.fp[to] = red[t]
+                            l.fp[to+1] = green[t]
+                            l.fp[to+2] = 0.0
+                            l.fp[to+3] = 1.0
+                        } else {
+                            let v = rgba[t]
+                            for c in 0u32..4 { l.rgba[to+c.to_u64()] = ((v>>(c*8))&255).to_u8() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+/// A block as sixteen RGBA bytes, the first one lowest, row by row.
+priv fn byte_block(format: u32, src: [u8], at: u64, mut out: [u32;16]) {
+    match format {
+        33776 | 35916 => color_block(src,at,true,false,mut out)
+        33777 | 35917 => color_block(src,at,true,true,mut out)
+        33778 | 35918 => {
+            color_block(src,at+8,false,false,mut out)
+            for t in 0u32..16 {
+                let a = (src[at+(t/2).to_u64()].to_u32()>>(4*(t%2)))&15
+                out[t] = (out[t]&0xffffff) | ((a*17)<<24)
+            }
+        }
+        33779 | 35919 => {
+            color_block(src,at+8,false,false,mut out)
+            let alpha: [i32;16] = [0;16]
+            ramp_block(src,at,false,mut alpha)
+            for t in 0..16 { out[t] = (out[t]&0xffffff) | (alpha[t].to_u32()<<24) }
+        }
+        36283 | 36285 => {
+            let red: [i32;16] = [0;16]
+            let green: [i32;16] = [0;16]
+            ramp_block(src,at,false,mut red)
+            if format == 36285 { ramp_block(src,at+8,false,mut green) }
+            for t in 0..16 { out[t] = red[t].to_u32() | (green[t].to_u32()<<8) | 0xff000000 }
+        }
+        37496 | 37497 => {
+            etc_block(src,at+8,false,mut out)
+            let alpha: [i32;16] = [0;16]
+            eac_block(src,at,0,false,mut alpha)
+            for t in 0..16 { out[t] = (out[t]&0xffffff) | (alpha[t].to_u32()<<24) }
+        }
+        _ => etc_block(src,at,format == 37494 || format == 37495,mut out)
+    }
+}
+/// The one- and two-channel formats with more than eight bits or a sign.
+priv fn wide_block(format: u32, src: [u8], at: u64, mut red: [f32;16], mut green: [f32;16]) {
+    let v: [i32;16] = [0;16]
+    for channel in 0u32..2 {
+        let two = format == 36286 || format == 37490 || format == 37491
+        if channel == 1 && !two { for t in 0..16 { green[t] = 0.0 }; return }
+        let start = at+(channel*8).to_u64()
+        let signed = format == 36284 || format == 36286 || format == 37489 || format == 37491
+        let scale: f32 = if format < 37000 { ramp_block(src,start,true,mut v); 127.0 }
+            // SwiftShader keeps an 11-bit channel shifted into 16 bits, and so reads a little under the standard's
+            // fraction.
+            else { eac_block(src,start,11,signed,mut v); if signed { 32767.0/32.0 } else { 65535.0/32.0 } }
+        for t in 0..16 {
+            let value = std.num.max(-1.0,v[t].to_f32()/scale)
+            if channel == 0 { red[t] = value } else { green[t] = value }
+        }
+    }
+}
+priv fn rgb(r: i32, g: i32, b: i32) -> u32 {
+    std.num.max(0i32,std.num.min(255i32,r)).to_u32() | (std.num.max(0i32,std.num.min(255i32,g)).to_u32()<<8) |
+        (std.num.max(0i32,std.num.min(255i32,b)).to_u32()<<16) | 0xff000000
+}
+/// The colour half of a DXT block. `short` allows the three-colour form, whose fourth is black.
+priv fn color_block(src: [u8], at: u64, short: bool, clear: bool, mut out: [u32;16]) {
+    let c0 = src[at].to_u32() | (src[at+1].to_u32()<<8)
+    let c1 = src[at+2].to_u32() | (src[at+3].to_u32()<<8)
+    let a = widen565(c0)
+    let b = widen565(c1)
+    let third: [i32;3] = [0;3]
+    let fourth: [i32;3] = [0;3]
+    let three = short && c0 <= c1
+    for k in 0..3 {
+        third[k] = if three { (a[k]+b[k])/2 } else { (2*a[k]+b[k])/3 }
+        fourth[k] = if three { 0 } else { (a[k]+2*b[k])/3 }
+    }
+    let colors: [u32;4] = [rgb(a[0],a[1],a[2]),rgb(b[0],b[1],b[2]),rgb(third[0],third[1],third[2]),rgb(fourth[0],fourth[1],fourth[2])]
+    if three && clear { colors[3] = 0 }
+    let bits = std.bytes.load_u32_le(src,at+4)
+    for t in 0u32..16 { out[t] = colors[(bits>>(t*2))&3] }
+}
+priv fn widen565(c: u32) -> [i32;3] {
+    let r = (c>>11)&31
+    let g = (c>>5)&63
+    let b = c&31
+    [((r<<3)|(r>>2)).to_i32(),((g<<2)|(g>>4)).to_i32(),((b<<3)|(b>>2)).to_i32()]
+}
+/// An eight-byte block of two ends and sixteen three-bit steps between them: DXT5 alpha and RGTC.
+priv fn ramp_block(src: [u8], at: u64, signed: bool, mut out: [i32;16]) {
+    let a: i32 = if signed { src[at].to_i8().to_i32() } else { src[at].to_i32() }
+    let b: i32 = if signed { src[at+1].to_i8().to_i32() } else { src[at+1].to_i32() }
+    let steps: [i32;8] = [a,b,0,0,0,0,0,0]
+    if a > b {
+        for i in 1i32..7 { steps[(i+1).to_u32()] = ((7-i)*a+i*b)/7 }
+    } else {
+        for i in 1i32..5 { steps[(i+1).to_u32()] = ((5-i)*a+i*b)/5 }
+        steps[6] = if signed { -127 } else { 0 }
+        steps[7] = if signed { 127 } else { 255 }
+    }
+    let bits: u64 = 0
+    for k in 0u64..6 { bits |= src[at+2+k].to_u64()<<(k*8) }
+    for t in 0u32..16 { out[t] = steps[((bits>>(t*3).to_u64())&7).to_u32()] }
+}
+priv const ETC_STEPS: [[i32;2];8] = [[2,8],[5,17],[9,29],[13,42],[18,60],[24,80],[33,106],[47,183]]
+priv const ETC_FAR: [i32;8] = [3,6,11,16,23,32,41,64]
+priv const EAC_STEPS: [[i32;8];16] = [
+    [-3,-6,-9,-15,2,5,8,14],[-3,-7,-10,-13,2,6,9,12],[-2,-5,-8,-13,1,4,7,12],[-2,-4,-6,-13,1,3,5,12],
+    [-3,-6,-8,-12,2,5,7,11],[-3,-7,-9,-11,2,6,8,10],[-4,-7,-8,-11,3,6,7,10],[-3,-5,-8,-11,2,4,7,10],
+    [-2,-6,-8,-10,1,5,7,9],[-2,-5,-8,-10,1,4,7,9],[-2,-4,-8,-10,1,3,7,9],[-2,-5,-7,-10,1,4,6,9],
+    [-3,-4,-7,-10,2,3,6,9],[-1,-2,-3,-10,0,1,2,9],[-4,-6,-8,-9,3,5,7,8],[-3,-5,-7,-9,2,4,6,8]
+]
+/// An EAC block: alpha (`bits` 0) or an 11-bit channel.
+priv fn eac_block(src: [u8], at: u64, bits: u32, signed: bool, mut out: [i32;16]) {
+    let base: i32 = if signed { src[at].to_i8().to_i32() } else { src[at].to_i32() }
+    let mult = (src[at+1]>>4).to_i32()
+    let table = (src[at+1]&15).to_u32()
+    let word: u64 = 0
+    for k in 0u64..6 { word = (word<<8) | src[at+2+k].to_u64() }
+    for i in 0u32..16 {
+        let step = EAC_STEPS[table][((word>>(45-i*3).to_u64())&7).to_u32()]
+        let v: i32 = if bits == 0 { std.num.max(0i32,std.num.min(255i32,base+step*mult)) }
+            else {
+                // As SwiftShader, which adds the 4 to signed channels too and takes a base of -128 as it is.
+                let wide = base*8+4+(if mult == 0 { step } else { step*mult*8 })
+                if signed { std.num.max(-1023i32,std.num.min(1023i32,wide)) } else { std.num.max(0i32,std.num.min(2047i32,wide)) }
+            }
+        // Texels go down the columns.
+        out[(i%4)*4+i/4] = v
+    }
+}
+priv fn extend4(x: u32) -> i32 { (x*17).to_i32() }
+priv fn extend5(x: i32) -> i32 { (x<<3)|(x>>2) }
+priv fn sign3(x: u32) -> i32 { if x >= 4 { x.to_i32()-8 } else { x.to_i32() } }
+/// An ETC1 or ETC2 colour block. With `punch`, the individual mode's bit says whether the block is opaque.
+priv fn etc_block(src: [u8], at: u64, punch: bool, mut out: [u32;16]) {
+    let b0 = src[at].to_u32()
+    let b1 = src[at+1].to_u32()
+    let b2 = src[at+2].to_u32()
+    let b3 = src[at+3].to_u32()
+    let low = (src[at+4].to_u32()<<24) | (src[at+5].to_u32()<<16) | (src[at+6].to_u32()<<8) | src[at+7].to_u32()
+    let marked = (b3>>1)&1 != 0
+    let clear = punch && !marked
+    let one: [i32;3] = [0;3]
+    let two: [i32;3] = [0;3]
+    if !marked && !punch {
+        one = [extend4(b0>>4),extend4(b1>>4),extend4(b2>>4)]
+        two = [extend4(b0&15),extend4(b1&15),extend4(b2&15)]
+    } else {
+        let r = (b0>>3).to_i32()
+        let g = (b1>>3).to_i32()
+        let b = (b2>>3).to_i32()
+        let r2 = r+sign3(b0&7)
+        let g2 = g+sign3(b1&7)
+        let b2b = b+sign3(b2&7)
+        if r2 < 0 || r2 > 31 {
+            let c1 = [extend4((((b0>>3)&3)<<2)|(b0&3)),extend4(b1>>4),extend4(b1&15)]
+            let c2 = [extend4(b2>>4),extend4(b2&15),extend4(b3>>4)]
+            let far = ETC_FAR[(((b3>>2)&3)<<1)|(b3&1)]
+            paint(low,[rgb(c1[0],c1[1],c1[2]),rgb(c2[0]+far,c2[1]+far,c2[2]+far),rgb(c2[0],c2[1],c2[2]),rgb(c2[0]-far,c2[1]-far,c2[2]-far)],clear,mut out)
+            return
+        }
+        if g2 < 0 || g2 > 31 {
+            let c1 = [extend4((b0>>3)&15),extend4(((b0&7)<<1)|((b1>>4)&1)),extend4((b1&8)|((b1&3)<<1)|(b2>>7))]
+            let c2 = [extend4((b2>>3)&15),extend4(((b2&7)<<1)|(b3>>7)),extend4((b3>>3)&15)]
+            let order: u32 = if (c1[0]<<16)+(c1[1]<<8)+c1[2] >= (c2[0]<<16)+(c2[1]<<8)+c2[2] { 1 } else { 0 }
+            let far = ETC_FAR[(b3&4)|((b3&1)<<1)|order]
+            paint(low,[rgb(c1[0]+far,c1[1]+far,c1[2]+far),rgb(c1[0]-far,c1[1]-far,c1[2]-far),rgb(c2[0]+far,c2[1]+far,c2[2]+far),rgb(c2[0]-far,c2[1]-far,c2[2]-far)],clear,mut out)
+            return
+        }
+        if b2b < 0 || b2b > 31 {
+            planar(src,at,mut out)
+            return
+        }
+        one = [extend5(r),extend5(g),extend5(b)]
+        two = [extend5(r2),extend5(g2),extend5(b2b)]
+    }
+    let flip = b3&1 != 0
+    for i in 0u32..16 {
+        let x = i/4
+        let y = i%4
+        let second = if flip { y >= 2 } else { x >= 2 }
+        let table = if second { (b3>>2)&7 } else { b3>>5 }
+        let c = if second { two } else { one }
+        let large = (low>>i)&1
+        let minus = (low>>(16+i))&1 != 0
+        let step = if clear && large == 0 { 0 } else { ETC_STEPS[table][large] }
+        let by = if minus { -step } else { step }
+        out[y*4+x] = if clear && minus && large == 0 { 0 } else { rgb(c[0]+by,c[1]+by,c[2]+by) }
+    }
+}
+/// The T and H modes: each texel is one of four colours.
+priv fn paint(low: u32, colors: [u32;4], clear: bool, mut out: [u32;16]) {
+    for i in 0u32..16 {
+        let n = (((low>>(16+i))&1)<<1) | ((low>>i)&1)
+        out[(i%4)*4+i/4] = if clear && n == 2 { 0 } else { colors[n] }
+    }
+}
+/// The planar mode: colours at three corners, spread between them. Always opaque.
+priv fn planar(src: [u8], at: u64, mut out: [u32;16]) {
+    let b: [u32;8] = [0;8]
+    for k in 0u32..8 { b[k] = src[at+k.to_u64()].to_u32() }
+    let origin: [i32;3] = [
+        six((b[0]>>1)&63)
+        seven(((b[0]&1)<<6)|((b[1]>>1)&63))
+        six(((b[1]&1)<<5)|(((b[2]>>3)&3)<<3)|((b[2]&3)<<1)|(b[3]>>7))
+    ]
+    let right: [i32;3] = [six((((b[3]>>2)&31)<<1)|(b[3]&1)),seven(b[4]>>1),six(((b[4]&1)<<5)|(b[5]>>3))]
+    let down: [i32;3] = [six(((b[5]&7)<<3)|(b[6]>>5)),seven(((b[6]&31)<<2)|(b[7]>>6)),six(b[7]&63)]
+    for y in 0i32..4 {
+        for x in 0i32..4 {
+            let c: [i32;3] = [0;3]
+            for k in 0..3 { c[k] = (x*(right[k]-origin[k])+y*(down[k]-origin[k])+4*origin[k]+2)>>2 }
+            out[(y*4+x).to_u32()] = rgb(c[0],c[1],c[2])
+        }
+    }
+}
+priv fn six(x: u32) -> i32 { ((x<<2)|(x>>4)).to_i32() }
+priv fn seven(x: u32) -> i32 { ((x<<1)|(x>>6)).to_i32() }

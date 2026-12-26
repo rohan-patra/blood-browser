@@ -1,0 +1,10 @@
+// From the WebGL specification. The drawing interfaces are written by hand (webgl_context.blood).
+[Exposed=(Window,Worker)]
+interface WebGLContextEvent : Event {
+  constructor(DOMString type, optional WebGLContextEventInit eventInit = {});
+  readonly attribute DOMString statusMessage;
+};
+
+dictionary WebGLContextEventInit : EventInit {
+  DOMString statusMessage = "";
+};

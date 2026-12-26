@@ -122,7 +122,27 @@ pub fn mark_trees(mut rt: js.Runtime) -> bool {
             if alive.roots.contains(alive.root(rt.host.doc, base.NodeId { ix: i.to_u32() })) { rt.mark_cell(o); new = true }
         }
     }
+    // A canvas keeps its context: `getContext` gives the same one, with its pixels.
+    for i in 0..rt.host.slots.canvas_rendering_context2_d.at.len() {
+        if rt.host.slots.canvas_rendering_context2_d.cls[i] == 0 { continue }
+        let o = rt.host.slots.canvas_rendering_context2_d.obj[i]
+        if mark_context(mut rt, mut alive, o, rt.host.slots.canvas_rendering_context2_d.at[i].node) { new = true }
+    }
+    for i in 0..rt.host.slots.image_bitmap_rendering_context.at.len() {
+        if rt.host.slots.image_bitmap_rendering_context.cls[i] == 0 { continue }
+        let o = rt.host.slots.image_bitmap_rendering_context.obj[i]
+        // An OffscreenCanvas holds its own context.
+        let owner = unwrap(rt, rt.host.slots.image_bitmap_rendering_context.at[i].owner)
+        if mark_context(mut rt, mut alive, o, owner.as_node()) { new = true }
+    }
     new
+}
+
+priv fn mark_context(mut rt: js.Runtime, mut alive: Alive, o: u32, n: base.NodeId) -> bool {
+    if o == NO_OBJ || rt.reached(o) || n.is_none() || n.ix >= rt.host.doc.nodes.len() { return false }
+    if !alive.roots.contains(alive.root(rt.host.doc, n)) { return false }
+    rt.mark_cell(o)
+    true
 }
 
 /// Forget the wrappers that weren't reached, before their cells are given back.

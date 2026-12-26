@@ -16,7 +16,8 @@ The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. 
 | Elementary functions after Sun's fdlibm | `pkg/engine/js/num_math.blood`, `pkg/engine/js/num_cr.blood` | Free to use, with the notice kept in the file ([text](#fdlibm)) |
 | `pow` after Arm's optimized-routines | `pkg/engine/js/num_pow.blood` | MIT, copyright 2018 Arm Limited ([text](#arm-optimized-routines)) |
 | Numeric tables of the AV1 specification | `pkg/avif` | [Notice of the Alliance for Open Media](pkg/avif/NOTICE) |
-| WebGL names | `pkg/engine/web/webgl_names.blood` | Khronos Group, notice in the file |
+| WebGL names and the `WebGLContextEvent` interface, from the Khronos WebGL specifications | `pkg/engine/web/webgl_names.blood`, `tools/idl/webgl.idl` | Khronos Group, notice in `webgl_names.blood` |
+| Numeric tables of the ETC and EAC texture formats, from the Khronos specifications | `pkg/webgl/compressed.blood` | Khronos Group |
 | Encoding tables and named characters of the WHATWG standards | `pkg/html/encoding_tables.blood`, `entities_table.blood` | BSD 3-Clause, copyright WHATWG (Apple, Google, Mozilla, Microsoft) |
 | Head related impulse responses that Chris Rogers averaged for WebKit from IRCAM's LISTEN HRTF database, as Chromium's `Composite.flac` carries them | `pkg/webaudio/hrtf_data.blood` | Public domain ([source](#hrtf-impulse-responses)) |
 | Audio processing after Chromium's source | `pkg/webaudio` | BSD 3-Clause and BSD 2-Clause, copyright The Chromium Authors, Google Inc. and Intel Inc. ([sources, notices and texts](pkg/webaudio/LICENSE-chromium)) |
@@ -24,7 +25,7 @@ The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. 
 | `log10f` after Newlib's `ef_log10.c` (Sun's fdlibm, converted to float by Ian Lance Taylor) and `logf` after Arm's optimized-routines (commit 6798b50) | `pkg/webaudio/math.blood` | [Sun's notice](#newlib-log10f); MIT, copyright 2017-2019 Arm Limited ([text](#arm-optimized-routines)) |
 | The angles of `arc()` and `ellipse()` after Blink's `canvas_path.cc` | `pkg/engine/web/canvas_path.blood` | BSD 2-Clause, copyright Apple Inc. and others ([notices and text](#blink-canvas-paths)) |
 | Gradient dither and angle, blend modes and the text contrast table after Skia | `pkg/raster/shade.blood`, `pkg/raster/blit.blood`, `pkg/paint/text.blood` | BSD 3-Clause, copyright Google Inc. ([text](#skia)) |
-| Interface definitions of the web standards, from web-platform-tests | `tools/idl/*.idl` except `webaudio.idl`, and the bindings generated from them | BSD 3-Clause, copyright web-platform-tests contributors; W3C and WHATWG specification terms |
+| Interface definitions of the web standards, from web-platform-tests | `tools/idl/*.idl` except `webaudio.idl` and `webgl.idl`, and the bindings generated from them | BSD 3-Clause, copyright web-platform-tests contributors; W3C and WHATWG specification terms |
 | Web Audio interface definitions, from Chromium's IDL | `tools/idl/webaudio.idl` and the bindings generated from it | BSD 3-Clause and BSD 2-Clause, copyright Google Inc., Apple Inc. and The Chromium Authors ([files, notices and texts](pkg/webaudio/LICENSE-chromium)) |
 
 The font code is ours. Its fitting and shaping rules follow the behaviour of FreeType and HarfBuzz.

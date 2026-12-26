@@ -66,7 +66,7 @@ priv fn run_leaving(mut p: Page, docs: Vec<u32>, ask: bool) {
 
 /// Frames that scripts took out or replaced hear of it now.
 priv fn tell_leaving(mut p: Page) {
-    if p.host.leaving.is_empty() || p.host.telling { return }
+    if p.host.telling { return }
     p.host.telling = true
     for _i in 0..64 {
         if p.host.leaving.is_empty() { break }
@@ -81,12 +81,15 @@ priv fn tell_leaving(mut p: Page) {
     }
     p.host.leaving.clear()
     p.host.telling = false
+    // After the unload handlers, which may still read their canvases.
+    cv_discard_gone(mut p)
 }
 
 priv fn end_document(mut h: Host, doc: u32) {
     if frame_view(h, doc).icon is .Some(id) { h.io.cancel(id) }
     h.view_at(doc) { v => { v.retired = true; v.refresh = .None } }
     h.scheduler.alarms.retain { a => a.doc != doc }
+    cv_document_gone(mut h, doc)
     stop_workers_of(mut h, doc)
 }
 

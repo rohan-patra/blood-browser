@@ -19,15 +19,21 @@ priv struct Texture {
     base_level: u32 = 0
     max_level: u32 = 1000
     immutable: bool = false
+    /// With a Chrome profile, the levels `texStorage` allocated: the texture is complete by these.
+    kept: u32 = 0
+    /// The level that is sampled first: the base level, clamped to the allocated ones.
+    base: u32 = 0
     /// Levels in a row from the first, each half the last, and how many a whole pyramid has.
     chain: u32 = 0
     whole: u32 = 0
+    /// Deleted, and kept for the framebuffers that still have it attached.
+    deleted: bool = false
 }
 priv struct Textures {
     samplers: Vec<Sampler> = [Sampler {}]
-    sampler: [u32;32] = [0;32]
+    sampler: [u32;64] = [0;64]
     textures: Vec<Texture> = [Texture {}]
-    units: [[u32;4];32] = [[0;4];32]
+    units: [[u32;4];64] = [[0;4];64]
     active: u32 = 0
     /// The extension that lets 32-bit floats be filtered.
     float_linear: bool = false
@@ -38,6 +44,21 @@ priv struct Textures {
     row_length: u32 = 0
     skip_rows: u32 = 0
     skip_pixels: u32 = 0
+    skip_images: u32 = 0
+    image_height: u32 = 0
+    pack_row_length: u32 = 0
+    pack_skip_rows: u32 = 0
+    pack_skip_pixels: u32 = 0
+    /// Compressed formats an extension has turned on, in that order, which is how they are listed.
+    formats: Vec<u32> = []
+    /// The context has no Chrome profile.
+    plain: bool = false
+    /// Chrome's WebGL1, whose depth textures read as gray.
+    gray: bool = false
+    /// The deadline of the call being made, for `late`.
+    until: u64 = 0
+    /// The most the context's `bytes` may come to, for this call.
+    limit: u64 = 0
 }
 priv fn tex_slot(target: u32) -> u32 {
     match target {
@@ -69,7 +90,10 @@ priv fn texel(l: Level, x: u32, y: u32, z: u32) -> [f32;4] {
         if l.format.srgb { return [LINEAR[v&255],LINEAR[(v>>8)&255],LINEAR[(v>>16)&255],a] }
         return [(v&255).to_f32()/255.0,((v>>8)&255).to_f32()/255.0,((v>>16)&255).to_f32()/255.0,a]
     }
-    if l.format.store == 3 { return [if i < l.depth.len() { l.depth[i] } else { 0.0 },0.0,0.0,1.0] }
+    if l.format.store == 3 {
+        let d: f32 = if i < l.depth.len() { l.depth[i] } else { 0.0 }
+        return if l.format.gray { [d,d,d,1.0] } else { [d,0.0,0.0,1.0] }
+    }
     if j+3 >= l.fp.len() { return [0.0,0.0,0.0,1.0] }
     [l.fp[j],l.fp[j+1],l.fp[j+2],l.fp[j+3]]
 }
@@ -90,7 +114,12 @@ priv fn write_texel(mut l: Level, i: u32, color: [f32;4], linear: bool) {
 }
 priv fn wrap_texel(x: i32, extent: u32, wrap: u32) -> u32 {
     let n = extent.to_i32()
-    if wrap == 33071 { return std.num.max(0i32,std.num.min(n-1,x)).to_u32() }
+    // Repeat goes past one test only: this runs for every texel read.
+    if wrap != 10497 {
+        if wrap == 33071 { return std.num.max(0i32,std.num.min(n-1,x)).to_u32() }
+        // Mirrored once about 0, then clamped.
+        if wrap == 34627 { return std.num.min(n-1,if x < 0 { -1-std.num.max(x,-n-1) } else { x }).to_u32() }
+    }
     let i = (x%(n*2)+n*2)%(n*2)
     if i < n { i.to_u32() } else if wrap == 33648 { (n*2-1-i).to_u32() } else { (i-n).to_u32() }
 }
@@ -101,12 +130,13 @@ priv fn blend4(a: [f32;4], b: [f32;4], f: f32) -> [f32;4] {
 }
 
 
-priv fn allocate(mut l: Level, w: u32, h: u32, d: u32, format: Format, mut bytes: u64) -> bool {
-    if w > 8192 || h > 8192 || d > 256 { return false }
+priv fn allocate(mut l: Level, w: u32, h: u32, d: u32, format: Format, mut bytes: u64, plain: bool, limit: u64) -> bool {
+    if plain && (w > 8192 || h > 8192 || d > 256) { return false }
+    if w > MAX_CUBE || h > MAX_CUBE || d > MAX_3D { return false }
     let n = w.to_u64()*h.to_u64()*d.to_u64()
     let need = n*(match format.store { 0 => 4u64, 3 => if format.stencil { 5u64 } else { 4u64 }, _ => 16u64 })
     let used = bytes-level_bytes(l)
-    if used+need > 134217728 { return false }
+    if used+need > limit { return false }
     bytes = used+need
     l = Level { w,h,d,format }
     if format.store == 3 {
@@ -121,18 +151,22 @@ priv fn allocate(mut l: Level, w: u32, h: u32, d: u32, format: Format, mut bytes
     }
     true
 }
+/// The last level Chrome takes: its sizes are 8192, 16384 for cube faces and 2048 for volumes.
+priv fn deepest(target: u32) -> u32 {
+    match target { 32879 => 11, 3553 | 35866 => 13, _ => 14 }
+}
 priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u32 {
     let sub = name.starts_with("texSub")
     let three = name.ends_with("3D")
     let u = a.u
     let level = u[1]
-    if level > 13 { return 1281 }
+    if level > (if st.plain { 13u32 } else { deepest(u[0]) }) { return 1281 }
     let key = level_key(u[0],level)
     let off: u32 = if sub { if three { 5 } else { 4 } } else { 3 }
     let w = u[off]
     let h = u[off+1]
     let d: u32 = if three { u[off+2] } else { 1 }
-    if w > 8192 || h > 8192 || d > 256 { return 1281 }
+    if !fits(u[0],w,h,d) || (st.plain && (w > 8192 || h > 8192 || d > 256)) { return 1281 }
     let x: u32 = if sub { u[2] } else { 0 }
     let y: u32 = if sub { u[3] } else { 0 }
     let z: u32 = if sub && three { u[4] } else { 0 }
@@ -145,22 +179,36 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
     let stride: u32 = if a.source { 4 } else if packed(kind) != 0 { packed(kind) } else { size*n }
     if n == 0 || stride == 0 { return 1280 }
     let alignment: u64 = if a.source { 1 } else { st.unpack.to_u64() }
-    let row = if !a.source && st.row_length != 0 { st.row_length } else { w }
-    if row > 65536 || st.skip_rows > 65536 || st.skip_pixels > 65536 { return 1281 }
+    // A page's source, `count` wide, is placed by the skips and image height too. A `copyTex` staging buffer isn't.
+    let placed = !a.source || a.count != 0
+    let row = if a.source && placed { a.count } else if !a.source && st.row_length != 0 { st.row_length } else { w }
+    let high = if placed && three && st.image_height != 0 { st.image_height } else { h }
+    let images = if !a.source && three { st.skip_images } else { 0 }
+    if row > 65536 || high > 65536 || images > 65536 || st.skip_rows > 65536 || st.skip_pixels > 65536 { return 1281 }
     let pitch = (row.to_u64()*stride.to_u64()+alignment-1)/alignment*alignment
-    let start: u64 = if a.source { 0 } else { st.skip_rows.to_u64()*pitch+st.skip_pixels.to_u64()*stride.to_u64() }
-    if !a.storage && w != 0 && h != 0 && d != 0 && start+pitch*(h*d-1).to_u64()+(w*stride).to_u64() > a.bytes.len() { return 1282 }
+    let start: u64 = if !placed { 0 } else {
+        (images.to_u64()*high.to_u64()+st.skip_rows.to_u64())*pitch+st.skip_pixels.to_u64()*stride.to_u64()
+    }
+    if !a.storage && w != 0 && h != 0 && d != 0 {
+        if placed && (st.skip_pixels+w > row || (!a.source && three && st.skip_rows+h > high)) { return 1282 }
+        if start+pitch*(high.to_u64()*(d-1).to_u64()+(h-1).to_u64())+(w*stride).to_u64() > a.bytes.len() { return 1282 }
+    }
     if sub {
         if key >= st.textures[i].levels.len() { return 1282 }
         let l: view Level = st.textures[i].levels[key]
         if x > l.w || y > l.h || z > l.d || x+w > l.w || y+h > l.h || z+d > l.d { return 1281 }
+        if l.format.compressed != 0 { return 1282 }
     } else {
         if st.textures[i].immutable { return 1282 }
+        // Chrome's WebGL2 takes depth textures by their sized formats only.
+        if !st.plain && !st.gray && (u[2] == 6402 || u[2] == 34041) { return 1281 }
         while key >= st.textures[i].levels.len() { st.textures[i].levels.push(Level {}) }
+        if st.formats.contains(u[2]) { return 1282 }
         let .Some(format) = format_of(u[2],kind) else { return 1280 }
+        if st.gray && format.store == 3 { format.gray = true }
         // Integers go with integers and depth with depth.
         if (format.store == 4) != (fmt is 36244 | 33320 | 36248 | 36249) || (format.store == 3) != (fmt == 6402 || fmt == 34041) { return 1282 }
-        if !allocate(mut st.textures[i].levels[key],w,h,d,format,mut bytes) { return 1285 }
+        if !allocate(mut st.textures[i].levels[key],w,h,d,format,mut bytes,st.plain,st.limit) { return 1285 }
     }
     if a.storage || w == 0 || h == 0 || d == 0 { return 0 }
     let width = st.textures[i].levels[key].w
@@ -169,8 +217,11 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
     let plain_bytes = kept.store == 0 && kept.channels == 4 && fmt == 6408 && kind == 5121 && (!st.premul || a.bitmap)
     for layer in 0u32..d {
         for j in 0u32..h {
-            let fy = if st.flip && !a.bitmap { h-1-j } else { j }
-            let at = start+(layer*h+fy).to_u64()*pitch
+            if late(st.until) { return 0 }
+            let flip = st.flip && !a.bitmap
+            // A page's source is flipped as a whole, before the part of it is taken.
+            let at = if flip && a.source { a.bytes.len()-pitch*(st.skip_rows+layer*high+j+1).to_u64()+(st.skip_pixels*stride).to_u64() }
+                else { start+(layer*high+if flip { h-1-j } else { j }).to_u64()*pitch }
             if plain_bytes {
                 let to = (((z+layer)*height+y+j)*width+x).to_u64()*4
                 let n = w.to_u64()*4
@@ -204,7 +255,7 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
 }
 
 
-priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32) -> u32 {
+priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32, plain: bool, limit: u64, until: u64) -> u32 {
     let faces: u32 = if t.target == 34067 { 6 } else { 1 }
     for face in 0u32..faces {
         if face >= t.levels.len() || t.levels[face].w == 0 || t.levels[face].h == 0 || t.levels[face].d == 0 { return 1282 }
@@ -220,10 +271,11 @@ priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32) -> u32 {
             let nh = std.num.max(1u32,h/2)
             let nd = if volume { std.num.max(1u32,d/2) } else { d }
             let out = Level {}
-            if !allocate(mut out,nw,nh,nd,t.levels[prev].format,mut bytes) { return 1285 }
+            if !allocate(mut out,nw,nh,nd,t.levels[prev].format,mut bytes,plain,limit) { return 1285 }
             if !storage {
                 for z in 0u32..nd {
                     for y in 0u32..nh {
+                        if late(until) { return 0 }
                         for x in 0u32..nw {
                             let uv = [(x.to_f32()+0.5)/nw.to_f32(),(y.to_f32()+0.5)/nh.to_f32(),
                                 if volume { (z.to_f32()+0.5)/nd.to_f32() } else { z.to_f32() }]
@@ -243,6 +295,10 @@ priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32) -> u32 {
 
 priv fn pixel_store(mut g: Context, key: u32, x: u32) -> Reply {
     if (key == 3317 || key == 3333) && x != 1 && x != 2 && x != 4 && x != 8 { return error(mut g,1281) }
+    if key is 3314 | 3315 | 3316 | 3330 | 3331 | 3332 | 32877 | 32878 {
+        if !g.settings.two { return error(mut g,1280) }
+        if x > 0x7fffffff { return error(mut g,1281) }
+    }
     match key {
         3317 => g.tex.unpack = x
         3333 => g.tex.pack = x
@@ -251,7 +307,12 @@ priv fn pixel_store(mut g: Context, key: u32, x: u32) -> Reply {
         3316 => g.tex.skip_pixels = x
         37440 => g.tex.flip = x != 0
         37441 => g.tex.premul = x != 0
-        37443 | 32877 | 32878 => {}
+        3330 => g.tex.pack_row_length = x
+        3331 => g.tex.pack_skip_rows = x
+        3332 => g.tex.pack_skip_pixels = x
+        32877 => g.tex.skip_images = x
+        32878 => g.tex.image_height = x
+        37443 => {}
         _ => return error(mut g,1280)
     }
     .Void
@@ -267,9 +328,13 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
     if name == "deleteTexture" {
         let i = a.id[0]
         if i != 0 && i < g.tex.textures.len() {
-            g.bytes -= texture_bytes(g.tex.textures[i])
-            g.tex.textures[i] = Texture {}
-            for unit in 0..32 {
+            if g.settings.chrome && detach_deleted(mut g,TEXTURE,i) {
+                g.tex.textures[i].deleted = true
+            } else {
+                g.bytes -= texture_bytes(g.tex.textures[i])
+                g.tex.textures[i] = Texture {}
+            }
+            for unit in 0..64 {
                 for slot in 0..4 {
                     if g.tex.units[unit][slot] == i { g.tex.units[unit][slot] = 0 }
                 }
@@ -279,7 +344,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
     }
     if name == "pixelStorei" { return pixel_store(mut g,k,u[1]) }
     if name == "activeTexture" {
-        if k < 33984 || k >= 34016 { return error(mut g,1280) }
+        if k < 33984 || k >= 33984+unit_count(g.settings.chrome) { return error(mut g,1280) }
         g.tex.active = k-33984
         return .Void
     }
@@ -302,33 +367,49 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
     let i = g.tex.units[unit][slot]
     if i == 0 { return error(mut g,1282) }
     if name == "texImage2D" || name == "texSubImage2D" || name == "texImage3D" || name == "texSubImage3D" {
+        let refused: u32 = if g.settings.chrome { srgb_refused(g,name,u,i) } else { 0 }
+        // WebGL1 halves only power-of-two sizes.
+        if g.settings.chrome && !g.settings.two && name == "texImage2D" && u[1] > 0 &&
+            ((u[3] > 0 && (u[3] & (u[3]-1)) != 0) || (u[4] > 0 && (u[4] & (u[4]-1)) != 0)) { return error(mut g,1281) }
+        if refused != 0 { return error(mut g,refused) }
         let code = image(mut g.tex,i,name,a,mut g.bytes)
         if code != 0 { return error(mut g,code) }
     } else if name == "texStorage2D" || name == "texStorage3D" {
-        if u[1] == 0 || u[1] > 14 || u[3] == 0 || u[4] == 0 { return error(mut g,1281) }
+        if u[1] == 0 || u[1] > (if g.tex.plain { 14u32 } else { 15 }) || u[3] == 0 || u[4] == 0 { return error(mut g,1281) }
         if g.tex.textures[i].immutable { return error(mut g,1282) }
         let d: u32 = if name == "texStorage2D" { 1 } else { u[5] }
-        let .Some(format) = format_of(u[2],0) else { return error(mut g,1280) }
+        if !g.tex.plain && !fits(k,u[3],u[4],d) { return error(mut g,1281) }
+        if !g.tex.plain && (u[2] == 6402 || u[2] == 34041) { return error(mut g,1280) }
+        let squashed = g.tex.formats.contains(u[2])
+        // ETC1 has no arrays.
+        if squashed && (k == 32879 || (u[2] == 36196 && name == "texStorage3D" && !g.tex.plain) || (block_aligned(u[2]) && (u[3]%4 != 0 || u[4]%4 != 0))) { return error(mut g,1282) }
+        let .Some(format) = (if squashed { Option.Some(compressed_format(u[2])) } else { format_of(u[2],0) }) else { return error(mut g,1280) }
         let faces: u32 = if k == 34067 { 6 } else { 1 }
         for j in 0u32..faces {
             if g.tex.textures[i].levels.len() <= j { g.tex.textures[i].levels.push(Level {}) }
-            if !allocate(mut g.tex.textures[i].levels[j],u[3],u[4],d,format,mut g.bytes) { return error(mut g,1285) }
+            if !allocate(mut g.tex.textures[i].levels[j],u[3],u[4],d,format,mut g.bytes,g.tex.plain,g.tex.limit) { return error(mut g,1285) }
         }
-        let code = mip(mut g.tex.textures[i],mut g.bytes,true,u[1])
+        let code = mip(mut g.tex.textures[i],mut g.bytes,true,u[1],g.tex.plain,g.tex.limit,g.deadline_ns)
         if code != 0 { return error(mut g,code) }
         g.tex.textures[i].immutable = true
+        if !g.tex.plain { g.tex.textures[i].kept = u[1] }
     } else if name == "generateMipmap" {
-        if !g.tex.textures[i].levels.is_empty() && g.tex.textures[i].levels[0].format.store >= 3 { return error(mut g,1282) }
-        let code = mip(mut g.tex.textures[i],mut g.bytes,false,14)
+        if !g.tex.textures[i].levels.is_empty() {
+            let f = g.tex.textures[i].levels[0].format
+            let srgb = g.settings.chrome && f.srgb && (!g.settings.two || f.channels < 4)
+            if f.store >= 3 || f.compressed != 0 || srgb { return error(mut g,1282) }
+        }
+        let code = mip(mut g.tex.textures[i],mut g.bytes,false,14,g.tex.plain,g.tex.limit,g.deadline_ns)
         if code != 0 { return error(mut g,code) }
+    } else if u[1] == 0x84fe && !g.settings.chrome {
+        if name == "getTexParameter" { return .Float(1.0) }
     } else if name == "getTexParameter" {
         let t: view Texture = g.tex.textures[i]
         match u[1] {
             33084 => return .Int(t.base_level.to_i32())
             33085 => return .Int(t.max_level.to_i32())
             0x912f => return .Bool(t.immutable)
-            0x82df => return .Int(if t.immutable { t.chain.to_i32() } else { 0 })
-            0x84fe => return .Float(1.0)
+            0x82df => return .Int(if t.kept > 0 { t.kept.to_i32() } else if t.immutable { t.chain.to_i32() } else { 0 })
             _ => {}
         }
         return parameter_of(mut g,t.with,u[1])
@@ -336,10 +417,9 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
         match u[1] {
             33084 => g.tex.textures[i].base_level = std.num.min(u[2],1000)
             33085 => g.tex.textures[i].max_level = u[2]
-            0x84fe => {}
             _ => {
                 let s = g.tex.textures[i].with
-                let code = set_parameter(mut s,u[1],u[2],a.f[2])
+                let code = set_parameter(mut s,u[1],u[2],a.f[2],g.extra)
                 if code != 0 { return error(mut g,code) }
                 g.tex.textures[i].with = s
             }
@@ -353,7 +433,8 @@ priv fn measure(mut t: Texture) {
     t.chain = 0
     t.whole = 0
     let faces: u32 = if t.target == 34067 { 6 } else { 1 }
-    let first = t.base_level*faces
+    t.base = if t.kept > 0 { std.num.min(t.base_level,t.kept-1) } else { t.base_level }
+    let first = t.base*faces
     if first+faces > t.levels.len() { return }
     let w = t.levels[first].w
     let h = t.levels[first].h
@@ -362,7 +443,8 @@ priv fn measure(mut t: Texture) {
     let format = t.levels[first].format
     let size = std.num.max(w,std.num.max(h,if t.target == 32879 { d } else { 1 }))
     while size > 0 { t.whole += 1; size >>= 1 }
-    if t.max_level >= t.base_level { t.whole = std.num.min(t.whole,t.max_level-t.base_level+1) }
+    if t.max_level >= t.base { t.whole = std.num.min(t.whole,t.max_level-t.base+1) }
+    if t.kept > 0 { t.whole = if t.max_level < t.base { 1u32 } else { std.num.min(t.whole,t.kept-t.base) } }
     while t.chain < t.whole {
         for f in 0u32..faces {
             let at = first+t.chain*faces+f

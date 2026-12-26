@@ -9,8 +9,9 @@ priv struct Vertex {
     z: f32 = 0.0
     w: f32 = 1.0
     size: f32 = 1.0
-    v: [f32;64] = [0.0;64]
+    v: [f32;124] = [0.0;124]
 }
+priv const MAX_POINT: f32 = 1023.0
 priv fn component_size(kind: u32) -> u32 {
     match kind {
         5120 | 5121 => 1
@@ -111,8 +112,9 @@ priv fn screen(v: Vertex, s: State) -> Vertex {
     let t = v
     t.w = 1.0/v.w
     t.x = s.viewport[0].to_f32()+(v.x*t.w+1.0)*0.5*s.viewport[2].to_f32()
-    t.y = s.viewport[1].to_f32()+(v.y*t.w+1.0)*0.5*s.viewport[3].to_f32()
-    t.z = s.near+(v.z*t.w+1.0)*0.5*(s.far-s.near)
+    let y = v.y*t.w
+    t.y = s.viewport[1].to_f32()+((if s.upper_left { -y } else { y })+1.0)*0.5*s.viewport[3].to_f32()
+    t.z = if s.zero_depth { s.near+v.z*t.w*(s.far-s.near) } else { s.near+(v.z*t.w+1.0)*0.5*(s.far-s.near) }
     t
 }
 priv fn edge(a: Vertex, b: Vertex, x: simd<f32,4>, y: simd<f32,4>) -> simd<f32,4> {
@@ -127,7 +129,7 @@ priv fn high(x: f32, y: f32, z: f32) -> i32 { std.num.max(x,std.num.max(y,z)).ce
 priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, v1: Vertex, v2: Vertex, tex: Textures, mut fuel: i64) -> bool {
     let det = (v1.x-a.x)*(v2.y-a.y)-(v1.y-a.y)*(v2.x-a.x)
     if det == 0.0 || !det.is_finite() { return true }
-    let front = (det > 0.0) == s.ccw
+    let front = (det > 0.0) == (s.ccw != s.upper_left)
     if s.cull && (s.face == 1032 || front == (s.face == 1028)) { return true }
     let b = if det > 0.0 { v1 } else { v2 }
     let c = if det > 0.0 { v2 } else { v1 }
@@ -141,12 +143,15 @@ priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex,
     let ab = inclusive(a,b)
     let bc = inclusive(b,c)
     let ca = inclusive(c,a)
-    let slope = if s.offset {
+    // Chrome's renderer only offsets the depth that is tested, which also shows in `gl_FragCoord`.
+    let slope = if s.offset && (s.depth || s.plain) {
         let dx = ((b.z-a.z)*(c.y-a.y)-(c.z-a.z)*(b.y-a.y)).abs()
         let dy = ((c.z-a.z)*(b.x-a.x)-(b.z-a.z)*(c.x-a.x)).abs()
-        s.factor*std.num.max(dx,dy)/det.abs()+s.units/16777215.0
+        let o = s.factor*std.num.max(dx,dy)/det.abs()+s.units/16777215.0
+        if s.offset_limit > 0.0 { std.num.min(o,s.offset_limit) } else if s.offset_limit < 0.0 { std.num.max(o,s.offset_limit) } else { o }
     } else { 0.0 }
     m.r[14] = splat(if front { 1.0 } else { 0.0 })
+    if t.multi > 1 { return triangle_samples(mut t,s,p,mut m,a,b,c,tex,mut fuel,front,slope) }
     let tile_x = (left & ~1).to_u32()
     let tile_y = (bottom & ~1).to_u32()
     let dx = std.simd.f32x4.from_array([0.5,1.5,0.5,1.5])
@@ -181,29 +186,7 @@ priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex,
                     fuel -= 4
                     if fuel < 0 { return false }
                     if mask != 0 {
-                        let z = (ea*splat(a.z)+eb*splat(b.z)+ec*splat(c.z))*inv+splat(slope)
-                        let u = ea*splat(a.w)
-                        let v = eb*splat(b.w)
-                        let w = ec*splat(c.w)
-                        let d = u+v+w
-                        m.r[6] = x
-                        m.r[7] = y
-                        m.r[8] = z
-                        m.r[17] = z
-                        m.r[9] = d*inv
-                        m.r[10] = splat(0.0)
-                        if s.point[2] > 0.0 {
-                            m.r[15] = (x-splat(s.point[0]))*splat(s.point[2])
-                            m.r[16] = splat(1.0)-(y-splat(s.point[1]))*splat(s.point[2])
-                        }
-                        for item in p.vary {
-                            if item.flat { continue }
-                            for k in 0u32..item.n*item.count {
-                                let l = item.loc+k
-                                m.r[item.fs+k] = (u*splat(a.v[l])+v*splat(b.v[l])+w*splat(c.v[l]))/d
-                            }
-                        }
-                        if !run(mut m,p.fragment,tex,mut fuel) { return false }
+                        if !shade(mut m,s,p,tex,mut fuel,a,b,c,ea,eb,ec,x,y,inv,slope) { return false }
                         let out = p.fragment.output
                         let rz = m.r[17].to_array()
                         let kill = m.r[10].to_array()
@@ -214,7 +197,9 @@ priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex,
                         for j in 0u32..4 {
                             if (mask & (1 << j)) == 0 || kill[j] != 0.0 { continue }
                             let at = (iy+j/2)*t.w+ix+j%2
-                            pixel(mut t,s,at,clamp(rz[j]),front,[red[j],green[j],blue[j],alpha[j]])
+                            if pixel(mut t,s,at,held(s,rz[j]),front,[red[j],green[j],blue[j],alpha[j]]) && !t.more.is_empty() {
+                                planes(mut t,s,p,m,at,j)
+                            }
                         }
                     }
                     ix += 2
@@ -227,6 +212,44 @@ priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex,
     }
     true
 }
+/// Interpolates for the four pixels of a quad and runs the fragment shader on them.
+@inline(always)
+priv fn shade(mut m: Machine, s: State, p: Program, tex: Textures, mut fuel: i64, a: Vertex, b: Vertex, c: Vertex,
+    ea: simd<f32,4>, eb: simd<f32,4>, ec: simd<f32,4>, x: simd<f32,4>, y: simd<f32,4>, inv: simd<f32,4>, slope: f32) -> bool {
+    let z = (ea*splat(a.z)+eb*splat(b.z)+ec*splat(c.z))*inv+splat(slope)
+    let u = ea*splat(a.w)
+    let v = eb*splat(b.w)
+    let w = ec*splat(c.w)
+    let d = u+v+w
+    m.r[6] = x
+    m.r[7] = y
+    m.r[8] = z
+    m.r[17] = z
+    m.r[9] = d*inv
+    m.r[10] = splat(0.0)
+    if s.point[2] > 0.0 {
+        m.r[15] = (x-splat(s.point[0]))*splat(s.point[2])
+        m.r[16] = splat(1.0)-(y-splat(s.point[1]))*splat(s.point[2])
+    }
+    for item in p.vary {
+        if item.flat { continue }
+        for k in 0u32..item.n*item.count {
+            let l = item.loc+k
+            m.r[item.fs+k] = (u*splat(a.v[l])+v*splat(b.v[l])+w*splat(c.v[l]))/d
+        }
+    }
+    run(mut m,p.fragment,tex,mut fuel)
+}
+/// The other draw buffers, for a sample that passed.
+priv fn planes(mut t: Target, s: State, p: Program, m: Machine, at: u32, lane: u32) {
+    for i in 0..t.more.len() {
+        let out = p.fragment.outs[t.more[i].location]
+        if out == 0 { continue }
+        let i2 = lane.to_u64()
+        let rgba = [m.r[out].to_array()[i2],m.r[out+1].to_array()[i2],m.r[out+2].to_array()[i2],m.r[out+3].to_array()[i2]]
+        write_color(mut t.more[i].color,mut t.more[i].fp,t.more[i].format,false,s,at*4,rgba)
+    }
+}
 priv fn distance(v: Vertex, plane: u32) -> f32 {
     match plane {
         0 => v.w+v.x
@@ -237,6 +260,9 @@ priv fn distance(v: Vertex, plane: u32) -> f32 {
         _ => v.w-v.z
     }
 }
+priv fn inside(v: Vertex) -> bool {
+    v.w+v.x >= 0.0 && v.w-v.x >= 0.0 && v.w+v.y >= 0.0 && v.w-v.y >= 0.0 && v.w+v.z >= 0.0 && v.w-v.z >= 0.0
+}
 priv fn lerp(a: Vertex, b: Vertex, t: f32, n: u32) -> Vertex {
     let u = 1.0-t
     let v = Vertex { x:a.x*u+b.x*t,y:a.y*u+b.y*t,z:a.z*u+b.z*t,w:a.w*u+b.w*t }
@@ -245,6 +271,10 @@ priv fn lerp(a: Vertex, b: Vertex, t: f32, n: u32) -> Vertex {
 }
 priv fn clipped(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, b: Vertex, c: Vertex, tex: Textures, mut fuel: i64) -> bool {
     flatten(mut m,p,c)
+    // Nothing to cut off, which is the usual case.
+    if uncut(a,b,c,s) {
+        return triangle(mut t,s,p,mut m,screen(a,s),screen(b,s),screen(c,s),tex,mut fuel)
+    }
     let input = [Vertex {};12]
     let output = [Vertex {};12]
     input[0] = a
@@ -254,10 +284,10 @@ priv fn clipped(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, 
     for plane in 0u32..6 {
         let k: u32 = 0
         let last = input[n-1]
-        let d = distance(last,plane)
+        let d = plane_distance(last,plane,s)
         for i in 0u32..n {
             let v = input[i]
-            let e = distance(v,plane)
+            let e = plane_distance(v,plane,s)
             if (e >= 0.0) != (d >= 0.0) {
                 if k >= 12 { return true }
                 output[k] = lerp(last,v,d/(d-e),p.components)
@@ -283,10 +313,11 @@ priv fn clipped(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, 
 }
 priv fn draw(mut t: Target, s: State, p: Program, src: Source, buffers: [Buffer], tex: Textures, mut output: Stream, mut fuel: i64) -> u32 {
     if !p.linked || p.vertex.seed.len() < 21 || p.fragment.seed.len() < 21 { return 1282 }
-    if !t.color.is_empty() || !t.fp.is_empty() {
+    if s.plain {
         // Integers for an integer target, floats for others.
-        if (if t.format.store == 4 { t.format.kind } else { FLOAT }) != p.fragment.output_kind && !s.discard { return 1282 }
-    }
+        if (!t.color.is_empty() || !t.fp.is_empty()) && !s.discard &&
+            (if t.format.store == 4 { t.format.kind } else { FLOAT }) != p.fragment.output_kind { return 1282 }
+    } else if !s.discard && !outputs_fit(t,s,p) { return 1282 }
     if src.mode > 6 { return 1280 }
     if src.count == 0 || src.instances == 0 { return 0 }
     if src.count.to_u64()*src.instances.to_u64() > 4000000 { return 1285 }
@@ -301,7 +332,7 @@ priv fn draw(mut t: Target, s: State, p: Program, src: Source, buffers: [Buffer]
     fm.r[20] = vm.r[20]
     let a = Vertex {}
     let b = Vertex {}
-    if !s.discard { t.dirty = true }
+    if !s.discard && t.stale { t.dirty = true }
     for instance in 0u32..src.instances {
         for j in 0u32..src.count {
             if j%256 == 0 && s.until != 0 && std.perf.now_ns() >= s.until { return 1285 }
@@ -343,6 +374,20 @@ priv fn draw(mut t: Target, s: State, p: Program, src: Source, buffers: [Buffer]
 }
 
 
+/// Every draw buffer that would be written has an output of its family: integers for an integer target,
+/// floats for others.
+priv fn outputs_fit(t: Target, s: State, p: Program) -> bool {
+    let written = s.rgba[0] || s.rgba[1] || s.rgba[2] || s.rgba[3]
+    if !t.skip && (!t.color.is_empty() || !t.fp.is_empty()) && !output_fits(p.fragment,0,t.format,written) { return false }
+    for i in 0..t.more.len() {
+        if !output_fits(p.fragment,t.more[i].location,t.more[i].format,written) { return false }
+    }
+    true
+}
+priv fn output_fits(f: Stage, location: u32, format: Format, written: bool) -> bool {
+    if f.outs[location] == 0 { return !written }
+    (if format.store == 4 { format.kind } else { FLOAT }) == f.out_kinds[location]
+}
 /// Varyings that aren't interpolated come from the last vertex.
 priv fn flatten(mut m: Machine, p: Program, last: Vertex) {
     for item in p.vary {
@@ -358,8 +403,8 @@ priv fn segment(mut t: Target, state: State, p: Program, mut m: Machine, first: 
     let b = last
     flatten(mut m,p,last)
     for plane in 0u32..6 {
-        let u = distance(a,plane)
-        let v = distance(b,plane)
+        let u = plane_distance(a,plane,state)
+        let v = plane_distance(b,plane,state)
         if u < 0.0 && v < 0.0 { return true }
         if u < 0.0 { a = lerp(a,b,u/(u-v),p.components) }
         else if v < 0.0 { b = lerp(a,b,u/(u-v),p.components) }
@@ -370,10 +415,12 @@ priv fn segment(mut t: Target, state: State, p: Program, mut m: Machine, first: 
     s.ccw = true
     a = screen(a,s)
     b = screen(b,s)
+    // The two triangles below are made in window space, which faces the front.
+    s.upper_left = false
     let c = b
     let d = a
     if point {
-        let size = std.num.max(1.0,std.num.min(a.size,64.0))
+        let size = std.num.max(1.0,std.num.min(a.size,if s.plain { 64.0 } else { MAX_POINT }))
         let half = size*0.5
         a.x -= half
         a.y -= half

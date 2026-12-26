@@ -16,11 +16,29 @@ priv struct Frame {
     color: Attachment = Attachment {}
     depth: Attachment = Attachment {}
     stencil: Attachment = Attachment {}
+    /// DEPTH_STENCIL_ATTACHMENT, a point of its own in Chrome's WebGL1. Elsewhere it sets the two above.
+    both: Attachment = Attachment {}
+    /// Colour attachments 1 and up.
+    more: [Attachment;5] = [Attachment {};5]
+    /// Draw buffers that are written: bit `i` for COLOR_ATTACHMENTi.
+    draws: u32 = 1
+    /// The colour attachment that is read, or NO_READ.
+    read: u32 = 0
 }
+/// The frame with a DEPTH_STENCIL attachment where drawing looks for it.
+priv fn framed(f: Frame) -> Frame {
+    let r = f
+    if f.both.id != 0 { r.depth = f.both; r.stencil = f.both }
+    r
+}
+priv const DRAW_BUFFERS: u32 = 6
+priv const NO_READ: u32 = 255
 priv struct Renderbuffer {
     format: u32 = 32854
     samples: u32 = 0
     target: Target = Target {}
+    /// Deleted, and kept for the framebuffers that still have it attached.
+    deleted: bool = false
 }
 priv struct Frames {
     fb: Vec<Frame> = [Frame {}]
@@ -28,9 +46,62 @@ priv struct Frames {
     render: u32 = 0
     read: u32 = 0
     draw: u32 = 0
+    /// The default framebuffer's draw and read buffer: BACK, or NONE when false.
+    back_draw: bool = true
+    back_read: bool = true
 }
 priv fn rb_size(r: Renderbuffer) -> u64 {
     r.target.color.len()+4*(r.target.fp.len()+r.target.depth.len())+r.target.stencil.len()
+}
+/// Without `both`, WebGL1's depth-stencil point: whoever draws has `framed` it first.
+priv fn attachments_of(f: Frame) -> [Attachment;8] {
+    [f.color,f.depth,f.stencil,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4]]
+}
+/// Whether any framebuffer has this image attached.
+priv fn held_by_framebuffer(g: Context, kind: u32, id: u32) -> bool {
+    for i in 1..g.frames.fb.len() {
+        let attached = attachments_of(g.frames.fb[i])
+        for j in 0u32..9 {
+            let a = if j == 8 { g.frames.fb[i].both } else { attached[j] }
+            if a.kind == kind && a.id == id { return true }
+        }
+    }
+    false
+}
+priv fn detach(mut f: Frame, kind: u32, id: u32) {
+    if f.color.kind == kind && f.color.id == id { f.color = Attachment {} }
+    if f.depth.kind == kind && f.depth.id == id { f.depth = Attachment {} }
+    if f.stencil.kind == kind && f.stencil.id == id { f.stencil = Attachment {} }
+    if f.both.kind == kind && f.both.id == id { f.both = Attachment {} }
+    for j in 0u32..5 {
+        if f.more[j].kind == kind && f.more[j].id == id { f.more[j] = Attachment {} }
+    }
+}
+/// As Chrome, deleting an image takes it from the bound framebuffers. Gives whether another one still
+/// holds it, which keeps it alive.
+priv fn detach_deleted(mut g: Context, kind: u32, id: u32) -> bool {
+    let draw = g.frames.draw
+    let read = g.frames.read
+    if draw != 0 { detach(mut g.frames.fb[draw],kind,id) }
+    if read != 0 { detach(mut g.frames.fb[read],kind,id) }
+    held_by_framebuffer(g,kind,id)
+}
+/// Frees the deleted images that a framebuffer had and that no other one holds.
+priv fn release_unheld(mut g: Context, had: Frame) {
+    let attached = attachments_of(had)
+    for j in 0u32..9 {
+        let a = if j == 8 { had.both } else { attached[j] }
+        if a.id == 0 { continue }
+        if a.kind == TEXTURE && a.id < g.tex.textures.len() && g.tex.textures[a.id].deleted &&
+            !held_by_framebuffer(g,a.kind,a.id) {
+            g.bytes -= texture_bytes(g.tex.textures[a.id])
+            g.tex.textures[a.id] = Texture {}
+        } else if a.kind == RENDERBUFFER && a.id < g.frames.rb.len() && g.frames.rb[a.id].deleted &&
+            !held_by_framebuffer(g,a.kind,a.id) {
+            g.bytes -= rb_size(g.frames.rb[a.id])
+            g.frames.rb[a.id] = Renderbuffer {}
+        }
+    }
 }
 priv fn rb_storage(mut g: Context, a: Args, multi: bool) -> Reply {
     let i = g.frames.render
@@ -41,16 +112,28 @@ priv fn rb_storage(mut g: Context, a: Args, multi: bool) -> Reply {
     let w = a.u[at+1]
     let h = a.u[at+2]
     let samples: u32 = if multi { a.u[1] } else { 0 }
-    if w > 8192 || h > 8192 || samples > 4 { return error(mut g,1281) }
+    let chrome = g.settings.chrome
+    if w > 8192 || h > 8192 || (!chrome && samples > 4) { return error(mut g,1281) }
+    if samples > 4 { return error(mut g,1282) }
+    // Without a Chrome profile the count is only remembered.
+    let per: u32 = if chrome && samples > 0 { 4 } else { 1 }
     let used = g.bytes-rb_size(g.frames.rb[i])
     let n = w.to_u64()*h.to_u64()
+    // Sized formats only: SRGB8 isn't drawn on, and SRGB8_ALPHA8 in WebGL 1 is EXT_sRGB's.
+    let unfit = format is 6402 | 6403 | 6406 | 6407 | 6408 | 6409 | 6410 | 32993 | 33319 | 35904 | 35905 | 35906 ||
+        (format == 35907 && !g.settings.two && (g.extra & SRGB_UNSIZED) == 0) ||
+        // Signed normalised, three-channel integers and floats, and the shared exponent can't be drawn on.
+        format is 36756 | 36757 | 36758 | 36759 | 34837 | 34843 | 35901 | 36239 | 36233 | 36227 | 36221 | 36215 | 36209
+    if chrome && unfit { return error(mut g,1280) }
     let kept = if format == 36168 { Format { store:3,channels:0,stencil:true } } else {
         format_of(if format == 34041 { 35056 } else { format },0) ?? return error(mut g,1280)
     }
     let color = kept.store != 3
+    if per > 1 && color && kept.store == 4 { return error(mut g,1282) }
     if color && (kept.store == 1 || kept.store == 2) && !g.float_color { return error(mut g,1280) }
-    if used+n*(if kept.store == 0 || kept.store == 3 { 5u64 } else { 16u64 }) > 134217728 { return error(mut g,1285) }
-    let t = Target { w,h,format:if color { kept } else { Format {} } }
+    if used+n*per.to_u64()*(if kept.store == 0 || kept.store == 3 { 5u64 } else { 16u64 }) > g.tex.limit { return error(mut g,1285) }
+    let t = Target { w,h,multi:per,format:if color { kept } else { Format {} } }
+    let n = n*per.to_u64()
     if kept.depth != 0 { t.depth = Vec.filled(n,1.0); t.depth_bits = kept.depth }
     if kept.stencil { t.stencil = Vec.filled(n,0) }
     if color && kept.store == 0 {
@@ -60,7 +143,7 @@ priv fn rb_storage(mut g: Context, a: Args, multi: bool) -> Reply {
         t.fp = Vec.filled(n*4,0.0)
         if kept.channels < 4 { for j in 0..n { t.fp[j*4+3] = if kept.store == 4 { as_bits(1) } else { 1.0 } } }
     }
-    g.frames.rb[i] = Renderbuffer { format,samples,target:move t }
+    g.frames.rb[i] = Renderbuffer { format,samples:if !chrome { samples } else if per > 1 { per } else { 0 },target:move t }
     g.bytes = used+rb_size(g.frames.rb[i])
     .Void
 }
@@ -69,8 +152,15 @@ priv fn dimensions(g: Context, a: Attachment, plane: u32) -> (u32,u32) {
     if a.kind == TEXTURE && a.id < g.tex.textures.len() {
         let t: view Texture = g.tex.textures[a.id]
         if a.key >= t.levels.len() { return (0,0) }
+        // An immutable texture takes any level it allocated; otherwise one other than the base level
+        // needs the whole pyramid.
+        if t.kept > 0 {
+            if a.level >= t.kept { return (0,0) }
+        } else if g.settings.chrome && a.level != t.base_level && (a.level < t.base_level || t.chain != t.whole ||
+            a.level-t.base_level >= t.whole) { return (0,0) }
         let l: view Level = t.levels[a.key]
         let store = l.format.store
+        if l.format.compressed != 0 || (g.settings.chrome && l.format.srgb && l.format.channels == 3) { return (0,0) }
         let fits = match plane {
             0 => store == 0 || store == 4 || ((store == 1 || store == 2) && l.format.channels != 3 && g.float_color)
             1 => store == 3
@@ -87,55 +177,148 @@ priv fn dimensions(g: Context, a: Attachment, plane: u32) -> (u32,u32) {
     }
     (0,0)
 }
+/// The format of the colour that `readPixels` would read.
+priv fn read_format(g: Context) -> Format {
+    let id = g.frames.read
+    if id == 0 || status(g,id) != 36053 { return g.target.format }
+    let a = read_frame(g.frames.fb[id]).color
+    if a.kind == TEXTURE && a.id != 0 { return g.tex.textures[a.id].levels[a.key].format }
+    if a.kind == RENDERBUFFER && a.id != 0 { return g.frames.rb[a.id].target.format }
+    g.target.format
+}
+priv fn color_of(f: Frame, i: u32) -> Attachment { if i == 0 { f.color } else { f.more[i-1] } }
+priv fn same_image(a: Attachment, b: Attachment) -> bool {
+    a.id != 0 && a.id == b.id && a.kind == b.kind && a.key == b.key && a.layer == b.layer
+}
+/// The frame as `readPixels` and copies see it: the attachment that is read is the only colour one.
+priv fn read_frame(f: Frame) -> Frame {
+    let r = f
+    r.color = if f.read < DRAW_BUFFERS { color_of(f,f.read) } else { Attachment {} }
+    r.more = [Attachment {};5]
+    r.draws = 1
+    r
+}
+priv fn samples_of(g: Context, a: Attachment) -> u32 {
+    if a.kind != RENDERBUFFER || a.id >= g.frames.rb.len() { return 0 }
+    let multi = g.frames.rb[a.id].target.multi
+    if multi > 1 { multi } else { 0 }
+}
+/// Samples per pixel of a framebuffer: 0 when it has one.
+priv fn frame_samples(g: Context, id: u32) -> u32 {
+    if id == 0 { return if g.target.multi > 1 { g.target.multi } else { 0 } }
+    let f = g.frames.fb[id]
+    for i in 0u32..DRAW_BUFFERS {
+        let a = color_of(f,i)
+        if a.id != 0 { return samples_of(g,a) }
+    }
+    if f.depth.id != 0 { samples_of(g,f.depth) } else { samples_of(g,f.stencil) }
+}
 priv fn status(g: Context, id: u32) -> u32 {
     if id == 0 { return 36053 }
+    let chrome = g.settings.chrome
     let f = g.frames.fb[id]
-    let attachments = [f.color,f.depth,f.stencil]
+    if chrome && !g.settings.two {
+        // WebGL1 takes one of its three depth and stencil points.
+        let points = 0u32
+        for a in [f.depth,f.stencil,f.both] { if a.id != 0 { points += 1 } }
+        if points > 1 { return 36061 }
+        f = framed(f)
+    }
+    let attachments = attachments_of(f)
     let w: u32 = 0
     let h: u32 = 0
-    for j in 0u32..3 {
-        if attachments[j].id == 0 { continue }
-        let size = dimensions(g,attachments[j],j)
+    let samples: i64 = -1
+    let uneven = false
+    let mixed = false
+    let twice = false
+    for j in 0u32..8 {
+        let a = attachments[j]
+        if a.id == 0 { continue }
+        let plane: u32 = if j == 1 || j == 2 { j } else { 0 }
+        let size = dimensions(g,a,plane)
         if size.0 == 0 || size.1 == 0 { return 36054 }
-        if w != 0 && (size.0 != w || size.1 != h) { return 36057 }
+        // Chrome reports an incomplete attachment first, then samples, then what it can't do, then sizes.
+        if w != 0 && (size.0 != w || size.1 != h) {
+            if !chrome { return 36057 }
+            uneven = true
+        }
         w = size.0
         h = size.1
+        let n = samples_of(g,a).to_i64()
+        if samples >= 0 && n != samples {
+            if !chrome { return 36182 }
+            mixed = true
+        }
+        samples = n
+        if plane != 0 { continue }
+        // One image under two colour attachments.
+        for i in 0u32..j {
+            let b = attachments[i]
+            if i != 1 && i != 2 && same_image(b,a) { twice = true }
+        }
     }
-    if w == 0 { 36055 } else { 36053 }
+    // Depth and stencil have to be one image.
+    let split = chrome && g.settings.two && f.depth.id != 0 && f.stencil.id != 0 && !same_image(f.depth,f.stencil)
+    if w == 0 { 36055 } else if mixed { 36182 } else if split || twice { 36061 } else if uneven { 36057 } else { 36053 }
+}
+/// Takes the colour storage of one attachment, or lends a copy of one layer.
+priv fn take_color(mut g: Context, a: Attachment, w: u32, h: u32) -> (Format, Vec<u8>, Vec<f32>) {
+    if a.kind != TEXTURE {
+        let format = g.frames.rb[a.id].target.format
+        let color = std.mem.take(mut g.frames.rb[a.id].target.color)
+        let fp = std.mem.take(mut g.frames.rb[a.id].target.fp)
+        return (format, move color, move fp)
+    }
+    let format = g.tex.textures[a.id].levels[a.key].format
+    let n = w.to_u64()*h.to_u64()*4
+    let at = n*a.layer.to_u64()
+    let one = g.tex.textures[a.id].levels[a.key].d == 1
+    let color: Vec<u8> = []
+    let fp: Vec<f32> = []
+    if format.store == 0 {
+        color = if one { std.mem.take(mut g.tex.textures[a.id].levels[a.key].rgba) }
+            else { g.tex.textures[a.id].levels[a.key].rgba.slice(at,at+n) }
+    } else {
+        fp = if one { std.mem.take(mut g.tex.textures[a.id].levels[a.key].fp) }
+            else { g.tex.textures[a.id].levels[a.key].fp.slice(at,at+n) }
+    }
+    (format, move color, move fp)
+}
+priv fn put_color(mut g: Context, a: Attachment, w: u32, h: u32, move color: Vec<u8>, move fp: Vec<f32>) {
+    if a.kind == TEXTURE {
+        color_back(mut g.tex.textures[a.id].levels[a.key],w.to_u64()*h.to_u64()*4*a.layer.to_u64(),move color,move fp)
+    } else {
+        g.frames.rb[a.id].target.color = move color
+        g.frames.rb[a.id].target.fp = move fp
+    }
 }
 /// Takes the storage of the attachments for drawing on it, or lends a copy of one layer.
-priv fn target_in(mut g: Context, id: u32) -> Target {
-    if id == 0 { return std.mem.replace(mut g.target,Target {}) }
-    let f = g.frames.fb[id]
-    let t = Target {}
-    if f.color.id != 0 {
-        let sz = dimensions(g,f.color,0)
+priv fn target_in(mut g: Context, f: Frame) -> Target {
+    let t = Target { skip:(f.draws & 1) == 0 }
+    let attachments = attachments_of(f)
+    for j in 0u32..8 {
+        let a = attachments[j]
+        if a.id == 0 { continue }
+        let sz = dimensions(g,a,if j == 1 || j == 2 { j } else { 0 })
         t.w = sz.0
         t.h = sz.1
-        if f.color.kind == TEXTURE {
-            t.format = g.tex.textures[f.color.id].levels[f.color.key].format
-            let n = t.w.to_u64()*t.h.to_u64()*4
-            let at = n*f.color.layer.to_u64()
-            let one = g.tex.textures[f.color.id].levels[f.color.key].d == 1
-            if t.format.store == 0 {
-                t.color = if one { std.mem.take(mut g.tex.textures[f.color.id].levels[f.color.key].rgba) }
-                    else { g.tex.textures[f.color.id].levels[f.color.key].rgba.slice(at,at+n) }
-            } else {
-                t.fp = if one { std.mem.take(mut g.tex.textures[f.color.id].levels[f.color.key].fp) }
-                    else { g.tex.textures[f.color.id].levels[f.color.key].fp.slice(at,at+n) }
-            }
-        } else {
-            t.format = g.frames.rb[f.color.id].target.format
-            t.color = std.mem.take(mut g.frames.rb[f.color.id].target.color)
-            t.fp = std.mem.take(mut g.frames.rb[f.color.id].target.fp)
-        }
+        t.multi = std.num.max(1u32,samples_of(g,a))
+    }
+    if f.color.id != 0 {
+        let (format,color,fp) = take_color(mut g,f.color,t.w,t.h)
+        t.format = format
+        t.color = move color
+        t.fp = move fp
+    }
+    for i in 1u32..DRAW_BUFFERS {
+        let a = color_of(f,i)
+        if a.id == 0 || (f.draws & (1 << i)) == 0 { continue }
+        let (format,color,fp) = take_color(mut g,a,t.w,t.h)
+        t.more.push(Plane { location:i,format,color:move color,fp:move fp })
     }
     for plane in 1u32..3 {
         let a = if plane == 1 { f.depth } else { f.stencil }
         if a.id == 0 { continue }
-        let sz = dimensions(g,a,plane)
-        t.w = sz.0
-        t.h = sz.1
         if a.kind == TEXTURE {
             let one = g.tex.textures[a.id].levels[a.key].d == 1
             let n = t.w.to_u64()*t.h.to_u64()
@@ -164,17 +347,12 @@ priv fn depth_back(mut l: Level, at: u64, move z: Vec<f32>) {
 priv fn stencil_back(mut l: Level, at: u64, move s: Vec<u8>) {
     if l.d == 1 { l.stencil = move s } else { let _ = std.slice.copy_bytes(mut l.stencil[at..at+s.len()],s) }
 }
-priv fn target_out(mut g: Context, id: u32, move t: Target) {
-    if id == 0 { g.target = move t; return }
-    let f = g.frames.fb[id]
+priv fn target_out(mut g: Context, f: Frame, move t: Target) {
     let n = t.w.to_u64()*t.h.to_u64()
-    if f.color.id != 0 {
-        if f.color.kind == TEXTURE {
-            color_back(mut g.tex.textures[f.color.id].levels[f.color.key],n*4*f.color.layer.to_u64(),std.mem.take(mut t.color),std.mem.take(mut t.fp))
-        } else {
-            g.frames.rb[f.color.id].target.color = std.mem.take(mut t.color)
-            g.frames.rb[f.color.id].target.fp = std.mem.take(mut t.fp)
-        }
+    if f.color.id != 0 { put_color(mut g,f.color,t.w,t.h,std.mem.take(mut t.color),std.mem.take(mut t.fp)) }
+    for i in 0..t.more.len() {
+        let a = color_of(f,t.more[i].location)
+        put_color(mut g,a,t.w,t.h,std.mem.take(mut t.more[i].color),std.mem.take(mut t.more[i].fp))
     }
     if f.depth.id != 0 {
         if f.depth.kind == TEXTURE {
@@ -187,6 +365,16 @@ priv fn target_out(mut g: Context, id: u32, move t: Target) {
         } else { g.frames.rb[f.stencil.id].target.stencil = std.mem.take(mut t.stencil) }
     }
 }
+/// A multisampled target with one sample per pixel: colours averaged, the first depth and stencil.
+priv fn single_sampled(t: Target) -> Target {
+    let n = t.w.to_u64()*t.h.to_u64()
+    let out = Target { w:t.w,h:t.h,format:t.format,depth_bits:t.depth_bits,opaque:t.opaque }
+    if !t.color.is_empty() { out.color = resolved_color(t) }
+    if !t.fp.is_empty() { out.fp = resolved_floats(t) }
+    if !t.depth.is_empty() { out.depth = Vec.filled(n,0.0); for i in 0..n { out.depth[i] = t.depth[i*t.multi.to_u64()] } }
+    if !t.stencil.is_empty() { out.stencil = Vec.filled(n,0); for i in 0..n { out.stencil[i] = t.stencil[i*t.multi.to_u64()] } }
+    move out
+}
 /// A colour of a target as light, for copies between formats.
 priv fn color_at(t: Target, x: i32, y: i32) -> [f32;4] {
     let px = std.num.max(0i32,std.num.min(t.w.to_i32()-1,x)).to_u32()
@@ -198,69 +386,165 @@ priv fn color_at(t: Target, x: i32, y: i32) -> [f32;4] {
     }
     c
 }
+/// The format of a colour image and its sized name, 0 for a texture's. The drawing buffer has no attachment.
+priv fn color_format(g: Context, id: u32, a: Attachment) -> Option<(Format,u32)> {
+    if id == 0 {
+        let alpha = g.settings.alpha
+        return .Some((Format { channels:if alpha { 4 } else { 3 } },if alpha { 32856 } else { 32849 }))
+    }
+    if a.kind == TEXTURE && a.id != 0 && a.id < g.tex.textures.len() && a.key < g.tex.textures[a.id].levels.len() {
+        return .Some((g.tex.textures[a.id].levels[a.key].format,0))
+    }
+    if a.kind == RENDERBUFFER && a.id != 0 && a.id < g.frames.rb.len() {
+        return .Some((g.frames.rb[a.id].target.format,g.frames.rb[a.id].format))
+    }
+    .None
+}
+/// Whether Chrome copies colour between these: integers only to their own kind and unfiltered, and a
+/// resolve only between like formats.
+priv fn blit_formats(g: Context, source: Attachment, into: Frame, multi: bool, linear: bool) -> bool {
+    let read = g.frames.read
+    let draw = g.frames.draw
+    if (read == 0 && !g.frames.back_read) || g.frames.fb[read].read == NO_READ && read != 0 { return true }
+    let .Some((from,name)) = color_format(g,read,source) else { return true }
+    for i in 0u32..DRAW_BUFFERS {
+        let written = if draw == 0 { i == 0 && g.frames.back_draw } else { (into.draws & (1 << i)) != 0 }
+        if !written { continue }
+        let .Some((to,other)) = color_format(g,draw,color_of(into,i)) else { continue }
+        if multi {
+            if name != 0 && other != 0 { if name != other { return false } }
+            else if from.store != to.store || from.channels != to.channels || from.srgb != to.srgb || from.kind != to.kind { return false }
+        } else if (from.store == 4) != (to.store == 4) || (from.store == 4 && (from.kind != to.kind || linear)) { return false }
+    }
+    true
+}
 priv fn blit(mut g: Context, a: Args) -> Reply {
     let read = g.frames.read
     let draw = g.frames.draw
     if read == draw { return error(mut g,1282) }
+    let chrome = g.settings.chrome
+    if chrome {
+        let linear = a.u[9] == 9729
+        if !linear && a.u[9] != 9728 { return error(mut g,1280) }
+        if (a.u[8]|17664) != 17664 { return error(mut g,1281) }
+        if linear && (a.u[8] & 1280) != 0 { return error(mut g,1282) }
+    }
     if status(g,read) != 36053 || status(g,draw) != 36053 { return error(mut g,1286) }
-    let s = target_in(mut g,read)
-    let t = target_in(mut g,draw)
+    // A multisampled buffer can only be resolved, pixel for pixel, into one that isn't.
+    if frame_samples(g,draw) > 0 { return error(mut g,1282) }
+    let multi = frame_samples(g,read) > 0
+    if multi && (a.u[0] != a.u[4] || a.u[1] != a.u[5] || a.u[2] != a.u[6] || a.u[3] != a.u[7]) { return error(mut g,1282) }
+    let mask = a.u[8]
+    let colors = (mask & 16384) != 0
+    if colors && g.frames.fb[read].read == NO_READ && read != 0 { return error(mut g,1282) }
+    let from = read_frame(g.frames.fb[read])
+    let into = g.frames.fb[draw]
+    if chrome && colors && !blit_formats(g,from.color,into,multi,a.u[9] == 9729) { return error(mut g,1282) }
+    // An image can't be read and written by one blit. Attachments hand their storage to the
+    // target they are in, so no image may be in both after this.
+    if colors {
+        for i in 0u32..DRAW_BUFFERS {
+            if (into.draws & (1 << i)) != 0 && same_image(from.color,color_of(into,i)) { return error(mut g,1282) }
+        }
+    }
+    if (mask & 256) != 0 && same_image(from.depth,into.depth) { return error(mut g,1282) }
+    if (mask & 1024) != 0 && same_image(from.stencil,into.stencil) { return error(mut g,1282) }
+    // What the blit leaves alone isn't taken.
+    if !colors { from.color = Attachment {}; into.draws = 0 }
+    if (into.draws & 1) == 0 { into.color = Attachment {} }
+    if (mask & 256) == 0 { from.depth = Attachment {}; into.depth = Attachment {} }
+    if (mask & 1024) == 0 { from.stencil = Attachment {}; into.stencil = Attachment {} }
+    let readable = read != 0 || g.frames.back_read
+    let original = Target {}
+    let s = if read == 0 { std.mem.replace(mut g.target,Target {}) } else { target_in(mut g,from) }
+    if multi {
+        let one = single_sampled(s)
+        original = std.mem.replace(mut s,move one)
+    }
+    let t = if draw == 0 { std.mem.replace(mut g.target,Target {}) } else { target_in(mut g,into) }
     let r = clip_rect(t,g.state)
+    let dx = a.u[6].to_i32().to_f32()-a.u[4].to_i32().to_f32()
+    let dy = a.u[7].to_i32().to_f32()-a.u[5].to_i32().to_f32()
+    let smooth = a.u[9] == 9729 && s.format.store != 4 && ((a.f[2]-a.f[0]).abs() != dx.abs() || (a.f[3]-a.f[1]).abs() != dy.abs())
+    let color = !t.skip
+    // Colour goes to every draw buffer in turn; depth and stencil go along with the first.
+    for n in 0..t.more.len()+1 {
+        if n > 0 {
+            t.color = std.mem.take(mut t.more[n-1].color)
+            t.fp = std.mem.take(mut t.more[n-1].fp)
+            t.format = t.more[n-1].format
+        }
+        let has = readable && (!s.color.is_empty() || !s.fp.is_empty()) && (!t.color.is_empty() || !t.fp.is_empty()) && (n > 0 || color)
+        let same = !s.color.is_empty() && !t.color.is_empty() && s.format.srgb == t.format.srgb
+        let bits = if n == 0 { mask } else { mask & 16384 }
+        if dx != 0.0 && dy != 0.0 && bits != 0 {
+            blit_plane(s,mut t,a,r,bits,has,same,smooth,g.deadline_ns)
+        }
+        if n > 0 {
+            t.more[n-1].color = std.mem.take(mut t.color)
+            t.more[n-1].fp = std.mem.take(mut t.fp)
+        } else if !t.more.is_empty() {
+            let kept = Plane { location:0,color:std.mem.take(mut t.color),fp:std.mem.take(mut t.fp),format:t.format }
+            t.more.push(move kept)
+        }
+    }
+    if !t.more.is_empty() {
+        let first = t.more.pop() ?? Plane {}
+        t.color = move first.color
+        t.fp = move first.fp
+        t.format = first.format
+    }
+    if multi { s = move original }
+    if read == 0 { g.target = move s } else { target_out(mut g,from,move s) }
+    if draw == 0 { g.target = move t } else { target_out(mut g,into,move t) }
+    .Void
+}
+priv fn blit_plane(s: Target, mut t: Target, a: Args, r: [i32;4], mask: u32, has: bool, same: bool, smooth: bool, until: u64) {
     let x0 = a.u[4].to_i32()
     let x1 = a.u[6].to_i32()
     let y0 = a.u[5].to_i32()
     let y1 = a.u[7].to_i32()
-    let mask = a.u[8]
-    let dx = x1.to_f32()-x0.to_f32()
-    let dy = y1.to_f32()-y0.to_f32()
-    let has = (!s.color.is_empty() || !s.fp.is_empty()) && (!t.color.is_empty() || !t.fp.is_empty())
-    let same = !s.color.is_empty() && !t.color.is_empty() && s.format.srgb == t.format.srgb
-    let smooth = a.u[9] == 9729 && s.format.store != 4 && ((a.f[2]-a.f[0]).abs() != dx.abs() || (a.f[3]-a.f[1]).abs() != dy.abs())
-    if dx != 0.0 && dy != 0.0 {
-        let scale_x = (a.f[2]-a.f[0])/dx
-        let scale_y = (a.f[3]-a.f[1])/dy
-        let top = std.num.min(r[3],std.num.max(y0,y1))
-        let right = std.num.min(r[2],std.num.max(x0,x1))
-        let y = std.num.max(r[1],std.num.min(y0,y1))
-        while y < top {
-            let fy = a.f[1]+(y.to_f32()+0.5-y0.to_f32())*scale_y
-            let x = std.num.max(r[0],std.num.min(x0,x1))
-            while x < right {
-                let fx = a.f[0]+(x.to_f32()+0.5-x0.to_f32())*scale_x
-                if fx >= 0.0 && fy >= 0.0 && fx < s.w.to_f32() && fy < s.h.to_f32() {
-                    let i = fy.to_u32()*s.w+fx.to_u32()
-                    let j = y.to_u32()*t.w+x.to_u32()
-                    if (mask & 16384) != 0 && has {
-                        if same && !smooth { for k in 0u32..t.format.channels { t.color[4*j+k] = s.color[4*i+k] } }
-                        else {
-                            let c = color_at(s,fx.to_i32(),fy.to_i32())
-                            if smooth {
-                                let u = fx-0.5
-                                let v = fy-0.5
-                                let x0 = u.floor().to_i32()
-                                let y0 = v.floor().to_i32()
-                                let low = blend4(color_at(s,x0,y0),color_at(s,x0+1,y0),u-u.floor())
-                                c = blend4(low,blend4(color_at(s,x0,y0+1),color_at(s,x0+1,y0+1),u-u.floor()),v-v.floor())
-                            }
-                            for k in 0u32..t.format.channels {
-                                if !t.fp.is_empty() { t.fp[4*j+k] = if t.format.store == 2 { half(c[k]) } else { c[k] } }
-                                else { t.color[4*j+k] = byte(if t.format.srgb && k < 3 { to_srgb(c[k]) } else { c[k] }) }
-                            }
+    let scale_x = (a.f[2]-a.f[0])/(x1.to_f32()-x0.to_f32())
+    let scale_y = (a.f[3]-a.f[1])/(y1.to_f32()-y0.to_f32())
+    let top = std.num.min(r[3],std.num.max(y0,y1))
+    let right = std.num.min(r[2],std.num.max(x0,x1))
+    let y = std.num.max(r[1],std.num.min(y0,y1))
+    while y < top {
+        if late(until) { return }
+        let fy = a.f[1]+(y.to_f32()+0.5-y0.to_f32())*scale_y
+        let x = std.num.max(r[0],std.num.min(x0,x1))
+        while x < right {
+            let fx = a.f[0]+(x.to_f32()+0.5-x0.to_f32())*scale_x
+            if fx >= 0.0 && fy >= 0.0 && fx < s.w.to_f32() && fy < s.h.to_f32() {
+                let i = fy.to_u32()*s.w+fx.to_u32()
+                let j = y.to_u32()*t.w+x.to_u32()
+                if (mask & 16384) != 0 && has {
+                    if same && !smooth { for k in 0u32..t.format.channels { t.color[4*j+k] = s.color[4*i+k] } }
+                    else {
+                        let c = color_at(s,fx.to_i32(),fy.to_i32())
+                        if smooth {
+                            let u = fx-0.5
+                            let v = fy-0.5
+                            let x0 = u.floor().to_i32()
+                            let y0 = v.floor().to_i32()
+                            let low = blend4(color_at(s,x0,y0),color_at(s,x0+1,y0),u-u.floor())
+                            c = blend4(low,blend4(color_at(s,x0,y0+1),color_at(s,x0+1,y0+1),u-u.floor()),v-v.floor())
                         }
-                        if t.opaque && !t.color.is_empty() { t.color[4*j+3] = 255 }
-                        t.dirty = true
+                        for k in 0u32..t.format.channels {
+                            if !t.fp.is_empty() { t.fp[4*j+k] = if t.format.store == 2 { half(c[k]) } else { c[k] } }
+                            else { t.color[4*j+k] = byte(if t.format.srgb && k < 3 { to_srgb(c[k]) } else { c[k] }) }
+                        }
                     }
-                    if (mask & 256) != 0 && !s.depth.is_empty() && !t.depth.is_empty() { t.depth[j] = s.depth[i] }
-                    if (mask & 1024) != 0 && !s.stencil.is_empty() && !t.stencil.is_empty() { t.stencil[j] = s.stencil[i] }
+                    if t.opaque && !t.color.is_empty() { t.color[4*j+3] = 255 }
+                    t.dirty = true
                 }
-                x += 1
+                if (mask & 256) != 0 && !s.depth.is_empty() && !t.depth.is_empty() { t.depth[j] = s.depth[i] }
+                if (mask & 1024) != 0 && !s.stencil.is_empty() && !t.stencil.is_empty() { t.stencil[j] = s.stencil[i] }
             }
-            y += 1
+            x += 1
         }
+        y += 1
     }
-    target_out(mut g,read,move s)
-    target_out(mut g,draw,move t)
-    .Void
 }
 
 priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
@@ -288,7 +572,9 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
         if id > 0 && id < g.frames.fb.len() {
             if g.frames.read == id { g.frames.read = 0 }
             if g.frames.draw == id { g.frames.draw = 0 }
+            let had = g.frames.fb[id]
             g.frames.fb[id] = Frame {}
+            release_unheld(mut g,had)
         }
         return .Void
     }
@@ -296,8 +582,12 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
         let id = a.id[0]
         if id > 0 && id < g.frames.rb.len() {
             if g.frames.render == id { g.frames.render = 0 }
-            g.bytes -= rb_size(g.frames.rb[id])
-            g.frames.rb[id] = Renderbuffer {}
+            if g.settings.chrome && detach_deleted(mut g,RENDERBUFFER,id) {
+                g.frames.rb[id].deleted = true
+            } else {
+                g.bytes -= rb_size(g.frames.rb[id])
+                g.frames.rb[id] = Renderbuffer {}
+            }
         }
         return .Void
     }
@@ -309,7 +599,8 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
             36163 => rb.target.h
             36164 => rb.format
             36011 => rb.samples
-            36176 | 36177 | 36178 | 36179 => if (rb.target.color.is_empty() && rb.target.fp.is_empty()) || a.u[1]-36176 >= rb.target.format.channels { 0 } else {
+            36176 | 36177 | 36178 | 36179 => if (rb.target.color.is_empty() && rb.target.fp.is_empty()) || a.u[1]-36176 >= rb.target.format.channels { 0 }
+            else if g.settings.chrome && packed_bits(rb.format) is .Some(bits) { bits[a.u[1]-36176] } else {
                 match rb.target.format.store { 0 => 8, 2 => 16, _ => 32 }
             }
             36180 => if rb.target.depth.is_empty() { 0 } else { rb.target.depth_bits }
@@ -319,6 +610,10 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
         return .Int(n.to_i32())
     }
     if name.starts_with("renderbufferStorage") { return rb_storage(mut g,a,name.ends_with("Multisample")) }
+    let chrome = g.settings.chrome
+    // Without a Chrome profile these two do nothing.
+    if name == "drawBuffers" { return if chrome { draw_buffers(mut g,a.values) } else { .Void } }
+    if name == "readBuffer" { return if chrome { read_buffer(mut g,target) } else { .Void } }
     if target != 36160 && !(g.settings.two && (target == 36008 || target == 36009)) { return error(mut g,1280) }
     if name == "bindFramebuffer" {
         if i >= g.frames.fb.len() { return error(mut g,1282) }
@@ -328,17 +623,27 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     }
     let id = if target == 36008 { g.frames.read } else { g.frames.draw }
     if name == "checkFramebufferStatus" { return .Int(status(g,id).to_i32()) }
-    if id == 0 { return error(mut g,1282) }
     let which = a.u[1]
+    if id == 0 {
+        if name == "getFramebufferAttachmentParameter" && g.settings.two && chrome { return drawing_parameter(mut g,which,a.u[2]) }
+        return error(mut g,1282)
+    }
+    let index: u32 = if which >= 36064 && which < 36080 { which-36064 } else { 0xffffffff }
+    let many = g.settings.two || g.draw_buffers
+    if chrome && index != 0xffffffff && index > 0 && !many { return error(mut g,1280) }
+    if chrome && index != 0xffffffff && index >= DRAW_BUFFERS { return error(mut g,1282) }
     if name == "getFramebufferAttachmentParameter" {
         let f = g.frames.fb[id]
-        let b = if which == 36064 { f.color } else if which == 36128 { f.stencil } else { f.depth }
+        let b = if which == 36064 { f.color } else if chrome && index != 0xffffffff { color_of(f,index) }
+            else if which == 33306 && chrome && !g.settings.two { f.both }
+            else if which == 36128 { f.stencil } else { f.depth }
         return match a.u[2] {
             36048 => .Int(if b.id == 0 { 0 } else if b.kind == TEXTURE { 5890 } else { 36161 })
             36049 => .Bound(b.kind,b.id)
             36050 => .Int(b.level.to_i32())
             36051 => .Int(if b.target == 3553 { 0 } else { b.target.to_i32() })
             36052 => .Int(b.layer.to_i32())
+            33296 | 33297 | 33298 | 33299 | 33300 | 33301 | 33302 | 33303 if chrome => attached_parameter(mut g,b,a.u[2])
             _ => error(mut g,1280)
         }
     }
@@ -348,12 +653,49 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     if tex && level > 13 { return error(mut g,1281) }
     let b = Attachment { kind:if tex { TEXTURE } else { RENDERBUFFER },id:if layer { a.id[2] } else { a.attachment },
         key:if layer { level } else if tex { level_key(a.u[2],level) } else { 0 },target:if layer { 0 } else { a.u[2] },level,layer:if layer { a.u[4] } else { 0 } }
-    if which == 36064 { g.frames.fb[id].color = b }
-    else if which > 36064 && which < 36080 { return error(mut g,1282) }
+    let had = g.frames.fb[id]
+    if index == 0 { g.frames.fb[id].color = b }
+    else if index != 0xffffffff && !chrome { return error(mut g,1282) }
+    else if index != 0xffffffff { g.frames.fb[id].more[index-1] = b }
     else if which == 36096 { g.frames.fb[id].depth = b }
     else if which == 36128 { g.frames.fb[id].stencil = b }
+    else if which == 33306 && chrome && !g.settings.two { g.frames.fb[id].both = b }
     else if which == 33306 { g.frames.fb[id].depth = b; g.frames.fb[id].stencil = b }
     else { return error(mut g,1280) }
+    release_unheld(mut g,had)
     .Void
 }
-
+/// `drawBuffers`: which colour attachments, or the back buffer, are written.
+priv fn draw_buffers(mut g: Context, values: [f64]) -> Reply {
+    let id = g.frames.draw
+    if id == 0 && values.len() != 1 { return error(mut g,1282) }
+    if values.len() > DRAW_BUFFERS.to_u64() { return error(mut g,1281) }
+    let draws: u32 = 0
+    for i in 0..values.len() {
+        let v = wrapped(values[i])
+        if v == 0 { continue }
+        if v != (if id == 0 { 1029 } else { 36064+i.to_u32() }) {
+            // WebGL 1 has one error for them all; WebGL 2 tells a buffer's name from any other number.
+            let named = v == 1029 || (v >= 36064 && v < 36064+DRAW_BUFFERS)
+            return error(mut g,if named || !g.settings.two { 1282 } else { 1280 })
+        }
+        draws |= 1 << i.to_u32()
+    }
+    if id != 0 { g.frames.fb[id].draws = draws; return .Void }
+    g.frames.back_draw = draws != 0
+    g.target.skip = draws == 0
+    .Void
+}
+priv fn read_buffer(mut g: Context, mode: u32) -> Reply {
+    let id = g.frames.read
+    let attachment = mode >= 36064 && mode < 36080
+    if mode != 0 && mode != 1029 && !attachment { return error(mut g,1280) }
+    if id == 0 {
+        if attachment { return error(mut g,1282) }
+        g.frames.back_read = mode == 1029
+    } else {
+        if mode == 1029 || (attachment && mode-36064 >= DRAW_BUFFERS) { return error(mut g,1282) }
+        g.frames.fb[id].read = if mode == 0 { NO_READ } else { mode-36064 }
+    }
+    .Void
+}

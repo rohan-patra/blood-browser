@@ -1,0 +1,177 @@
+/// The extensions that add state or sampling: anisotropic filtering, the mirrored clamp, depth clamp, the clamp of
+/// the polygon offset, clip control and sRGB for WebGL 1. Their names are unknown until the extension is on.
+namespace webgl
+
+priv const ANISOTROPIC: u32 = 1
+priv const MIRROR_CLAMP: u32 = 2
+priv const DEPTH_CLAMP: u32 = 4
+priv const OFFSET_CLAMP: u32 = 8
+priv const CLIP_CONTROL: u32 = 16
+priv const SRGB_UNSIZED: u32 = 32
+priv const MAX_ANISOTROPY: f32 = 16.0
+
+priv fn enable_extra(mut g: Context, name: view str) {
+    g.extra |= match name {
+        "EXT_texture_filter_anisotropic" => ANISOTROPIC
+        "EXT_texture_mirror_clamp_to_edge" => MIRROR_CLAMP
+        "EXT_depth_clamp" => DEPTH_CLAMP
+        "EXT_polygon_offset_clamp" => OFFSET_CLAMP
+        "EXT_clip_control" => CLIP_CONTROL
+        "EXT_sRGB" => SRGB_UNSIZED
+        _ => 0
+    }
+}
+/// The parameters these extensions add.
+priv fn extra_key(k: u32) -> bool { k is 34047 | 34383 | 36379 | 37724 | 37725 }
+priv fn extra_parameter(mut g: Context, k: u32) -> Reply {
+    let need = match k {
+        34047 => ANISOTROPIC
+        34383 => DEPTH_CLAMP
+        36379 => OFFSET_CLAMP
+        _ => CLIP_CONTROL
+    }
+    if (g.extra & need) == 0 { let _ = error(mut g,1280); return .Null }
+    match k {
+        34047 => .Float(MAX_ANISOTROPY)
+        34383 => .Bool(g.state.depth_clamp)
+        36379 => .Float(g.state.offset_limit)
+        37724 => .Int(if g.state.upper_left { 36002 } else { 36001 })
+        _ => .Int(if g.state.zero_depth { 37727 } else { 37726 })
+    }
+}
+priv fn clip_control(mut g: Context, origin: u32, depth: u32) -> Reply {
+    if (origin != 36001 && origin != 36002) || (depth != 37726 && depth != 37727) { return error(mut g,1280) }
+    g.state.upper_left = origin == 36002
+    g.state.zero_depth = depth == 37727
+    .Void
+}
+
+/// A fragment's depth, held to what the depth buffer takes: with depth clamp, to the depth range.
+priv fn held(s: State, z: f32) -> f32 {
+    if s.depth_clamp { std.num.max(s.near,std.num.min(s.far,clamp(z))) } else { clamp(z) }
+}
+/// `distance` with the near and far planes as clip control and depth clamp have them.
+priv fn plane_distance(v: Vertex, plane: u32, s: State) -> f32 {
+    if plane >= 4 {
+        // Nothing is cut at near or far, only what is behind the eye.
+        if s.depth_clamp { return if plane == 4 { v.w-0.000001 } else { 1.0 } }
+        if s.zero_depth && plane == 4 { return v.z }
+    }
+    distance(v,plane)
+}
+/// Whether no plane cuts the triangle.
+priv fn uncut(a: Vertex, b: Vertex, c: Vertex, s: State) -> bool {
+    inside(a) && inside(b) && inside(c) && (!s.zero_depth || (a.z >= 0.0 && b.z >= 0.0 && c.z >= 0.0))
+}
+
+/// Anisotropic filtering: the level of detail of the shorter side of the footprint, and how many samples to spread
+/// along the longer one, which is `step` long in texture coordinates.
+@derive(Copy)
+priv struct Footprint { lod: f32, taps: u32 = 1, step: [f32;3] = [0.0;3] }
+priv fn footprint(t: Texture, dx: [f32;3], dy: [f32;3], most: f32) -> Footprint {
+    let first: view Level = t.levels[t.base]
+    let w = first.w.to_f32()
+    let h = first.h.to_f32()
+    let a = dx[0]*dx[0]*w*w+dx[1]*dx[1]*h*h
+    let b = dy[0]*dy[0]*w*w+dy[1]*dy[1]*h*h
+    let long = std.num.max(a,b)
+    let short = std.num.min(a,b)
+    let ratio = if short > 0.0 { (long/short).sqrt() } else { most }
+    let taps = if long > 0.0 && ratio > 1.0 { std.num.min(ratio.ceil(),most.floor()).to_u32() } else { 1u32 }
+    let step = if a >= b { dx } else { dy }
+    Footprint { lod:long.log2()*0.5-taps.to_f32().log2(),taps,step:[step[0],step[1],0.0] }
+}
+
+/// What Chrome refuses of sRGB uploads, or 0. WebGL 1 has the unsized formats of EXT_sRGB; WebGL 2 has
+/// SRGB8_ALPHA8 and SRGB8, filled with RGBA and RGB.
+priv fn srgb_refused(g: Context, name: view str, u: [u32], i: u32) -> u32 {
+    let sub = name.starts_with("texSub")
+    let three = name.ends_with("3D")
+    let at: u32 = if !three { 6 } else if sub { 8 } else { 7 }
+    let format = u[at]
+    let unsized = format == 35904 || format == 35906
+    if g.settings.two {
+        if !sub && (u[2] == 35904 || u[2] == 35906) { return 1281 }
+        return if unsized { 1280 } else { 0 }
+    }
+    let on = (g.extra & SRGB_UNSIZED) != 0
+    if !sub && (u[2] == 35904 || u[2] == 35906 || u[2] == 35907) && (!on || u[2] == 35907) { return 1281 }
+    if unsized && (!on || u[at+1] != 5121) { return 1280 }
+    if !sub { return if (unsized || u[2] == 35904 || u[2] == 35906) && u[2] != format { 1282 } else { 0 } }
+    let key = level_key(u[0],u[1])
+    if key < g.tex.textures[i].levels.len() && g.tex.textures[i].levels[key].format.srgb != unsized { return 1282 }
+    0
+}
+
+/// The parameters of an attachment that say what it holds. `bits` of red, green, blue, alpha, depth and stencil.
+priv fn held_parameter(mut g: Context, pname: u32, format: Format, bits: [u32;6]) -> Reply {
+    if pname == 33296 {
+        if !g.settings.two && (g.extra & SRGB_UNSIZED) == 0 { return error(mut g,1280) }
+        return .Int(if format.srgb { 35904 } else { 9729 })
+    }
+    if pname == 33297 {
+        if !g.settings.two && !g.float_color { return error(mut g,1280) }
+        return .Int(match format.store {
+            1 | 2 => 5126
+            4 => if format.kind == INT { 5124 } else { 5125 }
+            3 => if format.depth == 32 { 5126 } else { 35863 }
+            _ => 35863
+        })
+    }
+    if !g.settings.two || pname < 33298 || pname > 33303 { return error(mut g,1280) }
+    .Int(bits[(pname-33298).to_u64()].to_i32())
+}
+priv fn color_bits(format: Format) -> [u32;6] {
+    let each: u32 = match format.store { 0 => 8, 2 => 16, _ => 32 }
+    let bits = [0u32;6]
+    for c in 0u32..format.channels { bits[c.to_u64()] = each }
+    bits
+}
+/// Bits of the colour formats that don't give each channel a byte or a float.
+priv fn packed_bits(internal: u32) -> Option<[u32;4]> {
+    match internal {
+        36194 => .Some([5,6,5,0])
+        32854 => .Some([4,4,4,4])
+        32855 => .Some([5,5,5,1])
+        32857 | 36975 => .Some([10,10,10,2])
+        35898 => .Some([11,11,10,0])
+        _ => .None
+    }
+}
+/// `getFramebufferAttachmentParameter` for what an attachment of a framebuffer object holds.
+priv fn attached_parameter(mut g: Context, a: Attachment, pname: u32) -> Reply {
+    if a.id == 0 { return error(mut g,1282) }
+    let format = Format {}
+    let bits = [0u32;6]
+    if a.kind == TEXTURE && a.id < g.tex.textures.len() && a.key < g.tex.textures[a.id].levels.len() {
+        format = g.tex.textures[a.id].levels[a.key].format
+        if format.store == 3 {
+            bits[4] = format.depth
+            bits[5] = if format.stencil { 8 } else { 0 }
+        } else { bits = color_bits(format) }
+    } else if a.kind == RENDERBUFFER && a.id < g.frames.rb.len() {
+        let t: view Target = g.frames.rb[a.id].target
+        if !t.color.is_empty() || !t.fp.is_empty() {
+            format = t.format
+            bits = color_bits(format)
+            if g.settings.chrome && packed_bits(g.frames.rb[a.id].format) is .Some(sized) { for i in 0..4 { bits[i] = sized[i] } }
+        }
+        else {
+            format = Format { store:3,depth:t.depth_bits }
+            bits[4] = if t.depth.is_empty() { 0 } else { t.depth_bits }
+            bits[5] = if t.stencil.is_empty() { 0 } else { 8 }
+        }
+    }
+    held_parameter(mut g,pname,format,bits)
+}
+/// The same for the drawing buffer, which only WebGL 2 can be asked about.
+priv fn drawing_parameter(mut g: Context, which: u32, pname: u32) -> Reply {
+    if which != 1029 && which != 6145 && which != 6146 { return error(mut g,1280) }
+    let there = which == 1029 || (which == 6145 && g.settings.depth) || (which == 6146 && g.settings.stencil)
+    if pname == 36048 { return .Int(if there { 33304 } else { 0 }) }
+    if pname == 36049 { return error(mut g,1280) }
+    if !there { return error(mut g,1282) }
+    let bits: [u32;6] = if which == 1029 { [8,8,8,if g.settings.alpha { 8u32 } else { 0 },0,0] }
+        else { [0,0,0,0,if g.settings.depth { 24u32 } else { 0 },if g.settings.stencil { 8u32 } else { 0 }] }
+    held_parameter(mut g,pname,Format {},bits)
+}

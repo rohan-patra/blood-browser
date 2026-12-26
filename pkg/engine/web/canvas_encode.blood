@@ -19,12 +19,12 @@ priv fn cv_encode(mut rt: js.Runtime, move src: ImageBitmap, mime: str, quality:
         let bytes = image.webp_encode(image.Image { w:bm.w,h:bm.h,pixels:move bm.px }) ?? []
         return Blob { mime:"image/webp",data:move bytes }
     }
-    let png = paint.png_encode(move bm) ?? []
+    let png = if rt.host.tools.browser { paint.png_chrome(move bm) ?? [] } else { paint.png_encode(move bm) ?? [] }
     Blob { mime:"image/png", data:move png }
 }
 
 priv fn cv_export(mut rt: js.Runtime, n: base.NodeId, mime: str, quality: js.Value) -> Blob fails { js.Throw } {
-    let src = cv_element(rt,n)
+    let src = cv_element(mut rt,n,false)
     let q = if quality.is_number() { quality.as_num() } else { -1.0 }
     cv_encode(mut rt,move src,mime,q)?
 }

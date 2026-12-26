@@ -1,0 +1,38 @@
+/// Canvas PNGs laid out as Chrome writes them: every row filtered with Up, the zlib stream cut into IDAT
+/// chunks of 4096 bytes, and the empty final block with its checksum in a six byte chunk of its own.
+namespace paint
+
+pub fn png_chrome(move b: raster.Bitmap) -> Vec<u8> fails { image.Error } {
+    unpremultiply(mut b.px)
+    let n = b.w.to_u64() * b.h.to_u64()
+    if n == 0 || n > MAX_PIXELS || n * 4 != b.px.len() { fail .Malformed }
+    let ihdr = std.bytes.Bytes.new()
+    ihdr.push_u32_be(b.w)
+    ihdr.push_u32_be(b.h)
+    ihdr.push_bytes(b"\x08\x06\x00\x00\x00")
+    let raw = up_rows(b)
+    // Up over a row of zeroes changes no byte, so only the first tag differs.
+    if !raw.is_empty() { raw[0] = 2 }
+    let data = quick_zlib(raw, true)
+    let tail = data.len() - 6
+    let out = std.bytes.Bytes.with_capacity(data.len() + (data.len() / 4096 + 4) * 12 + 45)
+    out.push_bytes(b"\x89PNG\r\n\x1a\n")
+    png_chunk(mut out, "IHDR", ihdr)
+    let i: u64 = 0
+    while i < tail {
+        let end = std.num.min(i + 4096, tail)
+        png_chunk(mut out, "IDAT", data[i..end])
+        i = end
+    }
+    png_chunk(mut out, "IDAT", data[tail..])
+    png_chunk(mut out, "IEND", b"")
+    out.into_vec()
+}
+
+/// End the blocks so far with a sync flush, then close the stream with an empty final block: six bytes
+/// with the Adler-32 that follows them.
+priv fn sync_and_close(mut b: Bits) {
+    put(mut b, 0, 3)
+    if b.used > 0 { put(mut b, 0, 8 - b.used) }
+    b.out.push_bytes(b"\x00\x00\xff\xff\x03\x00")
+}

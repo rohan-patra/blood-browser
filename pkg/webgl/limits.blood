@@ -1,0 +1,162 @@
+/// What a context offers, at Chrome's figures on its software renderer (SwiftShader), and the checks that hold
+/// programs and images to them. A figure is here only if drawing works at that size.
+namespace webgl
+
+/// Bytes of buffers, textures and renderbuffers one context may hold: enough for one 8192 by 8192 RGBA image with
+/// its mipmaps.
+priv const BUDGET: u64 = 402653184
+priv const MAX_SIZE: u32 = 8192
+priv const MAX_CUBE: u32 = 16384
+priv const MAX_3D: u32 = 2048
+priv const MAX_LAYERS: u32 = 2048
+priv const MAX_UNITS: u32 = 64
+priv const MAX_STAGE_UNITS: u32 = 32
+priv const MAX_UNIFORM_VECTORS: u32 = 4096
+priv const MAX_VARYING_VECTORS: u32 = 31
+priv const MAX_VARYING_COMPONENTS: u32 = 124
+priv const MAX_BLOCK_BINDINGS: u32 = 72
+/// Of one stage.
+priv const MAX_BLOCKS: u64 = 14
+priv const MAX_BLOCK_WORDS: u32 = 16384
+
+/// Calls that may take memory, and so need to know what is left.
+pub fn allocates(name: str) -> bool {
+    name.starts_with("texImage") || name.starts_with("texStorage") || name.starts_with("copyTexImage") ||
+        name.starts_with("compressedTexImage") || name.starts_with("renderbufferStorage") ||
+        name is "bufferData" | "generateMipmap" | "shaderSource" | "compileShader" | "linkProgram"
+}
+
+// Without a Chrome profile the figures are the ones this browser had before it took Chrome's.
+priv fn budget(chrome: bool) -> u64 { if chrome { BUDGET } else { 134217728 } }
+priv fn unit_count(chrome: bool) -> u32 { if chrome { MAX_UNITS } else { 32 } }
+priv fn binding_count(chrome: bool) -> u32 { if chrome { MAX_BLOCK_BINDINGS } else { 24 } }
+priv fn block_count(chrome: bool) -> u64 { if chrome { MAX_BLOCKS } else { 12 } }
+priv fn block_words(chrome: bool) -> u32 { if chrome { MAX_BLOCK_WORDS } else { 4096 } }
+
+/// Parameters WebGL 1 doesn't have.
+priv fn version_2(k: u32) -> bool {
+    match k {
+        0x8073 | 0x88ff | 0x8b49 | 0x8b4a | 0x8b4b | 0x9122 | 0x9125 | 0x8a2f | 0x8a2e | 0x8a2b | 0x8a2d | 0x8a30 |
+        0x8a34 | 0x8d57 | 0x80e8 | 0x80e9 | 0x8d6b | 0x84fd | 0x9111 | 0x9247 | 0x8c80 | 0x8c8a | 0x8c8b | 0x8a31 |
+        0x8a33 | 0x8904 | 0x8905 | 0x0cf2 | 0x0cf3 | 0x0cf4 | 0x0d02 | 0x0d03 | 0x0d04 | 0x806d | 0x806e | 0x8919 |
+        0x8c89 | 0x8e23 | 0x8e24 | 0x8e25 | 0x8c8f | 0x0c02 | 36662 | 36663 | 35053 | 35055 | 0x8a28 | 0x806a |
+        0x8c1d | 0x8caa => true
+        _ => false
+    }
+}
+/// The width, height and depth an image of `target` may have.
+priv fn image_limit(target: u32) -> [u32;3] {
+    match target {
+        32879 => [MAX_3D,MAX_3D,MAX_3D]
+        35866 => [MAX_SIZE,MAX_SIZE,MAX_LAYERS]
+        34067 | 34069 | 34070 | 34071 | 34072 | 34073 | 34074 => [MAX_CUBE,MAX_CUBE,1]
+        _ => [MAX_SIZE,MAX_SIZE,1]
+    }
+}
+priv fn fits(target: u32, w: u32, h: u32, d: u32) -> bool {
+    let most = image_limit(target)
+    w <= most[0] && h <= most[1] && d <= most[2]
+}
+
+/// The uniforms and samplers one stage uses. Chrome counts a vector for each element and matrix column.
+priv fn check_stage(s: Stage) fails { Bad } {
+    let stage = if s.vertex { "VERTEX" } else { "FRAGMENT" }
+    let vectors: u64 = 0
+    let units: u64 = 0
+    for v in s.vars {
+        if !v.used || v.kind / 100000 != 1 { continue }
+        let kind = v.kind % 100000
+        if is_sampler(family(kind)) { units += v.v.count.to_u64(); continue }
+        vectors += v.v.count.to_u64()*cols(kind).to_u64()
+    }
+    if vectors > MAX_UNIFORM_VECTORS.to_u64() {
+        fail Bad { why:"$stage shader uniforms count exceeds MAX_${stage}_UNIFORM_VECTORS(4096)\n" }
+    }
+    if units > MAX_STAGE_UNITS.to_u64() {
+        let limit = if s.vertex { "MAX_VERTEX_TEXTURE_IMAGE_UNITS" } else { "MAX_TEXTURE_IMAGE_UNITS" }
+        fail Bad { why:"$stage shader texture image units count exceeds $limit(32)\n" }
+    }
+}
+/// A varying as it is packed: the components of each of its rows, and how many rows it takes. `order` is where
+/// its type goes among the others.
+priv struct Packed { name: str, width: u32, rows: u32, order: u32 }
+/// A matrix of C columns takes C rows of R components for each element, but mat2 takes two whole rows.
+priv fn shaped(move name: str, kind: u32, n: u32, count: u32) -> Packed {
+    let c = cols(kind)
+    if kind == 35674 { return Packed { name,width:4,rows:std.num.min(count,64)*2,order:1 } }
+    if c > 1 {
+        let order: u32 = if kind is 35675 | 35685 | 35687 { 3 } else { 0 }
+        return Packed { name,width:std.num.max(1u32,std.num.min(4,n/c)),rows:std.num.min(count,64)*c,order }
+    }
+    let width = std.num.max(1u32,std.num.min(4,n))
+    let order: u32 = match width { 4 => 2, 3 => 4, 2 => 5, _ => 6 }
+    Packed { name,width,rows:std.num.min(count,64),order }
+}
+/// The varyings of a program, built-ins that the shaders name among them.
+priv fn varyings(vs: Stage, fs: Stage) -> Vec<Packed> {
+    let out: Vec<Packed> = []
+    for f in fs.vars {
+        if f.used && f.kind / 100000 == 3 { out.push(shaped(f.name.clone(),f.kind%100000,f.v.n,f.v.count)) }
+    }
+    let named = vs.builtins | fs.builtins
+    if (named & 2) != 0 { out.push(shaped("gl_FragCoord",35666,4,1)) }
+    if (named & 8) != 0 { out.push(shaped("gl_PointCoord",35664,2,1)) }
+    if (named & 4) != 0 { out.push(shaped("gl_FrontFacing",35670,1,1)) }
+    if (named & 1) != 0 { out.push(shaped("gl_PointSize",5126,1,1)) }
+    move out
+}
+/// Fits the varyings into 31 rows of four components by the rules of GLSL ES, as Chrome applies them: by type,
+/// longer arrays first, two to four components from the first column (two also from the last rows of the third),
+/// and single components in the fullest column that has room. Gives the first that does not fit.
+priv fn unpacked(list: Vec<Packed>) -> Option<str> {
+    // Bit `c` of a row is set when column `c` is taken.
+    let taken = [0u32;31]
+    let n = list.len()
+    let done: Vec<bool> = Vec.filled(n,false)
+    for _ in 0..n {
+        let at = n
+        for i in 0..n {
+            if done[i] { continue }
+            if at == n || list[i].order < list[at].order || (list[i].order == list[at].order && list[i].rows > list[at].rows) { at = i }
+        }
+        done[at] = true
+        let width = list[at].width
+        let rows = list[at].rows
+        if rows > MAX_VARYING_VECTORS { return .Some(list[at].name.clone()) }
+        let column: u32 = 0
+        if width == 1 {
+            let best = [0u32;4]
+            let room = [0u32;4]
+            for c in 0u32..4 {
+                let run: u32 = 0
+                for r in 0u32..31 {
+                    if (taken[r] & (1 << c)) != 0 { run = 0; continue }
+                    run += 1
+                    room[c] += 1
+                    best[c] = std.num.max(best[c],run)
+                }
+            }
+            for c in 1u32..4 { if best[c] >= rows && (best[column] < rows || room[c] < room[column]) { column = c } }
+        }
+        let mask = ((1u32 << width)-1) << column
+        let top: u32 = 31
+        for r in 0u32..MAX_VARYING_VECTORS-rows+1 {
+            if free_rows(taken,r,rows,mask) { top = r; break }
+        }
+        if top == 31 && width == 2 {
+            mask = 12
+            let r = MAX_VARYING_VECTORS-rows+1
+            while r > 0 {
+                r -= 1
+                if free_rows(taken,r,rows,mask) { top = r; break }
+            }
+        }
+        if top == 31 { return .Some(list[at].name.clone()) }
+        for r in top..top+rows { taken[r] |= mask }
+    }
+    .None
+}
+priv fn free_rows(taken: [u32;31], from: u32, rows: u32, mask: u32) -> bool {
+    for r in from..from+rows { if (taken[r] & mask) != 0 { return false } }
+    true
+}

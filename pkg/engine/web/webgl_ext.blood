@@ -1,0 +1,156 @@
+/// WebGL extensions. An extension object has no members of its own: they are on a prototype of its interface,
+/// made when first asked for.
+namespace web
+
+/// In Chrome's order: name, interface, the versions that have it (1, 2, or 3 for both), and the members in
+/// Chrome's order. Only extensions that work are here.
+priv const GL_EXTS: [str;31] = [
+    "ANGLE_instanced_arrays|ANGLEInstancedArrays|1|VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE=35070 drawArraysInstancedANGLE(4) drawElementsInstancedANGLE(5) vertexAttribDivisorANGLE(2)",
+    "EXT_blend_minmax|EXTBlendMinMax|1|MIN_EXT=32775 MAX_EXT=32776",
+    "EXT_clip_control|EXTClipControl|3|LOWER_LEFT_EXT=36001 UPPER_LEFT_EXT=36002 NEGATIVE_ONE_TO_ONE_EXT=37726 ZERO_TO_ONE_EXT=37727 CLIP_ORIGIN_EXT=37724 CLIP_DEPTH_MODE_EXT=37725 clipControlEXT(2)",
+    "EXT_color_buffer_float|EXTColorBufferFloat|2|",
+    "EXT_color_buffer_half_float|EXTColorBufferHalfFloat|3|RGBA16F_EXT=34842 RGB16F_EXT=34843 FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT=33297 UNSIGNED_NORMALIZED_EXT=35863",
+    "EXT_depth_clamp|EXTDepthClamp|3|DEPTH_CLAMP_EXT=34383",
+    "EXT_float_blend|EXTFloatBlend|3|",
+    "EXT_frag_depth|EXTFragDepth|1|",
+    "EXT_polygon_offset_clamp|EXTPolygonOffsetClamp|3|POLYGON_OFFSET_CLAMP_EXT=36379 polygonOffsetClampEXT(3)",
+    "EXT_shader_texture_lod|EXTShaderTextureLOD|1|",
+    "EXT_texture_compression_rgtc|EXTTextureCompressionRGTC|3|COMPRESSED_RED_RGTC1_EXT=36283 COMPRESSED_SIGNED_RED_RGTC1_EXT=36284 COMPRESSED_RED_GREEN_RGTC2_EXT=36285 COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT=36286",
+    "EXT_texture_filter_anisotropic|EXTTextureFilterAnisotropic|3|TEXTURE_MAX_ANISOTROPY_EXT=34046 MAX_TEXTURE_MAX_ANISOTROPY_EXT=34047",
+    "EXT_texture_mirror_clamp_to_edge|EXTTextureMirrorClampToEdge|3|MIRROR_CLAMP_TO_EDGE_EXT=34627",
+    "EXT_sRGB|EXTsRGB|1|SRGB_EXT=35904 SRGB_ALPHA_EXT=35906 SRGB8_ALPHA8_EXT=35907 FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING_EXT=33296",
+    "OES_element_index_uint|OESElementIndexUint|1|",
+    "OES_fbo_render_mipmap|OESFboRenderMipmap|1|",
+    "OES_standard_derivatives|OESStandardDerivatives|1|FRAGMENT_SHADER_DERIVATIVE_HINT_OES=35723",
+    "OES_texture_float|OESTextureFloat|1|",
+    "OES_texture_float_linear|OESTextureFloatLinear|3|",
+    "OES_texture_half_float|OESTextureHalfFloat|1|HALF_FLOAT_OES=36193",
+    "OES_texture_half_float_linear|OESTextureHalfFloatLinear|1|",
+    "OES_vertex_array_object|OESVertexArrayObject|1|VERTEX_ARRAY_BINDING_OES=34229 bindVertexArrayOES(0) createVertexArrayOES(0) deleteVertexArrayOES(0) isVertexArrayOES(0)",
+    "WEBGL_color_buffer_float|WebGLColorBufferFloat|1|RGBA32F_EXT=34836 FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT=33297 UNSIGNED_NORMALIZED_EXT=35863",
+    "WEBGL_compressed_texture_etc|WebGLCompressedTextureETC|3|COMPRESSED_R11_EAC=37488 COMPRESSED_SIGNED_R11_EAC=37489 COMPRESSED_RG11_EAC=37490 COMPRESSED_SIGNED_RG11_EAC=37491 COMPRESSED_RGB8_ETC2=37492 COMPRESSED_SRGB8_ETC2=37493 COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2=37494 COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2=37495 COMPRESSED_RGBA8_ETC2_EAC=37496 COMPRESSED_SRGB8_ALPHA8_ETC2_EAC=37497",
+    "WEBGL_compressed_texture_etc1|WebGLCompressedTextureETC1|3|COMPRESSED_RGB_ETC1_WEBGL=36196",
+    "WEBGL_compressed_texture_s3tc|WebGLCompressedTextureS3TC|3|COMPRESSED_RGB_S3TC_DXT1_EXT=33776 COMPRESSED_RGBA_S3TC_DXT1_EXT=33777 COMPRESSED_RGBA_S3TC_DXT3_EXT=33778 COMPRESSED_RGBA_S3TC_DXT5_EXT=33779",
+    "WEBGL_compressed_texture_s3tc_srgb|WebGLCompressedTextureS3TCsRGB|3|COMPRESSED_SRGB_S3TC_DXT1_EXT=35916 COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT=35917 COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT=35918 COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT=35919",
+    "WEBGL_debug_renderer_info|WebGLDebugRendererInfo|3|UNMASKED_VENDOR_WEBGL=37445 UNMASKED_RENDERER_WEBGL=37446",
+    "WEBGL_depth_texture|WebGLDepthTexture|1|UNSIGNED_INT_24_8_WEBGL=34042",
+    "WEBGL_draw_buffers|WebGLDrawBuffers|1|COLOR_ATTACHMENT0_WEBGL=36064 COLOR_ATTACHMENT1_WEBGL=36065 COLOR_ATTACHMENT2_WEBGL=36066 COLOR_ATTACHMENT3_WEBGL=36067 COLOR_ATTACHMENT4_WEBGL=36068 COLOR_ATTACHMENT5_WEBGL=36069 COLOR_ATTACHMENT6_WEBGL=36070 COLOR_ATTACHMENT7_WEBGL=36071 COLOR_ATTACHMENT8_WEBGL=36072 COLOR_ATTACHMENT9_WEBGL=36073 COLOR_ATTACHMENT10_WEBGL=36074 COLOR_ATTACHMENT11_WEBGL=36075 COLOR_ATTACHMENT12_WEBGL=36076 COLOR_ATTACHMENT13_WEBGL=36077 COLOR_ATTACHMENT14_WEBGL=36078 COLOR_ATTACHMENT15_WEBGL=36079 DRAW_BUFFER0_WEBGL=34853 DRAW_BUFFER1_WEBGL=34854 DRAW_BUFFER2_WEBGL=34855 DRAW_BUFFER3_WEBGL=34856 DRAW_BUFFER4_WEBGL=34857 DRAW_BUFFER5_WEBGL=34858 DRAW_BUFFER6_WEBGL=34859 DRAW_BUFFER7_WEBGL=34860 DRAW_BUFFER8_WEBGL=34861 DRAW_BUFFER9_WEBGL=34862 DRAW_BUFFER10_WEBGL=34863 DRAW_BUFFER11_WEBGL=34864 DRAW_BUFFER12_WEBGL=34865 DRAW_BUFFER13_WEBGL=34866 DRAW_BUFFER14_WEBGL=34867 DRAW_BUFFER15_WEBGL=34868 MAX_COLOR_ATTACHMENTS_WEBGL=36063 MAX_DRAW_BUFFERS_WEBGL=34852 drawBuffersWEBGL(1)",
+    "WEBGL_lose_context|WebGLLoseContext|3|loseContext(0) restoreContext(0)",
+]
+/// Whether a context of this version has the extension.
+priv fn gl_has(j: u64, two: bool) -> bool {
+    let versions = GL_EXTS[j].split("|")[2]
+    versions == "3" || versions == (if two { "2" } else { "1" })
+}
+/// Turns on in the context what the extension allows.
+priv fn gl_enable(mut rt: js.Runtime, r: Ref, name: str) {
+    let call = match name {
+        "WEBGL_debug_renderer_info" => "debug_info"
+        "OES_element_index_uint" => "indices32"
+        "OES_texture_float_linear" => "float_linear"
+        "EXT_color_buffer_float" | "EXT_color_buffer_half_float" | "WEBGL_color_buffer_float" => "float_color"
+        "WEBGL_draw_buffers" => "enableDrawBuffers"
+        "EXT_texture_filter_anisotropic" | "EXT_texture_mirror_clamp_to_edge" | "EXT_depth_clamp" | "EXT_polygon_offset_clamp" |
+            "EXT_clip_control" | "EXT_sRGB" => "enableExtra"
+        _ => ""
+    }
+    if name.starts_with("WEBGL_compressed_texture_") || name == "EXT_texture_compression_rgtc" {
+        let _ = gl_run(mut rt,r,"enableCompressed",webgl.Args { text:name.clone() })
+    }
+    else if call != "" { let _ = gl_run(mut rt,r,call,webgl.Args { text:name.clone() }) }
+}
+/// The data of a compressed upload is a view, or in WebGL 2 a size and an offset into the unpack buffer. The IDL
+/// counts a view's offset and length in its elements, but Chrome 159 counts both in bytes, modulo 2^32.
+priv fn gl_block_data(mut rt: js.Runtime, a: js.Args, name: str, two: bool, mut args: webgl.Args) fails { js.Throw } {
+    let at = gl_data_at(name,a.argc)
+    if !js.gl_is_view(rt,rt.arg(a,at)) {
+        if !two || a.argc != at+2 { fail rt.type_error("Failed to execute '$name': parameter ${at+1} is not of type 'ArrayBufferView'.") }
+        args.storage = true
+    }
+}
+/// Where the signature that the argument count picks has the data.
+priv fn gl_data_at(name: str, argc: u32) -> u32 {
+    match name {
+        "bufferData" => 1
+        "bufferSubData" => 2
+        "texImage2D" => if argc < 9 { 5 } else { 8 }
+        "texSubImage2D" => if argc < 9 { 6 } else { 8 }
+        "compressedTexImage2D" => 6
+        "compressedTexImage3D" | "compressedTexSubImage2D" => 7
+        "texImage3D" | "compressedTexSubImage3D" => 9
+        "texSubImage3D" => 10
+        _ => 99
+    }
+}
+/// The method an extension's one is a name for.
+priv fn gl_method(name: str) -> u32 {
+    if name == "loseContext" { return 1004 }
+    if name == "restoreContext" { return 1005 }
+    // Methods that no context has: from 2000.
+    if name == "polygonOffsetClampEXT" { return 2000 }
+    if name == "clipControlEXT" { return 2001 }
+    let base: view str = name
+    for suffix in ["OES","ANGLE","WEBGL"] {
+        if base.ends_with(suffix) { base = base[..base.len()-suffix.len()] }
+    }
+    for i in 0..GL_METHOD_NAMES.len() {
+        if GL_METHOD_NAMES[i] == base { return i.to_u32() }
+    }
+    1000
+}
+/// The methods only an extension has.
+priv fn gl_ext_call(mut rt: js.Runtime, r: Ref, id: u32, a: js.Args) -> js.Value fails { js.Throw } {
+    let count: u32 = if id == 2000 { 3 } else { 2 }
+    if a.argc < count { fail rt.type_error("Not enough arguments to WebGL method") }
+    let args = webgl.Args {}
+    for i in 0u32..count {
+        if id == 2000 { args.f[i] = rt.to_number(rt.arg(a,i))?.to_f32() }
+        else { args.u[i] = rt.to_uint32(rt.arg(a,i))? }
+    }
+    if !gl_of(rt,r).state.lost { let _ = gl_run(mut rt,r,if id == 2000 { "polygonOffsetClamp" } else { "clipControl" },args) }
+    js.UNDEFINED
+}
+priv fn gl_ext_prototype(mut rt: js.Runtime, j: u64) -> js.Value {
+    sync_world(mut rt)
+    let key: u16 = 65200+j.to_u16()
+    if rt.host.bindings.singletons.lookup(key) is .Some(proto) { return proto }
+    let p = rt.new_object_with(rt.proto(js.P_OBJECT),js.CLASS_OBJECT,0)
+    let _ = rt.root(p)
+    let m = gl_module(mut rt)
+    let parts = GL_EXTS[j].split("|")
+    for member in parts[3].split(" ") {
+        if member == "" { continue }
+        let at = member.find("=") ?? member.len()
+        let open = member.find("(") ?? member.len()
+        if at < member.len() {
+            let k = rt.key(member[..at])
+            let v = js.Value.uint((std.num.parse_u32(member[at+1..]) ?? 0).to_u64())
+            rt.define_flags(p,k,v,js.ENUMERABLE)
+        } else if open < member.len() {
+            let name = member[..open]
+            let arity = std.num.parse_u32(member[open+1..member.len()-1]) ?? 0
+            let f = rt.new_native(m,gl_method(name),name,arity)
+            gl_set(mut rt,p,name,f)
+        }
+    }
+    rt.set_tag(p,parts[1])
+    rt.host.bindings.singletons.insert(key,p)
+    p
+}
+priv fn gl_extension(mut rt: js.Runtime, r: Ref, ctx: js.Value, name: str) -> js.Value {
+    for j in 0..GL_EXTS.len() {
+        let known = GL_EXTS[j].split("|")[0]
+        if !std.text.eq_ignore_ascii_case(known,name) { continue }
+        if !gl_has(j,gl_of(rt,r).state.settings.two) { return js.NULL }
+        let key = gl_key(255,j.to_u32())
+        // Turned on again for a restored context, which starts without.
+        gl_enable(mut rt,r,known)
+        if gl_of(rt,r).objects.lookup(key) is .Some(v) { return v }
+        let proto = gl_ext_prototype(mut rt,j)
+        let v = rt.new_object_with(proto,GL_EXTENSION,1)
+        rt.set_hidden(v,0,ctx)
+        gl_remember(mut rt,r,key,v)
+        return v
+    }
+    js.NULL
+}

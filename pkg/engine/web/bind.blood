@@ -24,6 +24,7 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         if flags & mask == 0 || flags & VISIBLE == 0 || insecure && flags & SECURE != 0 { continue }
         let name = IFACES[i].name
         if i == CLS_MODEL_CONTEXT && !rt.host.platform.model_context { continue }
+        if i == CLS_WEB_GL_CONTEXT_EVENT && !rt.host.tools.browser { continue }
         // Web Audio is part of a Chrome profile. Its interfaces all come from one IDL file.
         if !rt.host.tools.browser && IFACES[i].area == IFACES[CLS_AUDIO_NODE].area { continue }
         let key = rt.key(name)
@@ -57,7 +58,8 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
 pub fn lazy_global(mut rt: js.Runtime, o: u32, key: js.Key, d: js.Desc) -> Option<js.Desc> fails { js.Throw } {
     if o != rt.global().ix() || rt.host.bindings.modules.is_empty() || rt.class_of(d.get) != js.CLASS_NATIVE { return .None }
     let raw = rt.hidden(d.get, 0).bits
-    if raw & 4095 != rt.host.bindings.modules[0].to_u64() || (raw >> 12) & 65535 < 0x4000 { return .None }
+    let id = (raw >> 12) & 65535
+    if (raw & 4095 != rt.host.bindings.modules[0].to_u64() || id < 0x4000) && !gl_lazy(rt, raw & 4095, id) { return .None }
     let _ = rt.call(d.get, js.UNDEFINED, [])?
     rt.get_own(o, key)?
 }
@@ -231,6 +233,8 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
         if !rt.host.platform.model_context && d.name == "modelContext" { continue }
         // Chrome has no `oscpu`, and scripts tell browsers apart by what exists.
         if rt.host.tools.browser && d.name == "oscpu" { continue }
+        // Two `TextMetrics` fields Chrome keeps behind a flag.
+        if rt.host.tools.browser && d.name.starts_with("emHeight") { continue }
         if d.flags & 128 != 0 {
             if insecure.is_none() {
                 insecure = .Some(rt.host.doc.url.starts_with("http:") && !web.WindowOrWorkerGlobalScope_is_secure_context(rt.host.doc))

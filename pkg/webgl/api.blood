@@ -18,8 +18,8 @@ pub struct Args {
     pub parent: u32 = 0
 }
 pub enum Reply {
-    Void, Null, Formats, Copy(Vec<u8>,u64), Shaders(u32,u32), Bool(bool), Int(i32), UInt(u32), Float(f32), Text(str), New(u32,u32), Bound(u32,u32),
-    Info(str,u32,u32), Indices(Vec<u32>), List(Vec<i32>,bool), Bytes(Vec<u8>), Ints(Vec<i32>), Floats(Vec<f32>), Flags([bool;4]), Truths(Vec<bool>)
+    Void, Null, Copy(Vec<u8>,u64), Shaders(u32,u32), Bool(bool), Int(i32), UInt(u32), Float(f32), Text(str), New(u32,u32), Bound(u32,u32),
+    Info(str,u32,u32), Indices(Vec<u32>), List(Vec<i32>,bool), Bytes(Vec<u8>,u64,u64,u64), Ints(Vec<i32>), Floats(Vec<f32>), Flags([bool;4]), Truths(Vec<bool>)
 }
 pub const BUFFER: u32 = 1
 pub const SHADER: u32 = 2
@@ -31,7 +31,10 @@ pub const FRAMEBUFFER: u32 = 7
 pub const RENDERBUFFER: u32 = 8
 
 priv fn error(mut g: Context, code: u32) -> Reply {
+    g.refused = true
     if g.error == 0 { g.error = code }
+    // Chrome keeps one flag for each kind of error.
+    else if g.settings.chrome && code != g.error && !g.later.contains(code) { g.later.push(code) }
     .Void
 }
 priv fn info(table: [Entry], i: u32) -> Reply {
@@ -51,15 +54,15 @@ priv fn shader_call(mut g: Context, name: str, a: Args) -> Reply {
     if i == 0 || i >= g.shaders.len() { return error(mut g,1281) }
     match name {
         "shaderSource" => {
-            if a.text.len() > 1048576 || g.bytes+a.text.len() > 134217728 { return error(mut g,1285) }
+            if a.text.len() > 1048576 || g.bytes+a.text.len() > g.tex.limit { return error(mut g,1285) }
             g.bytes += a.text.len()
             g.bytes -= g.shaders[i].source.len()
             g.shaders[i].source = a.text.clone()
         }
         "compileShader" => {
-            if g.bytes > 134217728 { return error(mut g,1285) }
+            if g.bytes > g.tex.limit { return error(mut g,1285) }
             g.bytes -= cost(g.shaders[i].stage)
-            compile_shader(mut g.shaders[i])
+            compile_shader_for(mut g.shaders[i],g.draw_buffers,g.settings.chrome)
             g.bytes += cost(g.shaders[i].stage)
         }
         "getShaderSource" => return .Text(g.shaders[i].source.clone())
@@ -106,19 +109,14 @@ priv fn program_call(mut g: Context, name: str, a: Args) -> Reply {
         }
         "linkProgram" => {
             g.programs[i].valid = false
-            if g.bytes > 134217728 { return error(mut g,1285) }
+            if g.bytes > g.tex.limit { return error(mut g,1285) }
             g.bytes -= cost(g.programs[i].vertex)+cost(g.programs[i].fragment)
-            link(mut g.programs[i],g.shaders)
+            link_for(mut g.programs[i],g.shaders,g.settings.chrome)
             g.bytes += cost(g.programs[i].vertex)+cost(g.programs[i].fragment)
         }
         "getAttachedShaders" => return .Shaders(g.programs[i].vs,g.programs[i].fs)
         "validateProgram" => g.programs[i].valid = g.programs[i].linked
-        "getFragDataLocation" => {
-            for out in g.programs[i].fragment.vars {
-                if out.kind/100000 == 4 && out.name == a.text { return .Int(std.num.max(0i32,out.loc)) }
-            }
-            return .Int(-1)
-        }
+        "getFragDataLocation" => return .Int(frag_location(g.programs[i].fragment,a.text,g.settings.chrome))
         "getProgramInfoLog" => return .Text(g.programs[i].log.clone())
         "getProgramParameter" => {
             let p: view Program = g.programs[i]
@@ -228,7 +226,7 @@ priv fn buffer_call(mut g: Context, name: str, a: Args) -> Reply {
     if name == "bufferData" {
         if a.storage && a.u[1].to_i32() < 0 { return error(mut g,1281) }
         let n = if a.storage { a.u[1].to_u64() } else { a.bytes.len() }
-        if n > 134217728 || g.bytes-old+n > 134217728 { return error(mut g,1285) }
+        if n > g.tex.limit || g.bytes-old+n > g.tex.limit { return error(mut g,1285) }
         let usage = a.u[2]
         if usage != 35040 && usage != 35044 && usage != 35048 && !(g.settings.two && usage >= 35040 && usage <= 35050 && usage%4 != 3) { return error(mut g,1280) }
         g.bytes = g.bytes-old+n
@@ -317,4 +315,21 @@ pub fn referenced(g: Context, kind: u32, id: u32) -> bool {
         for p in g.programs { if p.vs == id || p.fs == id { return true } }
     }
     false
+}
+/// Where a fragment output, or an element of an array of them, is drawn: -1 for neither.
+priv fn frag_location(s: Stage, name: str, chrome: bool) -> i32 {
+    let base: view str = name
+    let element: u32 = 0
+    // Without a Chrome profile only the name of the whole output is known.
+    if chrome && name.ends_with("]") {
+        let at = name.find("[") ?? return -1
+        element = std.num.parse_u32(name[at+1..name.len()-1]) ?? return -1
+        base = name[..at]
+    }
+    for out in s.vars {
+        if out.kind/100000 != 4 || out.name != base { continue }
+        if chrome && name.ends_with("]") && (!out.v.array || element >= out.v.count) { return -1 }
+        return std.num.max(0i32,out.loc)+element.to_i32()
+    }
+    -1
 }

@@ -5,7 +5,13 @@ namespace webgl
 priv struct Bad { why: str, at: str = "" }
 priv struct Tok { s: str, line: u32 }
 /// The program after preprocessing, one line number for each token.
-priv struct Tokens { t: Vec<str> = [], lines: Vec<u32> = [], es3: bool = false }
+priv struct Tokens {
+    t: Vec<str> = [],
+    lines: Vec<u32> = [],
+    es3: bool = false,
+    /// `#extension GL_EXT_draw_buffers` turned it on.
+    draw_buffers: bool = false,
+}
 priv struct Macro { args: Vec<str> = [], body: Vec<str> = [], call: bool = false }
 priv struct PP {
     defs: Map<str,Macro> = Map.new()
@@ -176,7 +182,8 @@ priv fn pp_expr(t: [str], mut i: u64, min: u32, depth: u32) -> i32 fails { Bad }
 }
 
 /// `line` stays at the line of an error.
-priv fn preprocess(src: str, mut line: u32) -> Tokens fails { Bad } {
+/// `draw_buffers`: the context has WEBGL_draw_buffers on.
+priv fn preprocess(src: str, mut line: u32, draw_buffers: bool, chrome: bool) -> Tokens fails { Bad } {
     if src.len() > 1048576 { fail Bad { why:"source limit" } }
     let p = PP {}
     let budget = p.budget
@@ -184,6 +191,7 @@ priv fn preprocess(src: str, mut line: u32) -> Tokens fails { Bad } {
         p.defs.insert(base.own(name),Macro { body:["1"] })
     }
     p.defs.insert("__VERSION__",Macro { body:["100"] })
+    if draw_buffers { p.defs.insert("GL_EXT_draw_buffers",Macro { body:["1"] }) }
     let program = Tokens {}
     let out: Vec<Tok> = []
     // A macro call may go on over several lines: expanded at the next directive.
@@ -256,6 +264,11 @@ priv fn preprocess(src: str, mut line: u32) -> Tokens fails { Bad } {
             if cmd == "version" {
                 p.defs.insert("__VERSION__",Macro { body:[base.own(k)] })
                 program.es3 = k == "300"
+            }
+            if chrome && cmd == "extension" && k == "GL_EXT_draw_buffers" {
+                let how: view str = tok(t,4)
+                if !draw_buffers && how == "require" { fail Bad { why:"extension is not supported",at:base.own(k) } }
+                program.draw_buffers = draw_buffers && (how == "require" || how == "enable" || how == "warn")
             }
             if cmd == "line" { next = std.num.parse_u32(k) ?? next }
             if cmd == "undef" { let _ = p.defs.remove(k) }
