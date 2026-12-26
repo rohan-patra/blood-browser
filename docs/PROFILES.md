@@ -51,8 +51,8 @@ What a request, session or context asks for wins over the server's default.
 - **HTTP/2:** settings and their order, window update, priority frames, the
   priority of requests, pseudo header order and header compression.
 - **Request headers:** `User-Agent`, `Accept`, `Accept-Encoding`, `Priority`,
-  `Sec-CH-UA*` (Chrome and Brave only), `Sec-GPC` (Brave), and the order of
-  headers, also for WebSocket upgrades.
+  [client hints](#client-hints) (Chrome and Brave only), `Sec-GPC` (Brave),
+  and the order of headers, also for WebSocket upgrades.
 - **The page:** `navigator.userAgent`, `appVersion`, `platform`, `vendor`,
   `productSub`, `oscpu` and `buildID` (Firefox only), `userAgentData` (Chrome
   and Brave only) and `window.chrome` (Chrome and Brave). The same in frames
@@ -63,6 +63,44 @@ TLS, HTTP/2 and the names come from
 [THIRD-PARTY](../THIRD-PARTY.md)). Header order and values are ours
 (`pkg/netio/browser.blood`): from captures for Chrome, from public knowledge
 for the others, so expect them to be less exact there.
+
+## Client hints
+
+Chrome and Brave profiles answer client hints as Chromium does. Firefox, Safari
+and no profile send none. Headers, order and rules were measured on Chrome 159
+on Linux.
+
+- **Asked for:** `Accept-CH` of a secure top-level navigation is remembered for
+  its origin. A later one replaces it, an empty one or `Clear-Site-Data`
+  (`"cache"`, `"cookies"`, `"clientHints"`, `"*"`) forgets it. `<meta
+  http-equiv="accept-ch">` counts for that document's own requests and isn't
+  remembered. `Critical-CH` repeats the navigation once.
+- **Who gets them:** the document's own origin. Other origins get `Sec-CH-UA`,
+  `-Mobile` and `-Platform`, and what `Permissions-Policy: ch-ua-*` (and the
+  other `ch-*` features) or `<meta http-equiv="delegate-ch">` hands them.
+- **Values:** what the page's scripts read, from the same place:
+  `userAgentData`, the viewport, `devicePixelRatio`, `deviceMemory`,
+  `navigator.connection` and the `prefers-*` media features. `Width` is sent
+  for images with `sizes`.
+- **Remembered for:** as long as the page's I/O thread lives, like its HTTP
+  cache. Service sessions carry it to their next job.
+
+Where this differs from Chrome:
+
+- `Device-Memory` is `navigator.deviceMemory`, always 8. Chrome 159 says what
+  the machine has, up to 32.
+- What origins asked for isn't shared between DevTools tabs, and the command
+  line's cookie jar doesn't keep it. Chrome keeps it in the browser profile.
+- `Save-Data` is never sent. `Downlink`, `RTT` and `ECT` aren't measured: they
+  describe a good network unless one is emulated.
+- An `<iframe allow="ch-…">` delegates nothing.
+- A `delegate-ch` element added by script counts; in Chrome only the parser's
+  does.
+- Navigations answered by a service worker, or redirected under DevTools
+  request interception, don't carry hints the same way. After a redirect, the
+  `Critical-CH` repeat keeps the shortened `Referer`.
+
+Brave and older Chrome releases are assumed to behave like Chrome 159.
 
 ## What it doesn't cover
 

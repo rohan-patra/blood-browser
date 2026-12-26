@@ -146,6 +146,7 @@ priv fn ahead(mut h: Host, more: [u8], finish: bool) {
                 src = predicted
             }
             req.dest = .Image
+            if a.doc.attr(n,base.atom.SIZES) is .Some(sizes) { req.hints = image_width_hints(h, sizes_width(h, sizes)) }
             if a.doc.has_attr(n, base.atom.CROSSORIGIN) {
                 req.mode = .Cors
                 if attr_or_empty(a.doc, n, base.atom.CROSSORIGIN) != "use-credentials" { req.credentials = .SameOrigin }

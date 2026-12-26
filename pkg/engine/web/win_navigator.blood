@@ -10,46 +10,21 @@ pub fn WindowControlsOverlay_get_titlebar_area_rect(mut rt: js.Runtime) -> Handl
 pub fn WorkerNavigator_user_agent_data(mut rt: js.Runtime) -> js.Value { Navigator_user_agent_data(mut rt) }
 pub fn WorkerNavigator_connection(mut rt: js.Runtime) -> js.Value { Navigator_connection(mut rt) }
 pub fn Navigator_user_agent_data(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_NAVIGATOR_UA_DATA) }
-priv fn ua_text(rt: js.Runtime, key: str, fallback: str) -> str {
-    let data = rt.host.tools.hints()
-    if data.get_view(key) is .Some(value) { return value.as_str() ?? base.own(fallback) }
-    base.own(fallback)
-}
+pub fn NavigatorUAData_mobile(rt: js.Runtime) -> bool { rt.host.tools.hint_flag("mobile") }
+pub fn NavigatorUAData_platform(rt: js.Runtime) -> str { rt.host.tools.hint_text("platform") }
 
-priv fn ua_bool(rt: js.Runtime, key: str) -> bool {
-    let data = rt.host.tools.hints()
-    if data.get_view(key) is .Some(value) { return value.as_bool() ?? false }
-    false
-}
-
-pub fn NavigatorUAData_mobile(rt: js.Runtime) -> bool { ua_bool(rt,"mobile") }
-pub fn NavigatorUAData_platform(rt: js.Runtime) -> str { ua_text(rt,"platform","Linux") }
-
-priv fn ua_brands(mut rt: js.Runtime, key: str, version: str) -> js.Value {
+priv fn ua_brands(mut rt: js.Runtime, key: str) -> js.Value {
     let list: Vec<js.Value> = []
-    let data = rt.host.tools.hints()
-    if data.get_view(key).is_some() {
-        if data.get_view(key) is .Some(items) {
-            for i in 0..items.len() {
-                let .Some(item) = items.at_view(i) else { continue }
-                let .Some(brand) = item.get_view("brand") else { continue }
-                let .Some(v) = item.get_view("version") else { continue }
-                let entry = rt.new_object()
-                win_text(mut rt,entry,"brand",brand.as_str() ?? "")
-                win_text(mut rt,entry,"version",v.as_str() ?? "")
-                list.push(entry)
-            }
-        }
-    } else {
-        let b = rt.new_object()
-        win_text(mut rt,b,"brand","blood-browser")
-        win_text(mut rt,b,"version",version)
-        list.push(b)
+    for b in rt.host.tools.hint_brands(key) {
+        let entry = rt.new_object()
+        win_text(mut rt,entry,"brand",b.0)
+        win_text(mut rt,entry,"version",b.1)
+        list.push(entry)
     }
     web.bind.array(mut rt,move list,key == "brands")
 }
 
-pub fn NavigatorUAData_brands(mut rt: js.Runtime) -> js.Value { ua_brands(mut rt,"brands","0") }
+pub fn NavigatorUAData_brands(mut rt: js.Runtime) -> js.Value { ua_brands(mut rt,"brands") }
 
 pub fn NavigatorUAData_to_json(mut rt: js.Runtime) -> js.Value {
     let o = rt.new_object()
@@ -63,33 +38,25 @@ pub fn NavigatorUAData_to_json(mut rt: js.Runtime) -> js.Value {
 }
 pub fn NavigatorUAData_get_high_entropy_values(mut rt: js.Runtime, hints: Vec<str>) -> js.Value {
     let o = NavigatorUAData_to_json(mut rt)
-    for pair in [("architecture","x86"),("bitness","64"),("platformVersion",""),("model",""),("uaFullVersion","0.1")] {
-        if hints.contains(pair.0) {
-            let text = ua_text(rt,pair.0,pair.1)
-            win_text(mut rt,o,pair.0,text)
+    for key in ["architecture","bitness","platformVersion","model","uaFullVersion"] {
+        if hints.contains(key) {
+            let text = rt.host.tools.hint_text(key)
+            win_text(mut rt,o,key,text)
         }
     }
     if hints.contains("fullVersionList") {
-        let versions = ua_brands(mut rt,"fullVersionList","0.1")
+        let versions = ua_brands(mut rt,"fullVersionList")
         win_put(mut rt,o,"fullVersionList",versions)
     }
     if hints.contains("wow64") {
-        let value = if ua_bool(rt,"wow64") { js.TRUE } else { js.FALSE }
+        let value = if rt.host.tools.hint_flag("wow64") { js.TRUE } else { js.FALSE }
         win_put(mut rt,o,"wow64",value)
     }
     if hints.contains("formFactors") {
-        let data = rt.host.tools.hints()
         let factors = rt.new_array([])
-        if data.get_view("formFactors") is .Some(items) {
-            for i in 0..items.len() {
-                if items.at_view(i) is .Some(x) {
-                    let text = rt.str(x.as_str() ?? "")
-                    rt.array_push(factors,text)
-                }
-            }
-        } else {
-            let desktop = rt.str("Desktop")
-            rt.array_push(factors,desktop)
+        for f in rt.host.tools.hint_form_factors() {
+            let text = rt.str(f)
+            rt.array_push(factors,text)
         }
         win_put(mut rt,o,"formFactors",factors)
     }
@@ -97,23 +64,9 @@ pub fn NavigatorUAData_get_high_entropy_values(mut rt: js.Runtime, hints: Vec<st
 }
 pub fn Navigator_connection(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_NETWORK_INFORMATION) }
 pub fn NetworkInformation_type() -> str { "unknown" }
-/// Megabits per second, at most 10: more would tell connections apart. The network isn't measured, so
-/// without an emulated one it's taken for a good one.
-pub fn NetworkInformation_downlink(rt: js.Runtime) -> f64 {
-    let down = rt.host.tools.net_down
-    if down <= 0.0 { return 10.0 }
-    std.f64.min(10.0, std.f64.round(down * 8.0 / 1_000_000.0 / 0.05) * 0.05)
-}
-pub fn NetworkInformation_rtt(rt: js.Runtime) -> f64 {
-    let delay = rt.host.tools.net_delay
-    if delay <= 0.0 { 50.0 } else { std.f64.min(3000.0, std.f64.round(delay / 50.0) * 50.0) }
-}
-/// By the limits of the Network Information API.
-pub fn NetworkInformation_effective_type(rt: js.Runtime) -> str {
-    let delay = rt.host.tools.net_delay
-    let kbit = if rt.host.tools.net_down <= 0.0 { 1.0e9 } else { rt.host.tools.net_down * 8.0 / 1000.0 }
-    if delay >= 2010.0 || kbit < 50.0 { "slow-2g" } else if delay >= 1420.0 || kbit < 70.0 { "2g" } else if delay >= 272.0 || kbit < 700.0 { "3g" } else { "4g" }
-}
+pub fn NetworkInformation_downlink(rt: js.Runtime) -> f64 { rt.host.tools.downlink() }
+pub fn NetworkInformation_rtt(rt: js.Runtime) -> f64 { rt.host.tools.rtt() }
+pub fn NetworkInformation_effective_type(rt: js.Runtime) -> str { rt.host.tools.effective_type() }
 pub fn NetworkInformation_save_data() -> bool { false }
 pub fn Navigator_service_worker(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_SERVICE_WORKER_CONTAINER) }
 

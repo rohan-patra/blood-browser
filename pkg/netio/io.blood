@@ -63,6 +63,8 @@ priv struct Job {
     validation_protocol: str = ""
     validation_headers: Vec<Header> = []
     keep: Vec<CacheKeep> = []
+    /// Origins `Critical-CH` has had this navigation sent again for.
+    restarted: Vec<str> = []
 }
 
 @derive(Copy, Eq, Show)
@@ -106,6 +108,8 @@ pub linear struct Io {
     roots: Vec<tls12.Client>
     jar: Jar
     cache: Cache
+    /// What each origin's `Accept-CH` asked for, the least recently said first.
+    hint_prefs: Vec<(str, u64)> = []
     permissions: Vec<PreflightPermission> = []
     sockets: Vec<WsState>
     issuers: Vec<Issuer> = []
@@ -408,9 +412,9 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
                 if (try std.url.parse(lines[i].0)).ok() is .Some(u) { io.jar.set_line(u, lines[i].1, CookieFrom.Http, .Same, true, io.unix) }
             }
         }
-        .RestoreHttp(text) => restore_http(mut io.cache, text)
+        .RestoreHttp(text) => restore_session(mut io, text)
         .SnapshotHttp(id) => {
-            let bytes = snapshot_http(io.cache)
+            let bytes = snapshot_session(io)
             io.emit(.Done { id, bytes: move bytes })
         }
         .AllCookies(id) => { let all = io.jar.all(io.unix); io.emit(.CookieList { id, cookies: move all }) }

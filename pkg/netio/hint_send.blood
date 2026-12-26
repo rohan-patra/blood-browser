@@ -1,0 +1,254 @@
+/// Client hints on the wire: which a request carries, where Chrome puts them among the other headers, and
+/// what each origin asked for with `Accept-CH`.
+///
+/// Where they go was measured on Chrome 159. A navigation has them together in front; after a redirect
+/// behind `Sec-Fetch-*`; when repeated for `Critical-CH` just before it. A subresource's headers come out
+/// of a hash table in the renderer, so their order follows from their names: `hash_order` is that table.
+namespace net
+
+/// The order of a navigation's hints.
+priv const NAV_HINTS: str = "device-memory sec-ch-device-memory dpr sec-ch-dpr viewport-width sec-ch-viewport-width sec-ch-viewport-height rtt downlink ect sec-ch-ua sec-ch-ua-mobile sec-ch-ua-full-version sec-ch-ua-arch sec-ch-ua-platform sec-ch-ua-platform-version sec-ch-ua-model sec-ch-ua-bitness sec-ch-ua-wow64 sec-ch-ua-full-version-list sec-ch-ua-form-factors sec-ch-prefers-color-scheme sec-ch-prefers-reduced-motion sec-ch-prefers-reduced-transparency save-data"
+
+/// Origins whose `Accept-CH` is remembered.
+priv const HINT_ORIGINS: u64 = 256
+
+/// The hints a request would carry, before asking whether there are values for them.
+fn hint_set(i: HeaderInput, who: Browser, secure: bool) -> u64 {
+    if !who.chromium || !secure || i.req.dest == .Worker || !hints_fit(i, who) { return 0 }
+    let set = HINT_DEFAULTS
+    if i.req.hints is .Some(h) {
+        if h.none { return 0 }
+        // A navigation of the top window goes by what its target asked for; anything else by what
+        // the document asking got, as far as its policy lets that travel.
+        set = if i.req.dest == .Document { set | i.stored } else { h.allowed(set | h.enabled, origin_of(i.url)) }
+    } else if i.req.dest == .Document { set |= i.stored }
+    // A redirected subresource loses hints on the way and never gains any.
+    if i.hops > 0 && !navigates(i.req) { set &= i.req.chain.kept }
+    set
+}
+
+fn navigates(req: Request) -> bool { req.mode == .Navigate || req.dest == .Document || req.dest == .Frame }
+
+/// The headers of the hints in `set`, those without a value left out.
+fn hint_headers(i: HeaderInput, who: Browser, set: u64) -> Vec<net.Header> {
+    let out: Vec<net.Header> = []
+    for k in 0..27u32 {
+        if (set & (1u64 << k)) == 0 { continue }
+        let name = HINTS[k.to_u64()]
+        let value: Option<str> = .None
+        if i.req.hints is .Some(h) {
+            for v in h.values { if v.name == name { value = .Some(v.value.clone()); break } }
+        }
+        // The three that always go are the profile's own.
+        if name == "sec-ch-ua" { value = .Some(who.hints.clone()) }
+        else if name == "sec-ch-ua-mobile" { value = .Some("?0") }
+        else if name == "sec-ch-ua-platform" { value = .Some(who.platform.clone()) }
+        if value is .Some(v) { out.push(net.Header { name: net.own(name), value: v.clone() }) }
+    }
+    out
+}
+
+/// The order of a Chromium request's headers. `set` is what `hint_set` gave.
+fn chromium_order(i: HeaderInput, who: Browser, secure: bool, set: u64) -> str {
+    let nav = navigates(i.req)
+    if nav || !secure {
+        if set == 0 { return CHROME_PAGE }
+        let start = "content-length pragma cache-control"
+        let tail = "referer accept-encoding accept-language cookie range if-none-match if-modified-since priority"
+        let mid = "upgrade-insecure-requests content-type * user-agent origin accept sec-gpc"
+        let fetch = "sec-fetch-site sec-fetch-mode sec-fetch-user sec-fetch-dest"
+        if i.hops > 0 { return "$start $mid $fetch $NAV_HINTS $tail" }
+        if i.restarted { return "$start $mid $NAV_HINTS $fetch $tail" }
+        return "$start $NAV_HINTS $mid $fetch $tail"
+    }
+    let first = if i.hops > 0 { i.req.chain.first } else { set }
+    if (first & ~HINT_DEFAULTS) == 0 || i.req.dest == .Worker { return who.order(i.req, nav, secure) }
+    hash_order(i, first)
+}
+
+/// Chrome's renderer keeps a request's headers in a hash table, filled with the author's, `Origin` where
+/// CORS names it, the hints and `User-Agent`, and writes them as they lie there. The rest follows.
+priv fn hash_order(i: HeaderInput, set: u64) -> str {
+    let names: Vec<str> = []
+    for h in i.req.headers {
+        let name = net.lower(h.name)
+        if header_ok(h) && !header_reserved(name) && !names.contains(name) { names.push(move name) }
+    }
+    let named = i.req.mode == .Cors && !(i.req.dest is .Fetch | .Xhr)
+    if named && !i.origin.is_empty() { names.push("origin") }
+    for k in 0..27u32 { if (set & (1u64 << k)) != 0 { names.push(net.own(HINTS[k.to_u64()])) } }
+    if !names.contains("user-agent") { names.push("user-agent") }
+    let out: Vec<str> = []
+    for name in ["content-length", "pragma", "cache-control"] { if !names.contains(name) { out.push(net.own(name)) } }
+    for name in table_order(names) { out.push(name.clone()) }
+    out.push("*")
+    for name in ["accept", "sec-gpc", "origin", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "referer", "accept-encoding", "accept-language", "cookie", "range", "if-none-match", "if-modified-since", "priority"] {
+        if !names.contains(name) { out.push(net.own(name)) }
+    }
+    std.text.join(out, " ")
+}
+
+/// `names`, all different and in lower case, as a table of Blink's holds them: open addressing with
+/// triangular probing, eight slots to begin with, doubled when half full.
+pub fn table_order(names: Vec<str>) -> Vec<str> {
+    let slots: Vec<Option<str>> = []
+    for _ in 0..8 { slots.push(.None) }
+    let held: u64 = 0
+    for name in names {
+        table_put(mut slots, name.clone())
+        held += 1
+        if held * 2 < slots.len() { continue }
+        let bigger: Vec<Option<str>> = []
+        for _ in 0..slots.len() * 2 { bigger.push(.None) }
+        for k in 0..slots.len() { if slots[k] is .Some(x) { table_put(mut bigger, x.clone()) } }
+        slots = bigger
+    }
+    let out: Vec<str> = []
+    for k in 0..slots.len() { if slots[k] is .Some(x) { out.push(x.clone()) } }
+    out
+}
+
+priv fn table_put(mut slots: Vec<Option<str>>, move name: str) {
+    let mask = slots.len() - 1
+    let at = blink_hash(name).to_u64() & mask
+    let step: u64 = 0
+    while slots[at] is .Some(_) {
+        step += 1
+        at = (at + step) & mask
+    }
+    slots[at] = .Some(move name)
+}
+
+/// The hash WTF gives an ASCII string: rapidhash over its UTF-16, cut to 24 bits.
+priv fn blink_hash(name: str) -> u32 {
+    let wide: Vec<u8> = []
+    for i in 0..name.len() { wide.push(name.byte(i)); wide.push(0) }
+    let h = (rapidhash(wide) & 0xff_ffff).to_u32()
+    if h == 0 { 0x80_0000 } else { h }
+}
+
+/// The two halves of the 128-bit product.
+priv fn mul_halves(a: u64, b: u64) -> (u64, u64) {
+    let al = a & 0xffff_ffff
+    let ah = a >> 32
+    let bl = b & 0xffff_ffff
+    let bh = b >> 32
+    let low = al * bl
+    let cross = ah * bl
+    let other = al * bh
+    let carry = (low >> 32) + (cross & 0xffff_ffff) + (other & 0xffff_ffff)
+    ((low & 0xffff_ffff) | (carry << 32), ah * bh + (cross >> 32) + (other >> 32) + (carry >> 32))
+}
+
+priv fn mix(a: u64, b: u64) -> u64 {
+    let p = mul_halves(a, b)
+    p.0 ^ p.1
+}
+
+priv fn read_le(b: Vec<u8>, at: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    for k in 0..n { out |= b[at + k].to_u64() << (8 * k).to_u32() }
+    out
+}
+
+priv fn rapidhash(data: Vec<u8>) -> u64 {
+    let s0: u64 = 0x2d35_8dcc_aa6c_78a5
+    let s1: u64 = 0x8bb8_4b93_962e_acc9
+    let s2: u64 = 0x4b33_a62e_d433_d4a3
+    let n = data.len()
+    let seed: u64 = 0xbdd8_9aa9_8270_4029
+    seed ^= mix(seed ^ s0, s1) ^ n
+    let a: u64 = 0
+    let b: u64 = 0
+    if n <= 16 {
+        if n >= 4 {
+            a = (read_le(data, 0, 4) << 32) | read_le(data, n - 4, 4)
+            let delta = (n & 24) >> (n >> 3).to_u32()
+            b = (read_le(data, delta, 4) << 32) | read_le(data, n - 4 - delta, 4)
+        } else if n > 0 { a = read_le(data, 0, 2) }
+    } else {
+        let left = n
+        let p: u64 = 0
+        if left > 48 {
+            let see1 = seed
+            let see2 = seed
+            while left >= 48 {
+                seed = mix(read_le(data, p, 8) ^ s0, read_le(data, p + 8, 8) ^ seed)
+                see1 = mix(read_le(data, p + 16, 8) ^ s1, read_le(data, p + 24, 8) ^ see1)
+                see2 = mix(read_le(data, p + 32, 8) ^ s2, read_le(data, p + 40, 8) ^ see2)
+                p += 48
+                left -= 48
+            }
+            seed ^= see1 ^ see2
+        }
+        if left > 16 {
+            seed = mix(read_le(data, p, 8) ^ s2, read_le(data, p + 8, 8) ^ seed ^ s1)
+            if left > 32 { seed = mix(read_le(data, p + 16, 8) ^ s2, read_le(data, p + 24, 8) ^ seed) }
+        }
+        a = read_le(data, p + left - 16, 8)
+        b = read_le(data, p + left - 8, 8)
+    }
+    let p = mul_halves(a ^ s1, b ^ seed)
+    mix(p.0 ^ s0 ^ n, p.1 ^ s1)
+}
+
+// ---- What origins asked for
+
+fn Io.hints_stored(io: Io, origin: str) -> u64 {
+    for p in io.hint_prefs { if p.0 == origin { return p.1 } }
+    0
+}
+
+fn Io.hints_remember(mut io: Io, origin: str, set: u64) {
+    io.hint_prefs.retain { p => p.0 != origin }
+    if set == 0 { return }
+    if io.hint_prefs.len() >= HINT_ORIGINS { let _ = try io.hint_prefs.remove(0) }
+    io.hint_prefs.push((net.own(origin), set))
+}
+
+/// Take what an answer says about hints. True when `Critical-CH` has the navigation sent again, which
+/// this has done: the job belongs to the new attempt and the answer is not for the page.
+fn Io.hints_answer(mut io: Io, j: u32, headers: Vec<net.Header>) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    let ji = j.to_u64()
+    if io.jobs[ji].issuer || io.jobs[ji].preflight || !is_trustworthy(io.jobs[ji].url) { return false }
+    let origin = origin_of(io.jobs[ji].url)
+    let clear = header_all(headers, "clear-site-data")
+    for item in clear.split(",") {
+        if item.trim() is "\"*\"" | "\"cache\"" | "\"cookies\"" | "\"clientHints\"" { io.hints_remember(origin, 0); break }
+    }
+    if io.jobs[ji].req.dest != .Document || !browser_of(io.config).chromium || !has_header(headers, "accept-ch") { return false }
+    let .Some(set) = parse_accept_ch(header_all(headers, "accept-ch")) else { return false }
+    let had = io.hints_stored(origin)
+    io.hints_remember(origin, set)
+    // Once an origin in a navigation, and never for a form's POST.
+    if io.jobs[ji].req.method == "POST" || io.jobs[ji].restarted.contains(origin) || !has_header(headers, "critical-ch") { return false }
+    let critical = parse_accept_ch(header_all(headers, "critical-ch")) ?? 0
+    let missing = critical & set & ~(had | HINT_DEFAULTS | hint_bit("save-data") | hint_bit("width") | hint_bit("sec-ch-width"))
+    if missing == 0 { return false }
+    let again = io.hint_values(ji, missing)
+    if again == 0 { return false }
+    io.jobs[ji].restarted.push(move origin)
+    io.jobs[ji].conn = NONE
+    // With the inspector between, a redirect is a request of its own: only this one is repeated.
+    if !io.jobs[ji].req.inspect {
+        let .Ok(first) = try std.url.parse(io.jobs[ji].req.url) else { return false }
+        io.jobs[ji].url = strip_userinfo(first)
+        io.jobs[ji].hops = 0
+        io.jobs[ji].rel = io.jobs[ji].req.chain.rel
+        io.jobs[ji].tainted = false
+        io.jobs[ji].cors = false
+    }
+    io.job_send(j)
+    true
+}
+
+/// How many of `set` the request of job `ji` has values for and may carry.
+priv fn Io.hint_values(io: Io, ji: u64, set: u64) -> u64 {
+    let out: u64 = 0
+    if io.jobs[ji].req.hints is .Some(h) {
+        for v in h.values { out |= hint_bit(v.name) & set }
+    }
+    let agent = user_agent_of(io.config)
+    if agent != browser_of(io.config).agent { return 0 }
+    out
+}

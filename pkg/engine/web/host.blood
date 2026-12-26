@@ -220,6 +220,8 @@ pub struct View {
     pub retired: bool = false
     pub redirects: u32 = 0
     pub depth: u32 = 0
+    /// Client hints: client_hints.blood.
+    pub hints: DocHints = DocHints {}
 
     /// One while the document is being parsed, else none.
     pub parser: Vec<html.Parser> = []

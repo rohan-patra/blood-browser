@@ -34,6 +34,12 @@ pub struct HeaderInput {
     pub h2: bool
     /// Validators and `Cache-Control` for a cached copy.
     pub extra: view Vec<net.Header>
+    /// The hints the target's origin asked for, for a navigation of the top window.
+    pub stored: u64 = 0
+    /// Redirects behind this request.
+    pub hops: u32 = 0
+    /// The navigation is the second attempt that `Critical-CH` asks for.
+    pub restarted: bool = false
 }
 
 pub fn accept_for(d: net.Dest) -> str {
@@ -121,12 +127,9 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
         }
     }
     if nav && !who.safari { mine.push(net.Header { name: "upgrade-insecure-requests", value: "1" }) }
-    // Chromium gives its low-entropy client hints to secure origins, though not for a worker's script.
-    if who.chromium && secure && i.req.dest != .Worker && hints_fit(i, who) {
-        mine.push(net.Header { name: "sec-ch-ua", value: who.hints.clone() })
-        mine.push(net.Header { name: "sec-ch-ua-mobile", value: "?0" })
-        mine.push(net.Header { name: "sec-ch-ua-platform", value: who.platform.clone() })
-    }
+    // Chromium gives client hints to secure origins: three unasked, the others as `hint_set` says.
+    let set = hint_set(i, who, secure)
+    for h in hint_headers(i, who, set) { mine.push(h.clone()) }
     mine.push(net.Header { name: "user-agent", value: user_agent_of(i.config) })
     let accept = if i.config.prefer_markdown && i.req.dest is .Document {
         "text/markdown, text/html;q=0.9, */*;q=0.8"
@@ -177,6 +180,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     for h in i.config.headers {
         if !client_reserved(net.lower(h.name), i.h2) { add_header(mut out, h, true) }
     }
+    if who.chromium { return arrange(out, chromium_order(i, who, secure, set)) }
     if who.named { return arrange(out, who.order(i.req, nav, secure)) }
     out
 }
@@ -263,7 +267,7 @@ pub fn push_http_name(mut out:std.bytes.Bytes,h:Header,req:Request,browser:bool 
         out.push_str(entry.name)
         return true
     }
-    if browser && h.name.starts_with("sec-ch-ua") { out.push_str(h.name) } else { push_title(mut out,h.name) }
+    if browser && (h.name.starts_with("sec-ch-") || hint_bit(h.name) != 0) { out.push_str(h.name) } else { push_title(mut out,h.name) }
     false
 }
 priv fn push_http_field(mut out:std.bytes.Bytes,h:Header,req:Request,browser:bool = false) {
