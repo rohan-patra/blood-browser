@@ -103,6 +103,23 @@ pub fn HrtfBank.count(mut b: HrtfBank, rate: f64) {
     b.databases[i].counted = true
 }
 
+/// Drops the databases of rates not in `used`, and takes them off the count. One that is asked for
+/// again is built again.
+pub fn HrtfBank.keep_only(mut b: HrtfBank, used: [f64]) {
+    let kept: Vec<HrtfDatabase> = []
+    while b.databases.len() > 0 {
+        let db = b.databases.pop() catch { std.NotFound { .. } => break }
+        let live = false
+        for rate in used { if rate == db.rate { live = true } }
+        if live {
+            kept.push(move db)
+        } else if db.counted {
+            b.bytes -= hrtf_bytes(db.rate)
+        }
+    }
+    b.databases = move kept
+}
+
 priv fn HrtfDatabase.load(mut db: HrtfDatabase) {
     if db.left.len() > 0 { return }
     let frames = RESPONSE_FRAMES * RAW_AZIMUTHS * RAW_ELEVATIONS

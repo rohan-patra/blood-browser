@@ -1070,6 +1070,8 @@ pub fn ScriptProcessorNode_buffer_size(rt: js.Runtime, this: Handle) -> i32 { rt
 
 pub fn PannerNode_new(mut rt: js.Runtime, context: Handle, options: PannerOptions) -> Handle fails { js.Throw } {
     let c = audio_prepare(mut rt, context, 65536)?
+    // Before the node exists: making room may collect, and nothing holds the node yet.
+    if options.panning_model is .HRTF { audio_count_hrtf(mut rt, c)? }
     let shape = AudioShape { kind: webaudio.NODE_PANNER, mode: webaudio.COUNT_CLAMPED_MAX }
     let old = audio_take_released(mut rt, c, shape)
     let at = audio_state_of(rt, c, old)
@@ -1112,9 +1114,28 @@ priv fn audio_count_hrtf(mut rt: js.Runtime, c: u32) fails { js.Throw } {
     let rate = rt.host.slots.base_audio_context.at[c].graph[0].rate
     let bytes = rt.host.platform.realm.audio_hrtf.wants(rate)
     if bytes == 0 { return }
-    if rt.host.platform.realm.audio_hrtf.bytes + bytes > AUDIO_MAX_HRTF { fail rt.range_error("Page memory limit exceeded") }
+    if rt.host.platform.realm.audio_hrtf.bytes + bytes > AUDIO_MAX_HRTF {
+        // Which contexts were dropped is only known after a collection.
+        let _ = rt.collect_in_native()
+        audio_evict_hrtf(mut rt)
+        if rt.host.platform.realm.audio_hrtf.bytes + bytes > AUDIO_MAX_HRTF { fail rt.range_error("Page memory limit exceeded") }
+    }
     rt.room(bytes)?
     rt.host.platform.realm.audio_hrtf.count(rate)
+}
+
+/// Drops the HRTF databases that no context with an HRTF panner uses.
+priv fn audio_evict_hrtf(mut rt: js.Runtime) {
+    let used: Vec<f64> = []
+    for c in 0..rt.host.slots.base_audio_context.at.len() {
+        if rt.host.slots.base_audio_context.cls[c] == 0 || rt.host.slots.base_audio_context.at[c].graph.len() == 0 { continue }
+        for s in 0..rt.host.slots.base_audio_context.at[c].graph[0].panners.len() {
+            if rt.host.slots.base_audio_context.at[c].graph[0].panners[s].model != webaudio.PANNING_HRTF { continue }
+            used.push(rt.host.slots.base_audio_context.at[c].graph[0].rate)
+            break
+        }
+    }
+    rt.host.platform.realm.audio_hrtf.keep_only(used[0..])
 }
 
 pub fn PannerNode_distance_model(rt: js.Runtime, this: Handle) -> DistanceModelType {

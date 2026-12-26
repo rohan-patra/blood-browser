@@ -198,3 +198,29 @@ done = out.length; all = out; })(); 1")?
     assert p.evaluate("all[9]")? == "\"sync:running, micro, event:running, S:suspended, R:running, event:running, event:running, complete:closed, P:closed, event:closed\""
     assert p.evaluate("all[10]")? == "\"sync:closed, S InvalidStateError, C:closed, micro, event:closed\""
 }
+
+test "an HRTF database no live context uses makes way for another" {
+    // Each of these rates takes about 126 MB, and two fit the cap. Setting the model counts it. A page's
+    // own script, as a collection can't run under `evaluate`.
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<script>
+var out = [], held = [];
+function panner(rate, keep) {
+    try {
+        const c = new OfflineAudioContext(2, 128, rate);
+        new PannerNode(c, {panningModel: 'HRTF'});
+        if (keep) held.push(c);
+        return 'built';
+    } catch (e) { return e.name }
+}
+for (const rate of [768000, 767000, 766000]) out.push(panner(rate));
+out.push(panner(765000, true));
+out.push(panner(764000, true));
+out.push(panner(763000));
+setTimeout(() => { held.length = 1; out.push(panner(762000)); }, 0);
+</script>", "https://a.test/")
+    p.wait(.Function("out.length === 7"), 5000)?
+    assert p.evaluate("out.join(', ')")? == "\"built, built, built, built, built, RangeError, built\""
+}

@@ -1,0 +1,15 @@
+namespace js
+
+/// `collect` for a native about to refuse for lack of memory: the state of dropped web objects goes
+/// only in a collection, and a native can't wait for the next one. The caller must hold nothing that
+/// isn't also on the runtime's stack or in a live object. Does nothing, and says so, while another
+/// native or the host waits further down and may hold such values.
+pub fn Runtime.collect_in_native(mut rt: Runtime) -> bool {
+    if rt.no_gc != 1 || rt.entry.level != 0 { return false }
+    rt.no_gc = 0
+    defer { rt.no_gc = 1 }
+    rt.collect()
+    // What the collection freed may still be resident.
+    let _ = std.mem.trim_heap()
+    true
+}
