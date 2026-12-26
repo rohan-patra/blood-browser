@@ -17,6 +17,8 @@ for tool in git go python3 blood; do
     command -v "$tool" >/dev/null || { echo "Missing $tool. Fix: install it, or put it on PATH." >&2; exit 1; }
 done
 clean() {
+    # Else a file that only has a new time can count as changed.
+    git update-index -q --refresh >/dev/null || true
     # shellcheck disable=SC2086
     git diff --quiet HEAD -- $paths || { echo "There are changes in: $paths. Fix: commit or undo them first." >&2; exit 1; }
 }

@@ -108,6 +108,8 @@ for fail in generator tests interrupt kill replace-fails replace-interrupted; do
 done
 
 fresh
+# A file that was only touched is no change.
+sleep 1; touch pkg/profile/table.blood
 run || wrong 'update: the update failed'
 test "$(git -C third_party/tls-client rev-parse HEAD)" = "$new" || wrong 'update: the submodule did not move'
 grep -q "$new" pkg/profile/table.blood && grep -q 150.0.2.2 tools/profiles/chrome-versions.json &&
