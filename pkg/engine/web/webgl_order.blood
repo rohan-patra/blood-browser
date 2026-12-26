@@ -126,6 +126,8 @@ priv fn gl_members(mut rt: js.Runtime, m: u32, two: bool, p: js.Value, mut out: 
     let methods = if two { GL_METHOD_NAMES.len() } else { GL1_METHODS.to_u64() }
     for j in 0..constants { left.insert(GL_CONSTANT_NAMES[j].clone(),j.to_u32()) }
     for j in 0..methods { left.insert(GL_METHOD_NAMES[j].clone(),0x10000 | j.to_u32()) }
+    // Reallocating the drawing buffer isn't implemented, so it isn't offered.
+    let _ = left.remove("drawingBufferStorage")
     for line in GL_ORDER.split("\n") {
         for name in line.split(" ") {
             // Chrome's one negative constant.
@@ -142,6 +144,8 @@ priv fn gl_members(mut rt: js.Runtime, m: u32, two: bool, p: js.Value, mut out: 
     // What Chrome's list doesn't have comes last.
     for j in 0..constants {
         let name = GL_CONSTANT_NAMES[j].clone()
+        // WebGL 1 gets these two below, in Chrome's order.
+        if !two && (name == "RGB8" || name == "RGBA8") { continue }
         if left.lookup(name) is .Some(at) { gl_member(mut rt,m,p,at,mut out) }
     }
     if !two {
