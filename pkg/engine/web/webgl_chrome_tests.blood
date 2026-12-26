@@ -665,6 +665,8 @@ test "64-bit WebGL arguments don't wrap to 32 bits" {
     let _ = win_eval(mut rt, "var g = gl('webgl2'), u = new Uint8Array(1); for (const t of [34962, 36662, 36663, 35345]) { g.bindBuffer(t, g.createBuffer()); g.bufferData(t, 256, 35044) } var s = g.fenceSync(37143, 0), b = g.createBuffer()")?
     // Chrome 159's errors for each call, past 2^32 and below -2^32.
     assert canvas_gives(mut rt, "var r = []; for (const v of [2 ** 32, -(2 ** 32)]) { for (const f of [() => g.bufferData(36663, v, 35044), () => g.bufferSubData(36663, v, u), () => g.bufferSubData(36663, 0, u, v), () => g.getBufferSubData(36663, v, u), () => g.copyBufferSubData(36662, 36663, 0, v, 1), () => g.copyBufferSubData(36662, 36663, 0, 0, v), () => g.vertexAttribPointer(0, 1, 5126, false, 0, v), () => g.bindBufferRange(35345, 0, b, 0, v), () => g.clientWaitSync(s, 0, v)]) { f(); r.push((g.getError() || 1280) - 1280) } } r.join('')", "221222222111111112")? == true
+    // Only -1 is waitSync's TIMEOUT_IGNORED.
+    assert canvas_gives(mut rt, "[-1, 2 ** 32 - 1, -(2 ** 32) - 1].map(v => (g.waitSync(s, 0, v), g.getError())).join(' ')", "0 1281 1281")? == true
 }
 
 test "readPixels and the pixel store parameters place pixels as Chrome does" {

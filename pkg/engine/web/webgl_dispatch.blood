@@ -316,6 +316,8 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
                 if n < 0.0 || n > 4294967295.0 { args.u[i] = 0xffffffff }
                 if wide == 1 && n > 2147483647.0 && n < 9223372036854775808.0 { invalid = true }
             }
+            // Only -1 is TIMEOUT_IGNORED: no other number of the signed 64 bits may look like it.
+            if name == "waitSync" && i == 2 && x.trunc() != -1.0 { args.u[i] = 0 }
             args.f[i] = x.to_f32()
             if scalar && i >= data && !name.ends_with("v") { args.values.push(x) }
             if i == 1 && name == "bufferData" { args.storage = true }
