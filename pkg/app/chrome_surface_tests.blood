@@ -103,7 +103,7 @@ priv const SCREEN_PROBE: str = r##"[innerWidth, innerHeight, outerWidth, outerHe
     matchMedia('(device-width: 1920px)').matches, matchMedia('(device-posture: continuous)').matches,
     matchMedia('(device-posture)').matches, matchMedia('(device-posture: folded)').matches]"##
 
-fn screen_answer(profile: str) -> str needs { std.sys.Host, std.tasks.PoolTasks } {
+fn screen_answer(profile: str) -> str needs { std.sys.Host, std.tasks.Tasks } {
     let o = render(Job { what:.Evaluate, source:SCREEN_PROBE, profile:base.own(profile), url:"https://surface.test/",
         html:.Some("<body></body>") })
     assert o.ok()
