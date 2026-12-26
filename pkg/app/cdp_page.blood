@@ -561,6 +561,8 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
             net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }, trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: tabs[by].rng ^ context.to_u64().wrapping_mul(0x9E37_79B9_7F4A_7C15)
             win, window: context, lead: false
         }
+        // Its opener may be closed, or show another profile by now.
+        c.config.profile = p.host.window_identity(context)
         // The channels of scripts it had from its opener are its own too.
         for b in tabs[by].driver.channels {
             c.driver.channels.push(b.clone())
@@ -573,7 +575,7 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
         // The target exists for interception, but its first URL isn't
         // committed. Don't report a transient about:blank as ready.
         let pending = p.host.view.refresh.is_some() || p.host.tops[i].submission.is_some()
-        if known == "" { c.tell_front("{\"op\":\"window\",\"id\":\"${c.id}\",\"opener\":\"${tabs[by].id}\",\"pending\":$pending}") }
+        if known == "" { c.tell_front("{\"op\":\"window\",\"id\":\"${c.id}\",\"opener\":\"${tabs[by].id}\",\"pending\":$pending,\"profile\":${q(c.config.profile)}}") }
         c.committed(p, 0)
         if pending || known != "" { c.opening = true; c.frames[0].url = "" }
         if known != "" { c.early = true; c.lands = p.host.tops[i].landed }

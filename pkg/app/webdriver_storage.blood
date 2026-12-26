@@ -94,8 +94,11 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
     let origin: str = ""
     let context_site: str = ""
     let url: str = ""
+    // The window asked about, when one is.
+    let window: Option<u64> = .None
     if !bidi {
         let t = driver_target(f, d, f.drivers[d].current)?
+        window = .Some(t.to_u64())
         url = f.targets[t].url.clone()
         ctx = f.targets[t].ctx.clone()
     } else if v.get_view("partition").is_some() {
@@ -103,6 +106,7 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
         match wd_string(part, "type")? {
             "context" => {
                 let t = bidi_target(f,d,wd_string(part,"context")?)?
+                window = .Some(t.to_u64())
                 ctx = f.targets[t].ctx.clone()
                 context_site = net.cookie_site(f.targets[t].url)
             }
@@ -121,7 +125,8 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
         }
     }
     let c = find_context(f, ctx) ?? fail invalid_session()
-    let all = jar_of(f, c)
+    let who = if window is .Some(t) { window_profile(f, t, c) } else { shown_of(f, c) }
+    let all = jar_for(f, c, who)
     let now = std.sys.Clock.wall().ns / 1000000000
     all.retain { ck => ck.expires.is_none() || (ck.expires ?? 0) > now }
     let source_field = if origin == "" { "" } else { ",\"sourceOrigin\":${q(origin)}" }
@@ -160,7 +165,7 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
             return if bidi { "{\"cookies\":$list,$partition}" } else { list }
         }
     }
-    f.contexts[c].cookies = cookies_json(all)
-    share_cookies(mut f, c, .None, shown_of(f, c))
+    keep_cookies(mut f, c, who, cookies_json(all))
+    share_cookies(mut f, c, .None, who)
     if bidi { "{$partition}" } else { "null" }
 }

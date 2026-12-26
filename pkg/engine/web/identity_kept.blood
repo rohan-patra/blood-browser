@@ -84,6 +84,12 @@ pub fn Host.forget_identities(mut h: Host) {
     h.show_profile(latest)
 }
 
+/// The profile `window` shows.
+pub fn Host.window_identity(h: Host, window: u32) -> str {
+    if kept_at(h, window) is .Some(i) { return h.identities.kept[i].profile.clone() }
+    if h.identities.kept.is_empty() { h.tools.profile.clone() } else { h.identities.latest.clone() }
+}
+
 /// The profile the next document of `window` takes, when it isn't the one the window keeps.
 pub fn Host.profile_after(h: Host, window: u32) -> Option<str> {
     if kept_at(h, window).is_some() { .Some(h.identities.latest.clone()) } else { .None }

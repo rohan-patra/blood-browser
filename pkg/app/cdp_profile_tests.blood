@@ -467,3 +467,34 @@ test "a window keeps the profile it loaded with while another of its group takes
         assert seen[7] == ours && seen[8] == ours
     }
 }
+
+test "cookie commands work on the profile of the window they are about" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let f = test_front(["serve"])?
+        f.contexts.push(Context { id: "c", storage: Map.new(), names: Map.new() })
+        f.targets.push(unstarted("one"))
+        f.targets.push(unstarted("two"))
+        f.targets[1].host = .Some(0)
+        f.targets[1].win = 1
+        f.targets[1].url = "https://a.test/"
+        keep_cookies(mut f, 0, "", kept_cookie("plain"))
+        page_control(mut f, 0, std.bytes.of_str("{\"op\":\"profile\",\"name\":\"chrome_146\"}"))
+        keep_cookies(mut f, 0, "chrome_146", kept_cookie("other"))
+        // The popup still shows the document it had, whoever's process it shares.
+        assert f.targets[1].profile == ""
+        // A window says what it shows when it is announced, though its host shows another.
+        window_came(mut f, 0, 2, std.bytes.of_str("{\"op\":\"window\",\"id\":\"three\",\"opener\":\"two\",\"pending\":false,\"profile\":\"\"}"))
+        assert f.targets[2].profile == ""
+        f.drivers.push(Driver { id: "d", contexts: ["c"], config: f.cfg.page.clone(), current: "two" })
+        let classic = driver_cookies(mut f, 0, "GET cookie", .Null)?
+        assert classic.contains("plain") && !classic.contains("other")
+        let asked = std.json.Value.parse("{\"partition\":{\"type\":\"context\",\"context\":\"two\"}}") ?? .Null
+        let bidi = driver_cookies(mut f, 0, "storage.getCookies", asked)?
+        assert bidi.contains("plain") && !bidi.contains("other")
+        let browser = ToolBrowser { context: "c", tab: "two" }
+        let clear = std.json.Value.parse("{\"action\":\"clear\"}") ?? .Null
+        assert tools_call(mut f, mut browser, 1, "cookies", clear) is .Some(_)
+        assert cookies_text(f, 0, "") == "[]"
+        assert cookies_text(f, 0, "chrome_146").contains("other")
+    }
+}
