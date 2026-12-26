@@ -115,6 +115,14 @@ test "an HTTP/2 connection with no stream to spare gives the one an icon holds t
                 io.dispatch(0)
                 assert io.ids.get_cloned(1) is .None
                 assert io.ids.get_cloned(2) is .Some(page) && io.jobs[page].phase == .Sent
+                // Two equal requests wait for that stream and keep their order.
+                for id in [6u64, 7] {
+                    io.job_start(net.ReqId { raw: id }, net.Request { url: url.clone() })
+                    io.dispatch(0)
+                }
+                if io.ids.get_cloned(2) is .Some(done) { io.job_fail(done, .Aborted, "cancelled") }
+                io.dispatch(0)
+                assert io.ids.get_cloned(6) is .Some(first) && io.jobs[first].phase == .Sent
                 io.close()
             }
         }

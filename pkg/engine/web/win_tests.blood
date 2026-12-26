@@ -339,6 +339,12 @@ test "a page's icon request goes when its document does" {
         if keep { assert p.park_history("first", "https://a.test/next") } else { p.fresh_document("https://a.test/next") }
         assert p.host.io.tap.held.is_empty()
     }
+    // Going back parks the page that leaves, too.
+    let _ = p.set_content("<p>x", "https://a.test/next")
+    p.wait(.Load, 1000)?
+    assert p.host.io.tap.held.len() == 1
+    assert p.restore_history("second", true)
+    assert p.host.io.tap.held.is_empty()
 }
 
 test "a profile's page asks for its icon after what a pageshow handler asks for" {

@@ -59,6 +59,8 @@ pub fn Page.can_park(p: Page) -> bool {
 /// Tool channels, storage areas and counters belong to the live browsing
 /// context. Stable area indices keep handles in the old heaps valid.
 priv fn switch_host(mut live: Host, mut slot: Host) {
+    // The document that leaves the screen takes no icon request with it.
+    if live.view.icon is .Some(id) { live.io.cancel(id) }
     std.mem.swap(mut live, mut slot)
     std.mem.swap(mut live.io, mut slot.io)
     std.mem.swap(mut live.tools, mut slot.tools)
@@ -83,7 +85,6 @@ pub fn Page.park_history(mut p: Page, loader: str, url: str) -> bool {
     let how = p.host.view.arrival
     let from = p.host.doc.url.clone()
     mark_cached(mut p.host, loader)
-    if p.host.view.icon is .Some(id) { p.host.io.cancel(id) }
     switch_host(mut p.host, mut fresh)
     p.host.journals = fresh.journals.clone()
     journal_reset(mut p.host, 0, 0)
