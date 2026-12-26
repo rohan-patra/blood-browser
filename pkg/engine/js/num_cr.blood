@@ -1,12 +1,12 @@
 /// `Math` rounded to the nearest double, which is what Chrome answers: it computes these with
 /// LLVM's libm (compared on 20000 inputs each against Chrome 159). Used by pages with a Chrome
 /// profile. Every function works out the value as a pair of doubles, good to some 70 bits or more,
-/// and rounds that. `acosh`, `asinh` and `atanh` are V8's own formulas over such logarithms.
+/// and rounds that. `acosh`, `asinh` and `atanh` are `num_math.blood`'s formulas over such logarithms.
 ///
 /// The argument reduction of the trigonometric functions and the first guesses come from
-/// `num_math.blood`. The formulas of `acosh`, `asinh` and `atanh` are those of Sun's fdlibm:
-/// "Developed at SunSoft, a Sun Microsystems, Inc. business. Permission to use, copy, modify, and
-/// distribute this software is freely granted, provided that this notice is preserved."
+/// `num_math.blood`, after Sun's fdlibm: "Developed at SunSoft, a Sun Microsystems, Inc. business.
+/// Permission to use, copy, modify, and distribute this software is freely granted, provided that this
+/// notice is preserved."
 namespace js.num
 
 /// `h + l`, `l` below half a unit of `h`.
@@ -319,46 +319,6 @@ pub fn cr_log1p(x: f64) -> f64 {
     add_d(natural(u.h), u.l / u.h).h
 }
 
-pub fn cr_asinh(x: f64) -> f64 {
-    let ax = x.abs()
-    if !(ax < INF) { return x + x }
-    if ax < 3.725290298461914e-09 { return x }
-    let w: f64 = 0.0
-    if abs_word(x) > 0x41B00000 {
-        w = cr_log(ax) + 6.93147180559945286227e-01
-    } else if abs_word(x) > 0x40000000 {
-        w = cr_log(2.0 * ax + 1.0 / ((x * x + 1.0).sqrt() + ax))
-    } else {
-        let t = x * x
-        w = cr_log1p(ax + t / (1.0 + (1.0 + t).sqrt()))
-    }
-    if x < 0.0 { -w } else { w }
-}
-
-pub fn cr_acosh(x: f64) -> f64 {
-    if !(x >= 1.0) { return NAN }
-    if x >= 268435456.0 { return if x == INF { INF } else { cr_log(x) + 6.93147180559945286227e-01 } }
-    if x == 1.0 { return 0.0 }
-    if hi_word(x) > 0x40000000 { return cr_log(2.0 * x - 1.0 / (x + (x * x - 1.0).sqrt())) }
-    let t = x - 1.0
-    cr_log1p(t + (2.0 * t + t * t).sqrt())
-}
-
-pub fn cr_atanh(x: f64) -> f64 {
-    let ax = x.abs()
-    if !(ax <= 1.0) { return NAN }
-    if ax == 1.0 { return x / 0.0 }
-    if ax < 3.725290298461914e-9 { return x }
-    let t: f64 = 0.0
-    if ax < 0.5 {
-        t = ax + ax
-        t = 0.5 * cr_log1p(t + t * ax / (1.0 - ax))
-    } else {
-        t = 0.5 * cr_log1p((ax + ax) / (1.0 - ax))
-    }
-    if x < 0.0 { -t } else { t }
-}
-
 pub fn cr_cbrt(x: f64) -> f64 {
     let a = x.abs()
     if !(a > 0.0 && a < INF) { return x }
@@ -511,7 +471,8 @@ pub const ROUNDED: u64 = 0x2D9E_3CFE
 /// The function with number `id`; `y` is the second argument of atan2.
 pub fn rounded(id: u32, x: f64, y: f64) -> f64 {
     match id {
-        1 => cr_acos(x), 2 => cr_acosh(x), 3 => cr_asin(x), 4 => cr_asinh(x), 5 => cr_atan(x), 6 => cr_atanh(x),
+        1 => cr_acos(x), 2 => acosh_over(x, cr_log, cr_log1p), 3 => cr_asin(x), 4 => asinh_over(x, cr_log, cr_log1p),
+        5 => cr_atan(x), 6 => atanh_over(x, cr_log1p),
         7 => cr_cbrt(x), 10 => cr_cos(x), 11 => cr_cosh(x), 12 => cr_exp(x), 13 => cr_expm1(x), 17 => cr_log(x),
         18 => cr_log1p(x), 19 => cr_log2(x), 20 => cr_log10(x), 23 => cr_sin(x), 24 => cr_sinh(x), 26 => cr_tan(x),
         27 => cr_tanh(x), _ => cr_atan2(x, y)
