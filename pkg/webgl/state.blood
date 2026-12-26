@@ -227,6 +227,34 @@ priv fn uniform_size(name: str) -> u32 {
 }
 
 priv const DRAW_ALLOWANCE: u64 = 2400000000
+/// Whether a sampler of the program reads a level of a texture that is attached to the framebuffer drawn
+/// into. As Chrome, layers and cube faces aren't told apart, and draw buffers that aren't written count too.
+priv fn feeds_back(g: Context, f: Frame) -> bool {
+    let attached = [f.color,f.depth,f.stencil,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4]]
+    let p: view Program = g.programs[g.program]
+    if !p.linked { return false }
+    for i in 0..p.uniforms.len() {
+        let u: view Entry = p.uniforms[i]
+        if !is_sampler(family(u.kind)) { continue }
+        let slot = sampler_kind(family(u.kind)).slot
+        for j in 0u32..u.count {
+            let value = if u.vs != 0 { p.vertex.seed[u.vs+j] } else if u.fs != 0 { p.fragment.seed[u.fs+j] } else { continue }
+            let unit = value.to_bits()
+            if unit >= MAX_UNITS { continue }
+            let id = g.tex.units[unit][slot]
+            if id == 0 { continue }
+            let t: view Texture = g.tex.textures[id]
+            let own = g.tex.sampler[unit]
+            let min = if own != 0 && own < g.tex.samplers.len() { g.tex.samplers[own].min } else { t.with.min }
+            let last = if min >= 9984 && t.chain > 0 { t.base+t.chain-1 } else { t.base }
+            for k in 0u32..8 {
+                let a = attached[k]
+                if a.kind == TEXTURE && a.id == id && a.level >= t.base && a.level <= last { return true }
+            }
+        }
+    }
+    false
+}
 priv fn draw_call(mut g: Context, name: str, a: Args) -> Reply {
     let indexed = name.starts_with("drawElements")
     let instanced = name.ends_with("Instanced")
@@ -395,6 +423,7 @@ pub fn execute(mut g: Context, name: str, a: Args) -> Reply {
         let frame = if read { read_frame(g.frames.fb[fb]) } else { framed(g.frames.fb[fb]) }
         // A copy may write into a texture that is the depth attachment, and only colour is read.
         if read { frame.depth = Attachment {}; frame.stencil = Attachment {} }
+        if g.settings.chrome && name.starts_with("draw") && feeds_back(g,frame) { return error(mut g,1282) }
         let target = target_in(mut g,frame)
         let old = std.mem.replace(mut g.target,move target)
         let reply = bound(mut g,name,a)

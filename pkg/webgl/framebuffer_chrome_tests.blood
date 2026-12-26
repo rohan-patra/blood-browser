@@ -101,3 +101,31 @@ test "integer buffers clear, draw and read by their format" {
     // 200 | 400<<10 | 368<<20 | 1<<30
     assert fx_read(mut f,36249,33640,4) == [200,64,6,87]
 }
+
+/// A 4x4 texture with three levels, in use as COLOR_ATTACHMENT0 at `level`.
+priv fn fx_attached_texture(mut g: Context, level: u32, min: u32) {
+    let _ = fx_run_call(mut g,"createTexture",[],0,0)
+    let _ = fx_run_call(mut g,"bindTexture",[3553],1,1)
+    for l in 0u32..3 {
+        let data = Args { storage:true }
+        data.u = [3553,l,32856,4>>l,4>>l,0,6408,5121,0,0,0,0]
+        let _ = execute(mut g,"texImage2D",data)
+    }
+    let _ = fx_run_call(mut g,"texParameteri",[3553,10241,min],0,0)
+    let _ = fx_run_call(mut g,"texParameteri",[3553,10240,9728],0,0)
+    let _ = fx_run_call(mut g,"createFramebuffer",[],0,0)
+    let _ = fx_run_call(mut g,"bindFramebuffer",[36160],1,1)
+    let a = Args { attachment:1 }
+    a.u = [36160,36064,3553,0,level,0,0,0,0,0,0,0]
+    let _ = execute(mut g,"framebufferTexture2D",a)
+}
+
+test "a draw that samples the level it writes is an error" {
+    let fs = "#version 300 es\nprecision highp float;uniform sampler2D s;uniform bool b;out vec4 o;void main(){o=b?texture(s,vec2(.5)):vec4(1);}"
+    for (level,min,want) in [(0u32,9728u32,1282i64),(1,9728,0),(1,9984,1282)] {
+        let g = fx_chrome2()
+        fx_attached_texture(mut g,level,min)
+        fx_shader(mut g,fs)
+        assert fx_draw(mut g) == want
+    }
+}
