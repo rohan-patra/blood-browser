@@ -1,53 +1,5 @@
 namespace web
 
-priv const GL_EXTS: [str;17] = [
-    "WEBGL_debug_renderer_info","WEBGL_lose_context","OES_element_index_uint","OES_standard_derivatives",
-    "OES_vertex_array_object","ANGLE_instanced_arrays","OES_texture_float",
-    "OES_texture_half_float","OES_texture_half_float_linear","WEBGL_color_buffer_float","WEBGL_depth_texture","EXT_blend_minmax","EXT_frag_depth"
-    "OES_texture_float_linear","EXT_color_buffer_half_float","EXT_float_blend","EXT_color_buffer_float"
-]
-/// Whether a context of this version has the extension.
-priv fn gl_has(j: u64, two: bool) -> bool { j < 2 || (j >= 13 && j < 16) || (if two { j == 16 } else { j < 13 }) }
-priv fn gl_extension(mut rt: js.Runtime, r: Ref, ctx: js.Value, name: str) -> js.Value {
-    for j in 0..GL_EXTS.len() {
-        if !std.text.eq_ignore_ascii_case(GL_EXTS[j],name) { continue }
-        if !gl_has(j,gl_of(rt,r).state.settings.two) { return js.NULL }
-        let key = gl_key(255,j.to_u32())
-        // Turned on again for a restored context, which starts without.
-        if j == 0 { let _ = gl_run(mut rt,r,"debug_info",webgl.Args {}) }
-        if j == 2 { let _ = gl_run(mut rt,r,"indices32",webgl.Args {}) }
-        if j == 13 { let _ = gl_run(mut rt,r,"float_linear",webgl.Args {}) }
-        if j == 9 || j == 14 || j == 16 { let _ = gl_run(mut rt,r,"float_color",webgl.Args {}) }
-        if gl_of(rt,r).objects.lookup(key) is .Some(v) { return v }
-        let v = rt.new_object_with(rt.proto(js.P_OBJECT),GL_EXTENSION,1)
-        rt.set_hidden(v,0,ctx)
-        let m = gl_module(mut rt)
-        if j == 0 {
-            gl_set(mut rt,v,"UNMASKED_VENDOR_WEBGL",js.Value.int(37445))
-            gl_set(mut rt,v,"UNMASKED_RENDERER_WEBGL",js.Value.int(37446))
-        } else if j == 7 { gl_set(mut rt,v,"HALF_FLOAT_OES",js.Value.int(36193)) }
-        else if j == 3 { gl_set(mut rt,v,"FRAGMENT_SHADER_DERIVATIVE_HINT_OES",js.Value.int(35723)) }
-        else if j == 10 { gl_set(mut rt,v,"UNSIGNED_INT_24_8_WEBGL",js.Value.int(34042)) }
-        else if j == 11 { gl_set(mut rt,v,"MIN_EXT",js.Value.int(32775)); gl_set(mut rt,v,"MAX_EXT",js.Value.int(32776)) }
-        else if j == 1 {
-            rt.install(v,m,[js.Def { name:"loseContext",id:1004 },js.Def { name:"restoreContext",id:1005 }])
-        } else if j == 4 || j == 5 {
-            for i in 0..GL_METHOD_NAMES.len() {
-                let k = GL_METHOD_NAMES[i]
-                if (j == 4 && k.ends_with("VertexArray")) || (j == 5 && (k.ends_with("Instanced") || k == "vertexAttribDivisor")) {
-                    let method = if j == 4 { "${k}OES" } else { "${k}ANGLE" }
-                    let f = rt.new_native(m,i.to_u32(),method,GL_METHOD_VALUES[i])
-                    gl_set(mut rt,v,method,f)
-                }
-            }
-            if j == 4 { gl_set(mut rt,v,"VERTEX_ARRAY_BINDING_OES",js.Value.int(34229)) }
-            else { gl_set(mut rt,v,"VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE",js.Value.int(35070)) }
-        }
-        gl_remember(mut rt,r,key,v)
-        return v
-    }
-    js.NULL
-}
 priv fn gl_kind(name: str, i: u32) -> u32 {
     if name == "bindTransformFeedback" { return if i == 1 { webgl.FEEDBACK } else { 0 } }
     if name == "deleteTransformFeedback" || name == "isTransformFeedback" { return if i == 0 { webgl.FEEDBACK } else { 0 } }
@@ -147,12 +99,15 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         if name.starts_with("get") || name.starts_with("create") { return js.NULL }
         return js.UNDEFINED
     }
-    if name == "getContextAttributes" { return gl_report(mut rt,settings) }
+    if name == "getContextAttributes" {
+        let antialiased = gl_of(rt,r).state.antialiased()
+        return gl_report(mut rt,settings,antialiased)
+    }
     if name == "getSupportedExtensions" {
         let exts: Vec<js.Value> = []
         for j in 0..GL_EXTS.len() {
             if !gl_has(j,settings.two) { continue }
-            exts.push(rt.str(GL_EXTS[j]))
+            exts.push(rt.str(GL_EXTS[j].split("|")[0]))
         }
         return rt.new_array(exts)
     }
@@ -183,7 +138,9 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     let clears = name.starts_with("clearBuffer") && name.ends_with("v")
     let list = (name.starts_with("uniform") && name != "uniformBlockBinding") || (name.starts_with("vertexAttrib") && name.ends_with("v")) || clears
     let scalar = list || (name.starts_with("vertexAttrib") && (name.ends_with("f") || name.ends_with("4i") || name.ends_with("4ui")))
-    let data: u32 = if name.starts_with("uniformMatrix") || clears { 2 } else { 1 }
+    let buffers = name == "drawBuffers"
+    if buffers && !rt.arg(a,0).is_object() { fail rt.type_error("Failed to execute 'drawBuffers': The provided value cannot be converted to a sequence.") }
+    let data: u32 = if buffers { 0 } else if name.starts_with("uniformMatrix") || clears { 2 } else { 1 }
     for i in 0u32..std.num.min(a.argc,12) {
         let v = rt.arg(a,i)
         let kind = gl_kind(name,i)
@@ -220,7 +177,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
                 let x = rt.get(v,key)?
                 args.names.push(rt.to_text(x)?)
             }
-        } else if (list || name == "getActiveUniforms") && i == data && v.is_object() {
+        } else if (list || buffers || name == "getActiveUniforms") && i == data && v.is_object() {
             gl_values(mut rt,v,mut args.values)?
         } else if name == "getBufferSubData" && i == 2 {
             if !js.gl_write_view(rt,v) { invalid = true }

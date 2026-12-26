@@ -15,6 +15,8 @@ pub struct Attributes {
     pub desynchronized: bool = false
     /// As the page asked: 0 default, 1 high-performance, 2 low-power.
     pub power: u8 = 0
+    /// Four samples per pixel of the drawing buffer, when it isn't too large for that.
+    pub antialias: bool = false
 }
 pub struct Context {
     pub settings: Attributes
@@ -45,6 +47,8 @@ pub struct Context {
     float_color: bool = false
     /// WEBGL_debug_renderer_info: the unmasked names can be asked.
     debug_info: bool = false
+    /// WEBGL_draw_buffers, for a WebGL 1 context.
+    draw_buffers: bool = false
     bytes: u64 = 0
     fuel: i64 = 150000000
     /// Time all draws took.
@@ -136,6 +140,21 @@ priv struct Target {
     opaque: bool = false
     dirty: bool = false
     samples: u64 = 0
+    /// Samples stored per pixel: `color`, `fp`, `depth` and `stencil` hold this many times w*h.
+    multi: u32 = 1
+    /// Draw buffer 0 is NONE: nothing is written to `color`.
+    skip: bool = false
+    /// Draw buffers 1 and up.
+    more: Vec<Plane> = []
+    /// The average of a multisampled drawing buffer's samples, kept as it is drawn.
+    resolved: Vec<u8> = []
+}
+/// Colour of one more draw buffer.
+priv struct Plane {
+    location: u32 = 0
+    color: Vec<u8> = []
+    fp: Vec<f32> = []
+    format: Format = Format {}
 }
 
 pub fn Context.new(settings: Attributes, w: u32, h: u32) -> Context {
@@ -147,7 +166,10 @@ pub fn Context.new(settings: Attributes, w: u32, h: u32) -> Context {
 }
 pub fn Context.width(g: Context) -> u32 { g.target.w }
 pub fn Context.height(g: Context) -> u32 { g.target.h }
-pub fn Context.memory(g: Context) -> u64 { g.bytes + g.target.w.to_u64()*g.target.h.to_u64()*9 }
+pub fn Context.memory(g: Context) -> u64 {
+    g.bytes + g.target.color.len() + g.target.resolved.len() + 4*g.target.depth.len() + g.target.stencil.len()
+}
+pub fn Context.antialiased(g: Context) -> bool { g.target.multi > 1 }
 pub fn Context.resize(mut g: Context, width: u32, height: u32) {
     let w = std.num.max(1u32,width)
     let h = std.num.max(1u32,height)
@@ -158,18 +180,21 @@ pub fn Context.resize(mut g: Context, width: u32, height: u32) {
         g.error = 37442
         return
     }
-    let t = Target { w,h,opaque:!g.settings.alpha,color:Vec.filled(n*4,0) }
-    if g.settings.depth { t.depth = Vec.filled(n,1.0) }
-    if g.settings.stencil { t.stencil = Vec.filled(n,0) }
-    if t.opaque { for i in 0..n { t.color[i*4+3] = 255 } }
+    let multi: u32 = if g.settings.antialias && n <= MSAA_PIXELS { 4 } else { 1 }
+    let samples = n*multi.to_u64()
+    let t = Target { w,h,multi,opaque:!g.settings.alpha,skip:!g.frames.back_draw,color:Vec.filled(samples*4,0) }
+    if g.settings.depth { t.depth = Vec.filled(samples,1.0) }
+    if g.settings.stencil { t.stencil = Vec.filled(samples,0) }
+    if t.opaque { for i in 0..samples { t.color[i*4+3] = 255 } }
+    if multi > 1 { t.resolved = resolved_color(t) }
     g.target = move t
 }
 pub fn Context.dirty(g: Context) -> bool { g.target.dirty }
 pub fn Context.presented(mut g: Context) { g.target.dirty = false }
 pub fn Context.present(g: Context, mut pixels: [u8]) {
-    if !g.target.dirty || pixels.len() != g.target.color.len() { return }
+    let src: [u8] = if g.target.multi > 1 { g.target.resolved } else { g.target.color }
+    if !g.target.dirty || pixels.len() != src.len() { return }
     let row = g.target.w.to_u64()*4
-    let src: [u8] = g.target.color
     for y in 0..g.target.h.to_u64() {
         let from = y*row
         let to = pixels.len()-row-from
@@ -199,32 +224,60 @@ priv fn clip_rect(t: Target, s: State) -> [i32;4] {
 priv fn clear(mut t: Target, s: State, mask: u32) {
     let r = clip_rect(t,s)
     if r[0] >= r[2] || r[1] >= r[3] { return }
-    let c = s.clear
-    if t.format.srgb { for j in 0..3 { c[j] = to_srgb(c[j]) } }
-    let rgba = [byte(c[0]),byte(c[1]),byte(c[2]),byte(c[3])]
-    let channels = if t.opaque { 3 } else { t.format.channels }
-    let color = (mask & 16384) != 0 && !t.color.is_empty()
-    let floats = (mask & 16384) != 0 && !t.fp.is_empty()
+    let color = (mask & 16384) != 0
     let far = depth_kept(s.clear_z,t.depth_bits)
     let depth = (mask & 256) != 0 && s.write_z && !t.depth.is_empty()
     let stencil = (mask & 1024) != 0 && !t.stencil.is_empty()
-    for y in r[1].to_u32()..r[3].to_u32() {
-        for x in r[0].to_u32()..r[2].to_u32() {
-            let at = y*t.w+x
-            if depth { t.depth[at] = far }
-            if stencil {
-                let kept = (s.front.write & 255).to_u8()
-                t.stencil[at] = (s.clear_s.to_u8() & kept) | (t.stencil[at] & ~kept)
-            }
-            if color {
-                for j in 0u32..channels { if s.rgba[j] { t.color[at*4+j] = rgba[j] } }
-            }
-            if floats {
-                for j in 0u32..channels { if s.rgba[j] { t.fp[at*4+j] = if t.format.store == 2 { half(s.clear[j]) } else { s.clear[j] } } }
+    if depth || stencil {
+        for y in r[1].to_u32()..r[3].to_u32() {
+            for x in r[0].to_u32()..r[2].to_u32() {
+                let first = (y*t.w+x)*t.multi
+                for at in first..first+t.multi {
+                    if depth { t.depth[at] = far }
+                    if stencil {
+                        let kept = (s.front.write & 255).to_u8()
+                        t.stencil[at] = (s.clear_s.to_u8() & kept) | (t.stencil[at] & ~kept)
+                    }
+                }
             }
         }
     }
-    if color { t.dirty = true }
+    if !color { return }
+    if !t.skip { clear_color(mut t.color,mut t.fp,t.format,t.opaque,s,r,t.w,t.multi) }
+    for i in 0..t.more.len() {
+        let format = t.more[i].format
+        clear_color(mut t.more[i].color,mut t.more[i].fp,format,false,s,r,t.w,t.multi)
+    }
+    if !t.color.is_empty() {
+        t.dirty = true
+        if !t.resolved.is_empty() {
+            for y in r[1].to_u32()..r[3].to_u32() {
+                for x in r[0].to_u32()..r[2].to_u32() { resolve(mut t,y*t.w+x) }
+            }
+        }
+    }
+}
+priv fn clear_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, r: [i32;4], w: u32, multi: u32) {
+    let c = s.clear
+    if format.srgb { for j in 0..3 { c[j] = to_srgb(c[j]) } }
+    let rgba = [byte(c[0]),byte(c[1]),byte(c[2]),byte(c[3])]
+    let channels = if opaque { 3 } else { format.channels }
+    let bytes = !color.is_empty()
+    let floats = !fp.is_empty()
+    if !bytes && !floats { return }
+    for y in r[1].to_u32()..r[3].to_u32() {
+        for x in r[0].to_u32()..r[2].to_u32() {
+            let first = (y*w+x)*multi
+            for at in first..first+multi {
+                if bytes {
+                    for j in 0u32..channels { if s.rgba[j] { color[at*4+j] = rgba[j] } }
+                }
+                if floats {
+                    for j in 0u32..channels { if s.rgba[j] { fp[at*4+j] = if format.store == 2 { half(s.clear[j]) } else { s.clear[j] } } }
+                }
+            }
+        }
+    }
 }
 priv fn compare(kind: u32, a: f32, b: f32) -> bool {
     match kind {
@@ -269,8 +322,9 @@ priv fn stencil_op(op: u32, old: u32, ref_value: u32) -> u32 {
         _ => old
     }
 }
-/// `rgba` as the shader wrote it: each format clamps for itself.
-priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [f32;4]) {
+/// Tests and writes one sample. Gives whether it passed. `rgba` as the shader wrote it: each format clamps for
+/// itself.
+priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [f32;4]) -> bool {
     let z = if t.depth_bits == 32 { depth } else { depth_kept(depth,t.depth_bits) }
     let zpass = !s.depth || t.depth.is_empty() || compare(s.compare,z,t.depth[at])
     if s.stencil && !t.stencil.is_empty() {
@@ -280,21 +334,24 @@ priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [
         let op = if !pass { st.fail_op } else if zpass { st.pass_op } else { st.zfail }
         let value = stencil_op(op,old,st.value)
         t.stencil[at] = (((value & st.write) | (old & ~st.write)) & 255).to_u8()
-        if !pass { return }
+        if !pass { return false }
     }
-    if !zpass { return }
+    if !zpass { return false }
     if s.depth && !t.depth.is_empty() && s.write_z { t.depth[at] = z }
     t.samples = t.samples.wrapping_add(1)
-    let i = at*4
-    let floats = !t.fp.is_empty()
-    if t.color.is_empty() && !floats { return }
-    let channels = if t.opaque { 3 } else { t.format.channels }
+    if !t.skip { write_color(mut t.color,mut t.fp,t.format,t.opaque,s,at*4,rgba) }
+    true
+}
+priv fn write_color(mut color: [u8], mut fp: [f32], format: Format, opaque: bool, s: State, i: u32, rgba: [f32;4]) {
+    let floats = !fp.is_empty()
+    if color.is_empty() && !floats { return }
+    let channels = if opaque { 3 } else { format.channels }
     let src = rgba
     if !floats { for j in 0..4 { src[j] = clamp(src[j]) } }
-    let blend = s.blend && t.format.store != 4
+    let blend = s.blend && format.store != 4
     let dst: [f32;4] = [0.0;4]
     if blend {
-        for j in 0u32..4 { dst[j] = if floats { t.fp[i+j] } else if t.format.srgb && j < 3 { LINEAR[t.color[i+j]] } else { t.color[i+j].to_f32() / 255.0 } }
+        for j in 0u32..4 { dst[j] = if floats { fp[i+j] } else if format.srgb && j < 3 { LINEAR[color[i+j]] } else { color[i+j].to_f32() / 255.0 } }
     }
     for j in 0u32..channels {
         if !s.rgba[j] { continue }
@@ -311,7 +368,7 @@ priv fn pixel(mut t: Target, s: State, at: u32, depth: f32, front: bool, rgba: [
                 _ => a+b
             }
         }
-        if floats { t.fp[i+j] = if t.format.store == 2 { half(x) } else { x } }
-        else { t.color[i+j] = byte(if t.format.srgb && j < 3 { to_srgb(x) } else { x }) }
+        if floats { fp[i+j] = if format.store == 2 { half(x) } else { x } }
+        else { color[i+j] = byte(if format.srgb && j < 3 { to_srgb(x) } else { x }) }
     }
 }

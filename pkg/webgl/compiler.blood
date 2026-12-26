@@ -16,6 +16,8 @@ struct C {
     t: Vec<str>
     lines: Vec<u32> = []
     es3: bool = false
+    /// A GLSL ES 1.00 shader with GL_EXT_draw_buffers on.
+    draw_buffers: bool = false
     i: u64 = 0
     locals: Vec<Local> = []
     /// Names below `globals` are of the file, those from `frame` of the function being lowered.
@@ -115,7 +117,7 @@ fn C.lookup(mut p: C, name: str) -> Val fails { Bad } {
         "gl_MaxVertexOutputVectors" | "gl_MaxFragmentInputVectors" => if p.es3 { 32u32 } else { 0 }
         "gl_MinProgramTexelOffset" => if p.es3 { 0xfffffff8u32 } else { 0 }
         "gl_MaxProgramTexelOffset" => if p.es3 { 7u32 } else { 0 }
-        "gl_MaxDrawBuffers" => 1
+        "gl_MaxDrawBuffers" => if p.es3 || p.draw_buffers { DRAW_BUFFERS } else { 1 }
         _ => 0
     }
     if limit != 0 { return p.integer(limit,INT)? }
@@ -246,6 +248,16 @@ fn C.declare(mut p: C, ty: Val, storage: u32, loc: i32, q: Quals) fails { Bad } 
     if storage == 4 {
         if v.record != 0 || v.cols > 1 || v.kind == BOOL { fail Bad { why:"cannot be used as a fragment output",at:move name } }
         if loc <= 0 && !p.s.vars.any({ x => x.kind/100000 == 4 && x.loc <= 0 }) { p.s.output = v.at; p.s.output_kind = v.kind }
+        let first = std.num.max(loc,0).to_u32()
+        let count = if v.array { v.count } else { 1u32 }
+        if first >= DRAW_BUFFERS || count > DRAW_BUFFERS-first { fail Bad { why:"output location must be < MAX_DRAW_BUFFERS",at:move name } }
+        // What gl_FragColor was bound to gives way to the first declared output.
+        if !p.s.vars.any({ x => x.kind/100000 == 4 }) { p.s.outs = [0;6] }
+        for i in 0u32..count {
+            if p.s.outs[first+i] != 0 { fail Bad { why:"conflicting output locations",at:move name } }
+            p.s.outs[first+i] = v.at+i*v.n
+            p.s.out_kinds[first+i] = v.kind
+        }
     }
     v.lv = storage == 4 || (storage == 3 && p.s.vertex)
     v.why = if storage == 1 { 1 } else { 2 }
@@ -722,10 +734,24 @@ fn C.program(mut p: C) fails { Bad } {
         }
     } else {
         if !p.es3 {
-            p.locals.push(Local { name:"gl_FragColor",v:vec })
-            p.locals.push(Local { name:"gl_FragData",v:Val { array:true,..vec } })
+            if p.draw_buffers {
+                // gl_FragColor is the first of gl_FragData; a shader that names the array writes all of it.
+                let base = p.alloc(4*DRAW_BUFFERS)?.at
+                p.s.output = base
+                let all = p.t.any({ x => x == "gl_FragData" })
+                for i in 0u32..DRAW_BUFFERS { p.s.outs[i] = if i == 0 || all { base+i*4 } else { 0 } }
+                p.locals.push(Local { name:"gl_FragColor",v:Val { at:base,..vec } })
+                p.locals.push(Local { name:"gl_FragData",v:Val { at:base,array:true,count:DRAW_BUFFERS,..vec } })
+            } else {
+                p.locals.push(Local { name:"gl_FragColor",v:vec })
+                p.locals.push(Local { name:"gl_FragData",v:Val { array:true,..vec } })
+            }
             p.locals.push(Local { name:"gl_FragDepthEXT",v:Val { at:17,kind:FLOAT,lv:true,prec:3 } })
-        } else { p.locals.push(Local { name:"gl_FragDepth",v:Val { at:17,kind:FLOAT,lv:true,prec:3 } }) }
+        } else {
+            // Only what is declared is written.
+            p.s.outs = [0;6]
+            p.locals.push(Local { name:"gl_FragDepth",v:Val { at:17,kind:FLOAT,lv:true,prec:3 } })
+        }
         p.locals.push(Local { name:"gl_FragCoord",v:read })
         p.locals.push(Local { name:"gl_PointCoord",v:Val { at:15,n:2,..read } })
         p.locals.push(Local { name:"gl_FrontFacing",v:Val { at:14,kind:BOOL,why:2 } })
@@ -761,12 +787,17 @@ fn C.leaves(mut p: C) fails { Bad } {
 }
 /// Compiles, or says what is wrong the way Chrome does.
 priv fn compile(src: str, vertex: bool) -> Stage fails { Failed } {
+    compile_with(src,vertex,false)?
+}
+/// `compile` for a context that may have WEBGL_draw_buffers on.
+priv fn compile_with(src: str, vertex: bool, draw_buffers: bool) -> Stage fails { Failed } {
     let line: u32 = 1
-    let program = match try preprocess(src,mut line) {
+    let program = match try preprocess(src,mut line,draw_buffers) {
         .Ok(v) => v
         .Err(e) => { fail Failed { log:report(e,line) } }
     }
-    let p = C { t:move program.t,lines:move program.lines,es3:program.es3,s:Stage { vertex } }
+    let ext = program.draw_buffers && !program.es3
+    let p = C { t:move program.t,lines:move program.lines,es3:program.es3,draw_buffers:ext,s:Stage { vertex } }
     match try p.program() {
         .Ok(_) => {}
         .Err(e) => {

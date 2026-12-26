@@ -41,9 +41,13 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x8a2b | 0x8a2d => .Int(MAX_BLOCKS.to_i32())
         0x8a30 => .Int(MAX_BLOCK_WORDS.to_i32()*4)
         0x8a34 => .Int(256)
-        0x8cdf | 0x8824 => .Int(4)
-        0x8d57 => .Int(1)
-        0x80a8 | 0x80a9 => .Int(0)
+        0x8cdf | 0x8824 => {
+            if !g.settings.two && !g.draw_buffers { let _ = error(mut g,1280); return .Null }
+            .Int(DRAW_BUFFERS.to_i32())
+        }
+        0x8d57 => .Int(4)
+        0x80a8 => .Int(if frame_samples(g,g.frames.draw) > 0 { 1 } else { 0 })
+        0x80a9 => .Int(frame_samples(g,g.frames.draw).to_i32())
         0x0d50 => .Int(4)
         0x0d52 | 0x0d53 | 0x0d54 => .Int(8)
         0x0d55 => .Int(if g.settings.alpha { 8 } else { 0 })
@@ -76,7 +80,14 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x8a31 | 0x8a33 => .Int(245760)
         0x8904 => .Int(-8)
         0x8905 => .Int(7)
-        0x0c02 | 0x8825 => .Int(if g.frames.draw == 0 { 1029 } else { 36064 })
+        0x0c02 => .Int(if g.frames.read == 0 { if g.frames.back_read { 1029 } else { 0 } }
+            else if g.frames.fb[g.frames.read].read == NO_READ { 0 } else { 36064+g.frames.fb[g.frames.read].read.to_i32() })
+        0x8825 | 0x8826 | 0x8827 | 0x8828 | 0x8829 | 0x882a => {
+            if !g.settings.two && !g.draw_buffers { let _ = error(mut g,1280); return .Null }
+            let i = k-0x8825
+            .Int(if g.frames.draw == 0 { if i == 0 && g.frames.back_draw { 1029 } else { 0 } }
+                else if (g.frames.fb[g.frames.draw].draws & (1 << i)) != 0 { 36064+i.to_i32() } else { 0 })
+        }
         0x846d => .Floats([1.0,MAX_POINT])
         0x846e => .Floats([1.0,1.0])
         0x0ba2 => ints(s.viewport)
@@ -272,12 +283,29 @@ priv fn clear_buffer(mut g: Context, name: str, a: Args) -> Reply {
         return .Void
     }
     if k == 6144 {
-        if a.u[1] != 0 { return .Void }
+        let i = a.u[1]
+        if i >= DRAW_BUFFERS { return error(mut g,1281) }
         if a.values.len() < 4 { return error(mut g,1281) }
         let int = name != "clearBufferfv"
         for j in 0..4 { s.clear[j] = if int { as_bits(wrapped(a.values[j])) } else { a.values[j].to_f32() } }
-        if int != (g.target.format.store == 4) { return error(mut g,1282) }
-        clear(mut g.target,s,16384)
+        // That draw buffer alone; nothing happens when it has no image.
+        if i == 0 {
+            if g.target.skip { return .Void }
+            if int != (g.target.format.store == 4) { return error(mut g,1282) }
+            let more = std.mem.take(mut g.target.more)
+            clear(mut g.target,s,16384)
+            g.target.more = move more
+        } else {
+            for n in 0..g.target.more.len() {
+                if g.target.more[n].location != i { continue }
+                if int != (g.target.more[n].format.store == 4) { return error(mut g,1282) }
+                let r = clip_rect(g.target,s)
+                let format = g.target.more[n].format
+                let w = g.target.w
+                let multi = g.target.multi
+                clear_color(mut g.target.more[n].color,mut g.target.more[n].fp,format,false,s,r,w,multi)
+            }
+        }
     } else if k == 6145 && name == "clearBufferfv" {
         if a.values.is_empty() { return error(mut g,1281) }
         s.clear_z = clamp(a.values[0].to_f32())
@@ -294,11 +322,23 @@ pub fn execute(mut g: Context, name: str, a: Args) -> Reply {
     let fb = if read { g.frames.read } else { g.frames.draw }
     if fb != 0 && (read || name.starts_with("clear") && !(name is "clearColor" | "clearDepth" | "clearStencil") || name.starts_with("drawArrays") || name.starts_with("drawElements") || name == "drawRangeElements") {
         if status(g,fb) != 36053 { return error(mut g,1286) }
-        let target = target_in(mut g,fb)
+        // Multisampled framebuffers can't be read; they are resolved with a blit first.
+        if read && frame_samples(g,fb) > 0 { return error(mut g,1282) }
+        let frame = if read { read_frame(g.frames.fb[fb]) } else { g.frames.fb[fb] }
+        let target = target_in(mut g,frame)
         let old = std.mem.replace(mut g.target,move target)
         let reply = bound(mut g,name,a)
         let updated = std.mem.replace(mut g.target,move old)
-        target_out(mut g,fb,move updated)
+        target_out(mut g,frame,move updated)
+        return move reply
+    }
+    // The drawing buffer is read resolved, or not at all after readBuffer(NONE).
+    if read && fb == 0 && (g.target.multi > 1 || !g.frames.back_read) {
+        let one = Target { w:g.target.w,h:g.target.h,format:g.target.format,opaque:g.target.opaque }
+        if g.frames.back_read { one.color = g.target.resolved.slice(0,g.target.resolved.len()) }
+        let old = std.mem.replace(mut g.target,move one)
+        let reply = bound(mut g,name,a)
+        g.target = move old
         return move reply
     }
     bound(mut g,name,a)
@@ -325,11 +365,19 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             "getSamplerParameter" => return sampler_call(mut g,name,a)
         "getInternalformatParameter" => {
             if k != 36161 || u[2] != 32937 { return error(mut g,1280) }
-            return .Ints([1])
+            return match u[1] {
+                32854 | 32855 | 36194 | 32849 | 32856 | 32857 | 35907 | 33321 | 33323 | 33189 | 33190 | 36012 | 35056 |
+                    36013 | 36168 => .Ints([4])
+                33325 | 33327 | 34842 | 33326 | 33328 | 34836 | 35898 => if g.float_color { .Ints([4]) } else { error(mut g,1280) }
+                6407 | 6408 | 33329 | 33330 | 33331 | 33332 | 33333 | 33334 | 33335 | 33336 | 33337 | 33338 | 33339 | 33340 |
+                    36208 | 36214 | 36220 | 36226 | 36232 | 36238 | 36975 => .Ints([])
+                _ => error(mut g,1280)
+            }
         }
         "loseContext" => { g.lost = true; return error(mut g,37442) }
         "indices32" => g.indices32 = true
         "debug_info" => g.debug_info = true
+        "enableDrawBuffers" => g.draw_buffers = true
         "compressedTexImage2D" | "compressedTexSubImage2D" | "compressedTexImage3D" | "compressedTexSubImage3D" => return error(mut g,1280)
         "invalidEnum" => return error(mut g,1280)
         "invalidOperation" => return error(mut g,1282)
@@ -337,7 +385,8 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         "bindFramebuffer" | "bindRenderbuffer" | "createFramebuffer" | "createRenderbuffer" | "deleteFramebuffer" |
             "deleteRenderbuffer" | "renderbufferStorage" | "renderbufferStorageMultisample" | "blitFramebuffer" |
             "getRenderbufferParameter" | "getFramebufferAttachmentParameter" | "checkFramebufferStatus" |
-            "framebufferTexture2D" | "framebufferTextureLayer" | "framebufferRenderbuffer" => return frame_call(mut g,name,a)
+            "framebufferTexture2D" | "framebufferTextureLayer" | "framebufferRenderbuffer" | "drawBuffers" |
+            "readBuffer" => return frame_call(mut g,name,a)
         "bindTexture" | "activeTexture" | "createTexture" | "deleteTexture" | "generateMipmap" |
             "pixelStorei" | "texParameteri" | "texParameterf" | "getTexParameter" | "texImage2D" |
             "texSubImage2D" | "texStorage2D" | "texImage3D" | "texSubImage3D" | "texStorage3D" => return tex_call(mut g,name,a)

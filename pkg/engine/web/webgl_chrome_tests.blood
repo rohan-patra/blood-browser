@@ -82,3 +82,145 @@ function program(vd, fd, vb, fb) {
 }
 function linked(vd, fd, vb, fb) { return g.getProgramParameter(program(vd, fd, vb, fb), g.LINK_STATUS) }
 """
+
+priv const DRAW: str = """
+function ctx(kind, a) { const c = document.createElement('canvas'); c.width = 8; c.height = 8; return c.getContext(kind, a) }
+function prog(g, vs, fs) {
+    const p = g.createProgram();
+    for (const [t, s] of [[g.VERTEX_SHADER, vs], [g.FRAGMENT_SHADER, fs]]) {
+        const sh = g.createShader(t); g.shaderSource(sh, s); g.compileShader(sh);
+        if (!g.getShaderParameter(sh, g.COMPILE_STATUS)) throw g.getShaderInfoLog(sh);
+        g.attachShader(p, sh);
+    }
+    g.linkProgram(p);
+    if (!g.getProgramParameter(p, g.LINK_STATUS)) throw g.getProgramInfoLog(p);
+    g.useProgram(p); return p;
+}
+function shape(g, points) {
+    const p = prog(g, 'attribute vec2 p;void main(){gl_Position=vec4(p,0,1);gl_PointSize=1.0;}', 'precision mediump float;void main(){gl_FragColor=vec4(1,0,0,1);}');
+    const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, new Float32Array(points), g.STATIC_DRAW);
+    g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+}
+function read(g, x, y) { const px = new Uint8Array(4); g.readPixels(x, y, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); return px.join() }
+function reds(g) {
+    const px = new Uint8Array(256); g.readPixels(0, 0, 8, 8, g.RGBA, g.UNSIGNED_BYTE, px);
+    return [...Array(8).keys()].map(y => [...Array(8).keys()].map(x => px[(y * 8 + x) * 4]).join(' ')).join('/');
+}
+const TRIANGLE = [-1, -1, 1, -0.3, -1, 0.6];
+const SMOOTH = '192 128 0 0 0 0 0 0/255 255 255 192 128 0 0 0/255 255 255 255 255 255 128 128/255 255 255 255 255 192 128 0/255 255 255 192 64 0 0 0/255 192 64 0 0 0 0 0/64 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0';
+function draw(kind, attributes, points, mode) { const g = ctx(kind, attributes); shape(g, points); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g[mode], 0, points.length / 2); return reds(g) }
+"""
+
+test "antialiased drawing covers pixels as Chrome's does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, DRAW)?
+    assert canvas_gives(mut rt, "String(draw('webgl', {}, TRIANGLE, 'TRIANGLES') === SMOOTH && draw('webgl2', {}, TRIANGLE, 'TRIANGLES') === SMOOTH)", "true")? == true
+    assert canvas_gives(mut rt, "draw('webgl', { antialias: false }, TRIANGLE, 'TRIANGLES')",
+        "255 0 0 0 0 0 0 0/255 255 255 255 0 0 0 0/255 255 255 255 255 255 255 0/255 255 255 255 255 255 0 0/255 255 255 255 0 0 0 0/255 255 0 0 0 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0")? == true
+    assert canvas_gives(mut rt, "draw('webgl', {}, [-1, -0.7, 1, 0.45], 'LINES')",
+        "0 0 0 0 0 0 0 0/255 128 0 0 0 0 0 0/0 128 255 128 0 0 0 0/0 0 128 128 128 128 0 0/0 0 0 0 128 255 128 0/0 0 0 0 0 0 128 255/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0")? == true
+    assert canvas_gives(mut rt, "draw('webgl', {}, [0.1, 0.1], 'POINTS')",
+        "0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 64 0 0 0/0 0 0 64 128 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0/0 0 0 0 0 0 0 0")? == true
+    assert canvas_gives(mut rt, "var g = ctx('webgl'); [g.getContextAttributes().antialias, g.getParameter(g.SAMPLES), g.getParameter(g.SAMPLE_BUFFERS), ctx('webgl', { antialias: false }).getContextAttributes().antialias].join()",
+        "true,4,1,false")? == true
+}
+
+test "multisampled renderbuffers are resolved as Chrome's are" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, DRAW)?
+    assert canvas_gives(mut rt, "var g = ctx('webgl2'); [[0,'RGBA8'],[1,'RGBA8'],[4,'RGBA8'],[5,'RGBA8'],[4,'RGBA8UI'],[4,'DEPTH24_STENCIL8']].map(([s, f]) => { g.bindRenderbuffer(g.RENDERBUFFER, g.createRenderbuffer()); g.renderbufferStorageMultisample(g.RENDERBUFFER, s, g[f], 4, 4); return g.getRenderbufferParameter(g.RENDERBUFFER, g.RENDERBUFFER_SAMPLES) + ':' + g.getError() }).join()",
+        "0:0,4:0,4:0,0:1282,0:1282,4:0")? == true
+    assert canvas_gives(mut rt, """
+        var g = ctx('webgl2'), out = [];
+        function target(samples) {
+            const r = g.createRenderbuffer(), f = g.createFramebuffer();
+            g.bindRenderbuffer(g.RENDERBUFFER, r); g.renderbufferStorageMultisample(g.RENDERBUFFER, samples, g.RGBA8, 8, 8);
+            g.bindFramebuffer(g.FRAMEBUFFER, f); g.framebufferRenderbuffer(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.RENDERBUFFER, r);
+            return f;
+        }
+        const many = target(4);
+        out.push(g.checkFramebufferStatus(g.FRAMEBUFFER), g.getParameter(g.SAMPLES), g.getParameter(g.SAMPLE_BUFFERS));
+        shape(g, TRIANGLE); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g.TRIANGLES, 0, 3);
+        read(g, 0, 0); out.push(g.getError());
+        const one = target(0);
+        g.bindFramebuffer(g.READ_FRAMEBUFFER, many);
+        g.blitFramebuffer(0, 0, 8, 8, 0, 0, 4, 4, g.COLOR_BUFFER_BIT, g.NEAREST); out.push(g.getError());
+        g.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, g.COLOR_BUFFER_BIT, g.NEAREST); out.push(g.getError());
+        g.bindFramebuffer(g.READ_FRAMEBUFFER, one); out.push(reds(g) === SMOOTH);
+        g.bindFramebuffer(g.DRAW_FRAMEBUFFER, null);
+        g.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, g.COLOR_BUFFER_BIT, g.NEAREST); out.push(g.getError());
+        out.join()
+        """, "36053,4,1,1282,1282,0,true,1282")? == true
+    assert canvas_gives(mut rt, "var g = ctx('webgl2'); ['RGBA4','RGB5_A1','RGB565','RGB8','RGBA8','RGB10_A2','SRGB8_ALPHA8','R8','RG8','R16F','RGB16F','DEPTH_COMPONENT16','DEPTH32F_STENCIL8','STENCIL_INDEX8','RGB','RGBA','LUMINANCE','R8UI','RGBA32I','SRGB8','DEPTH_STENCIL'].map(n => { const v = g.getInternalformatParameter(g.RENDERBUFFER, g[n], g.SAMPLES); return v === null ? 'e' + g.getError() : Array.from(v).join() }).join('|') + ' ' + (g.getExtension('EXT_color_buffer_float'), g.getInternalformatParameter(g.RENDERBUFFER, g.RGBA32F, g.SAMPLES)[0])",
+        "4|4|4|4|4|4|4|4|4|e1280|e1280|4|4|4|||e1280|||e1280|e1280 4")? == true
+}
+
+test "WEBGL_draw_buffers draws as Chrome's does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, DRAW)?
+    assert canvas_gives(mut rt, """
+        var g = ctx('webgl'), out = [];
+        out.push(g.getParameter(0x8824), g.getError());
+        const e = g.getExtension('WEBGL_draw_buffers');
+        out.push(Object.keys(e).length, String(e), Object.getOwnPropertyNames(Object.getPrototypeOf(e)).length, e.constructor.name);
+        out.push(g.getParameter(e.MAX_DRAW_BUFFERS_WEBGL), g.getParameter(e.DRAW_BUFFER0_WEBGL));
+        e.drawBuffersWEBGL([g.NONE]); out.push(g.getParameter(e.DRAW_BUFFER0_WEBGL), g.getError());
+        for (const list of [[g.COLOR_ATTACHMENT0], [g.BACK, g.NONE], [], [g.BACK]]) { e.drawBuffersWEBGL(list); out.push(g.getError()) }
+        const f = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, f);
+        const images = [0, 1].map(i => {
+            const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+            g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 8, 8, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+            g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0 + i, g.TEXTURE_2D, t, 0);
+            return t;
+        });
+        out.push(g.checkFramebufferStatus(g.FRAMEBUFFER));
+        for (const list of [[g.BACK], [g.NONE, g.COLOR_ATTACHMENT0], [g.COLOR_ATTACHMENT0, g.COLOR_ATTACHMENT0 + 1]]) { e.drawBuffersWEBGL(list); out.push(g.getError()) }
+        out.push(g.getParameter(e.DRAW_BUFFER0_WEBGL), g.getParameter(e.DRAW_BUFFER1_WEBGL), g.getParameter(e.DRAW_BUFFER2_WEBGL));
+        const b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+        g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+        const vs = 'attribute vec2 p;void main(){gl_Position=vec4(p,0,1);}';
+        prog(g, vs, '#extension GL_EXT_draw_buffers : require\\nprecision mediump float;void main(){gl_FragData[0]=vec4(1,0,0,1);gl_FragData[1]=vec4(0,1,0,1);int n=gl_MaxDrawBuffers;}');
+        g.drawArrays(g.TRIANGLES, 0, 3); out.push(g.getError(), read(g, 0, 0));
+        const attach = (at, t) => g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0 + at, g.TEXTURE_2D, t, 0);
+        attach(0, images[1]); attach(1, null); out.push(read(g, 0, 0));
+        prog(g, vs, 'precision mediump float;void main(){gl_FragColor=vec4(0,0,1,1);}');
+        attach(0, images[0]); attach(1, images[1]); g.drawArrays(g.TRIANGLES, 0, 3); out.push(g.getError(), read(g, 0, 0));
+        out.join(' ')
+        """, " 1280 0 [object WebGLDrawBuffers] 35 Object 6 1029 0 0 1282 1282 1282 0 36053 1282 1282 0 36064 36065 0 0 255,0,0,255 0,255,0,255 1282 255,0,0,255")? == true
+}
+
+test "WebGL 2 draws to several buffers as Chrome does" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    let _ = win_eval(mut rt, DRAW)?
+    assert canvas_gives(mut rt, """
+        var g = ctx('webgl2'), out = [];
+        const f = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, f);
+        for (const i of [0, 1, 2]) {
+            const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); g.texStorage2D(g.TEXTURE_2D, 1, g.RGBA8, 8, 8);
+            g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0 + i, g.TEXTURE_2D, t, 0);
+        }
+        const all = [g.COLOR_ATTACHMENT0, g.COLOR_ATTACHMENT1, g.COLOR_ATTACHMENT2];
+        const each = () => all.map(a => { g.readBuffer(a); return read(g, 0, 0) });
+        g.drawBuffers([all[0], g.NONE, all[2]]); out.push(g.getError());
+        g.clearColor(1, 1, 0, 1); g.clear(g.COLOR_BUFFER_BIT);
+        g.clearBufferfv(g.COLOR, 2, [0, 1, 1, 1]); out.push(g.getError());
+        g.clearBufferfv(g.COLOR, 6, [0, 1, 1, 1]); out.push(g.getError());
+        g.clearBufferfv(g.COLOR, 1, [1, 1, 1, 1]); out.push(g.getError(), ...each());
+        g.readBuffer(g.BACK); out.push(g.getError());
+        g.bindFramebuffer(g.FRAMEBUFFER, null);
+        for (const list of [[g.COLOR_ATTACHMENT0], [], [g.NONE]]) { g.drawBuffers(list); out.push(g.getError(), g.getParameter(g.DRAW_BUFFER0)) }
+        g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT); out.push(read(g, 0, 0));
+        g.bindFramebuffer(g.FRAMEBUFFER, f); g.readBuffer(all[0]); g.drawBuffers(all);
+        const vs = '#version 300 es\\nvoid main(){gl_Position=vec4(vec2(gl_VertexID%2,gl_VertexID/2)*4.0-1.0,0,1);}';
+        const p = prog(g, vs, '#version 300 es\\nprecision mediump float;layout(location=0) out vec4 a;layout(location=2) out vec4 c;void main(){a=vec4(1,0,0,1);c=vec4(0,0,1,1);}');
+        g.drawArrays(g.TRIANGLES, 0, 3); out.push(g.getError());
+        const q = prog(g, vs, '#version 300 es\\nprecision mediump float;out vec4 o[3];void main(){o[0]=vec4(1,0,1,1);o[1]=vec4(1,1,1,1);o[2]=vec4(.5,0,0,1);}');
+        g.drawArrays(g.TRIANGLES, 0, 3); out.push(g.getError(), ...each());
+        out.push(g.getFragDataLocation(p, 'a'), g.getFragDataLocation(p, 'c'), g.getFragDataLocation(q, 'o'), g.getFragDataLocation(q, 'o[2]'));
+        out.join(' ')
+        """, "0 0 1281 0 255,255,0,255 0,0,0,0 0,255,255,255 1282 1282 1029 1282 1029 0 0 0,0,0,0 1282 0 255,0,255,255 255,255,255,255 128,0,0,255 0 2 0 2")? == true
+}

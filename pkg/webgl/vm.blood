@@ -32,6 +32,9 @@ priv struct Stage {
     output: u32 = 2
     /// Family of what is written to `output`.
     output_kind: u32 = FLOAT
+    /// The register of the output at each draw buffer's location, or 0, and its family.
+    outs: [u32;6] = [2,0,0,0,0,0]
+    out_kinds: [u32;6] = [FLOAT;6]
     coord: u32 = 6
     killed: u32 = 10
     point: u32 = 11

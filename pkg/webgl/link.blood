@@ -8,8 +8,9 @@ priv struct Shader {
     stage: Stage = Stage { vertex:false }
 }
 
-priv fn compile_shader(mut s: Shader) {
-    match try compile(s.source,s.vertex) {
+priv fn compile_shader(mut s: Shader) { compile_shader_for(mut s,false) }
+priv fn compile_shader_for(mut s: Shader, draw_buffers: bool) {
+    match try compile_with(s.source,s.vertex,draw_buffers) {
         .Ok(v) => { s.stage = move v; s.log = ""; s.compiled = true }
         .Err(e) => { s.log = e.log.clone(); s.compiled = false }
     }

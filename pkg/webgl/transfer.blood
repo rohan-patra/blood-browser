@@ -11,7 +11,8 @@ priv fn copy_image(mut g: Context, a: Args, sub: bool, three: bool) -> Reply {
     if slot == 4 { return error(mut g,1280) }
     let tex = g.tex.units[g.tex.active][slot]
     if tex == 0 { return error(mut g,1282) }
-    let attached = g.frames.fb[g.frames.read].color
+    let frame = g.frames.fb[g.frames.read]
+    let attached = read_frame(frame).color
     if attached.kind == TEXTURE && attached.id == tex { return error(mut g,1282) }
     let read = Args { count:w*h*4 }
     read.u = [a.u[pos],a.u[pos+1],w,h,6408,5121,0,0,0,0,0,0]

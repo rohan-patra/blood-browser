@@ -33,10 +33,10 @@ priv fn gl_option(mut rt: js.Runtime, o: js.Value, key: str, def: bool) -> bool 
 }
 priv fn gl_attributes(mut rt: js.Runtime, gl: bool, two: bool, o: js.Value) -> webgl.Attributes fails { js.Throw } {
     if !gl { return webgl.Attributes {} }
-    // Members are read in the dictionary's order, which getters can see. `antialias`, `failIfMajorPerformanceCaveat`
-    // and `xrCompatible` change nothing here.
+    // Members are read in the dictionary's order, which getters can see. `failIfMajorPerformanceCaveat` and
+    // `xrCompatible` change nothing here.
     let alpha = gl_option(mut rt,o,"alpha",true)?
-    let _ = gl_option(mut rt,o,"antialias",true)?
+    let antialias = gl_option(mut rt,o,"antialias",true)?
     let depth = gl_option(mut rt,o,"depth",true)?
     let desynchronized = gl_option(mut rt,o,"desynchronized",false)?
     let _ = gl_option(mut rt,o,"failIfMajorPerformanceCaveat",false)?
@@ -45,7 +45,8 @@ priv fn gl_attributes(mut rt: js.Runtime, gl: bool, two: bool, o: js.Value) -> w
     let preserve = gl_option(mut rt,o,"preserveDrawingBuffer",false)?
     let stencil = gl_option(mut rt,o,"stencil",false)?
     let _ = gl_option(mut rt,o,"xrCompatible",false)?
-    webgl.Attributes { two,alpha,depth,stencil,premultiplied,preserve,desynchronized,power,chrome:rt.host.tools.browser }
+    webgl.Attributes { two,alpha,depth,stencil,premultiplied,preserve,desynchronized,power,chrome:rt.host.tools.browser,
+        antialias:antialias && rt.host.tools.browser }
 }
 priv fn gl_power(mut rt: js.Runtime, o: js.Value) -> u8 fails { js.Throw } {
     if !o.is_object() { return 0 }
@@ -61,10 +62,10 @@ priv fn gl_set(mut rt: js.Runtime, o: js.Value, name: str, v: js.Value) {
     let k = rt.key(name)
     rt.define(o,k,v)
 }
-priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes) -> js.Value {
+priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes, antialiased: bool) -> js.Value {
     let v = rt.new_object()
     gl_set(mut rt,v,"alpha",js.Value.bool(settings.alpha))
-    gl_set(mut rt,v,"antialias",js.FALSE)
+    gl_set(mut rt,v,"antialias",js.Value.bool(antialiased))
     gl_set(mut rt,v,"depth",js.Value.bool(settings.depth))
     gl_set(mut rt,v,"desynchronized",js.Value.bool(settings.desynchronized))
     gl_set(mut rt,v,"failIfMajorPerformanceCaveat",js.FALSE)
