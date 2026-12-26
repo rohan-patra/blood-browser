@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Writes pkg/webaudio/hrtf_data.blood from Chromium's HRTF impulse responses.
+
+The responses are stored as raw PCM, so loading them cannot fail at run time. To reproduce:
+
+  curl -s 'https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.112/third_party/blink/renderer/platform/audio/resources/Composite.flac?format=TEXT' | base64 -d > Composite.flac
+  python3 tools/gen_hrtf.py Composite.flac
+
+This file needs its own decoder here: in four frames the predictor order equals the partition
+length, which RFC 9639 forbids and libFLAC accepts. Blood's `flac` package follows the RFC.
+"""
+import hashlib
+import pathlib
+import sys
+
+FIXED = ((), (1,), (2, -1), (3, -3, 1), (4, -6, 4, -1))
+
+
+class Bits:
+    def __init__(self, data):
+        self.data, self.pos = data, 0
+
+    def u(self, width):
+        value = 0
+        for _ in range(width):
+            value = value << 1 | (self.data[self.pos >> 3] >> (7 - (self.pos & 7)) & 1)
+            self.pos += 1
+        return value
+
+    def s(self, width):
+        value = self.u(width)
+        return value - (1 << width) if width and value >> (width - 1) else value
+
+    def unary(self):
+        zeros = 0
+        while not self.u(1):
+            zeros += 1
+        return zeros
+
+
+def subframe(bits, count, depth):
+    assert bits.u(1) == 0
+    kind, wasted = bits.u(6), 0
+    if bits.u(1):
+        wasted = bits.unary() + 1
+        depth -= wasted
+    if kind == 0:
+        out = [bits.s(depth)] * count
+    elif kind == 1:
+        out = [bits.s(depth) for _ in range(count)]
+    else:
+        fixed = 8 <= kind <= 12
+        assert fixed or kind >= 32
+        order = kind - 8 if fixed else kind - 31
+        out = [bits.s(depth) for _ in range(order)]
+        if fixed:
+            coefficients, shift = FIXED[order], 0
+        else:
+            precision = bits.u(4) + 1
+            shift = bits.s(5)
+            coefficients = [bits.s(precision) for _ in range(order)]
+        method = bits.u(2)
+        partitions = 1 << bits.u(4)
+        residual = []
+        for index in range(partitions):
+            size = count // partitions - (order if index == 0 else 0)
+            parameter = bits.u(4 + method)
+            if parameter == (1 << (4 + method)) - 1:
+                width = bits.u(5)
+                residual += [bits.s(width) for _ in range(size)]
+                continue
+            for _ in range(size):
+                value = bits.unary() << parameter | bits.u(parameter)
+                residual.append(value >> 1 ^ -(value & 1))
+        for value in residual:
+            out.append(value + (sum(c * out[-1 - j] for j, c in enumerate(coefficients)) >> shift))
+    return [value << wasted for value in out]
+
+
+def decode(data):
+    """Interleaved 16-bit little-endian PCM of a stereo FLAC file, checked against its MD5."""
+    assert data[:4] == b"fLaC", "not a FLAC file"
+    at, last, info = 4, False, b""
+    while not last:
+        last, size = data[at] >= 128, int.from_bytes(data[at + 1 : at + 4], "big")
+        if data[at] & 127 == 0:
+            info = data[at + 4 : at + 4 + size]
+        at += 4 + size
+    total = int.from_bytes(info[10:18], "big") & ((1 << 36) - 1)
+    bits, pcm = Bits(data), bytearray()
+    bits.pos = at * 8
+    while len(pcm) < total * 4:
+        assert bits.u(15) == 0x7FFC
+        bits.u(1)
+        block, rate, channels = bits.u(4), bits.u(4), bits.u(4)
+        bits.u(4)
+        lead = bits.u(8)
+        while lead & 0xC0 == 0xC0:  # the rest of the coded frame number
+            bits.u(8)
+            lead = lead << 1 & 0xFF
+        if block in (6, 7):
+            count = bits.u(8 if block == 6 else 16) + 1
+        else:
+            count = {1: 192, 2: 576, 3: 1152, 4: 2304, 5: 4608}.get(block, 1 << block)
+        if rate >= 12:
+            bits.u(8 if rate == 12 else 16)
+        bits.u(8)
+        side = {8: 1, 9: 0, 10: 1}.get(channels)
+        first, second = (subframe(bits, count, 16 + (side == c)) for c in range(2))
+        if channels == 8:
+            second = [l - s for l, s in zip(first, second)]
+        elif channels == 9:
+            first = [s + r for s, r in zip(first, second)]
+        elif channels == 10:
+            mid = [m << 1 | s & 1 for m, s in zip(first, second)]
+            first, second = [m + s >> 1 for m, s in zip(mid, second)], [m - s >> 1 for m, s in zip(mid, second)]
+        for left, right in zip(first, second):
+            pcm += (left & 0xFFFF).to_bytes(2, "little") + (right & 0xFFFF).to_bytes(2, "little")
+        bits.pos = (bits.pos + 7 & ~7) + 16  # padding and CRC
+    assert hashlib.md5(pcm).digest() == info[18:34], "decoded audio does not match the file's MD5"
+    return bytes(pcm)
+
+
+data = decode(pathlib.Path(sys.argv[1]).read_bytes())
+body = "".join(
+    chr(b) if 32 <= b < 127 and chr(b) not in '"\\{}$' else "\\x%02x" % b for b in data
+)
+out = pathlib.Path(__file__).resolve().parent.parent / "pkg/webaudio/hrtf_data.blood"
+out.write_text(
+    "// Generated by tools/gen_hrtf.py from Chromium's Composite.flac. Do not edit.\n"
+    "// 240 stereo head related impulse responses of 256 frames at 44100 Hz (16-bit PCM),\n"
+    "// derived from the IRCAM Listen database. See LICENSE-chromium.\n"
+    "namespace webaudio\n\n"
+    f'const HRTF_PCM: [u8; {len(data)}] = b"{body}"\n'
+)

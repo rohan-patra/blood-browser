@@ -117,7 +117,8 @@ See `tools/idl/test/sample.blood` for more signatures.
 
 Pages test for these and then rely on them, so they stay away until they work:
 WebGPU, WebRTC, WebTransport, MediaSource, WebCodecs, XR, USB, Bluetooth, file
-pickers, push, view transitions, AudioContext. Also `Highlight` and
+pickers, push, view transitions, AudioWorklet and the media audio nodes (the
+rest of Web Audio is there in a Chrome profile). Also `Highlight` and
 `CSS.highlights`: the registry is easy, but `::highlight()` isn't painted, and
 editors and search boxes that find it no longer mark anything themselves.
 
@@ -125,7 +126,8 @@ editors and search boxes that find it no longer mark anything themselves.
 
 `tests/apis/gaps.mjs BIN` counts the globals and members Chrome has and we
 don't; `tests/apis/compare.mjs BIN AREA` runs the expressions of
-`tests/apis/cases/AREA.txt` against Chrome's recorded answers. `BB_WPT_EXTRA`
+`tests/apis/cases/AREA.txt` against Chrome's recorded answers. A line
+`// flags: ...` in a case file passes those flags to our browser. `BB_WPT_EXTRA`
 adds directories to one run of `tests/lab/wpt.mjs`.
 
 ### XPath subset

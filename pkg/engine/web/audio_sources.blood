@@ -1,0 +1,373 @@
+/// The source nodes: oscillators and their periodic waves, buffer sources and constants.
+namespace web
+
+// --- PeriodicWave -----------------------------------------------------------------------------
+
+/// The most terms that can reach a table: half the largest table Chrome builds.
+priv const AUDIO_MAX_WAVE_TERMS: u64 = 8192
+
+priv fn audio_wave_terms(real: Option<Vec<f32>>, imag: Option<Vec<f32>>) -> (u64, u64) {
+    let r = if real is .Some(v) { v.len() } else { 0 }
+    let i = if imag is .Some(v) { v.len() } else { 0 }
+    (r, i)
+}
+
+/// `createPeriodicWave` and the constructor.
+pub fn periodic_wave_create(mut rt: js.Runtime, real: Option<Vec<f32>>, imag: Option<Vec<f32>>, disable_normalization: bool) -> Handle fails { js.Throw } {
+    let (real_len, imag_len) = audio_wave_terms(real, imag)
+    let re: Vec<f32> = []
+    let im: Vec<f32> = []
+    if real is .None && imag is .None {
+        re = [0.0, 0.0]
+        im = [0.0, 1.0]
+    } else {
+        if real is .Some(_) && imag is .Some(_) && real_len != imag_len {
+            fail dom_error(mut rt, "IndexSizeError", "length of real array ($real_len) and length of imaginary array ($imag_len) must match.")
+        }
+        if real is .Some(_) && real_len < 2 {
+            fail dom_error(mut rt, "IndexSizeError", "The length of the real array provided ($real_len) is less than the minimum bound (2).")
+        }
+        if imag is .Some(_) && imag_len < 2 {
+            fail dom_error(mut rt, "IndexSizeError", "The length of the imag array provided ($imag_len) is less than the minimum bound (2).")
+        }
+        let n = std.num.min(std.num.max(real_len, imag_len), AUDIO_MAX_WAVE_TERMS)
+        re = Vec.with_capacity(n)
+        im = Vec.with_capacity(n)
+        for i in 0..n {
+            re.push(if real is .Some(v) { v[i] } else { 0.0 })
+            im.push(if imag is .Some(v) { v[i] } else { 0.0 })
+        }
+    }
+    add_periodic_wave(mut rt, PeriodicWave { real: re, imag: im, disable_normalization: disable_normalization })
+}
+
+pub fn PeriodicWave_new(mut rt: js.Runtime, context: Handle, options: PeriodicWaveOptions) -> Handle fails { js.Throw } {
+    let real: Option<Vec<f32>> = .None
+    let imag: Option<Vec<f32>> = .None
+    if options.real is .Some(v) { real = .Some(v.clone()) }
+    if options.imag is .Some(v) { imag = .Some(v.clone()) }
+    periodic_wave_create(mut rt, real, imag, options.base.disable_normalization)?
+}
+
+// --- OscillatorNode ---------------------------------------------------------------------------
+
+/// The graph's wave for `key` (a basic shape's number or a PeriodicWave), built into a slot no
+/// oscillator reads when it isn't there yet.
+priv fn audio_wave_slot(mut rt: js.Runtime, c: u32, key: js.Value, wave: Handle) -> u64 fails { js.Throw } {
+    let count = rt.host.slots.base_audio_context.at[c].wave_keys.len()
+    for i in 0..count {
+        if rt.host.slots.base_audio_context.at[c].wave_keys[i] == key { return i }
+    }
+    let rate = rt.host.slots.base_audio_context.at[c].graph[0].rate
+    let built = if wave.is_none() {
+        webaudio.Wave.basic(rate, key.as_num().to_u32())
+    } else {
+        webaudio.Wave.new(rate, rt.host.slots.periodic_wave.at[wave.ix].real[0..], rt.host.slots.periodic_wave.at[wave.ix].imag[0..], rt.host.slots.periodic_wave.at[wave.ix].disable_normalization)
+    }
+    let free = audio_free_wave(rt, c)
+    if free is .Some(at) {
+        rt.host.slots.base_audio_context.at[c].graph[0].waves[at] = move built
+        rt.host.slots.base_audio_context.at[c].wave_keys[at] = key
+        return at
+    }
+    let bytes = webaudio.wave_size(rate) * 42 * 4
+    if !rt.host.slots.base_audio_context.at[c].graph[0].fits(bytes) {
+        fail dom_error(mut rt, "NotSupportedError", "This context holds too many periodic waves.")
+    }
+    rt.room(bytes)?
+    rt.host.slots.base_audio_context.at[c].graph[0].bytes += bytes
+    rt.host.slots.base_audio_context.at[c].graph[0].waves.push(move built)
+    rt.host.slots.base_audio_context.at[c].wave_keys.push(key)
+    count
+}
+
+/// A custom wave's slot that no oscillator in the graph reads.
+priv fn audio_free_wave(rt: js.Runtime, c: u32) -> Option<u64> {
+    let count = rt.host.slots.base_audio_context.at[c].wave_keys.len()
+    let used: Vec<bool> = Vec.with_capacity(count)
+    for i in 0..count { used.push(!rt.host.slots.base_audio_context.at[c].wave_keys[i].is_object()) }
+    let nodes = rt.host.slots.base_audio_context.at[c].graph[0].nodes.len()
+    for n in 0..nodes {
+        if rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].kind != webaudio.NODE_OSCILLATOR { continue }
+        let gone = false
+        for r in rt.host.slots.base_audio_context.at[c].released { if r.to_u64() == n { gone = true } }
+        if gone { continue }
+        let s = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].state.to_u64()
+        let w = rt.host.slots.base_audio_context.at[c].graph[0].oscillators[s].wave
+        if w < count { used[w] = true }
+    }
+    for i in 0..count { if !used[i] { return .Some(i) } }
+    .None
+}
+
+priv fn audio_set_wave(mut rt: js.Runtime, this: Handle, slot: u64) {
+    let c = rt.host.slots.audio_node.at[this.ix].context.ix
+    let n = rt.host.slots.audio_node.at[this.ix].id.to_u64()
+    let s = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].state.to_u64()
+    rt.host.slots.base_audio_context.at[c].graph[0].oscillators[s].wave = slot
+}
+
+priv fn audio_osc_shape(t: OscillatorType) -> u32 {
+    match t {
+        .Sine => webaudio.WAVE_SINE
+        .Square => webaudio.WAVE_SQUARE
+        .Sawtooth => webaudio.WAVE_SAWTOOTH
+        .Triangle => webaudio.WAVE_TRIANGLE
+        .Custom => 4
+    }
+}
+
+priv fn audio_set_basic(mut rt: js.Runtime, this: Handle, shape: u32) fails { js.Throw } {
+    let c = rt.host.slots.audio_node.at[this.ix].context.ix
+    audio_catch_up(mut rt, c, false)
+    let slot = audio_wave_slot(mut rt, c, js.Value.num(shape.to_f64()), NO_HANDLE)?
+    audio_set_wave(mut rt, this, slot)
+    rt.host.slots.audio_node.at[this.ix].osc_type = shape
+    rt.host.slots.audio_node.at[this.ix].buffer = js.NULL
+}
+
+pub fn OscillatorNode_new(mut rt: js.Runtime, context: Handle, options: OscillatorOptions) -> Handle fails { js.Throw } {
+    let custom = options.r#type == OscillatorType.Custom
+    if custom && options.periodic_wave.is_none() {
+        fail dom_error(mut rt, "InvalidStateError", "A PeriodicWave must be specified if the type is set to \"custom\"")
+    }
+    let shape = if custom { webaudio.WAVE_SINE } else { audio_osc_shape(options.r#type) }
+    let h = oscillator_create(mut rt, context, shape)?
+    if !options.periodic_wave.is_none() { OscillatorNode_set_periodic_wave(mut rt, h, options.periodic_wave)? }
+    audio_channel_options(mut rt, h, options.base)?
+    audio_init_param(mut rt, h, 1, options.detune)?
+    audio_init_param(mut rt, h, 0, options.frequency)?
+    h
+}
+
+pub fn oscillator_create(mut rt: js.Runtime, context: Handle, shape: u32) -> Handle fails { js.Throw } {
+    let h = audio_oscillator_node(mut rt, context)?
+    audio_set_basic(mut rt, h, shape)?
+    h
+}
+
+pub fn OscillatorNode_type(rt: js.Runtime, this: Handle) -> OscillatorType {
+    match rt.host.slots.audio_node.at[this.ix].osc_type {
+        0 => OscillatorType.Sine
+        1 => OscillatorType.Square
+        2 => OscillatorType.Sawtooth
+        3 => OscillatorType.Triangle
+        _ => OscillatorType.Custom
+    }
+}
+
+pub fn OscillatorNode_set_type(mut rt: js.Runtime, this: Handle, v: OscillatorType) fails { js.Throw } {
+    if v == OscillatorType.Custom {
+        fail dom_error(mut rt, "InvalidStateError", "'type' cannot be set directly to 'custom'.  Use setPeriodicWave() to create a custom Oscillator type.")
+    }
+    audio_set_basic(mut rt, this, audio_osc_shape(v))?
+}
+
+pub fn OscillatorNode_frequency(mut rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.audio_node.at[this.ix].params[0] }
+pub fn OscillatorNode_detune(mut rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.audio_node.at[this.ix].params[1] }
+
+pub fn OscillatorNode_set_periodic_wave(mut rt: js.Runtime, this: Handle, periodic_wave: Handle) fails { js.Throw } {
+    let c = rt.host.slots.audio_node.at[this.ix].context.ix
+    audio_catch_up(mut rt, c, false)
+    let key = wrap_periodic_wave(mut rt, periodic_wave)
+    let slot = audio_wave_slot(mut rt, c, key, periodic_wave)?
+    audio_set_wave(mut rt, this, slot)
+    rt.host.slots.audio_node.at[this.ix].osc_type = 4
+    rt.host.slots.audio_node.at[this.ix].buffer = key
+}
+
+// --- ConstantSourceNode -----------------------------------------------------------------------
+
+pub fn ConstantSourceNode_new(mut rt: js.Runtime, context: Handle, options: ConstantSourceOptions) -> Handle fails { js.Throw } {
+    let h = audio_constant_node(mut rt, context)?
+    audio_init_param(mut rt, h, 0, options.offset)?
+    h
+}
+
+pub fn ConstantSourceNode_offset(mut rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.audio_node.at[this.ix].params[0] }
+
+// --- Start and stop ---------------------------------------------------------------------------
+
+priv fn audio_source_schedule(rt: js.Runtime, c: u32, n: u64) -> webaudio.Schedule {
+    rt.host.slots.base_audio_context.at[c].graph[0].schedule_of(n) ?? webaudio.Schedule {}
+}
+
+priv fn audio_check_time(mut rt: js.Runtime, what: str, v: f64) fails { js.Throw } {
+    if v < 0.0 { fail rt.range_error("The $what provided (${audio_num(mut rt, v)}) is less than the minimum bound (0).") }
+}
+
+priv fn audio_check_unstarted(mut rt: js.Runtime, this: Handle) -> u32 fails { js.Throw } {
+    let c = rt.host.slots.audio_node.at[this.ix].context.ix
+    audio_catch_up(mut rt, c, false)
+    let n = rt.host.slots.audio_node.at[this.ix].id.to_u64()
+    if audio_source_schedule(rt, c, n).state != webaudio.SOURCE_UNSCHEDULED {
+        fail dom_error(mut rt, "InvalidStateError", "cannot call start more than once.")
+    }
+    c
+}
+
+/// The node stays until it has ended, and a context waiting for a gesture may now start.
+priv fn audio_started(mut rt: js.Runtime, this: Handle) {
+    let c = rt.host.slots.audio_node.at[this.ix].context.ix
+    let id = rt.host.slots.audio_node.at[this.ix].id.to_u64()
+    let node = wrap_audio_node(mut rt, this)
+    rt.host.slots.base_audio_context.at[c].pinned[id] = node
+    audio_source_started(mut rt, c)
+}
+
+pub fn AudioScheduledSourceNode_start(mut rt: js.Runtime, this: Handle, when: f64) fails { js.Throw } {
+    let c = audio_check_unstarted(mut rt, this)?
+    audio_check_time(mut rt, "start time", when)?
+    let n = rt.host.slots.audio_node.at[this.ix].id.to_u64()
+    let s = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].state.to_u64()
+    let kind = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].kind
+    if kind == webaudio.NODE_OSCILLATOR {
+        rt.host.slots.base_audio_context.at[c].graph[0].oscillators[s].sched.start = when
+        rt.host.slots.base_audio_context.at[c].graph[0].oscillators[s].sched.state = webaudio.SOURCE_SCHEDULED
+    } else {
+        rt.host.slots.base_audio_context.at[c].graph[0].constants[s].start = when
+        rt.host.slots.base_audio_context.at[c].graph[0].constants[s].state = webaudio.SOURCE_SCHEDULED
+    }
+    audio_started(mut rt, this)
+}
+
+pub fn AudioScheduledSourceNode_stop(mut rt: js.Runtime, this: Handle, when: f64) fails { js.Throw } {
+    let c = rt.host.slots.audio_node.at[this.ix].context.ix
+    audio_catch_up(mut rt, c, false)
+    let n = rt.host.slots.audio_node.at[this.ix].id.to_u64()
+    if audio_source_schedule(rt, c, n).state == webaudio.SOURCE_UNSCHEDULED {
+        fail dom_error(mut rt, "InvalidStateError", "cannot call stop without calling start first.")
+    }
+    audio_check_time(mut rt, "stop time", when)?
+    let end = if when > 0.0 { when } else { 0.0 }
+    let s = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].state.to_u64()
+    let kind = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].kind
+    if kind == webaudio.NODE_OSCILLATOR {
+        rt.host.slots.base_audio_context.at[c].graph[0].oscillators[s].sched.end = end
+    } else if kind == webaudio.NODE_CONSTANT {
+        rt.host.slots.base_audio_context.at[c].graph[0].constants[s].end = end
+    } else {
+        rt.host.slots.base_audio_context.at[c].graph[0].sources[s].sched.end = end
+    }
+    audio_work(mut rt, c)
+}
+
+// --- AudioBufferSourceNode --------------------------------------------------------------------
+
+priv fn audio_source_at(rt: js.Runtime, this: Handle) -> (u32, u64) {
+    let c = rt.host.slots.audio_node.at[this.ix].context.ix
+    let n = rt.host.slots.audio_node.at[this.ix].id.to_u64()
+    (c, rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].state.to_u64())
+}
+
+/// `playbackRate` 1 and `detune` 0, so a grain's length is in buffer time.
+priv fn audio_unit_rate(rt: js.Runtime, this: Handle) -> bool {
+    let c = rt.host.slots.audio_node.at[this.ix].context.ix
+    let n = rt.host.slots.audio_node.at[this.ix].id.to_u64()
+    let rate = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].params[0].to_u64()
+    let detune = rt.host.slots.base_audio_context.at[c].graph[0].nodes[n].params[1].to_u64()
+    rt.host.slots.base_audio_context.at[c].graph[0].params[rate].value() == 1.0
+        && rt.host.slots.base_audio_context.at[c].graph[0].params[detune].value() == 0.0
+}
+
+/// The buffer's samples, read from the script's memory while rendering.
+priv fn audio_clip_of(rt: js.Runtime, buffer: Handle) -> webaudio.SourceClip {
+    let count = rt.host.slots.audio_buffer.at[buffer.ix].channels.len()
+    let channels: Vec<webaudio.RenderSpan> = Vec.with_capacity(count)
+    for i in 0..count {
+        if js.float_span(rt, rt.host.slots.audio_buffer.at[buffer.ix].channels[i]) is .Some(s) {
+            channels.push(webaudio.RenderSpan { index: s.index, off: s.off, present: true })
+        } else {
+            channels.push(webaudio.RenderSpan { index: 0, off: 0, present: false })
+        }
+    }
+    webaudio.SourceClip { channels: channels, frames: rt.host.slots.audio_buffer.at[buffer.ix].length, rate: rt.host.slots.audio_buffer.at[buffer.ix].rate }
+}
+
+priv fn audio_set_source_buffer(mut rt: js.Runtime, this: Handle, buffer: Handle) fails { js.Throw } {
+    let (c, s) = audio_source_at(rt, this)
+    audio_catch_up(mut rt, c, false)
+    let id = rt.host.slots.audio_node.at[this.ix].id.to_u64()
+    if buffer.is_none() {
+        rt.host.slots.base_audio_context.at[c].graph[0].sources[s].set_clip(.None, true)
+        rt.host.slots.audio_node.at[this.ix].buffer = js.NULL
+        rt.host.slots.base_audio_context.at[c].held[id] = js.NULL
+        return
+    }
+    if rt.host.slots.audio_node.at[this.ix].buffer_set {
+        fail dom_error(mut rt, "InvalidStateError", "Cannot set buffer to non-null after it has been already been set to a non-null buffer")
+    }
+    let unit = audio_unit_rate(rt, this)
+    let clip = audio_clip_of(rt, buffer)
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].set_clip(.Some(move clip), unit)
+    let value = wrap_audio_buffer(mut rt, buffer)
+    rt.host.slots.audio_node.at[this.ix].buffer = value
+    rt.host.slots.audio_node.at[this.ix].buffer_set = true
+    // The samples are read from where they are now, also after the page transfers its arrays.
+    rt.no_gc += 1
+    defer { rt.no_gc -= 1 }
+    let keep: Vec<js.Value> = [value]
+    for i in 0..rt.host.slots.audio_buffer.at[buffer.ix].channels.len() {
+        let shared = rt.share_buffer(rt.host.slots.audio_buffer.at[buffer.ix].channels[i])
+        keep.push(shared)
+    }
+    rt.host.slots.base_audio_context.at[c].held[id] = rt.new_array(keep[0..])
+}
+
+pub fn AudioBufferSourceNode_new(mut rt: js.Runtime, context: Handle, options: AudioBufferSourceOptions) -> Handle fails { js.Throw } {
+    let h = audio_buffer_source_node(mut rt, context)?
+    if !options.buffer.is_none() { audio_set_source_buffer(mut rt, h, options.buffer)? }
+    audio_init_param(mut rt, h, 1, options.detune)?
+    AudioBufferSourceNode_set_loop(mut rt, h, options.r#loop)
+    AudioBufferSourceNode_set_loop_end(mut rt, h, options.loop_end)
+    AudioBufferSourceNode_set_loop_start(mut rt, h, options.loop_start)
+    audio_init_param(mut rt, h, 0, options.playback_rate)?
+    h
+}
+
+pub fn AudioBufferSourceNode_buffer(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.audio_node.at[this.ix].buffer }
+pub fn AudioBufferSourceNode_set_buffer(mut rt: js.Runtime, this: Handle, buffer: Handle) fails { js.Throw } { audio_set_source_buffer(mut rt, this, buffer)? }
+pub fn AudioBufferSourceNode_playback_rate(mut rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.audio_node.at[this.ix].params[0] }
+pub fn AudioBufferSourceNode_detune(mut rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.audio_node.at[this.ix].params[1] }
+
+pub fn AudioBufferSourceNode_loop(rt: js.Runtime, this: Handle) -> bool {
+    let (c, s) = audio_source_at(rt, this)
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].looping
+}
+pub fn AudioBufferSourceNode_set_loop(mut rt: js.Runtime, this: Handle, v: bool) {
+    let (c, s) = audio_source_at(rt, this)
+    audio_catch_up(mut rt, c, false)
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].looping = v
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].update_loop()
+}
+pub fn AudioBufferSourceNode_loop_start(rt: js.Runtime, this: Handle) -> f64 {
+    let (c, s) = audio_source_at(rt, this)
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].loop_start
+}
+pub fn AudioBufferSourceNode_set_loop_start(mut rt: js.Runtime, this: Handle, v: f64) {
+    let (c, s) = audio_source_at(rt, this)
+    audio_catch_up(mut rt, c, false)
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].loop_start = v
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].update_loop()
+}
+pub fn AudioBufferSourceNode_loop_end(rt: js.Runtime, this: Handle) -> f64 {
+    let (c, s) = audio_source_at(rt, this)
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].loop_end
+}
+pub fn AudioBufferSourceNode_set_loop_end(mut rt: js.Runtime, this: Handle, v: f64) {
+    let (c, s) = audio_source_at(rt, this)
+    audio_catch_up(mut rt, c, false)
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].loop_end = v
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].update_loop()
+}
+
+pub fn AudioBufferSourceNode_start(mut rt: js.Runtime, this: Handle, when: f64, offset: Option<f64>, duration: Option<f64>) fails { js.Throw } {
+    let c = audio_check_unstarted(mut rt, this)?
+    audio_check_time(mut rt, "start time", when)?
+    if offset is .Some(v) { audio_check_time(mut rt, "offset", v)? }
+    if duration is .Some(v) { audio_check_time(mut rt, "duration", v)? }
+    let (_, s) = audio_source_at(rt, this)
+    let unit = audio_unit_rate(rt, this)
+    rt.host.slots.base_audio_context.at[c].graph[0].sources[s].start(when, offset ?? 0.0, duration, unit)
+    audio_started(mut rt, this)
+}

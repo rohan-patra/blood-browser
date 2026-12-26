@@ -1,0 +1,221 @@
+namespace webaudio
+
+// The files `decodeAudioData` takes: WAV with integer or float PCM, and FLAC. Integer samples
+// scale as Chrome's converters do, by the largest magnitude on their own side of zero.
+
+/// Decoded audio, one vector per channel.
+pub struct Pcm {
+    pub rate: u32
+    pub channels: Vec<Vec<f32>>
+}
+
+/// What a file says it holds, read without decoding it. `frames` is 0 for a FLAC stream that
+/// does not say.
+pub struct PcmShape {
+    pub rate: u64
+    pub channels: u64
+    pub frames: u64
+}
+
+pub fn audio_shape(data: [u8]) -> Option<PcmShape> {
+    if data.len() >= 12 && tag(data, 0, b"RIFF") && tag(data, 8, b"WAVE") {
+        if wav_layout(data) is .Some(w) {
+            return .Some(PcmShape { rate: w.rate, channels: w.channels, frames: w.have / (w.bits / 8 * w.channels) })
+        }
+        return .None
+    }
+    let at = flac_start(data)
+    // "fLaC", a block header, then STREAMINFO: 20 bits of rate, 3 of channels, 5 of depth, 36 of frames.
+    if at + 26 > data.len() || !tag(data, at, b"fLaC") || (data[at + 4] & 0x7f) != 0 { return .None }
+    let bits: u64 = 0
+    for i in 0..8 { bits = (bits << 8) | data[at + 18 + i].to_u64() }
+    let rate = bits >> 44
+    if rate == 0 { return .None }
+    .Some(PcmShape { rate: rate, channels: ((bits >> 41) & 7) + 1, frames: bits & 0xfffffffff })
+}
+
+/// Where a FLAC stream begins, after any ID3 tag.
+priv fn flac_start(data: [u8]) -> u64 {
+    // An ID3 tag before the stream: a syncsafe length after a ten byte header.
+    if data.len() >= 10 && data[0] == 0x49 && data[1] == 0x44 && data[2] == 0x33 {
+        return 10 + (data[6].to_u64() << 21) + (data[7].to_u64() << 14) + (data[8].to_u64() << 7) + data[9].to_u64()
+    }
+    0
+}
+
+/// `None` for a format this does not read, a damaged file, or more than `max_samples` samples
+/// over all channels.
+pub fn decode_audio(data: [u8], max_samples: u64) -> Option<Pcm> {
+    if data.len() >= 12 && tag(data, 0, b"RIFF") && tag(data, 8, b"WAVE") { return decode_wav(data, max_samples) }
+    let start = flac_start(data)
+    if start + 4 <= data.len() && tag(data, start, b"fLaC") { return decode_flac(data[start..data.len()], max_samples) }
+    .None
+}
+
+priv fn tag(data: [u8], at: u64, name: [u8]) -> bool {
+    for i in 0..name.len() {
+        if data[at + i] != name[i] { return false }
+    }
+    true
+}
+
+priv fn le16(data: [u8], at: u64) -> u64 { data[at].to_u64() | (data[at + 1].to_u64() << 8) }
+
+priv fn le32(data: [u8], at: u64) -> u64 { le16(data, at) | (le16(data, at + 2) << 16) }
+
+priv fn signed(bits: u64, width: u64) -> i64 {
+    let half = 1u64 << (width - 1)
+    if bits < half { bits.to_i64() } else { bits.to_i64() - (half.to_i64() * 2) }
+}
+
+priv fn from_u8(x: u64) -> f32 {
+    if x > 128 { (x - 128).to_f32() / 127.0 } else { -((128 - x).to_f32() / 128.0) }
+}
+
+priv fn from_s16(v: i64) -> f32 { if v < 0 { v.to_f32() / 32768.0 } else { v.to_f32() / 32767.0 } }
+
+priv fn from_s32(v: i64) -> f32 { if v < 0 { v.to_f32() / 2147483648.0 } else { v.to_f32() / 2147483647.0 } }
+
+priv fn empty(channels: u64, frames: u64) -> Vec<Vec<f32>> {
+    let planes: Vec<Vec<f32>> = []
+    for _ in 0..channels { planes.push(zeros(frames)) }
+    planes
+}
+
+/// Where the samples of a WAV file are and what they are.
+priv struct WavLayout {
+    channels: u64
+    rate: u64
+    bits: u64
+    float: bool
+    body: u64
+    have: u64
+}
+
+priv fn wav_layout(data: [u8]) -> Option<WavLayout> {
+    let format: u64 = 0
+    let channels: u64 = 0
+    let rate: u64 = 0
+    let bits: u64 = 0
+    let at: u64 = 12
+    while at + 8 <= data.len() {
+        let size = le32(data, at + 4)
+        let body = at + 8
+        let have = std.num.min(size, data.len() - body)
+        if tag(data, at, b"fmt ") && have >= 16 {
+            format = le16(data, body)
+            channels = le16(data, body + 2)
+            rate = le32(data, body + 4)
+            bits = le16(data, body + 14)
+            // WAVE_FORMAT_EXTENSIBLE names the real format in its GUID.
+            if format == 0xfffe && have >= 26 { format = le16(data, body + 24) }
+        } else if tag(data, at, b"data") {
+            let integer = format == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)
+            let float = format == 3 && (bits == 32 || bits == 64)
+            if !(integer || float) || channels == 0 || channels > 32 || rate < 3000 || rate > 768000 { return .None }
+            return .Some(WavLayout { channels: channels, rate: rate, bits: bits, float: float, body: body, have: have })
+        }
+        // Chunks are padded to even lengths.
+        let step = 8 + size + (size % 2)
+        if step > data.len() - at { return .None }
+        at += step
+    }
+    .None
+}
+
+/// A WAV file decoded a piece at a time, so that the caller can look at the clock between pieces.
+pub struct WavDecode {
+    body: u64,
+    float: bool,
+    bits: u64,
+    channels: u64,
+    frames: u64,
+    rate: u32,
+    planes: Vec<Vec<f32>> = [],
+}
+
+/// `None` as `decode_audio` gives it, or for a file that isn't WAV.
+pub fn wav_decode_start(data: [u8], max_samples: u64) -> Option<WavDecode> {
+    if data.len() < 12 || !tag(data, 0, b"RIFF") || !tag(data, 8, b"WAVE") { return .None }
+    let w = match wav_layout(data) { .Some(w) => w, .None => return .None }
+    let channels = w.channels
+    let frames = w.have / (w.bits / 8 * channels)
+    if frames == 0 || frames > max_samples / channels { return .None }
+    .Some(WavDecode { body: w.body, float: w.float, bits: w.bits, channels, frames, rate: w.rate.to_u32() })
+}
+
+/// Decodes up to `n` more samples of one channel of `data`, the file it was started on. False once
+/// they are all there.
+pub fn WavDecode.step(mut d: WavDecode, data: [u8], n: u64) -> bool {
+    let c = d.planes.len()
+    if c == 0 || d.planes[c - 1].len() == d.frames {
+        if c == d.channels { return false }
+        d.planes.push(Vec.with_capacity(d.frames))
+        c += 1
+    }
+    let width = d.bits / 8
+    let from = d.planes[c - 1].len()
+    for i in from..from + std.num.min(n, d.frames - from) {
+        let p = d.body + (i * d.channels + c - 1) * width
+        let x = if d.float && d.bits == 32 {
+            std.f32.from_bits(std.bytes.load_u32_le(data, p))
+        } else if d.float {
+            std.f64.from_bits(std.bytes.load_u64_le(data, p)).to_f32()
+        } else if d.bits == 8 {
+            from_u8(data[p].to_u64())
+        } else if d.bits == 16 {
+            from_s16(signed(le16(data, p), 16))
+        } else if d.bits == 24 {
+            from_s32(signed((data[p].to_u64() << 8) | (le16(data, p + 1) << 16), 32))
+        } else {
+            from_s32(signed(le32(data, p), 32))
+        }
+        d.planes[c - 1].push(x)
+    }
+    true
+}
+
+pub fn WavDecode.finish(move d: WavDecode) -> Pcm { Pcm { rate: d.rate, channels: move d.planes } }
+
+priv fn decode_wav(data: [u8], max_samples: u64) -> Option<Pcm> {
+    match move wav_decode_start(data, max_samples) {
+        .Some(started) => {
+            let wav = move started
+            while wav.step(data, 65536) {}
+            .Some(wav.finish())
+        }
+        .None => .None,
+    }
+}
+
+priv fn decode_flac(data: [u8], max_samples: u64) -> Option<Pcm> {
+    let pcm: Vec<u8> = []
+    let none = flac.Format { sample_rate: 0, channels: 0, bits_per_sample: 0 }
+    // A damaged stream leaves a format with no channels.
+    let format = flac.decode_into(data, max_samples * 4, mut pcm) catch {
+        flac.Error.Truncated | flac.Error.Malformed | flac.Error.ChecksumMismatch => none
+        flac.Error.Unsupported | flac.Error.OutputTooLarge | flac.Error.InvalidInput => none
+    }
+    let channels = format.channels.to_u64()
+    let bits = format.bits_per_sample.to_u64()
+    if channels == 0 || bits < 4 || bits > 32 { return .None }
+    let width = (bits + 7) / 8
+    let frames = pcm.len() / (width * channels)
+    if frames == 0 || frames > max_samples / channels { return .None }
+    let planes = empty(channels, frames)
+    for c in 0..channels {
+        for i in 0..frames {
+            let p = (i * channels + c) * width
+            let raw: u64 = 0
+            for k in 0..width { raw |= pcm[p + k].to_u64() << (8 * k) }
+            let value = signed(raw, 8 * width)
+            // Depths up to 16 bits decode to 16, deeper ones to 32, as FFmpeg does.
+            planes[c][i] = if bits <= 16 {
+                from_s16(value * (1u64 << (16 - bits)).to_i64())
+            } else {
+                from_s32(value * (1u64 << (32 - bits)).to_i64())
+            }
+        }
+    }
+    .Some(Pcm { rate: format.sample_rate, channels: planes })
+}

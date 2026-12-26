@@ -1,0 +1,637 @@
+namespace webaudio
+
+// Chromium's AudioParamHandler: the automation timeline and the values it yields. The names and
+// the order of the arithmetic follow it, including the places where its SSE loops compute in
+// groups of four.
+
+pub const EVENT_NONE: u32 = 0
+pub const EVENT_SET_VALUE: u32 = 1
+pub const EVENT_LINEAR: u32 = 2
+pub const EVENT_EXPONENTIAL: u32 = 3
+pub const EVENT_SET_TARGET: u32 = 4
+pub const EVENT_CURVE: u32 = 5
+pub const EVENT_CANCEL: u32 = 6
+pub const EVENT_CURVE_END: u32 = 7
+
+pub struct ParamEvent {
+    pub kind: u32
+    pub value: f32
+    pub time: f64
+    pub initial: f32
+    pub time_constant: f64
+    pub duration: f64
+    pub curve: Vec<f32>
+    pub points_per_second: f64
+    pub end_value: f32
+    /// The ramp a cancelAndHold cut short, for `EVENT_CANCEL`.
+    pub saved_kind: u32
+    pub saved_value: f32
+    pub saved_time: f64
+    pub has_cancelled_value: bool
+    /// Inserted since the last render, so its time may still be clamped forward.
+    pub fresh: bool
+}
+
+pub fn ParamEvent.new(kind: u32, value: f32, time: f64) -> ParamEvent {
+    ParamEvent {
+        kind: kind
+        value: value
+        time: time
+        initial: 0.0
+        time_constant: 0.0
+        duration: 0.0
+        curve: []
+        points_per_second: 0.0
+        end_value: 0.0
+        saved_kind: EVENT_NONE
+        saved_value: 0.0
+        saved_time: 0.0
+        has_cancelled_value: false
+        fresh: false
+    }
+}
+
+pub fn ParamEvent.curve(move values: Vec<f32>, time: f64, duration: f64) -> ParamEvent
+    requires values.len() >= 2
+{
+    let e = ParamEvent.new(EVENT_CURVE, 0.0, time)
+    e.duration = duration
+    e.points_per_second = (values.len() - 1).to_f64() / duration
+    e.end_value = values[values.len() - 1]
+    e.curve = move values
+    e
+}
+
+/// Where rendering stands: the first frame of the quantum about to be rendered and the rate.
+@derive(Copy)
+pub struct Clock {
+    pub frame: u64
+    pub rate: f64
+}
+
+pub fn Clock.time(c: Clock) -> f64 { c.frame.to_f64() / c.rate }
+
+/// The two events an overlap error names.
+pub struct Overlap {
+    pub new_event: ParamEvent
+    pub old_event: ParamEvent
+}
+
+pub struct GraphParam {
+    pub default_value: f32
+    pub min_value: f32
+    pub max_value: f32
+    /// The value the last quantum ended on, or the one a script set since.
+    pub intrinsic: f32
+    pub a_rate: bool
+    pub events: Vec<ParamEvent>
+    pub inputs: Vec<GraphEdge>
+}
+
+pub fn GraphParam.new(default_value: f32, min_value: f32, max_value: f32, a_rate: bool) -> GraphParam {
+    GraphParam {
+        default_value: default_value
+        min_value: min_value
+        max_value: max_value
+        intrinsic: default_value
+        a_rate: a_rate
+        events: []
+        inputs: []
+    }
+}
+
+pub fn GraphParam.set_intrinsic(mut p: GraphParam, value: f32) {
+    p.intrinsic = clamp32(value, p.min_value, p.max_value)
+}
+
+/// The position of the first event that is strictly later than `time`.
+priv fn upper_bound(p: GraphParam, time: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = p.events.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if time < p.events[mid].time { hi = mid } else { lo = mid + 1 }
+    }
+    lo
+}
+
+priv fn drop_front(mut p: GraphParam, count: u64) {
+    let n = p.events.len()
+    if n <= 1 || count == 0 { return }
+    let k = std.num.min(count, n - 1)
+    for i in k..n { p.events.swap(i - k, i) }
+    p.events.truncate(n - k)
+}
+
+priv fn is_current(p: GraphParam, i: u64, current_frame: u64, rate: f64) -> bool {
+    if i + 1 >= p.events.len() { return true }
+    let frame = current_frame.to_f64()
+    if p.events[i + 1].time * rate >= frame { return true }
+    let event_frame = p.events[i].time * rate
+    (p.events[i].kind == EVENT_SET_VALUE || p.events[i].kind == EVENT_CURVE_END)
+        && event_frame <= frame && frame < event_frame + 1.0
+}
+
+priv fn put(mut p: GraphParam, i: u64, move e: ParamEvent) {
+    p.events.push(move e)
+    let j = p.events.len() - 1
+    while j > i {
+        p.events.swap(j - 1, j)
+        j -= 1
+    }
+}
+
+/// `InsertEvent`. Fails with the two events when the new one overlaps a value curve.
+pub fn GraphParam.insert(mut p: GraphParam, move event: ParamEvent, clock: Clock) -> Option<Overlap> {
+    let time = event.time
+    let skipped: u64 = 0
+    let count = p.events.len()
+    while skipped < count && !is_current(p, skipped, clock.frame, clock.rate) { skipped += 1 }
+    drop_front(mut p, skipped)
+    if p.events.is_empty() && (event.kind == EVENT_LINEAR || event.kind == EVENT_EXPONENTIAL) {
+        let first = ParamEvent.new(EVENT_SET_VALUE, event.initial, clock.time())
+        first.fresh = true
+        p.events.push(move first)
+    }
+    event.fresh = true
+    if p.events.is_empty() {
+        p.events.push(move event)
+        return .None
+    }
+    let index = p.events.len()
+    let top = index - 1
+    if p.events[index - 1].time > time {
+        index = upper_bound(p, time)
+        top = index
+    }
+    if event.kind == EVENT_CURVE {
+        let end = event.time + event.duration
+        let i = top + 1
+        while i > 0 {
+            i -= 1
+            let kind = p.events[i].kind
+            if kind == EVENT_CURVE_END || kind == EVENT_CANCEL { continue }
+            let at = p.events[i].time
+            let overlap = if kind == EVENT_CURVE {
+                event.time < at + p.events[i].duration && at < end
+            } else {
+                at > event.time && at < end
+            }
+            if overlap { return .Some(Overlap { new_event: event, old_event: p.events.get(i) ?? ParamEvent.new(EVENT_NONE, 0.0, 0.0) }) }
+            if at < time { break }
+        }
+    } else if event.kind != EVENT_CURVE_END && event.kind != EVENT_CANCEL {
+        let i = top + 1
+        while i > 0 {
+            i -= 1
+            let kind = p.events[i].kind
+            if kind == EVENT_CURVE_END || kind == EVENT_CANCEL { continue }
+            let at = p.events[i].time
+            if kind == EVENT_CURVE && event.time >= at && event.time < at + p.events[i].duration {
+                return .Some(Overlap { new_event: event, old_event: p.events.get(i) ?? ParamEvent.new(EVENT_NONE, 0.0, 0.0) })
+            }
+            if at < time { break }
+        }
+    }
+    put(mut p, index, move event)
+    .None
+}
+
+/// `HasSampleAccurateValues` for the timeline alone; connections are the graph's concern.
+pub fn GraphParam.has_timeline_values(p: GraphParam, clock: Clock) -> bool {
+    let n = p.events.len()
+    if n == 0 { return false }
+    let quantum_end = (clock.frame + QUANTUM).to_f64() / clock.rate
+    let kind = p.events[0].kind
+    if p.events[0].time > quantum_end
+        && (kind == EVENT_SET_TARGET || kind == EVENT_SET_VALUE || kind == EVENT_CURVE) { return false }
+    if n >= 2 { return true }
+    let now = clock.time()
+    if kind == EVENT_SET_TARGET {
+        p.events[0].time <= quantum_end
+    } else if kind == EVENT_CURVE {
+        p.events[0].time <= now && now < p.events[0].time + p.events[0].duration
+    } else {
+        !(p.events[0].time < now)
+    }
+}
+
+pub fn GraphParam.cancel_scheduled(mut p: GraphParam, time: f64) {
+    for i in 0..p.events.len() {
+        let start = p.events[i].time
+        if start >= time || (p.events[i].kind == EVENT_CURVE && start <= time
+            && start + p.events[i].duration > time) {
+            p.events.truncate(i)
+            return
+        }
+    }
+}
+
+priv fn curve_at(t: f64, start: f64, duration: f64, curve: [f32]) -> f32 {
+    let index = (curve.len() - 1).to_f64() / duration * (t - start)
+    let k = std.num.min(frame_of(index), curve.len() - 1)
+    let k1 = std.num.min(k + 1, curve.len() - 1)
+    let delta = std.f64.min(index - k.to_f64(), 1.0).to_f32()
+    curve[k] + (curve[k1] - curve[k]) * delta
+}
+
+pub fn GraphParam.cancel_and_hold(mut p: GraphParam, time: f64, clock: Clock) {
+    let i: u64 = 0
+    while i < p.events.len() && !(p.events[i].time > time) { i += 1 }
+    let cancelled = i
+    if i > 0 && (p.events[i - 1].kind == EVENT_SET_TARGET || p.events[i - 1].kind == EVENT_CURVE) {
+        cancelled = i - 1
+    } else if i >= p.events.len() {
+        return
+    }
+    let kind = p.events[cancelled].kind
+    let replacement: Option<ParamEvent> = .None
+    let held: Option<ParamEvent> = .None
+    if kind == EVENT_LINEAR || kind == EVENT_EXPONENTIAL {
+        let e = ParamEvent.new(EVENT_CANCEL, 0.0, time)
+        e.saved_kind = kind
+        e.saved_value = p.events[cancelled].value
+        e.saved_time = p.events[cancelled].time
+        replacement = .Some(e)
+    } else if kind == EVENT_SET_TARGET {
+        if p.events[cancelled].time < time {
+            cancelled += 1
+            replacement = .Some(ParamEvent.new(EVENT_CANCEL, 0.0, time))
+        }
+    } else if kind == EVENT_CURVE {
+        let start = p.events[cancelled].time
+        let duration = p.events[cancelled].duration
+        if start < time {
+            if time > start + duration {
+                cancelled += 1
+            } else {
+                let shortened = time - start
+                let end = curve_at(time, start, duration, p.events[cancelled].curve)
+                let e = ParamEvent.new(EVENT_CURVE, p.events[cancelled].value, start)
+                e.duration = shortened
+                e.curve = p.events[cancelled].curve.clone()
+                e.points_per_second = p.events[cancelled].points_per_second
+                e.end_value = end
+                replacement = .Some(e)
+                held = .Some(ParamEvent.new(EVENT_SET_VALUE, end, start + shortened))
+            }
+        }
+    }
+    if cancelled < p.events.len() { p.events.truncate(cancelled) }
+    if replacement is .Some(e) {
+        let _ = p.insert(e.clone(), clock)
+        if held is .Some(h) { let _ = p.insert(h.clone(), clock) }
+    }
+}
+
+/// `ValuesForFrameRange`: the timeline over `values.len()` frames, clamped to the nominal range.
+/// Returns the last value.
+priv fn range_values(mut p: GraphParam, start: u64, end: u64, initial: f32, mut values: [f32], rate: f64, control_rate: f64) -> f32 {
+    range_impl(mut p, start, end, initial, mut values, rate, control_rate)
+    for i in 0..values.len() { values[i] = clamp32(values[i], p.min_value, p.max_value) }
+    values[values.len() - 1]
+}
+
+priv fn clamp_fresh(mut p: GraphParam, now: f64) {
+    let clamped = false
+    let any = false
+    for i in 0..p.events.len() {
+        if !p.events[i].fresh { continue }
+        any = true
+        if p.events[i].kind != EVENT_CURVE && p.events[i].kind != EVENT_CURVE_END && p.events[i].time < now {
+            p.events[i].time = now
+            clamped = true
+        }
+    }
+    if clamped {
+        // A stable sort by time of a list that is almost in order.
+        for i in 1..p.events.len() {
+            let j = i
+            while j > 0 && p.events[j].time < p.events[j - 1].time {
+                p.events.swap(j - 1, j)
+                j -= 1
+            }
+        }
+    }
+    if any { for i in 0..p.events.len() { p.events[i].fresh = false } }
+}
+
+priv fn converged(value: f32, target: f32, now: f64, start: f64, time_constant: f64) -> bool {
+    if now > start + 10.0 * time_constant { return true }
+    let threshold: f32 = 4.539992976248485e-05
+    if target == 0.0 && std.f32.abs(value) < threshold { return true }
+    target != 0.0 && std.f32.abs(target - value) < threshold * std.f32.abs(value)
+}
+
+priv fn exponential_at(t: f64, v1: f32, t1: f64, v2: f32, t2: f64) -> f32 {
+    if v1 == 0.0 || (v1 < 0.0) != (v2 < 0.0) { return v1 }
+    let ratio = (v2 / v1).to_f64()
+    (v1.to_f64() * std.f64.pow(ratio, (t - t1) / (t2 - t1))).to_f32()
+}
+
+priv struct Cursor {
+    frame: u64
+    value: f32
+    write: u64
+}
+
+priv fn fill(mut values: [f32], mut c: Cursor, to: u64, value: f32) {
+    for i in c.write..to { values[i] = value }
+    c.write = std.num.max(c.write, to)
+}
+
+priv fn linear_ramp(mut values: [f32], mut c: Cursor, to: u64, t1: f64, t2: f64, v1: f32, v2: f32, rate: f64) {
+    let delta_time = t2 - t1
+    let k: f32 = if delta_time <= 1.17549435e-38 { 0.0 } else { (1.0 / delta_time).to_f32() }
+    let delta: f32 = v2 - v1
+    if to > c.write {
+        let step = (1.0 / rate).to_f32()
+        let offset = (c.frame.to_f64() / rate - t1).to_f32()
+        let slope: f32 = k * delta
+        let lanes: [f32; 4] = [0.0f32; 4]
+        for i in 0u64..4 {
+            let x: f32 = step * i.to_f32()
+            lanes[i] = (x + offset) * slope + v1
+        }
+        let increment = (4.0 / rate * k.to_f64() * delta.to_f64()).to_f32()
+        let groups = (to - c.write) / 4
+        c.frame += groups * 4
+        for _ in 0..groups {
+            for i in 0u64..4 {
+                values[c.write + i] = lanes[i]
+                lanes[i] = lanes[i] + increment
+            }
+            c.write += 4
+        }
+    }
+    if c.write >= 1 { c.value = values[c.write - 1] }
+    for i in c.write..to {
+        let x = ((c.frame.to_f64() / rate - t1) * k.to_f64()).to_f32()
+        c.value = v1 + x * delta
+        values[i] = c.value
+        c.frame += 1
+    }
+    c.write = std.num.max(c.write, to)
+}
+
+priv fn exponential_ramp(mut values: [f32], mut c: Cursor, to: u64, t1: f64, t2: f64, v1: f32, v2: f32, rate: f64) {
+    if v1 * v2 <= 0.0 || t1 >= t2 {
+        c.value = v1
+        fill(mut values, mut c, to, v1)
+        return
+    }
+    let delta_time = t2 - t1
+    let frames = delta_time * rate
+    let multiplier = std.f64.pow((v2 / v1).to_f64(), 1.0 / frames)
+    c.value = (v1.to_f64() * std.f64.pow(v2.to_f64() / v1.to_f64(), (c.frame.to_f64() / rate - t1) / delta_time)).to_f32()
+    let accumulator = c.value.to_f64()
+    for i in c.write..to {
+        c.value = accumulator.to_f32()
+        values[i] = c.value
+        accumulator = accumulator * multiplier
+        c.frame += 1
+    }
+    c.write = std.num.max(c.write, to)
+    if c.frame.to_f64() > t2 * rate - 0.5 { c.value = v2 }
+}
+
+priv fn set_target(mut values: [f32], mut c: Cursor, to: u64, t1: f64, target: f32, time_constant_in: f64, rate: f64, control_rate: f64, end_frame: u64) {
+    let time_constant = time_constant_in.to_f32()
+    let step = discrete_time_constant(time_constant.to_f64(), control_rate).to_f32()
+    let start_frame = t1 * rate
+    if start_frame <= c.frame.to_f64() && c.frame.to_f64() < start_frame + 1.0 {
+        let decay = std.f64.exp(-(c.frame.to_f64() / rate - t1) / time_constant.to_f64())
+        c.value = (target.to_f64() + (c.value - target).to_f64() * decay).to_f32()
+    } else {
+        c.value = c.value + (target - c.value) * step
+    }
+    if converged(c.value, target, c.frame.to_f64() / rate, t1, time_constant.to_f64()) {
+        c.frame += to - std.num.min(to, c.write)
+        fill(mut values, mut c, to, target)
+        return
+    }
+    if to > c.write {
+        let c0 = step
+        let c1: f32 = c0 * (2.0 - c0)
+        let c2: f32 = c0 * ((c0 - 3.0) * c0 + 3.0)
+        let c3: f32 = c0 * (c0 * ((4.0 - c0) * c0 - 6.0) + 4.0)
+        let weights: [f32; 4] = [0.0, c0, c1, c2]
+        for _ in 0..(to - c.write) / 4 {
+            let delta: f32 = target - c.value
+            for i in 0u64..4 { values[c.write + i] = c.value + delta * weights[i] }
+            c.value = c.value + delta * c3
+            c.write += 4
+        }
+    }
+    for i in c.write..to {
+        values[i] = c.value
+        c.value = c.value + (target - c.value) * step
+    }
+    c.write = std.num.max(c.write, to)
+    if c.write >= 1 { c.value = values[c.write - 1] }
+    c.frame = end_frame
+}
+
+priv fn value_curve(mut values: [f32], mut c: Cursor, to_in: u64, t1: f64, rate: f64, start: u64, end: u64, fill_end: u64, curve: [f32], end_value: f32, duration: f64, points_per_second: f64) {
+    let per_frame = points_per_second / rate
+    if curve.is_empty() || duration <= 0.0 || rate <= 0.0 {
+        c.frame = fill_end
+        fill(mut values, mut c, to_in, c.value)
+        return
+    }
+    let next_to = to_in
+    let curve_end = std.f64.ceil(rate * (t1 + duration))
+    let last_frame = if end.to_f64() > curve_end { frame_of(curve_end) } else { end }
+    let to = if last_frame < start { 0 } else { last_frame - start }
+    to = std.num.min(to, std.num.min(values.len(), next_to))
+    let base: f64 = 0.0
+    if t1 < c.frame.to_f64() / rate {
+        base = per_frame * (c.frame.to_f64() - t1 * rate)
+    }
+    c.value = end_value
+    let k: u64 = 0
+    let last = curve.len() - 1
+    if to > c.write {
+        let base32 = base.to_f32()
+        let per32 = per_frame.to_f32()
+        let last32 = last.to_f32()
+        let groups = (to - c.write) / 4
+        for g in 0..groups {
+            for i in 0u64..4 {
+                let lane: f32 = (g * 4 + i).to_f32()
+                let at: f32 = base32 + lane * per32
+                let i0 = std.num.min(frame_of(std.f32.min(at, last32).to_f64()), last)
+                let i1 = std.num.min(frame_of(std.f32.min(at + 1.0, last32).to_f64()), last)
+                let delta = std.f32.min(at - i0.to_f32(), 1.0)
+                values[c.write + i] = curve[i0] + (curve[i1] - curve[i0]) * delta
+            }
+            c.write += 4
+        }
+        k = groups * 4
+    }
+    if c.write >= 1 { c.value = values[c.write - 1] }
+    for i in c.write..to {
+        let at = base + k.to_f64() * per_frame
+        let i0 = if at < curve.len().to_f64() { frame_of(at) } else { last }
+        let i1 = std.num.min(i0 + 1, last)
+        let delta = std.f64.min(at - i0.to_f64(), 1.0)
+        k += 1
+        c.value = (curve[i0].to_f64() + (curve[i1] - curve[i0]).to_f64() * delta).to_f32()
+        values[i] = c.value
+    }
+    c.write = std.num.max(c.write, to)
+    if c.write < next_to {
+        c.value = end_value
+        fill(mut values, mut c, next_to, end_value)
+    }
+    c.frame += next_to
+}
+
+/// A SetTarget running into a ramp becomes a SetValue at the frame the ramp takes over.
+priv fn target_before_ramp(mut p: GraphParam, i: u64, mut c: Cursor, rate: f64, control_rate: f64) {
+    if i + 1 >= p.events.len() || p.events[i].kind != EVENT_SET_TARGET { return }
+    let next = p.events[i + 1].kind
+    if next != EVENT_LINEAR && next != EVENT_EXPONENTIAL { return }
+    let time = p.events[i].time
+    let target = p.events[i].value
+    let time_constant = p.events[i].time_constant
+    if std.f64.abs(2.0 * rate * time - 2.0 * c.frame.to_f64() + 1.0) <= 1.0 {
+        let decay = std.f64.exp(-(c.frame.to_f64() / rate - time) / time_constant)
+        c.value = (target.to_f64() + (c.value - target).to_f64() * decay).to_f32()
+    } else {
+        let step = discrete_time_constant(time_constant, control_rate).to_f32()
+        c.value = c.value + (target - c.value) * step
+    }
+    p.events[i] = ParamEvent.new(EVENT_SET_VALUE, c.value, c.frame.to_f64() / rate)
+}
+
+priv fn range_impl(mut p: GraphParam, start: u64, end: u64, initial_in: f32, mut values: [f32], rate: f64, control_rate: f64) {
+    let initial = initial_in
+    if p.events.is_empty() || end.to_f64() / rate <= p.events[0].time {
+        for i in 0..values.len() { values[i] = initial }
+        return
+    }
+    let number = p.events.len()
+    clamp_fresh(mut p, start.to_f64() / rate)
+    let now = start.to_f64() / rate
+    let last_kind = p.events[number - 1].kind
+    let last_time = p.events[number - 1].time
+    if last_time + 1.5 * QUANTUM.to_f64() / rate < now {
+        let done = true
+        if last_kind == EVENT_SET_TARGET {
+            if converged(initial, p.events[number - 1].value, now, last_time, p.events[number - 1].time_constant) {
+                initial = p.events[number - 1].value
+            } else {
+                done = false
+            }
+        }
+        if done {
+            for i in 0..values.len() { values[i] = initial }
+            drop_front(mut p, p.events.len())
+            return
+        }
+    }
+    let c = Cursor { frame: start, value: initial, write: 0 }
+    let first_time = p.events[0].time
+    if first_time > start.to_f64() / rate {
+        let first_frame = std.f64.ceil(first_time * rate)
+        let fill_end = if end.to_f64() > first_frame { frame_of(first_frame) } else { end }
+        let to = std.num.min(if fill_end > start { fill_end - start } else { 0 }, values.len())
+        fill(mut values, mut c, to, initial)
+        c.frame += to
+    }
+    let skipped: u64 = 0
+    let i: u64 = 0
+    while i < number && c.write < values.len() && i < p.events.len() {
+        if !is_current(p, i, c.frame, rate) {
+            skipped += 1
+            i += 1
+            continue
+        }
+        target_before_ramp(mut p, i, mut c, rate, control_rate)
+        let value1 = p.events[i].value
+        let time1 = p.events[i].time
+        let kind = p.events[i].kind
+        let next_kind = EVENT_NONE
+        let value2 = value1
+        let time2 = end.to_f64() / rate + 1.0
+        if i + 1 < p.events.len() {
+            next_kind = p.events[i + 1].kind
+            value2 = p.events[i + 1].value
+            time2 = p.events[i + 1].time
+            if next_kind == EVENT_CANCEL && p.events[i + 1].saved_kind != EVENT_NONE
+                && kind != EVENT_CURVE && kind != EVENT_SET_TARGET {
+                let saved = p.events[i + 1].saved_kind
+                next_kind = saved
+                if !p.events[i + 1].has_cancelled_value {
+                    let at = p.events[i + 1].time
+                    let sv = p.events[i + 1].saved_value
+                    let st = p.events[i + 1].saved_time
+                    value2 = if saved == EVENT_LINEAR {
+                        (value1.to_f64() + (sv - value1).to_f64() * (at - time1) / (st - time1)).to_f32()
+                    } else {
+                        exponential_at(at, value1, time1, sv, st)
+                    }
+                    p.events[i + 1].value = value2
+                    p.events[i + 1].has_cancelled_value = true
+                }
+            }
+        }
+        let fill_end = if end.to_f64() > time2 * rate { frame_of(std.f64.ceil(time2 * rate)) } else { end }
+        let to = std.num.min(if fill_end > start { fill_end - start } else { 0 }, values.len())
+        to = std.num.max(to, c.write)
+        if next_kind == EVENT_LINEAR {
+            linear_ramp(mut values, mut c, to, time1, time2, value1, value2, rate)
+        } else if next_kind == EVENT_EXPONENTIAL {
+            exponential_ramp(mut values, mut c, to, time1, time2, value1, value2, rate)
+        } else if kind == EVENT_CANCEL {
+            if p.events[i].has_cancelled_value {
+                c.value = p.events[i].value
+            } else {
+                let cancel_frame = time1 * rate
+                if i >= 1 && cancel_frame <= c.frame.to_f64() && c.frame.to_f64() < cancel_frame + 1.0
+                    && p.events[i - 1].kind == EVENT_SET_TARGET {
+                    let step = discrete_time_constant(p.events[i - 1].time_constant.to_f32().to_f64(), control_rate).to_f32()
+                    c.value = c.value + (p.events[i - 1].value - c.value) * step
+                }
+            }
+            fill(mut values, mut c, to, c.value)
+            c.frame = fill_end
+        } else if kind == EVENT_SET_TARGET {
+            let tc = p.events[i].time_constant
+            set_target(mut values, mut c, to, time1, value1, tc, rate, control_rate, fill_end)
+        } else if kind == EVENT_CURVE {
+            let duration = p.events[i].duration
+            let per_second = p.events[i].points_per_second
+            let end_value = p.events[i].end_value
+            value_curve(mut values, mut c, to, time1, rate, start, end, fill_end, p.events[i].curve, end_value, duration, per_second)
+        } else {
+            c.value = value1
+            fill(mut values, mut c, to, value1)
+            c.frame = fill_end
+        }
+        i += 1
+    }
+    drop_front(mut p, skipped)
+    fill(mut values, mut c, values.len(), c.value)
+}
+
+/// The timeline part of `CalculateFinalValues`: fills `values` for the quantum at `clock`.
+pub fn GraphParam.calculate(mut p: GraphParam, clock: Clock, sample_accurate: bool, mut values: [f32]) {
+    if sample_accurate {
+        let last = range_values(mut p, clock.frame, clock.frame + values.len(), p.intrinsic, mut values, clock.rate, clock.rate)
+        p.set_intrinsic(last)
+    } else {
+        let value = p.intrinsic
+        if !p.events.is_empty() && clock.time() >= p.events[0].time {
+            let one: [f32; 1] = [0.0f32]
+            let control_rate = clock.rate / QUANTUM.to_f64()
+            value = range_values(mut p, clock.frame, clock.frame + 1, value, mut one, clock.rate, control_rate)
+        }
+        for i in 0..values.len() { values[i] = value }
+        p.set_intrinsic(value)
+    }
+}
+
+/// `value`'s getter while rendering is paused: the intrinsic value.
+pub fn GraphParam.value(p: GraphParam) -> f32 { p.intrinsic }

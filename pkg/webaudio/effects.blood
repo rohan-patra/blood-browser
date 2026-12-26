@@ -1,0 +1,557 @@
+namespace webaudio
+
+// Gain, stereo panning, Chromium's Delay and its WaveShaper with the oversampling filters.
+
+const HALF_PI_WIDE: f64 = 1.5707963267948966
+
+// Gain.
+
+pub fn apply_gain(gain: Automation, input: Bus, mut out: Bus) {
+    if gain.varying() {
+        if input.silent {
+            out.zero()
+            return
+        }
+        for c in 0..out.channels {
+            let base = c * QUANTUM
+            let from = if input.channels == out.channels { base } else { 0 }
+            for i in 0..QUANTUM { out.data[base + i] = input.data[from + i] * gain.values[i] }
+        }
+        out.silent = false
+    } else {
+        out.copy_gain(input, gain.values[0])
+    }
+}
+
+// Stereo panner. The output always has two channels, the input one or two.
+
+priv fn pan_radian(pan: f64, mono: bool) -> f64 {
+    if mono { (pan * 0.5 + 0.5) * HALF_PI_WIDE } else if pan <= 0.0 { (pan + 1.0) * HALF_PI_WIDE } else { pan * HALF_PI_WIDE }
+}
+
+pub fn stereo_pan(pan: Automation, input: Bus, mut out: Bus)
+    requires out.channels == 2 && input.channels >= 1
+{
+    let mono = input.channels == 1
+    let right = if mono { 0 } else { QUANTUM }
+    if pan.varying() {
+        for i in 0..QUANTUM {
+            let p = clamp64(pan.values[i].to_f64(), -1.0, 1.0)
+            let radian = pan_radian(p, mono)
+            let gain_l = std.f64.cos(radian)
+            let gain_r = std.f64.sin(radian)
+            let l = input.data[i].to_f64()
+            let r = input.data[right + i].to_f64()
+            let out_l = if mono { l * gain_l } else if p <= 0.0 { l + r * gain_l } else { l * gain_l }
+            let out_r = if mono { l * gain_r } else if p <= 0.0 { r * gain_r } else { r + l * gain_r }
+            out.data[i] = out_l.to_f32()
+            out.data[QUANTUM + i] = out_r.to_f32()
+        }
+    } else {
+        let target = clamp32(pan.values[0], -1.0, 1.0)
+        let radian = if mono {
+            (target.to_f64() * 0.5 + 0.5) * HALF_PI_WIDE
+        } else {
+            (if target <= 0.0 { target + 1.0 } else { target }).to_f64() * HALF_PI_WIDE
+        }
+        let gain_l = std.f64.cos(radian).to_f32()
+        let gain_r = std.f64.sin(radian).to_f32()
+        for i in 0..QUANTUM {
+            let l = input.data[i]
+            let r = input.data[right + i]
+            if mono {
+                out.data[i] = l * gain_l
+                out.data[QUANTUM + i] = l * gain_r
+            } else if target <= 0.0 {
+                out.data[i] = l + r * gain_l
+                out.data[QUANTUM + i] = r * gain_r
+            } else {
+                out.data[i] = l * gain_l
+                out.data[QUANTUM + i] = r + l * gain_r
+            }
+        }
+    }
+    out.silent = false
+}
+
+// Delay.
+
+pub struct DelayLine {
+    max_seconds: f64
+    rate: f32
+    /// Frames in each channel's ring.
+    pub length: u64
+    pub channels: u64
+    ring: Vec<f32>
+    write_index: u64
+    /// The channel count the host had no memory for, or 0.
+    refused: u64
+}
+
+/// The ring a delay of at most `max_seconds` needs, in frames per channel.
+pub fn delay_frames(max_seconds: f64, rate: f64) -> u64 { QUANTUM + frame_up(max_seconds, rate) }
+
+pub fn DelayLine.new(max_seconds: f64, rate: f64) -> DelayLine {
+    let length = delay_frames(max_seconds, rate)
+    DelayLine {
+        max_seconds: max_seconds
+        rate: rate.to_f32()
+        length: length
+        channels: 1
+        ring: zeros(length)
+        write_index: 0
+        refused: 0
+    }
+}
+
+pub fn DelayLine.bytes(d: DelayLine) -> u64 { d.ring.len() * 4 }
+
+/// Changes the channel count, mixing what is in flight to the new layout.
+pub fn DelayLine.set_channels(mut d: DelayLine, channels: u64, discrete: bool) {
+    if channels == d.channels || channels == 0 { return }
+    let next = zeros(channels * d.length)
+    let source = Bus.new(d.channels)
+    let mixed = Bus.new(channels)
+    let at: u64 = 0
+    while at < d.length {
+        let count = std.num.min(QUANTUM, d.length - at)
+        source.clear()
+        for c in 0..d.channels {
+            for i in 0..count { source.data[c * QUANTUM + i] = d.ring[c * d.length + at + i] }
+        }
+        source.silent = false
+        mixed.copy_from(source, discrete)
+        for c in 0..channels {
+            for i in 0..count { next[c * d.length + at + i] = mixed.data[c * QUANTUM + i] }
+        }
+        at += count
+    }
+    d.ring = next
+    d.channels = channels
+}
+
+priv fn store(mut d: DelayLine, channel: u64, source: [f32]) {
+    let base = channel * d.length
+    let at = d.write_index
+    for i in 0..QUANTUM {
+        d.ring[base + at] = source[i]
+        at += 1
+        if at == d.length { at = 0 }
+    }
+}
+
+/// Per frame delay times, in the single precision Chrome's SIMD path uses.
+priv fn read_varying(mut d: DelayLine, channel: u64, times: Vec<f32>, mut out: Bus) {
+    let base = channel * d.length
+    let length = d.length
+    let length_f = length.to_f32()
+    let at = d.write_index
+    for i in 0..QUANTUM {
+        let time = if times[i] > 0.0 { times[i] } else { 0.0 }
+        let position = at.to_f32() + (length_f - time * d.rate)
+        if position >= length_f { position = position - length_f }
+        let first: u64 = if position > 0.0 { position.to_u64() } else { 0 }
+        if first >= length { first -= length }
+        let second = first + 1
+        if second >= length { second -= length }
+        let fraction = position - first.to_f32()
+        let a = d.ring[base + first]
+        let b = d.ring[base + second]
+        out.data[channel * QUANTUM + i] = a + fraction * (b - a)
+        at += 1
+        if at == length { at = 0 }
+    }
+}
+
+/// One delay time for the whole quantum, in double precision: `delay_time` in seconds.
+priv fn read_fixed(mut d: DelayLine, channel: u64, delay_time: f64, source: [f32], mut out: [f32]) {
+    let base = channel * d.length
+    let length = d.length
+    let time = clamp64(delay_time, 0.0, d.max_seconds.to_f32().to_f64())
+    let position = (d.write_index + length).to_f64() - time * d.rate.to_f64()
+    if position >= length.to_f64() { position = position - length.to_f64() }
+    let first: u64 = if position > 0.0 { position.to_u64() } else { 0 }
+    let fraction = (position - first.to_f64()).to_f32()
+    if first >= length { first -= length }
+    store(mut d, channel, source)
+    let at = first
+    let next = first + 1
+    if next >= length { next -= length }
+    for i in 0..QUANTUM {
+        let a = d.ring[base + at]
+        out[i] = if fraction != 0.0 { a + fraction * (d.ring[base + next] - a) } else { a }
+        at += 1
+        if at == length { at = 0 }
+        next += 1
+        if next == length { next = 0 }
+    }
+}
+
+/// A one channel line delayed by `frames` for the whole quantum.
+pub fn DelayLine.process_frames(mut d: DelayLine, frames: f64, source: [f32], mut out: [f32]) {
+    read_fixed(mut d, 0, frames / d.rate.to_f64(), source, mut out)
+    d.write_index = (d.write_index + QUANTUM) % d.length
+}
+
+pub fn DelayLine.reset(mut d: DelayLine) {
+    for i in 0..d.ring.len() { d.ring[i] = 0.0 }
+}
+
+pub fn DelayLine.process(mut d: DelayLine, delay: Automation, input: Bus, mut out: Bus) {
+    let channels = std.num.min(d.channels, std.num.min(input.channels, out.channels))
+    let rate = d.rate.to_f64()
+    for c in 0..channels {
+        let at = c * QUANTUM
+        if delay.a_rate {
+            store(mut d, c, input.data[at..at + QUANTUM])
+            read_varying(mut d, c, delay.values, mut out)
+        } else {
+            let time = delay.values[0].to_f64() * rate / rate
+            read_fixed(mut d, c, time, input.data[at..at + QUANTUM], mut out.data[at..at + QUANTUM])
+        }
+    }
+    d.write_index = (d.write_index + QUANTUM) % d.length
+    out.silent = false
+}
+
+// Convolution in single precision, as Chrome's vector kernels do it.
+
+/// `re + i im` times `re2 + i im2` over packed spectra, DC and Nyquist separately.
+pub fn spectrum_multiply(mut re: [f32], mut im: [f32], re2: [f32], im2: [f32])
+    requires im.len() == re.len() && re2.len() >= re.len() && im2.len() >= re.len() && re.len() >= 1
+{
+    let dc = re[0] * re2[0]
+    let nyquist = im[0] * im2[0]
+    for i in 0..re.len() {
+        let a = re[i]
+        let b = im[i]
+        re[i] = a * re2[i] - b * im2[i]
+        im[i] = a * im2[i] + b * re2[i]
+    }
+    re[0] = dc
+    im[0] = nyquist
+}
+
+/// Direct form convolution of one block with `kernel`.
+pub struct DirectConvolver {
+    block: u64
+    /// The kernel back to front.
+    reversed: Vec<f32>
+    /// The last `kernel - 1` inputs, then the current block.
+    buffer: Vec<f32>
+}
+
+pub fn DirectConvolver.new(block: u64, kernel: [f32]) -> DirectConvolver
+    requires kernel.len() >= 1
+{
+    let n = kernel.len()
+    let reversed: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { reversed.push(kernel[n - 1 - i]) }
+    DirectConvolver { block: block, reversed: reversed, buffer: zeros(n - 1 + block) }
+}
+
+pub fn DirectConvolver.process(mut d: DirectConvolver, source: [f32], mut out: [f32])
+    requires source.len() >= d.block && out.len() >= d.block
+{
+    let history = d.reversed.len() - 1
+    for i in 0..d.block { d.buffer[history + i] = source[i] }
+    for n in 0..d.block {
+        let sum: f32 = 0.0
+        for k in 0..d.reversed.len() { sum += d.reversed[k] * d.buffer[n + k] }
+        out[n] = sum
+    }
+    for i in 0..history { d.buffer[i] = d.buffer[d.block + i] }
+}
+
+pub fn DirectConvolver.reset(mut d: DirectConvolver) {
+    for i in 0..d.buffer.len() { d.buffer[i] = 0.0 }
+}
+
+/// Overlap-add convolution of one block with a kernel no longer than the block.
+priv struct BlockConvolver {
+    block: u64
+    fft: RealFft
+    kernel_re: Vec<f32>
+    kernel_im: Vec<f32>
+    re: Vec<f32>
+    im: Vec<f32>
+    input: Vec<f32>
+    output: Vec<f32>
+    overlap: Vec<f32>
+}
+
+priv fn BlockConvolver.new(block: u64, kernel: [f32]) -> BlockConvolver
+    requires kernel.len() <= block
+{
+    let c = BlockConvolver {
+        block: block
+        fft: RealFft.new(2 * block)
+        kernel_re: zeros(block)
+        kernel_im: zeros(block)
+        re: zeros(block)
+        im: zeros(block)
+        input: zeros(2 * block)
+        output: zeros(2 * block)
+        overlap: zeros(block)
+    }
+    for i in 0..kernel.len() { c.input[i] = kernel[i] }
+    c.fft.forward(c.input[0..], mut c.kernel_re[0..], mut c.kernel_im[0..])
+    for i in 0..kernel.len() { c.input[i] = 0.0 }
+    c
+}
+
+priv fn BlockConvolver.process(mut c: BlockConvolver, source: [f32], mut out: [f32])
+    requires source.len() >= c.block && out.len() >= c.block
+{
+    for i in 0..c.block { c.input[i] = source[i] }
+    c.fft.forward(c.input[0..], mut c.re[0..], mut c.im[0..])
+    spectrum_multiply(mut c.re[0..], mut c.im[0..], c.kernel_re[0..], c.kernel_im[0..])
+    c.fft.inverse(c.re[0..], c.im[0..], mut c.output[0..])
+    for i in 0..c.block {
+        out[i] = c.output[i] + c.overlap[i]
+        c.overlap[i] = c.output[c.block + i]
+    }
+}
+
+priv fn BlockConvolver.reset(mut c: BlockConvolver) {
+    for i in 0..c.overlap.len() { c.overlap[i] = 0.0 }
+}
+
+// Wave shaper.
+
+pub const OVERSAMPLE_NONE: u32 = 0
+pub const OVERSAMPLE_2X: u32 = 1
+pub const OVERSAMPLE_4X: u32 = 2
+
+const UP_KERNEL: u64 = 128
+const DOWN_KERNEL: u64 = 128
+/// Samples of input the down sampler delays.
+const DOWN_DELAY: u64 = 128
+
+priv fn blackman(x: f64) -> f64 {
+    let two_pi = 6.283185307179586
+    0.42 - 0.5 * std.f64.cos(two_pi * x) + 0.08 * std.f64.cos(two_pi * 2.0 * x)
+}
+
+priv fn up_kernel() -> Vec<f32> {
+    let alpha = 0.16
+    let a0 = 0.5 * (1.0 - alpha)
+    let a2 = 0.5 * alpha
+    let two_pi = 6.283185307179586
+    let kernel: Vec<f32> = Vec.with_capacity(UP_KERNEL)
+    for i in 0..UP_KERNEL {
+        let s = std.f64.PI * (i.to_f64() - (UP_KERNEL / 2).to_f64() + 0.5)
+        let sinc = if s == 0.0 { 1.0 } else { std.f64.sin(s) / s }
+        let x = (i.to_f64() + 0.5) / UP_KERNEL.to_f64()
+        let window = a0 - 0.5 * std.f64.cos(two_pi * x) + a2 * std.f64.cos(two_pi * 2.0 * x)
+        kernel.push((sinc * window).to_f32())
+    }
+    kernel
+}
+
+/// The odd taps of a half band filter; the even ones are zero but for the middle.
+priv fn down_kernel() -> Vec<f32> {
+    let alpha = 0.16
+    let a0 = 0.5 * (1.0 - alpha)
+    let a2 = 0.5 * alpha
+    let two_pi = 6.283185307179586
+    let n = DOWN_KERNEL * 2
+    let kernel: Vec<f32> = Vec.with_capacity(DOWN_KERNEL)
+    for j in 0..DOWN_KERNEL {
+        let i = 2 * j + 1
+        let s = 0.5 * std.f64.PI * (i.to_f64() - (n / 2).to_f64())
+        let sinc = if s == 0.0 { 1.0 } else { std.f64.sin(s) / s }
+        let x = i.to_f64() / n.to_f64()
+        let window = a0 - 0.5 * std.f64.cos(two_pi * x) + a2 * std.f64.cos(two_pi * 2.0 * x)
+        kernel.push((sinc * 0.5 * window).to_f32())
+    }
+    kernel
+}
+
+/// The up and down samplers of one channel at 2x and 4x.
+priv struct Oversampler {
+    up1: DirectConvolver
+    up1_delay: Vec<f32>
+    up2: BlockConvolver
+    up2_delay: Vec<f32>
+    down1: DirectConvolver
+    down1_delay: Vec<f32>
+    down2: BlockConvolver
+    down2_delay: Vec<f32>
+    odd: Vec<f32>
+    double: Vec<f32>
+    quad: Vec<f32>
+}
+
+priv fn Oversampler.new() -> Oversampler {
+    let up = up_kernel()
+    let down = down_kernel()
+    Oversampler {
+        up1: DirectConvolver.new(QUANTUM, up[0..])
+        up1_delay: zeros(UP_KERNEL / 2 + QUANTUM)
+        up2: BlockConvolver.new(2 * QUANTUM, up[0..])
+        up2_delay: zeros(UP_KERNEL / 2 + 2 * QUANTUM)
+        down1: DirectConvolver.new(QUANTUM, down[0..])
+        down1_delay: zeros(DOWN_DELAY + 2 * QUANTUM)
+        down2: BlockConvolver.new(2 * QUANTUM, down[0..])
+        down2_delay: zeros(DOWN_DELAY + 4 * QUANTUM)
+        odd: zeros(2 * QUANTUM)
+        double: zeros(2 * QUANTUM)
+        quad: zeros(4 * QUANTUM)
+    }
+}
+
+/// Writes `source` at the even places delayed and its interpolation at the odd ones.
+priv fn interleave(mut delay: Vec<f32>, source: [f32], odd: Vec<f32>, mut out: [f32]) {
+    let n = source.len()
+    let half = UP_KERNEL / 2
+    for i in 0..n { delay[half + i] = source[i] }
+    for i in 0..n {
+        out[2 * i] = delay[i]
+        out[2 * i + 1] = odd[i]
+    }
+    for i in 0..half { delay[i] = delay[n + i] }
+}
+
+/// Loads the down sampler's delay line and picks the samples its filter takes.
+priv fn split_odd(mut delay: Vec<f32>, source: [f32], mut odd: Vec<f32>) {
+    let n = source.len()
+    for i in 0..n { delay[DOWN_DELAY + i] = source[i] }
+    for i in 0..n / 2 { odd[i] = delay[DOWN_DELAY - 1 + 2 * i] }
+}
+
+priv fn add_even(mut delay: Vec<f32>, n: u64, mut out: [f32]) {
+    for i in 0..n / 2 { out[i] += 0.5 * delay[2 * i] }
+    for i in 0..DOWN_DELAY { delay[i] = delay[n + i] }
+}
+
+priv fn Oversampler.up2x(mut o: Oversampler, source: [f32]) {
+    o.up1.process(source, mut o.odd[0..])
+    interleave(mut o.up1_delay, source, o.odd, mut o.double[0..])
+}
+
+priv fn Oversampler.up4x(mut o: Oversampler) {
+    o.up2.process(o.double[0..], mut o.odd[0..])
+    interleave(mut o.up2_delay, o.double[0..], o.odd, mut o.quad[0..])
+}
+
+priv fn Oversampler.down4x(mut o: Oversampler) {
+    split_odd(mut o.down2_delay, o.quad[0..], mut o.odd)
+    o.down2.process(o.odd[0..], mut o.double[0..])
+    add_even(mut o.down2_delay, 4 * QUANTUM, mut o.double[0..])
+}
+
+priv fn Oversampler.down2x(mut o: Oversampler, mut out: [f32]) {
+    split_odd(mut o.down1_delay, o.double[0..], mut o.odd)
+    o.down1.process(o.odd[0..], mut out)
+    add_even(mut o.down1_delay, 2 * QUANTUM, mut out)
+}
+
+priv fn Oversampler.reset_first(mut o: Oversampler) {
+    o.up1.reset()
+    o.down1.reset()
+    for i in 0..o.up1_delay.len() { o.up1_delay[i] = 0.0 }
+    for i in 0..o.down1_delay.len() { o.down1_delay[i] = 0.0 }
+}
+
+priv fn Oversampler.reset_second(mut o: Oversampler) {
+    o.up2.reset()
+    o.down2.reset()
+    for i in 0..o.up2_delay.len() { o.up2_delay[i] = 0.0 }
+    for i in 0..o.down2_delay.len() { o.down2_delay[i] = 0.0 }
+}
+
+pub struct WaveShaper {
+    pub curve: Vec<f32>
+    pub oversample: u32
+    channels: u64
+    samplers: Vec<Oversampler>
+    scratch: Vec<f32>
+}
+
+pub fn WaveShaper.new() -> WaveShaper {
+    WaveShaper { curve: [], oversample: OVERSAMPLE_NONE, channels: 1, samplers: [], scratch: zeros(QUANTUM) }
+}
+
+/// Builds the filters the current oversampling needs; they hold each channel's history.
+priv fn WaveShaper.prepare(mut w: WaveShaper) {
+    if w.oversample == OVERSAMPLE_NONE { return }
+    while w.samplers.len() < w.channels { w.samplers.push(Oversampler.new()) }
+}
+
+pub fn WaveShaper.set_channels(mut w: WaveShaper, channels: u64) {
+    if channels == w.channels { return }
+    w.channels = channels
+    w.samplers.clear()
+    w.prepare()
+}
+
+pub fn WaveShaper.set_oversample(mut w: WaveShaper, oversample: u32) {
+    w.oversample = oversample
+    for i in 0..w.samplers.len() {
+        if oversample == OVERSAMPLE_NONE { w.samplers[i].reset_first() }
+        if oversample != OVERSAMPLE_4X { w.samplers[i].reset_second() }
+    }
+    w.prepare()
+}
+
+pub fn WaveShaper.latency_frames(w: WaveShaper) -> u64 {
+    if w.oversample == OVERSAMPLE_2X { 128 } else if w.oversample == OVERSAMPLE_4X { 192 } else { 0 }
+}
+
+/// Whether silence comes out as something else, so the tail never ends.
+pub fn WaveShaper.sounds_on_silence(w: WaveShaper) -> bool {
+    let n = w.curve.len()
+    if n == 0 { return false }
+    let index = 0.5 * (n - 1).to_f64()
+    if index >= (n - 1).to_f64() { return w.curve[n - 1] != 0.0 }
+    let first = index.to_u64()
+    let fraction = index - first.to_f64()
+    (1.0 - fraction) * w.curve[first].to_f64() + fraction * w.curve[first + 1].to_f64() != 0.0
+}
+
+/// Maps samples through the curve, interpolating, clamped at its ends.
+priv fn shape(curve: Vec<f32>, mut data: [f32])
+    requires curve.len() >= 1
+{
+    let last = curve.len() - 1
+    let scale = (0.5 * last.to_f64()).to_f32()
+    let limit = last.to_f32()
+    for i in 0..data.len() {
+        let at = (data[i] + 1.0) * scale
+        if at != at {
+            data[i] = at
+            continue
+        }
+        let clipped = clamp32(at, 0.0, limit)
+        let first = std.num.min(clipped.to_u64(), last)
+        let second = std.num.min(first + 1, last)
+        let a = curve[first]
+        data[i] = (clipped - first.to_f32()) * (curve[second] - a) + a
+    }
+}
+
+pub fn WaveShaper.process(mut w: WaveShaper, input: Bus, mut out: Bus) {
+    let channels = std.num.min(w.channels, std.num.min(input.channels, out.channels))
+    for c in 0..channels {
+        let base = c * QUANTUM
+        for i in 0..QUANTUM { w.scratch[i] = input.data[base + i] }
+        if w.curve.len() > 0 {
+            if w.oversample == OVERSAMPLE_NONE {
+                shape(w.curve, mut w.scratch[0..])
+            } else {
+                w.samplers[c].up2x(w.scratch[0..])
+                if w.oversample == OVERSAMPLE_4X {
+                    w.samplers[c].up4x()
+                    shape(w.curve, mut w.samplers[c].quad[0..])
+                    w.samplers[c].down4x()
+                } else {
+                    shape(w.curve, mut w.samplers[c].double[0..])
+                }
+                w.samplers[c].down2x(mut w.scratch[0..])
+            }
+        }
+        for i in 0..QUANTUM { out.data[base + i] = w.scratch[i] }
+    }
+    out.silent = false
+}
