@@ -22,6 +22,8 @@ pub struct Context {
     pub settings: Attributes
     pub lost: bool = false
     error: u32 = 0
+    /// The other kinds of error not yet read, in the order they came. Only with a Chrome profile.
+    later: Vec<u32> = []
     indices32: bool = false
     state: State = State {}
     target: Target = Target {}
@@ -215,9 +217,14 @@ pub fn Context.release(mut g: Context) {
 pub fn Context.discard(mut g: Context) {
     if !g.lost {
         g.release()
-        g.error = 37442
+        g.lose_error()
     }
     g.target = Target {}
+}
+/// A lost context reports that and nothing that happened before.
+priv fn Context.lose_error(mut g: Context) {
+    g.error = 37442
+    g.later.clear()
 }
 pub fn Context.antialiased(g: Context) -> bool { g.target.multi > 1 }
 pub fn Context.resize(mut g: Context, width: u32, height: u32) {
@@ -227,7 +234,7 @@ pub fn Context.resize(mut g: Context, width: u32, height: u32) {
     if w > 16384 || h > 16384 || n > 16777216 {
         g.target = Target {}
         g.lost = true
-        g.error = 37442
+        g.lose_error()
         return
     }
     if g.settings.chrome {
@@ -236,7 +243,7 @@ pub fn Context.resize(mut g: Context, width: u32, height: u32) {
             g.target = Target { w,h }
             if !g.lost {
                 g.release()
-                g.error = 37442
+                g.lose_error()
             }
             return
         }

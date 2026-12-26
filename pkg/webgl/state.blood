@@ -393,11 +393,11 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
     let k = u[0]
     if name == "getError" {
         let e = g.error
-        g.error = 0
+        g.error = if g.later.is_empty() { 0 } else { g.later.remove(0) ?? 0 }
         return .Int(e.to_i32())
     }
     if name == "isContextLost" { return .Bool(g.lost) }
-    if name == "restoreContext" { g.lost = false; g.error = 0; return .Void }
+    if name == "restoreContext" { g.lost = false; g.error = 0; g.later.clear(); return .Void }
     if g.lost { return .Null }
     match name {
         "createTransformFeedback" | "deleteTransformFeedback" | "bindTransformFeedback" |

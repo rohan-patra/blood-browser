@@ -32,6 +32,8 @@ pub const RENDERBUFFER: u32 = 8
 
 priv fn error(mut g: Context, code: u32) -> Reply {
     if g.error == 0 { g.error = code }
+    // Chrome keeps one flag for each kind of error.
+    else if g.settings.chrome && code != g.error && !g.later.contains(code) { g.later.push(code) }
     .Void
 }
 priv fn info(table: [Entry], i: u32) -> Reply {

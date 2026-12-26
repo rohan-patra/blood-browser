@@ -10,6 +10,7 @@ priv fn copy_image(mut g: Context, a: Args, sub: bool, three: bool) -> Reply {
     if w > most || h > most { return error(mut g,1281) }
     let slot = tex_slot(a.u[0])
     if slot == 4 { return error(mut g,1280) }
+    if !sub && g.settings.chrome && g.settings.two && (a.u[2] == 6402 || a.u[2] == 34041) { return error(mut g,1280) }
     let tex = g.tex.units[g.tex.active][slot]
     if tex == 0 { return error(mut g,1282) }
     let frame = g.frames.fb[g.frames.read]

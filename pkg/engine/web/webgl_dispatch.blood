@@ -45,10 +45,11 @@ priv fn gl_sequence(mut rt: js.Runtime, v: js.Value) -> Vec<js.Value> fails { js
     }
     out
 }
-priv fn gl_values(mut rt: js.Runtime, v: js.Value, chrome: bool, mut values: Vec<f64>) fails { js.Throw } {
-    // Arrays and typed arrays are read in place; anything else Chrome asks to iterate.
+priv fn gl_values(mut rt: js.Runtime, v: js.Value, chrome: bool, sequence: bool, mut values: Vec<f64>) fails { js.Throw } {
+    // Arrays are read in place, and typed arrays where the method takes one of their kind; anything else
+    // Chrome asks to iterate.
     let class = rt.class_of(v)
-    if chrome && class != js.CLASS_ARRAY && class != js.CLASS_TYPED_ARRAY {
+    if chrome && class != js.CLASS_ARRAY && (sequence || class != js.CLASS_TYPED_ARRAY) {
         for x in gl_sequence(mut rt,v)? { values.push(rt.to_number(x)?) }
         return
     }
@@ -220,7 +221,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         } else if sequence && i == data && !v.is_object() {
             fail rt.type_error("The provided value cannot be converted to a sequence.")
         } else if (list || buffers || ignored || name == "getActiveUniforms") && i == data && v.is_object() {
-            gl_values(mut rt,v,settings.chrome,mut args.values)?
+            gl_values(mut rt,v,settings.chrome,buffers || ignored,mut args.values)?
         } else if name == "getBufferSubData" && i == 2 {
             if !js.gl_write_view(rt,v) { invalid = true }
         } else if name == "readPixels" && i == 6 {

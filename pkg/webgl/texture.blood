@@ -184,6 +184,8 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
         if l.format.compressed != 0 { return 1282 }
     } else {
         if st.textures[i].immutable { return 1282 }
+        // Chrome's WebGL2 takes depth textures by their sized formats only.
+        if !st.plain && !st.gray && (u[2] == 6402 || u[2] == 34041) { return 1281 }
         while key >= st.textures[i].levels.len() { st.textures[i].levels.push(Level {}) }
         if st.formats.contains(u[2]) { return 1282 }
         let .Some(format) = format_of(u[2],kind) else { return 1280 }
@@ -346,6 +348,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
         if g.tex.textures[i].immutable { return error(mut g,1282) }
         let d: u32 = if name == "texStorage2D" { 1 } else { u[5] }
         if !g.tex.plain && !fits(k,u[3],u[4],d) { return error(mut g,1281) }
+        if !g.tex.plain && (u[2] == 6402 || u[2] == 34041) { return error(mut g,1280) }
         let squashed = g.tex.formats.contains(u[2])
         // ETC1 has no arrays.
         if squashed && (k == 32879 || (u[2] == 36196 && name == "texStorage3D" && !g.tex.plain) || (block_aligned(u[2]) && (u[3]%4 != 0 || u[4]%4 != 0))) { return error(mut g,1282) }
