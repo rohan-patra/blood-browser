@@ -177,3 +177,10 @@ test "time zone names resolve as in Chrome" {
     assert (zone_identifier("US/Eastern") ?? "") == "America/New_York" && (zone_identifier("Asia/Kolkata") ?? "") == "Asia/Calcutta"
     for bad in ["america/new_york","US/pacific","posixrules","localtime","Etc/GMT+15","Not/A/Zone"] { assert zone_identifier(bad).is_none() }
 }
+
+test "a time zone needs no file of the system's" {
+    let z = builtin_zone("America/New_York")
+    assert z.offset_at(1_768_478_400) == -18000 && z.offset_at(1_784_116_800) == -14400 && z.offset_at(4_118_000_000) == -14400
+    assert builtin_zone("EST5EDT").offset_at(1_784_116_800) == -14400
+    assert builtin_zone("Etc/GMT+5").offset_at(0) == -18000 && builtin_zone("Asia/Calcutta").offset_at(0) == 19800
+}

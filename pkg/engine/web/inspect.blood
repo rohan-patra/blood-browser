@@ -351,9 +351,11 @@ pub fn Page.set_zone(mut p: Page, name: str) -> bool {
             label = id.clone()
             let found = zone_file(mut p, name)
             if found is .None { for other in js.zone_spellings(name) { if found is .None { found = p.read_file("/usr/share/zoneinfo/$other") } } }
-            let bytes = found ?? return false
-            let .Some(z) = js.date.Zone.parse(id, bytes) else { return false }
-            zone = z.clone()
+            // Some systems have no zone files: `ubuntu:24.04` is one.
+            if found is .Some(bytes) {
+                let .Some(z) = js.date.Zone.parse(id, bytes) else { return false }
+                zone = z.clone()
+            } else { zone = js.builtin_zone(id) }
         }
     }
     p.host.tools.zone_name = label
