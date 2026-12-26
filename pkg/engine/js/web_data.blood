@@ -14,6 +14,9 @@ pub fn Runtime.buffer_span(rt: Runtime, v: Value) -> Option<(u32, u64, u64)> {
     .None
 }
 
+/// Ask before allocating what `bytes_object` is to hold.
+pub fn Runtime.buffer_room(mut rt: Runtime, n: u64) fails { Throw } { check_buffer_size(mut rt, n)? }
+
 pub fn Runtime.bytes_object(mut rt: Runtime, move data: Vec<u8>, array: bool) -> Value fails { Throw } {
     let n = data.len()
     check_buffer_size(mut rt, n)?

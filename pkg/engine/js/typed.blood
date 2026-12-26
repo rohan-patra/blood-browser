@@ -381,16 +381,32 @@ priv fn decode_element(mut rt: Runtime, kind: u32, raw: u64) -> Value {
     }
 }
 
-/// Another frame's `ArrayBuffer` arrives as a proxy: a view is made over a copy of it here.
-priv fn near_buffer(mut rt: Runtime, v: Value) -> Value fails { Throw } {
-    if rt.class_of(v) != CLASS_PROXY { return v }
-    web.far_buffer_copy(mut rt, v)? ?? v
+/// Another frame's `ArrayBuffer` arrives as a proxy: a view is made over a copy of the part it covers.
+priv fn far_view(mut rt: Runtime, proto: Value, v: Value, a: Args, kind: u32, data: bool) -> Value fails { Throw } {
+    let width = WIDTHS[kind]
+    let off = rt.to_index(rt.arg(a, 1))?
+    if off % width != 0 { fail rt.range_error("Unaligned offset") }
+    let n = rt.arg(a, 2)
+    let asked: Option<u64> = if n.is_undefined() { .None } else { .Some(rt.to_index(n)? * width) }
+    // Read after the arguments: converting them can run script that detaches the buffer.
+    let .Some(size) = web.far_buffer_length(mut rt, v) else { fail rt.type_error("Detached buffer") }
+    if off > size { fail rt.range_error("Invalid byte offset") }
+    if asked.is_none() && (size - off) % width != 0 { fail rt.range_error("Unaligned length") }
+    let len = asked ?? size - off
+    if len > size - off { fail rt.range_error("Invalid byte length") }
+    let .Some(buffer) = web.far_buffer_copy(mut rt, v, off, len)? else { fail rt.type_error("Detached buffer") }
+    let p = if data { rt.proto_from_new_target(P_DATA_VIEW)? } else { proto }
+    new_view(mut rt, p, buffer, 0, Value.uint(len), kind, data)?
+}
+
+priv fn far_buffer(mut rt: Runtime, v: Value) -> bool {
+    rt.class_of(v) == CLASS_PROXY && web.far_buffer_length(mut rt, v).is_some()
 }
 
 priv fn data_view_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     let x = rt.arg(a, 0)
     if id == 20 {
-        x = near_buffer(mut rt, x)?
+        if !rt.new_target.is_undefined() && far_buffer(mut rt, x) { return far_view(mut rt, UNDEFINED, x, a, 0, true)? }
         if rt.new_target.is_undefined() || rt.class_of(x) != CLASS_ARRAY_BUFFER { fail rt.type_error("Expected a buffer") }
         return view_from_buffer(mut rt, UNDEFINED, x, a, 0, true)?
     }
@@ -472,7 +488,11 @@ priv fn typed_alloc(mut rt: Runtime, proto: Value, kind: u32, length: u64) -> Va
 
 priv fn typed_ctor(mut rt: Runtime, kind: u32, a: Args) -> Value fails { Throw } {
     if rt.new_target.is_undefined() { fail rt.type_error("Typed arrays require new") }
-    let x = near_buffer(mut rt, rt.arg(a, 0))?
+    let x = rt.arg(a, 0)
+    if far_buffer(mut rt, x) {
+        let proto = rt.proto_from_new_target(P_INT8_ARRAY + kind)?
+        return far_view(mut rt, proto, x, a, kind, false)?
+    }
     let length = if x.is_object() { 0 } else { rt.to_index(x)? }
     let proto = rt.proto_from_new_target(P_INT8_ARRAY + kind)?
     if rt.class_of(x) == CLASS_ARRAY_BUFFER { return view_from_buffer(mut rt, proto, x, a, kind, false)? }
