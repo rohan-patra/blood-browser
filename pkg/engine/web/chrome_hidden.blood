@@ -95,11 +95,20 @@ pub fn chrome_length(h: Host, cls: u16, name: str, len: u32) -> u32 {
     if h.tools.browser && cls == CLS_ELEMENT_INTERNALS && name == "setValidity" { 1 } else { len }
 }
 
-/// What Chrome has on an interface's own prototype and we inherit: the `transform` of `<clipPath>`,
-/// which isn't a graphics element there.
-pub fn chrome_borrowed_members(mut rt: js.Runtime, cls: u16, p: js.Value) {
-    if cls != CLS_SVG_CLIP_PATH_ELEMENT || !rt.host.tools.browser { return }
-    web.bind.borrow_attribute(mut rt, CLS_SVG_GRAPHICS_ELEMENT, p, "transform")
+/// What Chrome has on an interface's own prototype and we keep on another's. `p` and `c` are those of
+/// `cls`.
+pub fn chrome_borrowed_members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value) {
+    if !rt.host.tools.browser { return }
+    match cls {
+        // `<clipPath>` isn't a graphics element there.
+        CLS_SVG_CLIP_PATH_ELEMENT => web.bind.borrow_attribute(mut rt, CLS_SVG_GRAPHICS_ELEMENT, p, "transform")
+        // Its style objects are plain `CSSStyleDeclaration`s: there is no `CSSStyleProperties`, and
+        // `cssFloat` is on the one prototype.
+        CLS_CSS_STYLE_DECLARATION => web.bind.members(mut rt, CLS_CSS_STYLE_PROPERTIES, p, c, false)
+        // Its style rules aren't grouping rules, though nested rules live in them.
+        CLS_CSS_STYLE_RULE => web.bind.members(mut rt, CLS_CSS_GROUPING_RULE, p, c, false)
+        _ => {}
+    }
 }
 
 /// Members of an interface workers share with windows that only a window has.
@@ -126,25 +135,12 @@ pub fn chrome_worker_scope(mut rt: js.Runtime) -> js.Value {
     prototype(mut rt, CLS_WORKER_GLOBAL_SCOPE)
 }
 
-/// Chrome's style objects are plain `CSSStyleDeclaration`s: there is no `CSSStyleProperties`, and
-/// `cssFloat` is on the one prototype. `p` and `c` are that interface's.
-pub fn chrome_style_float(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value) {
-    if cls != CLS_CSS_STYLE_DECLARATION || !rt.host.tools.browser { return }
-    web.bind.members(mut rt, CLS_CSS_STYLE_PROPERTIES, p, c, false)
-}
-
-/// Chrome's style rules aren't grouping rules, though nested rules live in them: `CSSStyleRule` has its
-/// own `cssRules`.
+/// Chrome's `CSSStyleRule` has its own `cssRules`.
 pub fn chrome_parent(rt: js.Runtime, cls: u16) -> u16 {
     if !rt.host.tools.browser { return web.IFACES[cls].parent }
     if cls == CLS_CSS_STYLE_RULE { CLS_CSS_RULE }
     else if cls == CLS_SVG_CLIP_PATH_ELEMENT { CLS_SVG_ELEMENT }
     else { web.IFACES[cls].parent }
-}
-
-pub fn chrome_nesting_members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value) {
-    if cls != CLS_CSS_STYLE_RULE || !rt.host.tools.browser { return }
-    web.bind.members(mut rt, CLS_CSS_GROUPING_RULE, p, c, false)
 }
 
 /// What the engine itself defines and Chrome doesn't. `SharedArrayBuffer` is a global only for an

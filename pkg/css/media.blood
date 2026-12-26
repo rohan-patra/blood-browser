@@ -34,9 +34,8 @@ pub fn media_matches(m: Media, text: str) -> bool {
     let s = tokenize(text)
     media_result(s, 0, end_of(s), m, true, 0) ?? false
 }
-pub fn supports(text: str) -> bool { supports_for(text, false) }
-/// As `CSS.supports` reads it: under a Chrome profile `size` is known and `font-width` isn't.
-pub fn supports_for(text: str, chrome: bool) -> bool {
+/// With `chrome`, as `CSS.supports` reads it under a Chrome profile: `size` is known and `font-width` isn't.
+pub fn supports(text: str, chrome: bool = false) -> bool {
     let s = tokenize(text)
     s.paged = chrome
     supports_condition(s, 0, end_of(s), 0)

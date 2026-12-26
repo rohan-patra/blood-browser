@@ -29,9 +29,8 @@ pub fn is_margin_box(name: str) -> bool {
     false
 }
 
-pub fn parse_rules(text: str) -> Vec<RawRule> { parse_rules_for(text, false) }
 /// `paged`: with `size` and `page-orientation` among the declarations, as Chrome shows rules.
-pub fn parse_rules_for(text: str, paged: bool) -> Vec<RawRule> {
+pub fn parse_rules(text: str, paged: bool = false) -> Vec<RawRule> {
     let s = tokenize(text)
     s.paged = paged
     sheet_namespaces(mut s)
@@ -40,8 +39,7 @@ pub fn parse_rules_for(text: str, paged: bool) -> Vec<RawRule> {
     out
 }
 /// One rule and nothing else, as `insertRule` takes it.
-pub fn parse_rule(text: str, parent: str) -> Option<RawRule> { parse_rule_for(text, parent, false) }
-pub fn parse_rule_for(text: str, parent: str, paged: bool) -> Option<RawRule> {
+pub fn parse_rule(text: str, parent: str, paged: bool = false) -> Option<RawRule> {
     let s = tokenize(text)
     s.paged = paged
     sheet_namespaces(mut s)

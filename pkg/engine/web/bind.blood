@@ -98,9 +98,7 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     rt.host.bindings.ctor[cls] = c
     let _ = rt.root(c)
     web.bind.members(mut rt, cls, p, c, false)
-    chrome_borrowed_members(mut rt, cls, p)
-    chrome_style_float(mut rt, cls, p, c)
-    chrome_nesting_members(mut rt, cls, p, c)
+    chrome_borrowed_members(mut rt, cls, p, c)
     if late { rt.name_ctor(p, c) }
     // After the name: it moves `constructor`.
     if IFACES[cls].area == IFACES[CLS_AUDIO_NODE].area { audio_property_order(mut rt, cls, p) }

@@ -93,9 +93,6 @@ priv fn store(mut rt: js.Runtime, ix: u32) {
         _ => {}
     }
 }
-pub fn style_refresh(mut h: Host, ix: u32) { fresh(mut h, ix) }
-pub fn style_save(mut rt: js.Runtime, ix: u32) { store(mut rt, ix) }
-pub fn style_check_writable(mut rt: js.Runtime, ix: u32) fails { js.Throw } { writable(mut rt, ix)? }
 priv fn writable(mut rt: js.Runtime, ix: u32) fails { js.Throw } {
     if rt.host.slots.css_style_declaration.at[ix].of is .Computed { .. } | .Nothing {
         fail dom_error(mut rt, "NoModificationAllowedError", "These styles are computed, and therefore the property is read-only.")
@@ -195,7 +192,7 @@ pub fn CSSStyleDeclaration_get_property_value(mut rt: js.Runtime, this: Handle, 
     // A property is no descriptor, so outside `@font-face` its name needs no second look.
     let p = css.prop_find(property)
     if p == 0 || face_style(rt, this.ix) {
-        if face_style(rt, this.ix) || chrome_descriptor(rt, property) is .Some(d) && d == property { return descriptor_get(mut rt, this.ix, property) }
+        if names_descriptor(rt, this.ix, property) { return descriptor_get(mut rt, this.ix, property) }
         if paged_name(rt, this.ix, property) is .Some(name) { return descriptor_get(mut rt, this.ix, name) }
     }
     if chrome_unknown(rt, property) { return "" }
@@ -216,10 +213,10 @@ pub fn CSSStyleDeclaration_set_property(mut rt: js.Runtime, this: Handle, proper
     let p = css.prop_find(property)
     if p == 0 || face_style(rt, this.ix) {
         if paged_name(rt, this.ix, property) is .Some(name) {
-            if important || priority.is_empty() { descriptor_put(mut rt, this.ix, name, value, important)? }
+            if important || priority.is_empty() { descriptor_set(mut rt, this.ix, name, value, important)? }
             return
         }
-        if (face_style(rt, this.ix) || chrome_descriptor(rt, property) is .Some(d) && d == property) && priority.is_empty() { return descriptor_set(mut rt, this.ix, property, value)? }
+        if names_descriptor(rt, this.ix, property) && priority.is_empty() { return descriptor_set(mut rt, this.ix, property, value)? }
         if p == 0 && !property.starts_with("--") { return }
     }
     if !priority.is_empty() && !important { return }
@@ -228,7 +225,7 @@ pub fn CSSStyleDeclaration_set_property(mut rt: js.Runtime, this: Handle, proper
 pub fn CSSStyleDeclaration_remove_property(mut rt: js.Runtime, this: Handle, property: str) -> str fails { js.Throw } {
     writable(mut rt, this.ix)?
     let old = CSSStyleDeclaration_get_property_value(mut rt, this, property)
-    if face_style(rt, this.ix) || chrome_descriptor(rt, property) is .Some(d) && d == property { descriptor_set(mut rt, this.ix, property, "")? }
+    if names_descriptor(rt, this.ix, property) { descriptor_set(mut rt, this.ix, property, "")? }
     else if paged_name(rt, this.ix, property) is .Some(name) { descriptor_set(mut rt, this.ix, name, "")? }
     fresh(mut rt.host, this.ix)
     if rt.host.slots.css_style_declaration.at[this.ix].decls.remove(property) { store(mut rt, this.ix) }
@@ -343,5 +340,5 @@ pub fn CSS_supports(rt: js.Runtime, property: str, value: str) -> bool {
 }
 pub fn CSS_supports_2(rt: js.Runtime, condition_text: str) -> bool {
     let chrome = rt.host.tools.browser
-    css.supports_for(condition_text, chrome) || css.supports_for("($condition_text)", chrome)
+    css.supports(condition_text, chrome) || css.supports("($condition_text)", chrome)
 }

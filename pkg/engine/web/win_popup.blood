@@ -71,8 +71,8 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     let ix = h.add_document(move v)
     h.parked[ix].view.context = ix
     h.tops.push(Top { context: ix, doc: ix, opener: by, name: base.own(name) })
-    if opener { h.keep_opened(ix, by) }
     if opener {
+        h.keep_opened(ix, by)
         for i in 0..h.tools.preload.len() {
             let script = h.tools.preload[i].clone()
             if !script.inherit || script.window != by { continue }

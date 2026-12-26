@@ -421,6 +421,29 @@ test "selectorText accepts relative scoped selectors without adding an ampersand
     assert run(mut rt,"r.selectorText='> > .bad';r.selectorText") == "> .item"
 }
 
+test "asking whether a property is a descriptor allocates nothing when it is not" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.tools.identify("chrome", "")
+    for name in ["fontDisplay", "font-display"] { assert chrome_descriptor(rt, name) is .Some(d) && d == "font-display" }
+    for name in ["font-Display", "fontdisplay", "font-", "font-display-x"] { assert chrome_descriptor(rt, name) is .None }
+    let before = std.perf.heap_bytes()
+    let found: u32 = 0
+    for _ in 0..1000 {
+        for name in ["color", "background-color", "width"] { if chrome_descriptor(rt, name) is .Some(_) { found += 1 } }
+    }
+    assert std.perf.heap_bytes() == before
+    assert found == 0
+}
+
+// The methods of a style object look for a descriptor only where the name is no property.
+test "no descriptor is also a property" {
+    for i in 0..DESCRIPTORS.len() {
+        let d: view (str, str) = DESCRIPTORS[i]
+        assert css.prop_find(d.0) == 0 && css.prop_find(d.1) == 0
+    }
+}
+
 test "CSSOM: a Chrome profile gives page rules a style and counter styles their descriptors" {
     let rt = js.Runtime.new()?
     defer rt.close()
