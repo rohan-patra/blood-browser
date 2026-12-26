@@ -65,27 +65,36 @@ priv fn gl_sequence(mut rt: js.Runtime, v: js.Value) -> Vec<js.Value> fails { js
     }
     out
 }
-priv fn gl_values(mut rt: js.Runtime, v: js.Value, chrome: bool, sequence: bool, off: u64, count: u64,
-        mut values: Vec<f64>) -> bool fails { js.Throw } {
-    // Arrays are read in place, and typed arrays where the method takes one of their kind; anything else
-    // Chrome asks to iterate.
-    let class = rt.class_of(v)
-    // A typed array's part is read in place too, not iterated from its start.
-    if chrome && class != js.CLASS_ARRAY && (class != js.CLASS_TYPED_ARRAY || (sequence && off == 0 && count == 0)) {
-        for x in gl_sequence(mut rt,v)? { values.push(rt.to_number(x)?) }
-        let .Some(p) = gl_part(values.len(),off,count) else { return false }
-        if p.1 != values.len() { values = values.slice(p.0,p.0+p.1) }
-        return true
-    }
-    let len = rt.get_str(v,"length")?
-    let n = rt.to_length(len)?
-    let .Some(p) = gl_part(n,off,count) else { return false }
-    // More than any uniform array holds is cut, keeping the remainder by every element size.
-    for i in p.0..p.0+(if p.1 > 16560 { 16416+p.1%144 } else { p.1 }) {
+priv fn gl_read(mut rt: js.Runtime, v: js.Value, from: u64, to: u64, mut values: Vec<f64>) fails { js.Throw } {
+    for i in from..to {
         let k = rt.key_at(i)
         let x = rt.get(v,k)?
         values.push(rt.to_number(x)?)
     }
+}
+priv fn gl_values(mut rt: js.Runtime, v: js.Value, chrome: bool, sequence: bool, a: js.Args, at: u32, counted: bool,
+        mut values: Vec<f64>) -> bool fails { js.Throw } {
+    // Arrays are read in place, and typed arrays where the method takes one of their kind; anything else
+    // Chrome asks to iterate.
+    let class = rt.class_of(v)
+    // A typed array's part is read in place too. A list is converted whole, before its offset and length.
+    let typed = class == js.CLASS_TYPED_ARRAY && !sequence
+    if chrome && class != js.CLASS_ARRAY && !typed {
+        for x in gl_sequence(mut rt,v)? { values.push(rt.to_number(x)?) }
+    } else if !typed {
+        let len = rt.get_str(v,"length")?
+        let n = rt.to_length(len)?
+        if n > 4194304 { fail rt.range_error("WebGL uniform array too large") }
+        gl_read(mut rt,v,0,n,mut values)?
+    }
+    let off = if at == 0 { 0 } else { rt.to_uint32(rt.arg(a,at))? }
+    let count = if at == 0 || !counted { 0 } else { rt.to_uint32(rt.arg(a,at+1))? }
+    let total = if typed { let len = rt.get_str(v,"length")?; rt.to_length(len)? } else { values.len() }
+    let .Some(p) = gl_part(total,off.to_u64(),count.to_u64()) else { return false }
+    // More than any uniform array holds is cut, keeping the remainder by every element size.
+    let end = p.0+(if p.1 > 16560 { 16416+p.1%144 } else { p.1 })
+    if typed { gl_read(mut rt,v,p.0,end,mut values)? }
+    else if end-p.0 != values.len() { values = values.slice(p.0,end) }
     true
 }
 /// `len` elements of a view or list of `total` from `off`, or all the rest for 0, as start and count. None if they
@@ -93,6 +102,15 @@ priv fn gl_values(mut rt: js.Runtime, v: js.Value, chrome: bool, sequence: bool,
 priv fn gl_part(total: u64, off: u64, len: u64) -> Option<(u64,u64)> {
     if off > total || len > total-off { return .None }
     .Some((off,if len == 0 { total-off } else { len }))
+}
+/// The most arguments a call converts: WebGL 2's forms add an offset, or an offset and length.
+priv fn gl_most(name: str, least: u32, two: bool) -> u32 {
+    match name {
+        "texImage2D" | "texSubImage2D" => if two { 10 } else { 9 },
+        "readPixels" | "texImage3D" | "texSubImage3D" | "clearBufferfv" | "clearBufferiv" | "clearBufferuiv" => least+(if two { 1 } else { 0 }),
+        "bufferData" | "bufferSubData" | "getBufferSubData" | "compressedTexImage2D" | "compressedTexSubImage2D" | "compressedTexImage3D" | "compressedTexSubImage3D" => least+(if two { 2 } else { 0 }),
+        _ => least+(if two && name.starts_with("uniform") && name.ends_with("v") { 2 } else { 0 }),
+    }
 }
 priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { js.Throw } {
     if id == 1006 || id == 1007 {
@@ -215,13 +233,11 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     let ignored = settings.chrome && name.starts_with("invalidate")
     let sequence = buffers || ignored || (settings.chrome && list && name.ends_with("v"))
     let buffer = name == "bufferData" || name == "bufferSubData"
-    // With an unpack buffer bound an upload from the page is refused, whatever it holds, so nothing is copied.
-    let taken = buffer || webgl.bound_buffer(gl_of(rt,r).state,35052) == 0
-    for i in 0u32..std.num.min(a.argc,12) {
+    for i in 0u32..std.num.min(a.argc,gl_most(name,GL_METHOD_VALUES[id],settings.two)) {
         let v = rt.arg(a,i)
         if settings.chrome && js.gl_resizable(rt,v) { fail rt.type_error("The provided ArrayBufferView value must not be resizable.") }
         // WebGL 2's forms with an offset or length after the data take a view only.
-        if i == at && settings.two && a.argc > std.num.max(at+1,3) && (image || buffer) && !js.gl_is_view(rt,v) {
+        if settings.chrome && i == at && settings.two && a.argc > std.num.max(at+1,3) && (image || buffer) && !js.gl_is_view(rt,v) {
             fail rt.type_error("Failed to execute '$name': parameter ${at+1} is not of type 'ArrayBufferView'.")
         }
         let kind = gl_kind(name,i)
@@ -267,16 +283,14 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         } else if (list || buffers || ignored || name == "getActiveUniforms") && i == data && v.is_object() {
             // WebGL 2 takes uniforms from a part of the list, and clear values from an offset.
             let part = list && settings.two && name.ends_with("v") && !name.starts_with("vertexAttrib")
-            let off = if part { rt.to_uint32(rt.arg(a,i+1))? } else { 0 }
-            let len = if part && !clears { rt.to_uint32(rt.arg(a,i+2))? } else { 0 }
-            if !gl_values(mut rt,v,settings.chrome,buffers || ignored,off.to_u64(),len.to_u64(),mut args.values)? { outside = true }
+            if !gl_values(mut rt,v,settings.chrome,buffers || ignored,a,if part { i+1 } else { 0 },!clears,mut args.values)? { outside = true }
         } else if name == "getBufferSubData" && i == 2 {
             if !js.gl_write_view(rt,v) { invalid = true }
         } else if name == "readPixels" && i == 6 {
             if !js.gl_writable(rt,v,args.u[5]) { invalid = true }
         } else if image && v.is_nullish() && i == at {
             args.storage = true
-        } else if image && taken && i == at && v.is_object() && !unwrap(rt,v).is_none() {
+        } else if image && i == at && v.is_object() && webgl.bound_buffer(gl_of(rt,r).state,35052) == 0 && !unwrap(rt,v).is_none() {
             let source = cv_source(mut rt,v,true,true)?
             if source.tainted { fail cv_error(mut rt,"SecurityError") }
             let sub = name == "texSubImage2D"
@@ -312,10 +326,11 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             // A compressed upload's offset into a view wraps; into the unpack buffer it doesn't.
             let wide = if i == held+1 && name.starts_with("compressedTex") { 0 } else { gl_wide(name,i) }
             if wide != 0 && x.is_finite() {
-                // A 64-bit argument doesn't wrap: a negative or too large one stays so.
-                let n = x.trunc()%18446744073709551616.0
+                // A 64-bit argument wraps as a signed one; a negative or too large result stays so.
+                let m = x.trunc()%18446744073709551616.0
+                let n = if m < -9223372036854775808.0 { m+18446744073709551616.0 } else if m >= 9223372036854775808.0 { m-18446744073709551616.0 } else { m }
                 if n < 0.0 || n > 4294967295.0 { args.u[i] = 0xffffffff }
-                if wide == 1 && n > 2147483647.0 && n < 9223372036854775808.0 { invalid = true }
+                if wide == 1 && n > 2147483647.0 { invalid = true }
             }
             // Only -1 is TIMEOUT_IGNORED: no other number of the signed 64 bits may look like it.
             if name == "waitSync" && i == 2 && x.trunc() != -1.0 { args.u[i] = 0 }
@@ -329,16 +344,19 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         if !name.starts_with("uniform") || !rt.arg(a,0).is_nullish() { let _ = gl_run(mut rt,r,"invalidValue",webgl.Args {}) }
         return js.UNDEFINED
     }
-    if held != 99 && taken && js.platform_span(rt,rt.arg(a,held)) is .Some(s) {
+    // With an unpack buffer bound an upload from the page is refused, whatever it holds, so nothing is copied.
+    if held != 99 && (buffer || webgl.bound_buffer(gl_of(rt,r).state,35052) == 0) && js.platform_span(rt,rt.arg(a,held)) is .Some(s) {
         // Compressed uploads count in bytes, the others in elements.
         let compressed = name.starts_with("compressedTex")
         let width = if compressed { 1 } else { js.gl_width(rt,rt.arg(a,held)) }
         let from = if buffer { 3 } else { held+1 }
-        let ranged = if compressed { settings.chrome } else { settings.two && (buffer || image) }
+        // Without a profile an offset moves only a typed array's pixels.
+        let exact = settings.chrome || rt.class_of(rt.arg(a,held)) == js.CLASS_TYPED_ARRAY
+        let ranged = if compressed { settings.chrome } else { settings.two && (buffer || (image && exact)) }
         let off = if ranged { args.u[from].to_u64() } else { 0 }
         let len = if ranged && !image { args.u[from+1].to_u64() } else { 0 }
         let .Some(p) = gl_part(s.2/width,off,len) else {
-            let _ = gl_run(mut rt,r,if image { "invalidOperation" } else { "invalidValue" },webgl.Args {})
+            let _ = gl_run(mut rt,r,if image || !exact { "invalidOperation" } else { "invalidValue" },webgl.Args {})
             return js.UNDEFINED
         }
         if p.1*width > 134217728 { invalid = true }

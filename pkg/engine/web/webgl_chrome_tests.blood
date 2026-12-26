@@ -720,12 +720,25 @@ function places() {
             if (typeof sig[i] != 'number' || i >= sig.length) continue;
             same(new Number(sig[i])); same({ valueOf: () => sig[i] });
             const d = typeof sig[at] == 'function' ? sig[at]() : D();
+            // Only a trap would show: the data is detached while a later argument is converted.
             run(name, make(n, a => { a[at] = d; a[i] = { valueOf() { d.buffer.transfer(); return sig[i] } } }));
         }
     }
-    g.bindBuffer(35052, g.createBuffer()); g.bufferData(35052, 64, 35044); g.bindBuffer(35051, g.createBuffer()); g.bufferData(35051, 64, 35044);
     const err = f => { while (g.getError()); try { f(); return g.getError() } catch (e) { return e.name } };
-    return [bad.join(' '), err(() => g.compressedTexImage2D(3553, 0, 33776, 4, 4, 0, D(), 99)), err(() => g.readPixels(0, 0, 1, 1, 6408, 5121, D(), 99)), err(() => g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, null, 0, 0, D())), err(() => g.bufferData(34962, new ArrayBuffer(8), 35044, 0))].join('|');
+    // A list is converted whole before its offset and length, and nothing past the signature is.
+    const log = [], say = x => ({ valueOf() { log.push(x); return x } }), px = () => { const a = new Uint8Array(4); g.readPixels(0, 0, 1, 1, 6408, 5121, a); return a.join('') };
+    g.uniform4fv(U, [say(1), say(2), say(3), say(4)], say(0), say(0)); g.clearColor(0, 1, 0, 1, say(9)); g.bufferData(34962, D(), 35044, 0, 0, say(9));
+    const thrown = err(() => g.uniform4fv(U, [1, { valueOf() { throw new RangeError() } }], 9));
+    const size = n => (err(n), g.getBufferParameter(34962, 34660)), wrapped = size(() => g.bufferData(34962, -(2 ** 64) + 2048, 35044));
+    // Without a profile, data other than a typed array may have an offset, which moves a buffer's but not pixels.
+    const B = () => Uint8Array.from({ length: 8 }, (_, i) => i), offs = [null, B().buffer, new DataView(B().buffer)].map(d =>
+        [err(() => g.bufferData(34962, d, 35044, 4)), g.getBufferParameter(34962, 34660), err(() => g.bufferData(34962, d, 35044, 99)),
+        (g.framebufferTexture2D(36160, 36064, 3553, t, 0), g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, null), err(() => g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, d, 4))), px()].join(':'));
+    // An offset's conversion that unbinds the unpack buffer leaves the client's data to upload.
+    g.bindBuffer(35052, g.createBuffer());
+    const unbound = (g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, D(), { valueOf() { g.bindBuffer(35052, null); return 0 } }), px());
+    g.bindBuffer(35052, g.createBuffer()); g.bufferData(35052, 64, 35044); g.bindBuffer(35051, g.createBuffer()); g.bufferData(35051, 64, 35044);
+    return [log.join(''), thrown, wrapped, offs.join(' '), unbound, bad.join(' '), err(() => g.compressedTexImage2D(3553, 0, 33776, 4, 4, 0, D(), 99)), err(() => g.readPixels(0, 0, 1, 1, 6408, 5121, D(), 99)), err(() => g.texImage2D(3553, 0, 32856, 1, 1, 0, 6408, 5121, null, 0, 0, D())), err(() => g.bufferData(34962, new ArrayBuffer(8), 35044, 0))].join('|');
 }
 """
 
@@ -735,7 +748,8 @@ test "a view in any argument position, or a number given as an object, reads no 
         defer rt.close()
         let _ = win_eval(mut rt, SETUP)?
         let _ = win_eval(mut rt, PLACES)?
-        let want = if profile == "" { "|1280|1282|TypeError|TypeError" } else { "|1282|1282|TypeError|TypeError" }
+        let want = if profile == "" { "123400|RangeError|2048|0:0:0:0:0000 0:4:1282:0:0123 0:4:1282:0:0123|1111||1280|1282|1282|0" }
+            else { "123400|RangeError|2048|TypeError:2048:TypeError:TypeError:0000 TypeError:2048:TypeError:TypeError:0000 0:4:1281:0:4567|1111||1282|1282|TypeError|TypeError" }
         assert canvas_gives(mut rt, "places()", want)? == true
     }
 }
