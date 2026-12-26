@@ -314,3 +314,17 @@ test "a stack has the async functions waiting for the one that threw" {
     let text = rt.to_text(out)?
     assert text == "at a/at async b/at async Promise.all (index 0)/at async c"
 }
+
+test "a NaN keeps the sign x86 and V8 give it, and is still one value" {
+    verify_script("""
+        const f = new Float64Array(1), u = new Uint8Array(f.buffer);
+        const s = x => { f[0] = x; return u[7] > 127 ? 1 : 0 };
+        const inf = Infinity, z = 0, nn = -NaN, m = [-8][0];
+        [s(inf - inf), s(z / z), s(inf * z), s(Math.sqrt(-1)), s(nn), s(+undefined), s(Math.pow(m, 0.5)),
+         s(inf % 1), s(Math.floor(nn)), s(Math.max(nn, NaN)), s(Math.log(nn)),
+         s(NaN), s(Number('x')), s(Math.log(-1)), s(Math.acos(2)), s(Math.abs(nn)), s(Math.sin(nn)), s(5 % z),
+         s(new Date(nn).getTime()),
+         nn === nn, !!nn, nn ? 1 : 0, Object.is(nn, NaN), [NaN].includes(nn), [nn].indexOf(nn),
+         new Set([nn, NaN]).size, new Map([[NaN, 7]]).get(nn)].join()
+        """, "1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,false,false,0,true,true,-1,1,7")?
+}

@@ -238,7 +238,7 @@ priv fn int_kind(y: f64) -> u32 {
 
 /// `Math.pow` and `**`.
 pub fn pow(x: f64, y: f64) -> f64 {
-    if y == 2.0 { return x * x }
+    if y == 2.0 { return if x == x { x * x } else { NAN } }
     let ix = x.to_bits()
     let iy = y.to_bits()
     let topx = ix >> 52
@@ -259,7 +259,8 @@ pub fn pow(x: f64, y: f64) -> f64 {
         }
         if (ix >> 63) != 0 {
             let kind = int_kind(y)
-            if kind == 0 { return NAN }
+            // The hardware's NaN, sign set, as V8 has it.
+            if kind == 0 { return -NAN }
             negate = kind == 1
             ix = ix & 0x7FFF_FFFF_FFFF_FFFF
         }

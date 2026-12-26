@@ -561,7 +561,11 @@ priv fn push_inexact(mut out: std.bytes.Bytes, start: f64, r: f64) {
 pub fn fmod(x: f64, y: f64) -> f64 {
     let ax = x.abs()
     let ay = y.abs()
-    if x.is_nan() || y.is_nan() || ax == INF || ay == 0.0 { return NAN }
+    // Which sign a NaN has is V8's on x86: its own for a zero divisor, else the hardware's.
+    if ay == 0.0 { return NAN }
+    if x.is_nan() { return x }
+    if y.is_nan() { return y }
+    if ax == INF { return -NAN }
     if ax < ay { return x }
     if ax < TWO53 && ay < TWO53 {
         let ix = ax.to_u64()

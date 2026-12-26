@@ -83,19 +83,20 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 fails { Throw } {
     if id == 32 {
         let values = Vec.with_capacity<f64>(a.argc.to_u64())
         for i in 0u32..a.argc { values.push(rt.to_number(rt.arg(a, i))?) }
-        return js.num.hypot(values)
+        let r = js.num.hypot(values)
+        return if r == r { r } else { js.num.NAN }
     }
     if id == 33 || id == 34 {
         let max = id == 33
         let v = if max { -js.num.INF } else { js.num.INF }
         for i in 0u32..a.argc {
             let n = rt.to_number(rt.arg(a, i))?
-            if n.is_nan() || (if max { n > v } else { n < v }) || (n == 0.0 && v == 0.0 && (n.to_bits() == 0) == max) { v = n }
+            if v == v && (n != n || (if max { n > v } else { n < v }) || (n == 0.0 && v == 0.0 && (n.to_bits() == 0) == max)) { v = n }
         }
         return v
     }
     let x = rt.to_number(rt.arg(a, 0))?
-    match id {
+    let r = match id {
         0 => x.abs()
         1 => js.num.acos(x)
         2 => js.num.acosh(x)
@@ -129,7 +130,15 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 fails { Throw } {
         30 => js.num.to_int32(x).wrapping_mul(rt.to_int32(rt.arg(a, 1))?).to_f64()
         _ => js.num.pow(x, rt.to_number(rt.arg(a, 1))?)
     }
+    // The sign of a NaN shows in a typed array, and V8's differs from function to function.
+    // `sqrt` and `pow` have it right as they are.
+    if r == r || id == 25 || id > 30 { return r }
+    if x != x && (NAN_OF_ARGUMENT >> id.to_u64()) & 1 != 0 { x } else { js.num.NAN }
 }
+
+/// acos, asin, asinh, atan, cbrt, ceil, cosh, exp, expm1, f16round, floor, fround, log, log10, log2,
+/// round, sign, sinh, tanh and trunc: the functions that give a NaN argument back.
+priv const NAN_OF_ARGUMENT: u64 = 0x197B_F9BA
 
 priv fn precise_sum(mut rt: Runtime, items: Value) -> f64 fails { Throw } {
     let sum = js.num.ExactSum.new()

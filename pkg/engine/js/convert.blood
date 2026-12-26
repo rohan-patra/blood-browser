@@ -8,7 +8,7 @@ pub enum Hint { Default, Number, String }
 @inline
 pub fn Runtime.truthy(rt: Runtime, v: Value) -> bool {
     if v.is_int() { return v.as_int() != 0 }
-    if v.bits < SPECIAL_BITS { return v.as_num() != 0.0 && v.bits != NAN.bits }
+    if v.bits < SPECIAL_BITS { return v.as_num() != 0.0 && (v.bits & 0x7FFF_FFFF_FFFF_FFFF) != NAN.bits }
     if v.bits < OBJECT_BITS { return v.bits == TRUE.bits }
     if v.is_object() { return rt.kind_of(v.ix()) != CLASS_HOST_ALL }
     if v.is_string() || v.is_bigint() { return rt.heap[v.ix()].to_u32() != 0 }
@@ -51,7 +51,8 @@ pub fn Runtime.to_number(mut rt: Runtime, v: Value) -> f64 fails { Throw } {
 
 @inline(never)
 priv fn to_number_slow(mut rt: Runtime, v: Value) -> f64 fails { Throw } {
-    if v.is_undefined() { return js.num.NAN }
+    // V8's `undefined` is a number with the sign set: `+undefined` in a typed array shows it.
+    if v.is_undefined() { return -js.num.NAN }
     if v.is_null() || v.bits == FALSE.bits { return 0.0 }
     if v.bits == TRUE.bits { return 1.0 }
     if v.is_string() { return rt.string_to_number(v) }
@@ -226,20 +227,28 @@ pub fn Runtime.to_object(mut rt: Runtime, v: Value) -> Value fails { Throw } {
 
 /// SameValue: like `===`, but NaN is itself and -0 is not 0.
 pub fn Runtime.same_value(mut rt: Runtime, a: Value, b: Value) -> bool {
-    if a.is_number() && b.is_number() { return Value.num(a.as_num()).bits == Value.num(b.as_num()).bits }
+    if a.is_number() && b.is_number() {
+        let x = a.as_num()
+        let y = b.as_num()
+        return Value.num(x).bits == Value.num(y).bits || (x != x && y != y)
+    }
     rt.strict_eq(a, b)
 }
 
 /// SameValueZero: like `===`, but NaN is itself.
 pub fn Runtime.same_value_zero(mut rt: Runtime, a: Value, b: Value) -> bool {
-    if a.is_number() && b.is_number() { return a.as_num() == b.as_num() || (a.bits == NAN.bits && b.bits == NAN.bits) }
+    if a.is_number() && b.is_number() {
+        let x = a.as_num()
+        let y = b.as_num()
+        return x == y || (x != x && y != y)
+    }
     rt.strict_eq(a, b)
 }
 
 /// `===`.
 @inline
 pub fn Runtime.strict_eq(mut rt: Runtime, a: Value, b: Value) -> bool {
-    if a.bits == b.bits { return a.bits != NAN.bits }
+    if a.bits == b.bits { return (a.bits & 0x7FFF_FFFF_FFFF_FFFF) != NAN.bits }
     if a.is_number() && b.is_number() { return a.as_num() == b.as_num() }
     if a.is_string() && b.is_string() { return rt.str_eq(a, b) }
     if a.is_bigint() && b.is_bigint() { return bigint_eq(rt, a, b) }

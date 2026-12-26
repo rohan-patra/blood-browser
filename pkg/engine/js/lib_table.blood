@@ -9,6 +9,7 @@ namespace js
 priv fn collection_key(x: Value) -> Value {
     if !x.is_double() { return x }
     if x.as_num() == 0.0 { return Value.int(0) }
+    if x.as_num() != x.as_num() { return NAN }
     Value.num(x.as_num())
 }
 
