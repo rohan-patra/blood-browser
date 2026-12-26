@@ -15,6 +15,8 @@ pub struct Pointer {
     pub alt: bool = false
     pub meta: bool = false
     pub pen: Option<PenState> = .None
+    /// `at` in the page's viewport, from a driver that knows: in a frame it needn't be worked out.
+    pub page: Option<base.Point> = .None
 }
 
 /// What a pen reports besides its place.
@@ -94,6 +96,7 @@ pub fn user_focus(mut rt: js.Runtime, n: base.NodeId) { HTMLOrSVGOrMathMLElement
 pub fn user_resized(mut rt: js.Runtime) { let _ = fire_event(mut rt, WINDOW, "resize", false, false, false) }
 
 priv fn hold(mut rt: js.Runtime, p: Pointer) {
+    rt.host.events.input.page = match p.page { .Some(page) => .Some((p.at, page)), _ => .None }
     rt.host.events.input.pen = p.pen
     rt.host.events.input.button = p.button
     rt.host.events.input.mask = p.buttons

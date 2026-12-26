@@ -42,6 +42,21 @@ priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs {
         let _ = value_of(mut p, "frames[0].onmousemove = e => { globalThis.got = [e.clientX, e.clientY, e.screenX, e.screenY].join(' ') }; 0")
         mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseMoved\",\"x\":110,\"y\":70}") ?? .Null)?
         out.push(value_of(mut p, "got"))
+        // Movement is the pointer's own: the frame moving under it adds none, and it starts anew coming back.
+        let _ = value_of(mut p, "frames[0].onmousemove = e => { globalThis.got = [e.movementX, e.movementY].join(' ') }; document.querySelector('iframe').style.top = '20px'; 0")
+        drive_page(mut c, mut p)
+        let went: Vec<str> = []
+        for at in ["\"x\":117,\"y\":77", "\"x\":20,\"y\":20", "\"x\":117,\"y\":77"] {
+            mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseMoved\",$at}") ?? .Null)?
+            went.push(value_of(mut p, "got"))
+        }
+        // A drag starts where the press was, not where the driver's pointer is by then.
+        let _ = value_of(mut p, "frames[0].document.body.innerHTML = '<div draggable=true style=height:60px>x</div>'; frames[0].ondragstart = e => { e.preventDefault(); globalThis.got = [e.clientX, e.clientY, e.screenX, e.screenY].join(' ') }; 0")
+        drive_page(mut c, mut p)
+        for (kind, held) in [("mousePressed", "\"x\":110,\"buttons\":1"), ("mouseMoved", "\"x\":125,\"buttons\":1"), ("mouseReleased", "\"x\":125,\"buttons\":0")] {
+            mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"$kind\",$held,\"y\":70,\"button\":\"left\",\"clickCount\":1}") ?? .Null)?
+        }
+        let dragged = value_of(mut p, "got")
         set_locale(mut p, "fr-FR,fr;q=0.9")
         out.push(value_of(mut p, LANGUAGES))
         set_locale(mut p, "fr_FR")
@@ -63,6 +78,8 @@ priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs {
             let _ = emulation_command(mut c, mut p, 1, "Emulation.$method", std.json.Value.parse(params) ?? .Null)?
             out.push(value_of(mut p, WINDOW_AT))
         }
+        out.push(dragged)
+        out.push(std.text.join(went, " / "))
     } catch { e => out.push("failed: ${e.message}") }
     p.close()
     out
@@ -133,7 +150,7 @@ test "a controlled window of a Chrome profile reads as Chrome's own" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let chrome = driven_as("chrome_154")?
         let none = driven_as("")?
-        assert chrome.len() == 20 && none.len() == 20
+        assert chrome.len() == 22 && none.len() == 22
         // A window a client sizes and places is that size outside, around the toolbar.
         assert chrome[15] == "1280 713 1280 800 40 50 1920 1080" && none[15] == "1280 800 1280 800 40 50 800 600"
         // A viewport too big for it has a window that holds it. Mobile emulation puts a profile's at 0,0.
@@ -155,6 +172,8 @@ test "a controlled window of a Chrome profile reads as Chrome's own" {
         // In a frame the offset of the frame counts too.
         assert chrome[7] == "10 20 120 167"
         assert none[7] == "10 20 110 70"
+        assert chrome[20] == "10 50 120 167" && none[20] == "10 50 110 70"
+        assert chrome[21] == "7 7 / 7 7 / 0 0" && none[21] == chrome[21]
     }
 }
 

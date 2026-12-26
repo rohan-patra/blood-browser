@@ -13,11 +13,20 @@ pub fn Element_release_pointer_capture(mut rt: js.Runtime, this: base.NodeId, id
     if Element_has_pointer_capture(rt, this, id) { rt.host.events.input.captured = base.NO_NODE }
 }
 
+/// Where a point of this document's viewport is in the page's. A driver's own point needs no walk up
+/// through the frames, which every move would pay for.
+priv fn top_point(mut rt: js.Runtime, point: base.Point) -> base.Point {
+    match rt.host.events.input.page {
+        .Some((at, page)) if at == point => page
+        _ => rt.host.page_matrix().apply(point.x, point.y)
+    }
+}
+
 priv fn mouse_init(mut rt: js.Runtime, name: str, detail: i32, other: base.NodeId) -> MouseEventInit {
     let point = rt.host.events.input.point
     let x = point.x.to_f64()
     let y = point.y.to_f64()
-    let top = rt.host.page_matrix().apply(point.x, point.y)
+    let top = top_point(mut rt, point)
     let origin = rt.host.screen_origin()
     let enter = name is "pointerenter" | "pointerleave" | "mouseenter" | "mouseleave"
     let capture = name is "gotpointercapture" | "lostpointercapture"
@@ -86,9 +95,13 @@ priv fn pointer_target(mut rt: js.Runtime, node: base.NodeId, pt: base.Point, mo
     if previous == n && before == pt { return }
     rt.host.events.input.over = n
     rt.host.events.input.point = pt
-    let was = rt.host.events.input.step
-    rt.host.events.input.step = if rt.host.events.input.moved { base.Point { x: pt.x - before.x, y: pt.y - before.y } } else { was }
-    rt.host.events.input.moved = true
+    // Movement is how far the pointer went on the screen: a frame that scrolled or is scaled doesn't count.
+    let here = top_point(mut rt, pt)
+    let last = if rt.host.events.input.moved { rt.host.events.input.last } else { here }
+    rt.host.events.input.step = base.Point { x: here.x - last.x, y: here.y - last.y }
+    rt.host.events.input.last = here
+    // A pointer that left a document starts anew when it's back.
+    rt.host.events.input.moved = n.is_some()
     if previous != n {
         let leave = input_ancestors(rt.host.doc, previous)
         let enter = input_ancestors(rt.host.doc, n)
