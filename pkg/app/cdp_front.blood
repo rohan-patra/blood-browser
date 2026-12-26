@@ -40,6 +40,10 @@ priv struct Context {
     owner: Option<u64> = .None
     /// The JSON array of cookies every page of the context shares.
     cookies: str = "[]"
+    /// The profile `cookies` and `storage` belong to, once one has been shown: see `shown_of`.
+    shown: Option<str> = .None
+    /// The cookies and `localStorage` of the context's other profiles.
+    shelf: Map<str, Shelf> = Map.new()
     proxy: str = ""
     no_proxy: str = ""
     downloads: str = "{}"
@@ -55,6 +59,8 @@ priv struct Context {
 }
 
 priv struct Target {
+    /// Who its page is shown to, as the page last told: the opener's for a popup.
+    profile: str = ""
     /// Events of the blank document it began with that BiDi clients aren't told: 2 before its content is loaded, 1 after.
     begins: u8 = 0
     discard: bool = false
@@ -911,7 +917,8 @@ priv fn serve_profile(move cfg: CdpConfig, profile:str) -> u8 needs { std.sys.Ho
     // Session 0 is nobody, so 0 can mean "none".
     f.sessions.push(Sess { live: false, sid: "", kind: .Browser, peer: std.u64.MAX })
     f.contexts.push(Context { id: hex_id(), storage: Map.new(), names: Map.new() })
-    profile_load(mut f.contexts[0],profile)
+    let start = f.cfg.page.profile.clone()
+    profile_load(mut f.contexts[0],profile,start)
     if listens {
         let listen_fd = listeners[0].borrow().raw_fd()
         std.sys.Poll.register(mut f.poller, listen_fd, std.sys.Token { raw: TAG_LISTEN }, std.sys.Interest.of(.Readable))?

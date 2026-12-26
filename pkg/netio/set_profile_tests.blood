@@ -48,10 +48,10 @@ test "a changed identity takes a new connection with the new user agent" {
             let server = fork { two_identities(listener) catch { std.sys.IoError { .. } => () } }
             seen = with_io(Config {}, { move h =>
                 let out: Vec<str> = [fetch_text(mut h, url)]
-                h.send(.SetProfile { profile: "chrome_103", user_agent: "Second/1" })
+                h.set_profile("chrome_103", "Second/1")
                 out.push(fetch_text(mut h, url))
                 // The same again changes nothing, so the connection stays.
-                h.send(.SetProfile { profile: "chrome_103", user_agent: "Second/1" })
+                h.set_profile("chrome_103", "Second/1")
                 out.push(fetch_text(mut h, url))
                 h.close()
                 out
@@ -110,5 +110,239 @@ test "the next page of a session takes nothing over from another profile" {
         }
         assert reused == .Some(false)
         assert seen == ["first", "new connection"]
+    }
+}
+
+/// Keeps the first answer back until a request from after the change has come and been answered.
+priv fn held_answer(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let first = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move first) }
+    let asked = identity_head(first)?
+    let second = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move second) }
+    let _ = identity_head(second)?
+    identity_answer(second, "after")?
+    let old = if asked.contains("chrome/146") { "new agent" } else { "old agent" }
+    std.sys.Net.send(first, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${old.len()}\r\nCache-Control: max-age=600\r\n\r\n$old"))?
+    // Asked again after the change, the address has to come here and not out of the cache.
+    if !identity_head(second)?.is_empty() { identity_answer(second, "fresh")? }
+}
+
+/// The bodies of two requests, however their answers are ordered.
+priv fn answers_to(mut h: Handle, a: ReqId, b: ReqId) -> Vec<str> {
+    let out: Vec<str> = ["no answer", "no answer"]
+    let missing: u32 = 2
+    for _ in 0..16 {
+        if missing == 0 { break }
+        if h.next(3000000000) is .Some(.Done { id, bytes }) && (id == a || id == b) {
+            let at: u64 = if id == a { 0 } else { 1 }
+            out[at] = std.text.from_utf8_lossy(bytes)
+            missing -= 1
+        }
+    }
+    out
+}
+
+test "an answer that is under way at a change of identity stays with the old one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let url = "http://127.0.0.1:$port/"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { held_answer(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = with_io(Config { profile: "chrome_154" }, { move h =>
+                let first = h.start(Request { url: url.clone() })
+                h.set_profile("chrome_146", "")
+                let second = h.start(Request { url: "${url}other" })
+                let out = answers_to(mut h, first, second)
+                out.push(fetch_text(mut h, url))
+                h.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == ["old agent", "after", "fresh"]
+    }
+}
+
+/// The value of a request's `Cookie` field, or "none".
+priv fn sent_cookie(head: str) -> str {
+    for line in head.split("\r\n") { if line.starts_with("cookie: ") { return line.replace("cookie: ", "") } }
+    "none"
+}
+
+priv fn cookie_answer(conn: std.os.Fd, set: str, body: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    let cookie = if set.is_empty() { "" } else { "Set-Cookie: $set; Path=/\r\n" }
+    std.sys.Net.send(conn, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n$cookie\r\n$body"))?
+}
+
+/// Holds the answer to the first request until the second is answered, then echoes `n` requests'
+/// cookies. `/set-x` sets the cookie `k=x`.
+priv fn cookie_server(listener: std.os.Fd, n: u64) needs { std.sys.Net } fails { std.sys.IoError } {
+    let held = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move held) }
+    let _ = identity_head(held)?
+    {
+        let second = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move second) }
+        let _ = identity_head(second)?
+        cookie_answer(second, "k=b", "set")?
+    }
+    cookie_answer(held, "held=1", "set")?
+    for _ in 0..n {
+        let conn = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move conn) }
+        let head = identity_head(conn)?
+        if !head.is_empty() { cookie_answer(conn, "", sent_cookie(head))? }
+        if head.is_empty() { return }
+    }
+}
+
+priv fn jar_values(mut h: Handle) -> str {
+    let id = h.fresh_id()
+    h.send(.AllCookies(id))
+    for _ in 0..4 {
+        if h.next(3000000000) is .Some(.CookieList { cookies }) {
+            return std.text.join(cookies.map({ c => "${c.name}=${c.value}" }), ",")
+        }
+    }
+    "no answer"
+}
+
+test "each profile has cookies of its own, and switching back finds them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let url = "http://127.0.0.1:$port/"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { cookie_server(listener, 3) catch { std.sys.IoError { .. } => assert false } }
+            seen = with_io(Config { profile: "chrome_154" }, { move h =>
+                let first = h.start(Request { url: url.clone() })
+                h.set_profile("chrome_146", "")
+                let second = h.start(Request { url: "${url}set-b" })
+                let _ = answers_to(mut h, first, second)
+                let out: Vec<str> = [fetch_text(mut h, url), jar_values(mut h)]
+                h.set_profile("chrome_154", "")
+                out.push(fetch_text(mut h, url))
+                out.push(jar_values(mut h))
+                // What a client sets goes to the profile of the moment.
+                h.set_profile("", "")
+                h.send(.PutCookies([(url.clone(), "own=1; Path=/")]))
+                out.push(fetch_text(mut h, url))
+                h.send(.ClearCookies)
+                out.push(jar_values(mut h))
+                h.set_profile("chrome_154", "")
+                out.push(jar_values(mut h))
+                h.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == ["k=b", "k=b", "held=1", "held=1", "own=1", "", "held=1"]
+    }
+}
+
+/// Allows every preflight for ten minutes and says how many there were.
+priv fn counted_preflights(listener: std.os.Fd) -> u32 needs { std.sys.Net } fails { std.sys.IoError } {
+    let count: u32 = 0
+    loop {
+        let conn = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move conn) }
+        let head = identity_head(conn)?
+        if head.starts_with("options ") {
+            count += 1
+            std.sys.Net.send(conn, std.bytes.of_str("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: http://page.test\r\nAccess-Control-Allow-Methods: PUT\r\nAccess-Control-Max-Age: 600\r\nConnection: close\r\n\r\n"))?
+        } else if !head.is_empty() {
+            std.sys.Net.send(conn, std.bytes.of_str("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: http://page.test\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"))?
+        }
+        if head.is_empty() { return count }
+    }
+}
+
+test "a preflight's permission is for the profile that asked for it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let url = "http://127.0.0.1:$port/"
+        let count: u32 = 0
+        scope {
+            let server = fork { counted_preflights(listener) catch { std.sys.IoError { .. } => 0u32 } }
+            let _ = with_io(Config { profile: "chrome_154" }, { move h =>
+                for name in ["chrome_154", "chrome_154", "chrome_146", "chrome_154"] {
+                    h.set_profile(name, "")
+                    let _ = h.start(Request { url: url.clone(), method: "PUT", dest: .Fetch, mode: .Cors, referrer: "http://page.test/", credentials: .Omit })
+                    for _ in 0..4 { if h.next(3000000000) is .Some(.Done { .. } | .Failed { .. }) { break } }
+                }
+                h.close()
+                true
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                std.sys.Net.close_quiet(move spare)
+            }
+            if std.tasks.Task.join(move server) is .Ok(n) { count = n }
+        }
+        assert count == 2
+    }
+}
+
+/// Asks for `Sec-CH-UA-Arch` and says whether it came, `n` times.
+priv fn asking_server(listener: std.os.Fd, n: u64) needs { std.sys.Net } fails { std.sys.IoError } {
+    for _ in 0..n {
+        let conn = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move conn) }
+        let head = identity_head(conn)?
+        if head.is_empty() { return }
+        let came = if head.contains("sec-ch-ua-arch:") { "yes" } else { "no" }
+        std.sys.Net.send(conn, std.bytes.of_str("HTTP/1.1 200 OK\r\nAccept-CH: Sec-CH-UA-Arch\r\nCache-Control: no-store\r\nContent-Length: ${came.len()}\r\nConnection: close\r\n\r\n$came"))?
+    }
+}
+
+test "what an origin asked of one profile with Accept-CH is not sent by another" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let url = "http://127.0.0.1:$port/"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { asking_server(listener, 4) catch { std.sys.IoError { .. } => assert false } }
+            seen = with_io(Config { profile: "chrome_154" }, { move h =>
+                let out: Vec<str> = []
+                for name in ["chrome_154", "chrome_154", "chrome_146", "chrome_154"] {
+                    h.set_profile(name, "")
+                    let id = h.start(Request { url: url.clone(), dest: .Document, mode: .Navigate, hints: .Some(Hints { values: [Header { name: "sec-ch-ua-arch", value: "\"x86\"" }] }) })
+                    let body = "no answer"
+                    for _ in 0..8 {
+                        match h.next(3000000000) {
+                            .Some(.Done { id: got, bytes }) => if got == id { body = std.text.from_utf8_lossy(bytes); break }
+                            _ => {}
+                        }
+                    }
+                    out.push(move body)
+                }
+                h.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == ["no", "yes", "no", "yes"]
     }
 }

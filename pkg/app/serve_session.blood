@@ -6,7 +6,10 @@ priv struct Session {
     name: str
     touched: u64
     last: u64 = 0
-    jar: Vec<net.Cookie> = []
+    /// Cookies by the profile of the jobs that got them.
+    jars: Map<str, Vec<net.Cookie>> = Map.new()
+    /// The profile of the job the session is running.
+    profile: str = ""
     cache: str = ""
 }
 
@@ -37,7 +40,10 @@ priv fn begin_session(mut s: Server, i: u64, mut r: ApiRequest) fails { ApiError
     r.job.previous_ticket = s.sessions[slot].last
     r.job.session_ticket = s.clients[i].id
     s.clients[i].previous = s.sessions[slot].last
-    r.job.session_jar = .Some(s.sessions[slot].jar.clone())
+    s.sessions[slot].profile = r.job.profile.clone()
+    let jar: Vec<net.Cookie> = []
+    if s.sessions[slot].jars.get_view(r.job.profile) is .Some(kept) { jar = kept.to_owned() }
+    r.job.session_jar = .Some(move jar)
     r.job.session_cache = s.sessions[slot].cache.clone()
     s.clients[i].session = r.session.clone()
 }
@@ -48,7 +54,8 @@ priv fn save_session(mut s: Server, i: u64, o: Output) -> bool {
         if a.name == s.clients[i].session {
             a.touched = std.perf.now_ns()
             a.last = s.clients[i].id
-            a.jar = jar.clone()
+            let profile = a.profile.clone()
+            a.jars.insert(move profile, jar.clone())
             a.cache = o.session_cache.clone()
             return true
         }

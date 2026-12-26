@@ -1,10 +1,9 @@
 /// A change of identity while the client runs.
 namespace net
 
-/// `user_agent` is only what the user set; "" leaves the profile's own. Connections and cached answers
-/// are kept by profile, so nothing of the old one is used again.
+/// `user_agent` is only what the user set; "" leaves the profile's own. Connections, TLS sessions and
+/// cached answers are kept by profile, and requests under way keep who they were made by.
 pub fn Io.set_profile(mut io: Io, profile: str, user_agent: str) {
     io.config.profile = net.own(profile)
     io.config.user_agent = net.own(user_agent)
-    io.imitate()
 }

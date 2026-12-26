@@ -7,6 +7,8 @@ priv struct Registration {
     url: str
     scope: str
     origin: str
+    /// Whose it is: pages of another profile don't see it.
+    profile: str
     owner: u32
     module: bool
     promises: Vec<js.Root> = []
@@ -71,6 +73,12 @@ priv fn service_current(h: Host) -> u32 {
     }
     NO_SLOT
 }
+/// Whose storage the realm entered sees. A service worker keeps its registration's, which answers
+/// the navigation that brings the next profile before the page has taken it.
+pub fn Host.state_profile(h: Host) -> str {
+    let reg = service_current(h)
+    if reg < h.services.registrations.len() { h.services.registrations[reg].profile.clone() } else { h.tools.profile.clone() }
+}
 priv fn service_post(mut h: Host, doc: u32, move task: ServiceJob) {
     if doc >= h.documents() || h.services.work.len() >= 4096 { return }
     let old = h.at
@@ -98,12 +106,12 @@ priv fn service_wrapper(mut rt: js.Runtime, reg:u32, worker:bool) -> js.Value {
     v
 }
 
-priv fn scope_match(h: Host, url:str, active:bool) -> u32 {
+priv fn scope_match(h: Host, url:str, active:bool, profile:str) -> u32 {
     let best = NO_SLOT
     let size:u64 = 0
     for i in 0..h.services.registrations.len() {
         let r: view Registration = h.services.registrations[i]
-        if r.removed || r.phase is "redundant" | "checking" || active && r.phase != "activated" { continue }
+        if r.removed || r.profile != profile || r.phase is "redundant" | "checking" || active && r.phase != "activated" { continue }
         if r.scope.len() >= size && url.starts_with(r.scope) {
             best = i.to_u32()
             size = r.scope.len()
@@ -147,11 +155,12 @@ priv fn service_registration(mut rt: js.Runtime, raw:str, opts:js.Value, update:
     }
     let promise = rt.new_promise()
     let owner = rt.host.at
+    let profile = rt.host.state_profile()
     let i = rt.host.services.registrations.len()
     while !update && i > 0 {
         i -= 1
         let r: view Registration = rt.host.services.registrations[i]
-        if r.removed || r.scope != scope || r.phase == "redundant" { continue }
+        if r.removed || r.profile != profile || r.scope != scope || r.phase == "redundant" { continue }
         if r.url != url || r.module != module { break }
         if r.phase == "checking" {
             if r.owner != owner { fail dom_error(mut rt,"InvalidStateError","Another registration is pending") }
@@ -166,7 +175,7 @@ priv fn service_registration(mut rt: js.Runtime, raw:str, opts:js.Value, update:
     let reg = rt.host.services.registrations.len().to_u32()
     if reg >= 128 { fail dom_error(mut rt,"QuotaExceededError","Too many registrations") }
     let root = rt.root(promise)
-    rt.host.services.registrations.push(Registration {url:move url,scope:move scope,origin:move origin,owner,module,promises:[root]})
+    rt.host.services.registrations.push(Registration {url:move url,scope:move scope,origin:move origin,profile:move profile,owner,module,promises:[root]})
     // Under a debugger the worker is there first, held, and its script is the first thing it asks for.
     if !(rt.host.platform.pause_workers && service_boot(mut rt.host,reg)) { service_ask(mut rt.host,reg) }
     promise
@@ -219,7 +228,7 @@ pub fn ServiceWorkerContainer_ready(mut rt: js.Runtime) -> js.Value {
         rt.host.platform.realm.service_ready = p
     }
     let p = rt.host.platform.realm.service_ready
-    let id = scope_match(rt.host,rt.host.doc.url,true)
+    let id = scope_match(rt.host,rt.host.doc.url,true,rt.host.state_profile())
     if id != NO_SLOT {
         let v = service_wrapper(mut rt,id,false)
         rt.resolve(p,v)
@@ -229,15 +238,16 @@ pub fn ServiceWorkerContainer_ready(mut rt: js.Runtime) -> js.Value {
 pub fn ServiceWorkerContainer_get_registration(mut rt: js.Runtime, url:str) -> js.Value fails { js.Throw } {
     let .Some(target) = rt.host.resolve(url) else { fail rt.type_error("Invalid URL") }
     if fetch_origin(target) != Window_origin(rt) { fail dom_error(mut rt,"SecurityError","Cross-origin query") }
-    let id = scope_match(rt.host,target,false)
+    let id = scope_match(rt.host,target,false,rt.host.state_profile())
     if id == NO_SLOT { return js.UNDEFINED }
     service_wrapper(mut rt,id,false)
 }
 pub fn ServiceWorkerContainer_get_registrations(mut rt: js.Runtime) -> js.Value {
     let origin = Window_origin(rt)
+    let profile = rt.host.state_profile()
     let result = rt.new_array([])
     for i in 0..rt.host.services.registrations.len() {
-        if rt.host.services.registrations[i].removed || rt.host.services.registrations[i].origin != origin || rt.host.services.registrations[i].phase is "checking" | "redundant" { continue }
+        if rt.host.services.registrations[i].profile != profile || rt.host.services.registrations[i].removed || rt.host.services.registrations[i].origin != origin || rt.host.services.registrations[i].phase is "checking" | "redundant" { continue }
         let v = service_wrapper(mut rt,i.to_u32(),false)
         rt.array_push(result,v)
     }
@@ -421,7 +431,7 @@ pub fn Clients_claim(mut rt:js.Runtime) -> js.Value fails { js.Throw } {
 priv fn service_clients(mut h:Host, reg:u32) {
     for doc in 0u32..h.documents() {
         if doc == h.at || h.parked[doc].view.retired || h.parked[doc].view.opaque_origin { continue }
-        if scope_match(h,h.parked[doc].doc.url,true) == reg {
+        if scope_match(h,h.parked[doc].doc.url,true,h.services.registrations[reg].profile) == reg {
             service_post(mut h,doc,ServiceJob {reg,op:5})
         } else if h.services.registrations[reg].owner == doc && fetch_origin(h.parked[doc].doc.url) == h.services.registrations[reg].origin {
             // A page outside the scope still owns the worker wrapper.

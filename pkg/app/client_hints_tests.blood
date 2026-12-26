@@ -22,6 +22,8 @@ priv fn hints_response(path: str, port: u16) -> str {
         fields = "Accept-CH: \r\n"
     } else if path == "/critical" {
         fields = "Accept-CH: Sec-CH-UA-Arch\r\nCritical-CH: Sec-CH-UA-Arch\r\n"
+    } else if path == "/critical-versions" {
+        fields = "Accept-CH: Sec-CH-UA-Full-Version-List\r\nCritical-CH: Sec-CH-UA-Full-Version-List\r\n"
     } else if path == "/clear" {
         fields = "Clear-Site-Data: \"cookies\"\r\n"
     } else if path == "/meta" {

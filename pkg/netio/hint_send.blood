@@ -211,12 +211,12 @@ fn Io.hints_remember(mut io: Io, origin: str, set: u64) {
 fn Io.hints_answer(mut io: Io, j: u32, headers: Vec<net.Header>) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let ji = j.to_u64()
     if io.jobs[ji].issuer || io.jobs[ji].preflight || !is_trustworthy(io.jobs[ji].url) { return false }
-    let origin = origin_of(io.jobs[ji].url)
+    let origin = io.hint_key(ji)
     let clear = header_all(headers, "clear-site-data")
     for item in clear.split(",") {
         if item.trim() is "\"*\"" | "\"cache\"" | "\"cookies\"" | "\"clientHints\"" { io.hints_remember(origin, 0); break }
     }
-    if io.jobs[ji].req.dest != .Document || !browser_of(io.config).named || !has_header(headers, "accept-ch") { return false }
+    if io.jobs[ji].req.dest != .Document || !io.job_browser(ji).named || !has_header(headers, "accept-ch") { return false }
     let .Some(set) = parse_accept_ch(header_all(headers, "accept-ch")) else { return false }
     let had = io.hints_stored(origin)
     io.hints_remember(origin, set)
@@ -248,7 +248,6 @@ priv fn Io.hint_values(io: Io, ji: u64, set: u64) -> u64 {
     if io.jobs[ji].req.hints is .Some(h) {
         for v in h.values { out |= hint_bit(v.name) & set }
     }
-    let agent = user_agent_of(io.config)
-    if agent != browser_of(io.config).agent { return 0 }
+    if !io.job_agent_fits(ji) { return 0 }
     out
 }

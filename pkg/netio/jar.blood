@@ -237,6 +237,7 @@ pub fn Io.document_cookie(mut io: Io, url: str, set: str, top: str, above: [str]
     let ancestor = if top == url { false } else if (try std.url.parse(top)).ok() is .Some(t) { site_rel(t,u) == .Cross || strangers(u, above) } else { true }
     // In a frame below another site only `SameSite=None` cookies are there, for scripts too.
     let rel: SiteRel = if ancestor { .Cross } else { .Same }
-    if !set.is_empty() { io.jar.set_line(u, set, .Script, rel, false, io.unix,top,ancestor) }
-    io.jar.header(u, rel, false, io.unix, true,top,ancestor)
+    let k = io.current_jar()
+    if !set.is_empty() { io.jars[k].jar.set_line(u, set, .Script, rel, false, io.unix,top,ancestor) }
+    io.jars[k].jar.header(u, rel, false, io.unix, true,top,ancestor)
 }

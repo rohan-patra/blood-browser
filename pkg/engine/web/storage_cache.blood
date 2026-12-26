@@ -8,6 +8,7 @@ pub struct Cache {
 }
 priv struct ObjectCache {
     origin: str
+    profile: str
     name: Vec<u16>
     live: bool = true
     entries: Vec<CacheItem> = []
@@ -59,9 +60,10 @@ priv fn cache_name(mut rt:js.Runtime, value:js.Value) -> Vec<u16> fails { js.Thr
 }
 priv fn object_cache_id(rt: js.Runtime, name: Vec<u16>) -> u32 {
     let origin = Window_origin(rt)
+    let profile = rt.host.state_profile()
     for i in 0..rt.host.services.caches.len() {
         let c: view ObjectCache = rt.host.services.caches[i]
-        if c.live && c.origin == origin && c.name == name { return i.to_u32() }
+        if c.live && c.origin == origin && c.profile == profile && c.name == name { return i.to_u32() }
     }
     NO_SLOT
 }
@@ -77,7 +79,7 @@ pub fn CacheStorage_open(mut rt: js.Runtime, value: js.Value) -> js.Value fails 
     if id == NO_SLOT {
         id = rt.host.services.caches.len().to_u32()
         if id >= 512 { fail dom_error(mut rt,"QuotaExceededError","Too many caches") }
-        rt.host.services.caches.push(ObjectCache { origin:move origin,name:name.clone() })
+        rt.host.services.caches.push(ObjectCache { origin:move origin,profile:rt.host.state_profile(),name:name.clone() })
     }
     // Each open gets a new wrapper over the same backing collection.
     let h = add_cache(mut rt,Cache { id })
@@ -92,9 +94,10 @@ pub fn CacheStorage_delete(mut rt: js.Runtime, value: js.Value) -> js.Value fail
 }
 pub fn CacheStorage_keys(mut rt: js.Runtime) -> js.Value {
     let origin = Window_origin(rt)
+    let profile = rt.host.state_profile()
     let out = rt.new_array([])
     for i in 0..rt.host.services.caches.len() {
-        if rt.host.services.caches[i].live && rt.host.services.caches[i].origin == origin {
+        if rt.host.services.caches[i].live && rt.host.services.caches[i].origin == origin && rt.host.services.caches[i].profile == profile {
             let name = rt.host.services.caches[i].name.clone()
             let v = rt.str_utf16(name)
             rt.array_push(out,v)
@@ -158,8 +161,9 @@ pub fn CacheStorage_match(mut rt: js.Runtime, request: RequestInfo, options: js.
     let selected:Option<Vec<u16>> = if raw.is_undefined() { .None } else { .Some(cache_name(mut rt,raw)?) }
     let query = Option.Some(cache_key(mut rt,request)?)
     let origin = Window_origin(rt)
+    let profile = rt.host.state_profile()
     for i in 0..rt.host.services.caches.len() {
-        if !rt.host.services.caches[i].live || rt.host.services.caches[i].origin != origin { continue }
+        if !rt.host.services.caches[i].live || rt.host.services.caches[i].origin != origin || rt.host.services.caches[i].profile != profile { continue }
         if selected is .Some(name) && rt.host.services.caches[i].name != name { continue }
         let v = cache_query(mut rt,i.to_u32(),query,opts,false,false)?
         if !v.is_undefined() { return v }

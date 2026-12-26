@@ -50,7 +50,14 @@ pub fn Io.job_start(mut io: Io, id: net.ReqId, move req: net.Request)
     io.job_send(j)
 }
 
+/// Who a request is from: `Request.who`, or as things are now.
+pub fn Io.who(io: Io, req: net.Request) -> net.Identity {
+    if req.who is .Some(w) { return w.clone() }
+    net.Identity { profile: io.config.profile.clone(), user_agent: io.config.user_agent.clone() }
+}
+
 pub fn Io.job_place(mut io: Io, move job: Job) -> u32 {
+    if job.req.who is .None { job.req.who = .Some(io.who(job.req)) }
     if (try io.free_jobs.pop()).ok() is .Some(s) { io.jobs[s.to_u64()] = move job; return s }
     io.jobs.push(move job)
     (io.jobs.len() - 1).to_u32()
@@ -118,6 +125,7 @@ pub fn Io.job_send(mut io: Io, j: u32) needs { std.sys.Fs, std.sys.Net, std.sys.
         io.emit(.Preflight(Request {
             probe: .Some(io.jobs[ji].id), method: "OPTIONS", headers: move headers
             url: io.jobs[ji].url.text.clone(), credentials: .Omit, cache: .NoStore, redirect: .Error
+            who: io.jobs[ji].req.who.clone()
             referrer: io.jobs[ji].req.referrer.clone(), top: io.jobs[ji].req.top.clone()
         }))
         return
@@ -207,7 +215,8 @@ pub fn Io.job_headers(mut io: Io, ji: u64, h2: bool) -> Vec<net.Header> {
     if io.sends_cookies(ji) {
         let rel = io.cookie_rel(ji)
         let nav = io.jobs[ji].req.dest == .Document && (io.jobs[ji].method == "GET" || io.jobs[ji].method == "HEAD")
-        cookie = io.jar.header(io.jobs[ji].url, rel, nav, io.unix, false, cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url))
+        let k = io.jar_of(io.who(io.jobs[ji].req).profile)
+        cookie = io.jars[k].jar.header(io.jobs[ji].url, rel, nav, io.unix, false, cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url))
     }
     if io.jobs[ji].req.cookies is .Some(own) { cookie = own.clone() }
     request_headers(io.header_input(ji, origin, cookie, h2))
@@ -216,14 +225,14 @@ pub fn Io.job_headers(mut io: Io, ji: u64, h2: bool) -> Vec<net.Header> {
 priv fn Io.header_input(io: Io, ji: u64, origin: str, cookie: str, h2: bool) -> HeaderInput {
     HeaderInput {
         url: io.jobs[ji].url, req: io.jobs[ji].req, method: io.jobs[ji].method, config: io.config, page: io.jobs[ji].page
-        rel: io.jobs[ji].rel, origin, cookie, h2, extra: io.jobs[ji].extra
-        stored: io.hints_stored(origin_of(io.jobs[ji].url)), hops: io.jobs[ji].hops, restarted: !io.jobs[ji].restarted.is_empty()
+        rel: io.jobs[ji].rel, origin, cookie, h2, extra: io.jobs[ji].extra, who: io.jobs[ji].req.who.clone()
+        stored: io.hints_stored(io.hint_key(ji)), hops: io.jobs[ji].hops, restarted: !io.jobs[ji].restarted.is_empty()
     }
 }
 
 /// The hints the current hop of job `ji` goes with.
 priv fn Io.hint_set_now(io: Io, ji: u64) -> u64 {
-    let who = browser_of(io.config)
+    let who = io.job_browser(ji)
     if !who.named { return 0 }
     hint_set(io.header_input(ji, "", "", false), who, is_trustworthy(io.jobs[ji].url))
 }
@@ -277,7 +286,7 @@ priv fn Io.sent_headers(io: Io, ji: u64, protocol: str) -> Vec<Header> {
     for h in io.jobs[ji].sent {
         if protocol == "h2" { sent.push(h.clone()); continue }
         let name = std.bytes.Bytes.new()
-        let _ = push_http_name(mut name,h,io.jobs[ji].req,!io.config.profile.is_empty())
+        let _ = push_http_name(mut name,h,io.jobs[ji].req,!io.who(io.jobs[ji].req).profile.is_empty())
         sent.push(Header { name: name.to_str() ?? h.name.clone(), value: h.value.clone() })
     }
     sent
@@ -332,7 +341,8 @@ pub fn Io.job_head(mut io: Io, j: u32, status: u16, reason: str, headers: Vec<ne
     if io.sends_cookies(ji) {
         let rel = io.cookie_rel(ji)
         let nav = io.jobs[ji].req.dest == .Document
-        for h in headers { if h.name == "set-cookie" { io.jar.set_line(io.jobs[ji].url, h.value, CookieFrom.Http, rel, nav, io.unix,cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url)) } }
+        let k = io.jar_of(io.who(io.jobs[ji].req).profile)
+        for h in headers { if h.name == "set-cookie" { io.jars[k].jar.set_line(io.jobs[ji].url, h.value, CookieFrom.Http, rel, nav, io.unix,cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url)) } }
     }
     io.jobs[ji].hollow = false
     if io.hints_answer(j, headers) { return false }
@@ -436,7 +446,7 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
     io.emit(.Head { id: io.jobs[ji].id, head: net.Head {
         timing: move timing, wire: move wire, status, status_text: net.own(reason), url: io.jobs[ji].url.text.clone(), redirected: io.jobs[ji].hops > 0
         headers: move list, protocol: net.own(protocol), opaque: io.job_opaque(ji), cors:io.jobs[ji].cors
-        hints: if io.jobs[ji].req.dest == .Document { io.hints_stored(origin_of(io.jobs[ji].url)) } else { 0 }
+        hints: if io.jobs[ji].req.dest == .Document { io.hints_stored(io.hint_key(ji)) } else { 0 }
         corp_blocked: io.job_opaque(ji) && corp_blocks(headers, io.jobs[ji].url, io.jobs[ji].rel)
     } })
 }

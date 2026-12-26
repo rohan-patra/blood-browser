@@ -77,3 +77,41 @@ test "storage registry filters by origin and clears the selected live databases 
     assert p.storage_registry("https://a.test",false,.None,false).is_empty()
     assert p.storage_registry("https://a.test",true,.None,false).len()==1
 }
+
+/// What a change of identity does between two documents.
+priv fn become(mut p: Page, profile: str) {
+    p.host.tools.identify(profile, "")
+    let _ = p.set_content("<p>x", "https://a.test/p")
+}
+
+test "each profile has storage of its own, and finds it again" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.on = true
+    become(mut p, "chrome_146")
+    let write = "localStorage.x='first'; sessionStorage.x='first'; caches.open('kept').then(()=>new Promise(ok=>{var q=indexedDB.open('db');q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>{q.result.close();ok(1)}}))"
+    let read = "Promise.all([caches.keys(), indexedDB.databases()]).then(([c,d])=>[localStorage.x, sessionStorage.x, c.join(), d.map(x=>x.name).join()].join('|'))"
+    let _ = p.evaluate(write)?
+    assert p.evaluate(read)? == "\"first|first|kept|db\""
+    become(mut p, "chrome_154")
+    assert p.evaluate(read)? == "\"|||\""
+    let _ = p.evaluate("localStorage.x='second'")?
+    become(mut p, "chrome_146")
+    assert p.evaluate(read)? == "\"first|first|kept|db\""
+    become(mut p, "chrome_154")
+    assert p.evaluate("localStorage.x")? == "\"second\""
+}
+
+test "a service worker belongs to the profile that registered it" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    become(mut p, "chrome_146")
+    let _ = p.evaluate("var ready=false; navigator.serviceWorker.register('/sw.js');navigator.serviceWorker.ready.then(()=>ready=true);void 0")?
+    serve_script(mut p, "self.onfetch=e=>e.respondWith(new Response('<p>served</p>'))")
+    assert worker_wait(mut p, "ready")
+    let count = "navigator.serviceWorker.getRegistrations().then(a=>a.length)"
+    become(mut p, "chrome_154")
+    assert p.evaluate(count)? == "0"
+    become(mut p, "chrome_146")
+    assert p.evaluate(count)? == "1"
+}

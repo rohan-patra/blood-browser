@@ -1,0 +1,91 @@
+/// A browser context keeps cookies and `localStorage` for each profile its pages have been shown as.
+/// The one in hand is in `Context.cookies` and `Context.storage`; the others are shelved.
+namespace app
+
+/// What a profile left in a context while another one is shown.
+priv struct Shelf {
+    cookies: str = "[]"
+    storage: Map<str, str> = Map.new()
+}
+
+/// The profile whose cookies and storage a context holds in hand: the one a page of it last took,
+/// and before that the one its pages start with.
+priv fn shown_of(f: Front, c: u64) -> str {
+    if f.contexts[c].shown is .Some(name) { return name.clone() }
+    if f.contexts[c].profile is .Some(name) { return name.clone() }
+    for d in f.drivers { if d.contexts.contains(f.contexts[c].id) { return driver_initial_config(d, f.contexts[c].id).profile } }
+    f.cfg.page.profile.clone()
+}
+
+/// Put by what the profile in hand has, and take up what `who` left.
+priv fn show_profile(mut f: Front, c: u64, who: str) {
+    let last = shown_of(f, c)
+    f.contexts[c].shown = .Some(who.clone())
+    if last == who { return }
+    let other = f.contexts[c].shelf.shift_remove(who) ?? Shelf {}
+    std.mem.swap(mut f.contexts[c].cookies, mut other.cookies)
+    std.mem.swap(mut f.contexts[c].storage, mut other.storage)
+    f.contexts[c].shelf.insert(last, move other)
+}
+
+/// The JSON array of `who`'s cookies in a context.
+priv fn cookies_text(f: Front, c: u64, who: str) -> str {
+    if who == shown_of(f, c) { return f.contexts[c].cookies.clone() }
+    if f.contexts[c].shelf.get_view(who) is .Some(s) { return s.cookies.clone() }
+    "[]"
+}
+
+priv fn jar_for(f: Front, c: u64, who: str) -> Vec<net.Cookie> {
+    cookies_of(std.json.Value.parse(cookies_text(f, c, who)) ?? .Null)
+}
+
+priv fn keep_cookies(mut f: Front, c: u64, who: str, move list: str) {
+    if who == shown_of(f, c) { f.contexts[c].cookies = list; return }
+    let shelf = f.contexts[c].shelf.shift_remove(who) ?? Shelf {}
+    shelf.cookies = list
+    f.contexts[c].shelf.insert(base.own(who), move shelf)
+}
+
+priv fn keep_storage(mut f: Front, c: u64, who: str, origin: str, move items: str) {
+    if who == shown_of(f, c) { f.contexts[c].storage.insert(base.own(origin), items); return }
+    let shelf = f.contexts[c].shelf.shift_remove(who) ?? Shelf {}
+    shelf.storage.insert(base.own(origin), items)
+    f.contexts[c].shelf.insert(base.own(who), move shelf)
+}
+
+/// Each origin's `localStorage` of `who`, as JSON objects.
+priv fn stores_of(f: Front, c: u64, who: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if who == shown_of(f, c) { f.contexts[c].storage.for_each { origin, items => out.push((origin.clone(), items.clone())) } }
+    else if f.contexts[c].shelf.get_view(who) is .Some(s) { s.storage.for_each { origin, items => out.push((origin.clone(), items.clone())) } }
+    out
+}
+
+/// The profiles a context has something of.
+priv fn profiles_of(f: Front, c: u64) -> Vec<str> {
+    let out = f.contexts[c].shelf.keys()
+    let shown = shown_of(f, c)
+    if !out.contains(shown) { out.push(shown) }
+    out
+}
+
+priv fn cookies_frame(f: Front, c: u64, who: str) -> str {
+    "{\"op\":\"cookies\",\"profile\":${q(who)},\"list\":${cookies_text(f, c, who)}}"
+}
+
+/// A new page needs the other profiles' cookies and storage too, for when it takes one of them.
+priv fn send_shelved(mut f: Front, c: u64, t: u64, mine: str) needs { std.sys.Poll, Sys } {
+    for who in profiles_of(f, c) {
+        if who == mine { continue }
+        let cookies = cookies_frame(f, c, who)
+        control(mut f, t, cookies)
+        for s in stores_of(f, c, who) { control(mut f, t, "{\"op\":\"storage\",\"profile\":${q(who)},\"origin\":${q(s.0)},\"items\":${s.1}}") }
+    }
+}
+
+/// What a command of session `s` about context `c` works on: the profile of its page, else the one in hand.
+priv fn session_profile(f: Front, s: u32, c: u64) -> str {
+    let t = f.sessions[s].target
+    if !(f.sessions[s].kind is .Browser) && t < f.targets.len() && f.targets[t].ctx == f.contexts[c].id { return f.targets[t].profile.clone() }
+    shown_of(f, c)
+}

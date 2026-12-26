@@ -73,7 +73,7 @@ test "Fetch data URL padding and MIME parameter serialization" {
 }
 
 test "preflight grants isolate credentials, case-sensitive methods and authorization" {
-    let p = PreflightPermission { top:"",origin:"https://a.test",url:"https://b.test/",credentials:false,methods:["PUT"],names:["*"],until:9 }
+    let p = PreflightPermission { profile:"",top:"",origin:"https://a.test",url:"https://b.test/",credentials:false,methods:["PUT"],names:["*"],until:9 }
     assert permission_covers(p,"PUT",["x-test"],.Omit,false)
     assert !permission_covers(p,"put",["x-test"],.Omit,false)
     assert !permission_covers(p,"PUT",["authorization"],.Omit,false)
@@ -129,7 +129,7 @@ test "opaque blocking respects nosniff, protected types and SVG images" {
 }
 
 test "network failures invalidate only the matching preflight grant" {
-    let p = PreflightPermission {top:"a",origin:"a",url:"x",credentials:false,methods:["POST"],names:[],until:100}
+    let p = PreflightPermission {profile:"",top:"a",origin:"a",url:"x",credentials:false,methods:["POST"],names:[],until:100}
     let q = p.clone()
     q.top = "b"
     let entries:Vec<PreflightPermission> = [p,q]
