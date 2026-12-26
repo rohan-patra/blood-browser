@@ -26,6 +26,8 @@ priv struct Texture {
     /// Levels in a row from the first, each half the last, and how many a whole pyramid has.
     chain: u32 = 0
     whole: u32 = 0
+    /// Deleted, and kept for the framebuffers that still have it attached.
+    deleted: bool = false
 }
 priv struct Textures {
     samplers: Vec<Sampler> = [Sampler {}]
@@ -301,8 +303,12 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
     if name == "deleteTexture" {
         let i = a.id[0]
         if i != 0 && i < g.tex.textures.len() {
-            g.bytes -= texture_bytes(g.tex.textures[i])
-            g.tex.textures[i] = Texture {}
+            if g.settings.chrome && detach_deleted(mut g,TEXTURE,i) {
+                g.tex.textures[i].deleted = true
+            } else {
+                g.bytes -= texture_bytes(g.tex.textures[i])
+                g.tex.textures[i] = Texture {}
+            }
             for unit in 0..64 {
                 for slot in 0..4 {
                     if g.tex.units[unit][slot] == i { g.tex.units[unit][slot] = 0 }

@@ -138,3 +138,34 @@ test "copies go to other levels of the texture that is read" {
     let _ = fx_run_call(mut g,"copyTexSubImage2D",[3553,0,0,0,0,0,2,2],0,0)
     assert fx_last_error(mut g) == 1282
 }
+
+test "deleting an image takes it from the bound framebuffer only" {
+    let g = fx_chrome2()
+    fx_attached_texture(mut g,0,9728)
+    assert fx_number(fx_run_call(mut g,"checkFramebufferStatus",[36160],0,0)) == 36053
+    let _ = fx_run_call(mut g,"deleteTexture",[],1,0)
+    assert fx_number(fx_run_call(mut g,"checkFramebufferStatus",[36160],0,0)) == 36055
+
+    let h = fx_chrome2()
+    let held = h.memory()
+    fx_attached_texture(mut h,0,9728)
+    let _ = fx_run_call(mut h,"bindFramebuffer",[36160],0,1)
+    let _ = fx_run_call(mut h,"deleteTexture",[],1,0)
+    let _ = fx_run_call(mut h,"bindFramebuffer",[36160],1,1)
+    assert fx_number(fx_run_call(mut h,"checkFramebufferStatus",[36160],0,0)) == 36053
+    assert fx_read(mut h,6408,5121,4) == [0,0,0,0]
+    assert fx_last_error(mut h) == 0
+    // Its memory comes back with the last framebuffer that holds it.
+    let _ = fx_run_call(mut h,"deleteFramebuffer",[],1,0)
+    assert h.memory() == held
+    // A renderbuffer is kept in the same way.
+    let r = fx_chrome2()
+    let had = r.memory()
+    fx_surface(mut r,32856)
+    let _ = fx_run_call(mut r,"bindFramebuffer",[36160],0,1)
+    let _ = fx_run_call(mut r,"deleteRenderbuffer",[],1,0)
+    let _ = fx_run_call(mut r,"bindFramebuffer",[36160],1,1)
+    assert fx_number(fx_run_call(mut r,"checkFramebufferStatus",[36160],0,0)) == 36053
+    let _ = fx_run_call(mut r,"deleteFramebuffer",[],1,0)
+    assert r.memory() == had
+}

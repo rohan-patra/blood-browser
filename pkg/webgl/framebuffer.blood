@@ -37,6 +37,8 @@ priv struct Renderbuffer {
     format: u32 = 32854
     samples: u32 = 0
     target: Target = Target {}
+    /// Deleted, and kept for the framebuffers that still have it attached.
+    deleted: bool = false
 }
 priv struct Frames {
     fb: Vec<Frame> = [Frame {}]
@@ -50,6 +52,54 @@ priv struct Frames {
 }
 priv fn rb_size(r: Renderbuffer) -> u64 {
     r.target.color.len()+4*(r.target.fp.len()+r.target.depth.len())+r.target.stencil.len()
+}
+priv fn attachments_of(f: Frame) -> [Attachment;9] {
+    [f.color,f.depth,f.stencil,f.both,f.more[0],f.more[1],f.more[2],f.more[3],f.more[4]]
+}
+/// Whether any framebuffer has this image attached.
+priv fn held_by_framebuffer(g: Context, kind: u32, id: u32) -> bool {
+    for i in 1..g.frames.fb.len() {
+        let attached = attachments_of(g.frames.fb[i])
+        for j in 0u32..9 {
+            if attached[j].kind == kind && attached[j].id == id { return true }
+        }
+    }
+    false
+}
+priv fn detach(mut f: Frame, kind: u32, id: u32) {
+    if f.color.kind == kind && f.color.id == id { f.color = Attachment {} }
+    if f.depth.kind == kind && f.depth.id == id { f.depth = Attachment {} }
+    if f.stencil.kind == kind && f.stencil.id == id { f.stencil = Attachment {} }
+    if f.both.kind == kind && f.both.id == id { f.both = Attachment {} }
+    for j in 0u32..5 {
+        if f.more[j].kind == kind && f.more[j].id == id { f.more[j] = Attachment {} }
+    }
+}
+/// As Chrome, deleting an image takes it from the bound framebuffers. Gives whether another one still
+/// holds it, which keeps it alive.
+priv fn detach_deleted(mut g: Context, kind: u32, id: u32) -> bool {
+    let draw = g.frames.draw
+    let read = g.frames.read
+    if draw != 0 { detach(mut g.frames.fb[draw],kind,id) }
+    if read != 0 { detach(mut g.frames.fb[read],kind,id) }
+    held_by_framebuffer(g,kind,id)
+}
+/// Frees the deleted images that a framebuffer had and that no other one holds.
+priv fn release_unheld(mut g: Context, had: Frame) {
+    let attached = attachments_of(had)
+    for j in 0u32..9 {
+        let a = attached[j]
+        if a.id == 0 { continue }
+        if a.kind == TEXTURE && a.id < g.tex.textures.len() && g.tex.textures[a.id].deleted &&
+            !held_by_framebuffer(g,a.kind,a.id) {
+            g.bytes -= texture_bytes(g.tex.textures[a.id])
+            g.tex.textures[a.id] = Texture {}
+        } else if a.kind == RENDERBUFFER && a.id < g.frames.rb.len() && g.frames.rb[a.id].deleted &&
+            !held_by_framebuffer(g,a.kind,a.id) {
+            g.bytes -= rb_size(g.frames.rb[a.id])
+            g.frames.rb[a.id] = Renderbuffer {}
+        }
+    }
 }
 priv fn rb_storage(mut g: Context, a: Args, multi: bool) -> Reply {
     let i = g.frames.render
@@ -520,7 +570,9 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
         if id > 0 && id < g.frames.fb.len() {
             if g.frames.read == id { g.frames.read = 0 }
             if g.frames.draw == id { g.frames.draw = 0 }
+            let had = g.frames.fb[id]
             g.frames.fb[id] = Frame {}
+            release_unheld(mut g,had)
         }
         return .Void
     }
@@ -528,8 +580,12 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
         let id = a.id[0]
         if id > 0 && id < g.frames.rb.len() {
             if g.frames.render == id { g.frames.render = 0 }
-            g.bytes -= rb_size(g.frames.rb[id])
-            g.frames.rb[id] = Renderbuffer {}
+            if g.settings.chrome && detach_deleted(mut g,RENDERBUFFER,id) {
+                g.frames.rb[id].deleted = true
+            } else {
+                g.bytes -= rb_size(g.frames.rb[id])
+                g.frames.rb[id] = Renderbuffer {}
+            }
         }
         return .Void
     }
@@ -595,6 +651,7 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     if tex && level > 13 { return error(mut g,1281) }
     let b = Attachment { kind:if tex { TEXTURE } else { RENDERBUFFER },id:if layer { a.id[2] } else { a.attachment },
         key:if layer { level } else if tex { level_key(a.u[2],level) } else { 0 },target:if layer { 0 } else { a.u[2] },level,layer:if layer { a.u[4] } else { 0 } }
+    let had = g.frames.fb[id]
     if index == 0 { g.frames.fb[id].color = b }
     else if index != 0xffffffff && !chrome { return error(mut g,1282) }
     else if index != 0xffffffff { g.frames.fb[id].more[index-1] = b }
@@ -603,6 +660,7 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     else if which == 33306 && chrome && !g.settings.two { g.frames.fb[id].both = b }
     else if which == 33306 { g.frames.fb[id].depth = b; g.frames.fb[id].stencil = b }
     else { return error(mut g,1280) }
+    release_unheld(mut g,had)
     .Void
 }
 /// `drawBuffers`: which colour attachments, or the back buffer, are written.
