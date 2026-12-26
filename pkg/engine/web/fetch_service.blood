@@ -290,7 +290,7 @@ priv fn service_boot(mut h: Host, reg:u32) -> bool {
     // enqueue startup ahead of the request they will handle.
     let paused = h.platform.pause_workers && h.services.registrations[reg].phase == "checking"
     h.platform.workers.push(WorkerInfo {service:reg,serial:h.platform.next_worker,paused,started:true,fetched:!paused,doc,owner,endpoint:NO_SLOT,url:url.clone(),origin:move origin,name:"",shared:false,module,
-        credentials:.SameOrigin,extended:false,source:.Some(move source)})
+        credentials:.SameOrigin,extended:false,source:.Some(move source),profile:h.services.registrations[reg].profile.clone()})
     h.services.registrations[reg].doc = doc
     h.services.registrations[reg].worker = ix
     let policies = if h.tools.no_policies { [] } else { h.services.registrations[reg].csp.clone() }

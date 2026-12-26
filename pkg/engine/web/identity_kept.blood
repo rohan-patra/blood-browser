@@ -1,14 +1,16 @@
 /// A window keeps the profile it loaded with until it has a new document, though another window of
 /// its group has taken one with `Blood.setProfile`. The windows share one `Host`, so the profile,
-/// and with it the cookie jar and `localStorage`, follows the document entered.
+/// and with it the cookie jar and `localStorage`, follows the document entered. A worker keeps the
+/// profile it was started under, whatever becomes of the window that started it.
 namespace web
 
 /// A window that still shows its document as an earlier profile.
 priv struct Kept { window: u32, profile: str }
 
 pub struct Identities {
-    /// The profile last taken, and the user's `User-Agent` for the wire. Both matter only while a
-    /// window keeps another.
+    /// Whether a window has taken another profile: until then all are one and nothing here matters.
+    priv switched: bool = false,
+    /// The profile last taken, and the user's `User-Agent` for the wire.
     priv latest: str = "",
     priv sent: str = "",
     priv kept: Vec<Kept> = [],
@@ -18,7 +20,7 @@ pub struct Identities {
 
 priv fn kept_at(h: Host, window: u32) -> Option<u64> { h.identities.kept.find_index { k => k.window == window } }
 
-/// The window whose profile document `doc` goes by. A worker goes by whoever started it.
+/// The window that document `doc` belongs to: a worker to the one that started it.
 priv fn identity_window(h: Host, doc: u32) -> u32 {
     let d = doc
     for _i in 0..8 {
@@ -40,8 +42,10 @@ pub fn Host.show_profile(mut h: Host, name: str) {
 
 /// Take up the profile of the document that is current now.
 pub fn Host.apply_identity(mut h: Host) {
-    if h.identities.kept.is_empty() && h.identities.gone.is_empty() { return }
-    let name = if kept_at(h, identity_window(h, h.at)) is .Some(i) { h.identities.kept[i].profile.clone() } else { h.identities.latest.clone() }
+    if !h.identities.switched { return }
+    let name = if h.platform.workers.find_index({ w => w.doc == h.at }) is .Some(w) { h.platform.workers[w].profile.clone() }
+        else if kept_at(h, h.window_of(h.at)) is .Some(i) { h.identities.kept[i].profile.clone() }
+        else { h.identities.latest.clone() }
     h.show_profile(name)
 }
 
@@ -50,6 +54,7 @@ pub fn Host.keep_identities(mut h: Host, name: str, sent: str) {
     let window = identity_window(h, h.at)
     let before = if h.identities.kept.is_empty() { h.tools.profile.clone() } else { h.identities.latest.clone() }
     if name != before {
+        h.identities.switched = true
         for i in 0..h.tops.len() {
             let other = h.tops[i].context
             if h.tops[i].closed || h.tops[i].doc == NO_SLOT || other == window || kept_at(h, other).is_some() { continue }
@@ -131,13 +136,14 @@ pub fn Host.profile_after(h: Host, window: u32) -> Option<str> {
     .Some(if h.opening(window) { h.identities.kept[i].profile.clone() } else { h.identities.latest.clone() })
 }
 
-/// Every profile some window shows, or showed until it closed.
+/// Every profile some window or worker shows, or a window showed until it closed.
 pub fn Host.profiles_shown(h: Host) -> Vec<str> {
     let out: Vec<str> = [h.tools.profile.clone()]
-    if h.identities.kept.is_empty() && h.identities.gone.is_empty() { return out }
+    if !h.identities.switched { return out }
     if !out.contains(h.identities.latest) { out.push(h.identities.latest.clone()) }
     for k in h.identities.kept { if !out.contains(k.profile) { out.push(k.profile.clone()) } }
     for name in h.identities.gone { if !out.contains(name) { out.push(name.clone()) } }
+    for w in h.platform.workers { if !w.stopped && !out.contains(w.profile) { out.push(w.profile.clone()) } }
     out
 }
 

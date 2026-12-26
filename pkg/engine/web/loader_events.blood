@@ -556,8 +556,9 @@ priv fn image_document(mut h: Host, move body: Vec<u8>) {
     h.doc.append(made.1, img)
     // Its bytes are already here: no second request.
     let ix = h.images.len().to_u32()
-    h.images.push(ImageSlot { url: url.clone(), state: .Loading, w: 0.0, h: 0.0, ratio: 0.0, svg: false, users: [] })
-    h.image_ix.insert(move url, ix)
+    let name = image_name(h, url)
+    h.images.push(ImageSlot { url: url.clone(), key: if name == url { "" } else { name.clone() }, state: .Loading, w: 0.0, h: 0.0, ratio: 0.0, svg: false, users: [] })
+    h.image_ix.insert(move name, ix)
     image_arrived(mut h, ix, .Some(move body), h.doc.content_type.clone())
 }
 

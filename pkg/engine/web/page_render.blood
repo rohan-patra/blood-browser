@@ -268,7 +268,7 @@ priv fn layout_options(h:Host) -> layout.Options {
         for s in 0..h.view.styles.pool.len().to_u32() {
             let style: view css.ComputedStyle = h.view.styles.pool[s]
             for k in 0..style.content.len().to_u32() {
-                if style.content[k] is .Url(url) && h.image_ix.lookup(url) is .Some(i) {
+                if style.content[k] is .Url(url) && h.image_ix.lookup(image_name(h, url)) is .Some(i) {
                     let slot: view ImageSlot = h.images[i]
                     if slot.state is .Done {
                         opts.generated.insert((s,k),layout.Replaced { w:slot.w,h:slot.h,ratio:slot.ratio })
@@ -597,6 +597,7 @@ pub fn Host.prepare_pictures(mut h: Host, clip: base.Rect) {
             h.pictures.editors.insert(n.ix,move value)
         }
     }
+    own_pictures(mut h)
     let shown: Vec<(u32, u32)> = []
     let density: Map<u32,f32> = Map.new()
     h.view.images.for_each { node, use =>
@@ -615,6 +616,17 @@ pub fn Host.prepare_pictures(mut h: Host, clip: base.Rect) {
     for i in 0..shown.len() { h.pictures.by_node.insert(shown[i].0, shown[i].1) }
     cv_pictures(mut h)
     h.clock.mark("image map")
+}
+
+/// Style sheets name pictures by URL; under a profile the list knows them by more (`image_name`).
+priv fn own_pictures(mut h: Host) {
+    h.pictures.own.clear()
+    if h.state_profile().is_empty() { return }
+    for i in 0..h.images.len() {
+        let url = h.images[i].url.clone()
+        let name = image_name(h, url)
+        if h.images[i].name() == name && h.pictures.by_url.get_view(name) is .Some(at) { h.pictures.own.insert(url, at.to_owned()) }
+    }
 }
 
 /// Paint the frames of the current document that show in `clip`, each into a picture of its own.

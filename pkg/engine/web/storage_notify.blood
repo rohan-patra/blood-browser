@@ -21,7 +21,7 @@ priv fn storage_changed(mut h: Host, area: u32, key: Option<str>, old: Option<st
         if i == sender || h.view.retired { continue }
         if h.view.scripts.realm == NO_SLOT || h.platform.realm.worker_cls != 0 { continue }
         if h.platform.realm.changes.len() >= 1024 || h.platform.realm.change_bytes + bytes > 16777216 { continue }
-        if frame_origin(h,h.at) != h.platform.areas[area].origin { continue }
+        if frame_origin(h,h.at) != h.platform.areas[area].origin || h.state_profile() != h.platform.areas[area].profile { continue }
         let init = StorageEventInit { url: url.clone(), key: key.clone(), old_value: old.clone(), new_value: value.clone() }
         h.platform.realm.changes.push(StorageChange { area, init: move init, bytes })
         h.platform.realm.change_bytes += bytes
