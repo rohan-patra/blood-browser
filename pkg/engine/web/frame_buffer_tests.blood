@@ -1,0 +1,25 @@
+namespace web
+
+test "a view over another frame's ArrayBuffer reads its bytes" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+      var w=document.querySelector('iframe').contentWindow;
+      var x=w.document.createElement('canvas').getContext('2d');x.canvas.width=4;x.canvas.height=2;
+      x.fillStyle='#f00';x.fillRect(0,0,1,1);
+      var data=x.getImageData(0,0,4,2).data.buffer, b=new w.ArrayBuffer(8);
+      new w.Uint8Array(b)[5]=7;
+      [new Uint32Array(data).length, new Set(new Uint32Array(data)).size, new Uint8Array(b,4,4).join(),
+       new DataView(b).getUint8(5), data instanceof ArrayBuffer, new Uint32Array(b).buffer instanceof ArrayBuffer].join('|')
+    """)? == "\"8|2|0,7,0,0|7|false|true\""
+}
+
+test "a view over an inaccessible frame's buffer is not made" {
+    let p = input_page("<iframe sandbox='allow-scripts'></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+      var w=document.querySelector('iframe').contentWindow, r='';
+      try{new Uint8Array(w.ArrayBuffer)}catch(e){r=e.name}
+      r
+    """)? == "\"SecurityError\""
+}

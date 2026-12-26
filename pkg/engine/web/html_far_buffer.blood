@@ -1,0 +1,17 @@
+/// `ArrayBuffer`s of other frames. Each document has its own heap, so what a script holds of another one's
+/// buffer is a proxy, and a view built over that had no bytes: `new Uint32Array(frameImageData.data.buffer)`
+/// read as empty. The two heaps can't share a store, so the view gets the bytes as they are now. Writes on
+/// either side afterwards don't reach the other.
+namespace web
+
+/// A buffer of this heap holding what the buffer behind `v` holds. None when `v` doesn't stand for an
+/// attached `ArrayBuffer` of a frame this one may use.
+pub fn far_buffer_copy(mut rt: js.Runtime, v: js.Value) -> Option<js.Value> fails { js.Throw } {
+    let visit = far_open(mut rt, v)?
+    let bytes: Option<Vec<u8>> = if rt.class_of(visit.value) != js.CLASS_ARRAY_BUFFER { .None }
+        else if rt.buffer_span(visit.value) is .Some(s) { .Some(std.slice.to_vec(rt.buffers[s.0].view_of()[s.1..s.1 + s.2])) }
+        else { .None }
+    far_close(mut rt, visit)
+    let data = move bytes?
+    .Some(rt.bytes_object(move data, false)?)
+}

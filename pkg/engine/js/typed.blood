@@ -381,9 +381,16 @@ priv fn decode_element(mut rt: Runtime, kind: u32, raw: u64) -> Value {
     }
 }
 
+/// Another frame's `ArrayBuffer` arrives as a proxy: a view is made over a copy of it here.
+priv fn near_buffer(mut rt: Runtime, v: Value) -> Value fails { Throw } {
+    if rt.class_of(v) != CLASS_PROXY { return v }
+    web.far_buffer_copy(mut rt, v)? ?? v
+}
+
 priv fn data_view_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     let x = rt.arg(a, 0)
     if id == 20 {
+        x = near_buffer(mut rt, x)?
         if rt.new_target.is_undefined() || rt.class_of(x) != CLASS_ARRAY_BUFFER { fail rt.type_error("Expected a buffer") }
         return view_from_buffer(mut rt, UNDEFINED, x, a, 0, true)?
     }
@@ -465,7 +472,7 @@ priv fn typed_alloc(mut rt: Runtime, proto: Value, kind: u32, length: u64) -> Va
 
 priv fn typed_ctor(mut rt: Runtime, kind: u32, a: Args) -> Value fails { Throw } {
     if rt.new_target.is_undefined() { fail rt.type_error("Typed arrays require new") }
-    let x = rt.arg(a, 0)
+    let x = near_buffer(mut rt, rt.arg(a, 0))?
     let length = if x.is_object() { 0 } else { rt.to_index(x)? }
     let proto = rt.proto_from_new_target(P_INT8_ARRAY + kind)?
     if rt.class_of(x) == CLASS_ARRAY_BUFFER { return view_from_buffer(mut rt, proto, x, a, kind, false)? }
