@@ -118,4 +118,23 @@ update "$dir/bare" || { cat "$dir/out"; exit 1; }
 grep -q 'Using the browser profiles in the repository' "$dir/out" || { cat "$dir/out"; exit 1; }
 test ! -e "$dir/bare/third_party/tls-client/go.mod"
 test ! -e "$HOME/generated"
+
+# The pulled tree records a tls-client commit that can't be fetched, and fetch doesn't recurse into submodules:
+# nothing changes, in either checkout.
+q clone -q --recurse-submodules "$up" "$dir/third"
+q -C "$dir/third" config fetch.recurseSubmodules false
+q clone -q "$dir/lib" "$dir/elsewhere"
+echo 'module lib // never pushed' >"$dir/elsewhere/go.mod"
+q -C "$dir/elsewhere" commit -am ghost
+ghost=$(git -C "$dir/elsewhere" rev-parse HEAD)
+q -C "$up" update-index --cacheinfo "160000,$ghost,third_party/tls-client"
+q -C "$up" commit -qm 'a commit nobody has'
+here=$(git -C "$dir/third" rev-parse HEAD)
+there=$(git -C "$dir/third/third_party/tls-client" rev-parse HEAD)
+if update "$dir/third"; then echo 'built without the recorded tls-client commit'; exit 1; fi
+grep -q "has no commit $ghost" "$dir/out" || { cat "$dir/out"; exit 1; }
+test "$(git -C "$dir/third" rev-parse HEAD)" = "$here" || { echo 'the branch moved without its tls-client commit'; exit 1; }
+test "$(git -C "$dir/third/third_party/tls-client" rev-parse HEAD)" = "$there"
+test -z "$(git -C "$dir/third" status --porcelain)"
+test ! -e "$HOME/generated"
 echo 'installer update ok'

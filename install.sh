@@ -155,7 +155,17 @@ if test "$action" = update-build; then
         fi
         next=$(git rev-parse --verify --quiet "$up:$lib") || next=$cur
         if test "$next" != "$cur"; then
-            git -C "$lib" cat-file -e "$next^{commit}" 2>/dev/null || git -C "$lib" fetch --quiet origin || true
+            # The commit has to be here before the branch moves: git fetch may not fetch submodules
+            # (fetch.recurseSubmodules=false), and the pulled tree may name another URL.
+            have() { git -C "$lib" cat-file -e "$next^{commit}" 2>/dev/null; }
+            have || git -C "$lib" fetch --quiet origin 2>/dev/null || :
+            have || git -C "$lib" fetch --quiet origin "$next" 2>/dev/null || :
+            url=$(git config --blob "$up:.gitmodules" "submodule.$lib.url" 2>/dev/null) || url=
+            case $url in /*|*://*) have || git -C "$lib" fetch --quiet "$url" "$next" 2>/dev/null || : ;; esac
+            if ! have; then
+                echo "$lib has no commit $next, which the pulled tree records, and it couldn't be fetched, so nothing was changed. Fix: check the network and the submodule's remote (git -C $lib remote -v), then run this again." >&2
+                exit 1
+            fi
             from=$(git -C "$lib" rev-parse --short "$cur")
             to=$(git -C "$lib" rev-parse --short "$next" 2>/dev/null || echo "$next")
             if git -C "$lib" merge-base --is-ancestor "$cur" "$next" 2>/dev/null; then :
