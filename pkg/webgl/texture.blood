@@ -19,6 +19,10 @@ priv struct Texture {
     base_level: u32 = 0
     max_level: u32 = 1000
     immutable: bool = false
+    /// With a Chrome profile, the levels `texStorage` allocated: the texture is complete by these.
+    kept: u32 = 0
+    /// The level that is sampled first: the base level, clamped to the allocated ones.
+    base: u32 = 0
     /// Levels in a row from the first, each half the last, and how many a whole pyramid has.
     chain: u32 = 0
     whole: u32 = 0
@@ -354,6 +358,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
         let code = mip(mut g.tex.textures[i],mut g.bytes,true,u[1],g.tex.plain,g.tex.limit,g.deadline_ns)
         if code != 0 { return error(mut g,code) }
         g.tex.textures[i].immutable = true
+        if !g.tex.plain { g.tex.textures[i].kept = u[1] }
     } else if name == "generateMipmap" {
         if !g.tex.textures[i].levels.is_empty() {
             let f = g.tex.textures[i].levels[0].format
@@ -370,7 +375,7 @@ priv fn tex_call(mut g: Context, name: str, a: Args) -> Reply {
             33084 => return .Int(t.base_level.to_i32())
             33085 => return .Int(t.max_level.to_i32())
             0x912f => return .Bool(t.immutable)
-            0x82df => return .Int(if t.immutable { t.chain.to_i32() } else { 0 })
+            0x82df => return .Int(if t.kept > 0 { t.kept.to_i32() } else if t.immutable { t.chain.to_i32() } else { 0 })
             _ => {}
         }
         return parameter_of(mut g,t.with,u[1])
@@ -394,7 +399,8 @@ priv fn measure(mut t: Texture) {
     t.chain = 0
     t.whole = 0
     let faces: u32 = if t.target == 34067 { 6 } else { 1 }
-    let first = t.base_level*faces
+    t.base = if t.kept > 0 { std.num.min(t.base_level,t.kept-1) } else { t.base_level }
+    let first = t.base*faces
     if first+faces > t.levels.len() { return }
     let w = t.levels[first].w
     let h = t.levels[first].h
@@ -403,7 +409,8 @@ priv fn measure(mut t: Texture) {
     let format = t.levels[first].format
     let size = std.num.max(w,std.num.max(h,if t.target == 32879 { d } else { 1 }))
     while size > 0 { t.whole += 1; size >>= 1 }
-    if t.max_level >= t.base_level { t.whole = std.num.min(t.whole,t.max_level-t.base_level+1) }
+    if t.max_level >= t.base { t.whole = std.num.min(t.whole,t.max_level-t.base+1) }
+    if t.kept > 0 { t.whole = if t.max_level < t.base { 1u32 } else { std.num.min(t.whole,t.kept-t.base) } }
     while t.chain < t.whole {
         for f in 0u32..faces {
             let at = first+t.chain*faces+f

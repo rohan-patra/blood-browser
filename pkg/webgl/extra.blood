@@ -69,7 +69,7 @@ priv fn uncut(a: Vertex, b: Vertex, c: Vertex, s: State) -> bool {
 @derive(Copy)
 priv struct Footprint { lod: f32, taps: u32 = 1, step: [f32;3] = [0.0;3] }
 priv fn footprint(t: Texture, dx: [f32;3], dy: [f32;3], most: f32) -> Footprint {
-    let first: view Level = t.levels[t.base_level]
+    let first: view Level = t.levels[t.base]
     let w = first.w.to_f32()
     let h = first.h.to_f32()
     let a = dx[0]*dx[0]*w*w+dx[1]*dx[1]*h*h

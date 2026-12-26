@@ -100,8 +100,11 @@ priv fn dimensions(g: Context, a: Attachment, plane: u32) -> (u32,u32) {
     if a.kind == TEXTURE && a.id < g.tex.textures.len() {
         let t: view Texture = g.tex.textures[a.id]
         if a.key >= t.levels.len() { return (0,0) }
-        // A level other than the base one needs the whole pyramid.
-        if g.settings.chrome && a.level != t.base_level && (a.level < t.base_level || t.chain != t.whole ||
+        // An immutable texture takes any level it allocated; otherwise one other than the base level
+        // needs the whole pyramid.
+        if t.kept > 0 {
+            if a.level >= t.kept { return (0,0) }
+        } else if g.settings.chrome && a.level != t.base_level && (a.level < t.base_level || t.chain != t.whole ||
             a.level-t.base_level >= t.whole) { return (0,0) }
         let l: view Level = t.levels[a.key]
         let store = l.format.store
