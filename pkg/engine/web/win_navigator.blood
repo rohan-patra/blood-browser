@@ -11,12 +11,14 @@ pub fn WorkerNavigator_user_agent_data(mut rt: js.Runtime) -> js.Value { Navigat
 pub fn WorkerNavigator_connection(mut rt: js.Runtime) -> js.Value { Navigator_connection(mut rt) }
 pub fn Navigator_user_agent_data(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_NAVIGATOR_UA_DATA) }
 priv fn ua_text(rt: js.Runtime, key: str, fallback: str) -> str {
-    if rt.host.tools.client_hints.get_view(key) is .Some(value) { return value.as_str() ?? base.own(fallback) }
+    let data = rt.host.tools.hints()
+    if data.get_view(key) is .Some(value) { return value.as_str() ?? base.own(fallback) }
     base.own(fallback)
 }
 
 priv fn ua_bool(rt: js.Runtime, key: str) -> bool {
-    if rt.host.tools.client_hints.get_view(key) is .Some(value) { return value.as_bool() ?? false }
+    let data = rt.host.tools.hints()
+    if data.get_view(key) is .Some(value) { return value.as_bool() ?? false }
     false
 }
 
@@ -25,9 +27,8 @@ pub fn NavigatorUAData_platform(rt: js.Runtime) -> str { ua_text(rt,"platform","
 
 priv fn ua_brands(mut rt: js.Runtime, key: str, version: str) -> js.Value {
     let list: Vec<js.Value> = []
-    let supplied = rt.host.tools.client_hints.get_view(key).is_some()
-    if supplied {
-        let data = rt.host.tools.client_hints.clone()
+    let data = rt.host.tools.hints()
+    if data.get_view(key).is_some() {
         if data.get_view(key) is .Some(items) {
             for i in 0..items.len() {
                 let .Some(item) = items.at_view(i) else { continue }
@@ -77,7 +78,7 @@ pub fn NavigatorUAData_get_high_entropy_values(mut rt: js.Runtime, hints: Vec<st
         win_put(mut rt,o,"wow64",value)
     }
     if hints.contains("formFactors") {
-        let data = rt.host.tools.client_hints.clone()
+        let data = rt.host.tools.hints()
         let factors = rt.new_array([])
         if data.get_view("formFactors") is .Some(items) {
             for i in 0..items.len() {

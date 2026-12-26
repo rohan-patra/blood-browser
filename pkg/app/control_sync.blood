@@ -5,7 +5,7 @@
 namespace app
 
 priv fn sync_policy(c: Cdp, mut p: web.Page) {
-    let policy = web.SyncPolicy { id: c.id.clone(), agent: c.agent(), auth: c.fetch.auth, blocked: c.net.blocked.clone(), extra: c.net.extra.clone() }
+    let policy = web.SyncPolicy { id: c.id.clone(), agent: c.agent(), profile: c.config.profile.clone(), auth: c.fetch.auth, blocked: c.net.blocked.clone(), extra: c.net.extra.clone() }
     for pat in c.fetch.patterns { policy.patterns.push((pat.url.clone(), pat.kind.clone(), pat.response)) }
     for s in c.sess {
         if (!s.network && !s.fetch) || s.worker >= c.frames.len() { continue }
@@ -30,7 +30,7 @@ priv fn sync_controller(h: web.Host, raw: u64) -> Option<Cdp> {
     let window = h.window_of(h.at)
     let .Some(s) = h.tools.sync_net.windows.get_view(window) else { return .None }
     let c = Cdp {
-        window, id: s.id.clone(), config: CdpPageConfig { user_agent: s.agent.clone() }
+        window, id: s.id.clone(), config: CdpPageConfig { user_agent: s.agent.clone(), profile: s.profile.clone() }
         objects: Map.new(), functions: Map.new(), streams: Map.new(), rng: raw, tx: std.bytes.Bytes.new()
         net: NetLog { reqs: Map.new(), synchronous: true, extra: s.extra.clone(), blocked: s.blocked.clone() }
         cover: Coverage { used: Set.new() }, trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }

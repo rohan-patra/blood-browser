@@ -68,7 +68,7 @@ priv fn app_version_of(agent: str) -> str {
     base.own(agent)
 }
 pub fn NavigatorID_user_agent(rt: js.Runtime) -> str {
-    if rt.host.tools.agent.is_empty() { net.DEFAULT_USER_AGENT } else { rt.host.tools.agent.clone() }
+    rt.host.tools.user_agent()
 }
 pub fn NavigatorID_platform(rt: js.Runtime) -> str {
     // A browser with a profile says "Linux x86_64" here and "Linux" in its client hints.

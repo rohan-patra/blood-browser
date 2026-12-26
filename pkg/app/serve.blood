@@ -203,6 +203,7 @@ priv fn answer(mut s: Server, i: u64, end: End, mut relay:Relay) needs { std.sys
 
 priv fn route(mut s: Server, i: u64, h: ReqHead) needs { std.sys.Host, std.sys.ProcSys, Sys } {
     if h.method != "GET" && h.method != "POST" { reject(mut s, i, 405, "method", "use GET or POST"); return }
+    if h.method == "GET" && h.path == "/v1/profiles" { respond(mut s, i, 200, "application/json", profiles_json()); return }
     if h.method == "GET" && !h.path.starts_with("/v1/") {
         match h.path {
             "/" => respond(mut s, i, 200, "text/plain; charset=utf-8", HOME)
@@ -230,7 +231,7 @@ priv fn route(mut s: Server, i: u64, h: ReqHead) needs { std.sys.Host, std.sys.P
         return
     }
     try {
-        let r = read_request(what, s.clients[i].body, h.query)?
+        let r = read_request(what, s.clients[i].body, h.query, s.cfg.profile)?
         policy(mut r, s.cfg.private_networks)?
         if r.session != "" { begin_session(mut s, i, mut r)? }
         r.job.timeout_ms = std.num.min(s.cfg.timeout_ms, r.job.timeout_ms)

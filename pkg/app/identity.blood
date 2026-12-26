@@ -1,0 +1,46 @@
+/// Which browser a session looks like: the `profile` name as every surface takes it.
+namespace app
+
+priv const PROFILE_HELP: str = "write chrome, brave, firefox, safari, safari_ios, a name that `blood-browser profiles` lists, or none"
+
+/// The canonical name, "" for our own identity, which "none" asks for over a default. A wrong name fails
+/// here, where it was given.
+priv fn profile_named(name: str) -> str fails { ApiError } {
+    if name == "" || name == "none" { return "" }
+    if profile.find(name) is .Some(p) { return p.name }
+    fail bad("unknown profile: $name; $PROFILE_HELP")
+}
+
+/// The `User-Agent` of a page with this profile and the user's `agent` ("" for none), as it goes on the
+/// wire and as `navigator.userAgent` says it.
+priv fn wire_agent(name: str, agent: str) -> str { net.user_agent_of(net.Config { profile: base.own(name), user_agent: base.own(agent) }) }
+
+priv fn family_name(f: profile.Family) -> str {
+    match f { .Chrome => "chrome", .Brave => "brave", .Firefox => "firefox", .Safari => "safari", .SafariIos => "safari_ios" }
+}
+
+/// Every profile, and what each family's name alone stands for.
+priv fn profiles_json() -> str {
+    let all: Vec<str> = []
+    for name in profile.names() {
+        let .Some(p) = profile.find(name) else { continue }
+        let version = if p.family is .Safari | .SafariIos { "${p.major}.${p.minor}" } else { "${p.major}" }
+        all.push("{\"name\":${q(p.name)},\"family\":\"${family_name(p.family)}\",\"version\":\"$version\",\"userAgent\":${q(p.user_agent())}}")
+    }
+    let aliases: Vec<str> = []
+    for short in ["chrome", "brave", "firefox", "safari", "safari_ios"] {
+        if profile.find(short) is .Some(p) { aliases.push("\"$short\":${q(p.name)}") }
+    }
+    "{\"profiles\":[${std.text.join(all, ",")}],\"aliases\":{${std.text.join(aliases, ",")}}}"
+}
+
+/// `BLOOD_PROFILE`, the default of every command.
+priv fn env_profile() -> str needs { std.sys.Env } fails { ApiError } {
+    profile_named(std.sys.Env.var("BLOOD_PROFILE") ?? "")?
+}
+
+/// For a command line in `args`: a `--profile` there wins over the environment, "none" too.
+priv fn profile_from_env(args: [str], given: str) -> str needs { std.sys.Env } fails { ApiError } {
+    if args.any({ a => a == "--profile" || a.starts_with("--profile=") }) { return base.own(given) }
+    env_profile()?
+}

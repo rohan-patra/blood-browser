@@ -67,7 +67,7 @@ priv fn run_job(job: Job, move io: net.Handle, mut cache: web.WorkerFonts, retai
     page.host.o.trace_turns = trace_turns
     page.host.o.data_cap_ms = cap
     // Use the same identity in script feature selection and HTTP requests.
-    page.host.tools.agent = job.user_agent.clone()
+    page.host.tools.identify(job.profile, job.user_agent)
     page.host.borrow_fonts(mut cache)
     let reuse = cache.scripts.enabled && job.session_ticket != 0 && share && job.cookies.is_empty()
     if reuse { std.mem.swap(mut page.host.script_cache, mut cache.scripts) }
@@ -342,7 +342,7 @@ priv fn fail_kind(k: web.LoadFail) -> FailKind {
 priv fn net_config(job: Job) -> net.Config fails { web.LoadError } {
     let c = net.Config {
         prefer_markdown: job.what is .Markdown && job.prefer_markdown
-        user_agent: job.user_agent.clone(), insecure: job.insecure, allow_private: job.allow_private, allow_file: job.allow_file
+        user_agent: job.user_agent.clone(), profile: job.profile.clone(), insecure: job.insecure, allow_private: job.allow_private, allow_file: job.allow_file
         http2: job.http2, clock_ms: job.clock_ms, no_proxy: job.no_proxy.clone(), host_rules: job.host_rules.clone(), block_hosts: job.block_hosts.clone(), timeout_ms: job.timeout_ms
     }
     if !job.accept_language.is_empty() { c.accept_language = job.accept_language.clone() }

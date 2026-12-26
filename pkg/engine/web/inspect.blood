@@ -97,6 +97,8 @@ pub linear struct Tools {
     pub vendor: str = ""
     /// The profile's `navigator.platform`. Kept apart from `platform`, which automation overrides.
     pub own_platform: str = ""
+    pub own_agent: str = ""
+    pub own_hints: std.json.Value = .Null
     pub offline: bool = false
     pub zone: Option<js.date.Zone> = .None
     pub zone_name: str = ""

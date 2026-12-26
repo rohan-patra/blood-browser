@@ -66,6 +66,7 @@ priv fn wd_caps(mut d: Driver, caps: std.json.Value) -> bool fails { DriverError
                 for key in j_keys(v) { if !(key is "implicit" | "pageLoad" | "script") { fail invalid_arg("Invalid timeout $key") } }
                 wd_set_timeouts(mut d, v)?
             }
+            "blood:profile" => d.config.profile = driver_profile_name(v)?
             "proxy" => if !driver_proxy(mut d.config,v)? { ok = false }
             "goog:chromeOptions" => {
                 if !v.is_object() { fail invalid_arg(k) }
@@ -166,8 +167,15 @@ priv fn driver_match(f: Front, caps: std.json.Value, move made: Driver) -> (Driv
 
 priv fn driver_answer(f: Front, d: Driver, id: str, proxy: str, url: str) -> str {
     let behavior = if d.prompt_handlers.is_null() { q(d.behavior) } else { d.prompt_handlers.encode() }
-    let agent = if d.config.user_agent == "" { agent_of(f) } else { d.config.user_agent.clone() }
-    "{\"sessionId\":\"$id\",\"capabilities\":{\"browserName\":\"chrome\",\"browserVersion\":\"151.0.0.0\",\"platformName\":${q(driver_platform())},\"proxy\":$proxy,\"acceptInsecureCerts\":${d.config.insecure},\"setWindowRect\":true,\"fedcm:accounts\":${d.config.private_networks},\"pageLoadStrategy\":${q(d.strategy)},\"unhandledPromptBehavior\":$behavior,\"strictFileInteractability\":${d.strict_files},\"timeouts\":${wd_timeouts(d)},\"userAgent\":${q(agent)}$url}}"
+    let agent = wire_agent(d.config.profile, d.config.user_agent)
+    let chosen = if d.config.profile == "" { "" } else { ",\"blood:profile\":${q(d.config.profile)}" }
+    "{\"sessionId\":\"$id\",\"capabilities\":{\"browserName\":\"chrome\",\"browserVersion\":\"151.0.0.0\",\"platformName\":${q(driver_platform())},\"proxy\":$proxy,\"acceptInsecureCerts\":${d.config.insecure},\"setWindowRect\":true,\"fedcm:accounts\":${d.config.private_networks},\"pageLoadStrategy\":${q(d.strategy)},\"unhandledPromptBehavior\":$behavior,\"strictFileInteractability\":${d.strict_files},\"timeouts\":${wd_timeouts(d)},\"userAgent\":${q(agent)}$chosen$url}}"
+}
+
+/// The `blood:profile` of a capability or of `browser.createUserContext`.
+priv fn driver_profile_name(v: std.json.Value) -> str fails { DriverError } {
+    let name = v.as_str() ?? fail invalid_arg("blood:profile must be a string")
+    profile_named(name) catch { e => fail invalid_arg(e.message) }
 }
 
 priv fn valid_prompt(s: str) -> bool { s is "ignore" | "dismiss" | "dismiss and notify" | "accept" | "accept and notify" }

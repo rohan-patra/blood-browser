@@ -110,13 +110,13 @@ priv fn shown_body(r: net.Request) -> Vec<u8> {
 /// `whole`: for whoever holds the request, who gets all but files from disk.
 priv fn request_json(c: Cdp, r: net.Request, most: u64 = std.u64.MAX, whole: bool = false) -> str {
     let hs: Vec<net.Header> = r.headers.clone()
-    if !hs.any({ x => std.text.eq_ignore_ascii_case(x.name, "accept") }) { put_header(mut hs, "Accept", net.accept_for(r.dest)) }
+    if !hs.any({ x => std.text.eq_ignore_ascii_case(x.name, "accept") }) { put_header(mut hs, "Accept", net.accept_of(net.Config { profile: c.config.profile.clone() }, r.dest)) }
     if r.probe.is_none() && r.dest is .Fetch | .Xhr && ((r.mode == .Cors && net.inspector_cross(r)) || !(r.method is "GET" | "HEAD")) {
         put_header(mut hs, "Origin", net.inspector_origin(r))
     }
     let referer = net.inspector_referer(r)
     if referer != "" { put_header(mut hs, "Referer", referer) }
-    put_header(mut hs, "User-Agent", c.agent())
+    put_header(mut hs, "User-Agent", wire_agent(c.config.profile, c.agent()))
     if r.dest is .Document | .Frame { put_header(mut hs, "Upgrade-Insecure-Requests", "1") }
     for h in c.net.extra { put_header(mut hs, h.name, h.value) }
     let post = ""
@@ -599,7 +599,8 @@ priv fn find_request(c: Cdp, name: str) -> Option<u64> {
 /// Headers the I/O thread adds to every request.
 priv fn send_headers(c: Cdp, p: web.Page) {
     let all: Vec<net.Header> = c.net.extra.clone()
-    if c.driver.session != 0 { hint_headers(mut all,p.host.tools.client_hints) }
+    // A profile's own hints are added with its other headers; only a client's override goes here.
+    if c.driver.session != 0 && (c.config.profile == "" || p.host.tools.client_hints.is_object()) { hint_headers(mut all,p.host.tools.client_hints) }
     if c.net.user_agent != "" { put_header(mut all, "User-Agent", c.net.user_agent) }
     if c.net.language != "" { put_header(mut all, "Accept-Language", c.net.language) }
     p.host.io.send(.SetHeaders(move all))

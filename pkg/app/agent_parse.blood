@@ -21,6 +21,7 @@ blood-browser agent [--no-llm] [--url URL] [--task TEXT] [--save [FILE.js]]
   --search-base-url URL   Override the chosen search API endpoint
   --search-url URL   Prefix for browser-based search
   --window-size WxH   Tab viewport in CSS pixels
+  --profile NAME      Look like a browser (blood-browser profiles; env BLOOD_PROFILE)
   --download-dir DIR   permit leaf files here for /load, /save and screenshots
   --allow-origin URL   Restrict browser requests to this exact origin (repeatable)
   --allow-private-networks   allow trusted sites on the private network
@@ -109,7 +110,7 @@ priv fn agent_options(args:Vec<str>,start:u64) -> AgentOptions fails { ApiError 
             }
             "--max-tokens" => o.max_tokens = number_in(key,value,1000000)?
             "--timeout" => o.timeout = number_in(key,value,600000)?
-            "--tools" | "--secret" | "--allow-origin" | "--download-dir" | "--search-url" | "--window-size" => o.flags.push("$key=$value")
+            "--tools" | "--secret" | "--allow-origin" | "--download-dir" | "--search-url" | "--window-size" | "--profile" => o.flags.push("$key=$value")
             _ => fail bad("Unknown option ${tool_short(key,60)}. See --help.")
         }
     }
