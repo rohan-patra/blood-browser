@@ -38,6 +38,13 @@ priv fn ic_zone(mut rt: Runtime, o: Value) -> str fails { Throw } {
     ic_zone_target(ic_zone_identifier(mut rt,o)?)
 }
 
+/// Whether `s`, such as `+5`, ends the name of an `Etc/GMT` zone.
+priv fn ic_etc_hours(s: str) -> bool {
+    if !s.starts_with("+") && !s.starts_with("-") { return false }
+    let n = std.num.parse_i64(s[1..]) ?? 99
+    n > 0 && n <= (if s.byte(0) == '+' { 12 } else { 14 }) && s[1..] == "$n"
+}
+
 priv fn ic_zone_identifier(mut rt: Runtime, o: Value) -> str fails { Throw } {
     let v = ic_read(mut rt,o,"timeZone")?
     if v.is_undefined() {
@@ -48,12 +55,7 @@ priv fn ic_zone_identifier(mut rt: Runtime, o: Value) -> str fails { Throw } {
     if name == "utc" { return "UTC" }
     let offset = ic_fixed_zone(name)
     if offset != 2000 { return ic_offset_name(offset,true) }
-    if name.starts_with("etc/gmt+") || name.starts_with("etc/gmt-") {
-        let n = std.num.parse_i64(name[8..]) ?? 99
-        if n > 0 && n <= (if name.byte(7) == '+' { 12 } else { 14 }) && name[8..] == "$n" {
-            return "Etc/GMT${name[7..]}"
-        }
-    }
+    if name.starts_with("etc/gmt") && ic_etc_hours(name[7..]) { return "Etc/GMT${name[7..]}" }
     if ic_zone_link(name) is .Some(pair) { return pair.0 }
     if name.len() <= 80 {
         for t in IC_TIMEZONE.split(" ") {
@@ -76,6 +78,30 @@ pub fn zone_spellings(name: str) -> Vec<str> {
         if std.text.ascii_lower_str(pair[1]) == key { out.push(pair[0].clone()) }
     }
     out
+}
+
+/// The identifier Chrome goes by for `name`, a link standing for its zone, or `None` for a name it
+/// refuses. Unlike `Intl`'s own `timeZone` option, case matters here.
+pub fn zone_identifier(name: str) -> Option<str> {
+    // These go by their own names, not their zones'.
+    if name == "UTC" || name == "GMT" || name == "EST5EDT" || name == "CST6CDT" || name == "MST7MDT" || name == "PST8PDT" { return .Some(base.own(name)) }
+    if name.starts_with("Etc/GMT") && ic_etc_hours(name[7..]) { return .Some(base.own(name)) }
+    if ic_zone_link(std.text.ascii_lower_str(name)) is .Some(pair) {
+        return if pair.0 == name { .Some(pair.1.clone()) } else { .None }
+    }
+    if name.len() <= 80 { for t in IC_TIMEZONE.split(" ") { if t == name { return .Some(base.own(name)) } } }
+    .None
+}
+
+/// The zone `id`, as `zone_identifier` gives it, from the data built in for `Intl`. It knows nothing
+/// of the offsets before 1970.
+pub fn builtin_zone(id: str) -> js.date.Zone {
+    let zone = ic_zone_id(ic_zone_target(id))
+    if zone < 2000 { return js.date.Zone.history(id,zone,[],"") }
+    let history = (zone-2000).to_u64()
+    let changes: Vec<(i64,i64)> = []
+    let first = ic_scan(history,2240611200000,mut changes,true).0
+    js.date.Zone.history(id,first,changes,ic_rule(history))
 }
 
 /// Minutes east of UTC that `GMT+10:00` and the like say, `None` for anything else.
@@ -109,12 +135,14 @@ priv fn ic_tz_field(s: str, mut i: u64, table: Vec<str>) -> i64 {
     n
 }
 
-priv fn ic_offset(zone: i64, ms: i64) -> i64 {
-    if zone < 2000 { return zone }
-    let s = ic_history((zone-2000).to_u64())
+/// The first offset of history `id` and the one in force at `ms`. `keep` puts the changes up to then
+/// in `changes`.
+priv fn ic_scan(id: u64, ms: i64, mut changes: Vec<(i64,i64)>, keep: bool) -> (i64,i64) {
+    let s = ic_history(id)
     let i = s.find(" ") ?? s.len()
-    let value = std.num.parse_i64(s[..i]) ?? 0
+    let first = std.num.parse_i64(s[..i]) ?? 0
     i += 1
+    let value = first
     let minute: i64 = 0
     let spans = IC_SPANS.split(" ")
     let offsets = IC_OFFSETS.split(" ")
@@ -122,7 +150,18 @@ priv fn ic_offset(zone: i64, ms: i64) -> i64 {
         minute += ic_tz_field(s,mut i,spans)
         if minute*60000 > ms { break }
         value = ic_tz_field(s,mut i,offsets)
+        if keep { changes.push((minute,value)) }
     }
+    (first,value)
+}
+
+priv fn ic_offset(zone: i64, ms: i64) -> i64 {
+    if zone < 2000 { return zone }
+    let history = (zone-2000).to_u64()
+    let unused: Vec<(i64,i64)> = []
+    let value = ic_scan(history,ms,mut unused,false).1
+    // The history ends with 2040; a zone that still changed its clocks then goes on doing so.
+    if ms >= 2240611200000 { return js.date.Zone.history("",value,[],ic_rule(history)).offset_at(ms/1000).to_i64()/60 }
     value
 }
 

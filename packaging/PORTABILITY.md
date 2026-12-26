@@ -34,7 +34,8 @@ Use the **Portable** workflow for those. It only runs by hand or on a
   DNS reads the Unix hosts and resolver files; it does not implement
   Apple's scoped VPN resolvers or Bonjour. Locale is deterministic
   (en-US and UTC by default), not sampled from LANG, Apple preferences
-  or libc. Explicit time zone IDs use the Unix zoneinfo tree via I/O.
+  or libc. Explicit time zone IDs use the Unix zoneinfo tree via I/O, and
+  where a system has none, the histories built in for `Intl` (from 1970).
   No page gets file or environment capabilities. The desktop user agent
   follows frozen compatibility strings, not the physical CPU.
 - **Fonts.** On macOS scan `/System/Library/Fonts` (including Supplemental),

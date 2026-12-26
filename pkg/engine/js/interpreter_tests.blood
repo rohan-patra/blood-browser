@@ -1,14 +1,18 @@
 namespace js
 
+/// What `src` gives in `rt`, a thrown value as it is reported.
+priv fn text_of(mut rt: Runtime, src: str) -> str {
+    try { let v = rt.eval_script(src, "test.js")?; rt.to_text(v)? } catch {
+        Throw { v } => rt.format_uncaught(v)
+    }
+}
+
 priv fn verify_script(src: str, expected: str) fails { std.sys.IoError } {
     let rt = Runtime.new()?
     defer rt.close()
     // Only stops a script that never ends: a loaded machine takes over 2 s for the longest ones.
     rt.set_deadline(std.perf.now_ns() + 30000000000)
-    let actual = try { let v = rt.eval_script(src, "test.js")?; rt.to_text(v)? } catch {
-        Throw { v } => rt.format_uncaught(v)
-    }
-    assert actual == expected
+    assert text_of(mut rt, src) == expected
 }
 
 test "script arithmetic and assignment order" {
