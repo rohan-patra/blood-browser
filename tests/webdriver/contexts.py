@@ -77,6 +77,10 @@ def exercise(driver):
         send('emulation.setTimezoneOverride', contexts=[main], timezone='US/Eastern')
         assert evaluate(main, """[Intl.DateTimeFormat().resolvedOptions().timeZone,
             new Date(1960, 6, 15, 12).toLocaleString('en-US')].join(' ')""") == 'America/New_York 7/15/1960, 12:00:00 PM'
+        # `Date` tells Greenwich's names from UTC's, `Intl` doesn't.
+        for name, said in [('Etc/GMT', 'Greenwich Mean Time) UTC'), ('GMT', 'Greenwich Mean Time) +00:00'), ('Zulu', 'Coordinated Universal Time) UTC')]:
+            send('emulation.setTimezoneOverride', contexts=[main], timezone=name)
+            assert evaluate(main, "new Date(0).toString().slice(35) + ' ' + Intl.DateTimeFormat().resolvedOptions().timeZone") == said
         send('emulation.setTimezoneOverride', contexts=[main], timezone=None)
         for bad in ['GMT+03:30', 'GMT-24:00', '+10:60', 'Not/A/Zone', 'america/new_york', 'posixrules']:
             send('emulation.setTimezoneOverride', contexts=[main], timezone=bad, error='invalid argument')
