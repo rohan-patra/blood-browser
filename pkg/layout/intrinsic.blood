@@ -158,8 +158,8 @@ pub fn Ctx.intrinsic(mut c: Ctx, b: u32) -> (f32, f32) {
         lo = lo * n + gap
         hi = fmax(cw * n + gap, lo)
     }
-    // A scrollbar's room adds to what the contents want. A given width it comes out of.
-    let room = c.t.boxes[b].gutter_l + c.t.boxes[b].gutter_r
+    // A styled scrollbar's room adds to what the contents want. A given width it comes out of.
+    let room = if c.w[b].flags & W_STYLED_BAR != 0 { c.t.boxes[b].gutter_l + c.t.boxes[b].gutter_r } else { 0.0 }
     lo += room
     hi += room
     c.w[b].min_w = lo

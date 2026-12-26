@@ -13,6 +13,8 @@ pub struct Media {
     pub standalone: bool = false
     pub dark: bool = false
     pub scripting: bool = true
+    /// Whether `device-posture` is a feature at all: it is in Chrome.
+    pub posture: bool = false
     pub reduced_motion: bool = false
     pub hover: bool = true
     /// Without a pointing device neither a fine nor a coarse pointer exists.
@@ -154,7 +156,7 @@ priv fn discrete(name:str, m:Media) -> Option<(str,str)> {
         "inverted-colors" => .Some(("none inverted","none"))
         "display-mode" => .Some(("fullscreen standalone minimal-ui browser picture-in-picture application window-controls-overlay",if m.standalone { "standalone" } else { "browser" }))
         "scripting" => .Some(("enabled initial-only none",if m.scripting { "enabled" } else { "none" }))
-        "device-posture" => .Some(("continuous folded","continuous"))
+        "device-posture" => if m.posture { .Some(("continuous folded","continuous")) } else { .None }
         "dynamic-range" | "video-dynamic-range" => .Some(("standard high","standard"))
         "update" => .Some(("none slow fast",if m.print { "none" } else { "fast" }))
         "overflow-block" => .Some(("none scroll paged",if m.print { "paged" } else { "scroll" }))

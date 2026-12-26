@@ -32,6 +32,7 @@ pub fn Host.show_profile(mut h: Host, name: str) {
     let next = base.own(name)
     let agent = h.tools.agent.clone()
     h.tools.identify(next, agent)
+    h.adopt_features()
     h.io.set_profile(next, h.identities.sent)
 }
 

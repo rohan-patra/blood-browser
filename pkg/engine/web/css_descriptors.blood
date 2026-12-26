@@ -33,6 +33,7 @@ priv fn dashed(name: str) -> str {
 
 /// Whether style object `ix` is that of an `@font-face` rule, whose properties are descriptors too.
 pub fn face_style(rt: js.Runtime, ix: u32) -> bool {
+    if !rt.host.tools.browser { return false }
     if rt.host.slots.css_style_declaration.at[ix].of is .Rule(r) { return rt.host.cssom.rules[r].name == "font-face" }
     false
 }

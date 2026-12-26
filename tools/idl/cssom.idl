@@ -72,7 +72,7 @@ ProcessingInstruction includes LinkStyle;
 
 [Exposed=Window]
 interface CSSFontFaceRule : CSSRule {
-  [SameObject] readonly attribute CSSStyleDeclaration style;
+  [SameObject, PutForwards=cssText] readonly attribute CSSStyleDeclaration style;
 };
 
 [Exposed=Window]

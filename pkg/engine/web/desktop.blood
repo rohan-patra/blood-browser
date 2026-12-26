@@ -26,8 +26,16 @@ pub fn screen_of(h: Host) -> base.Size {
 
 /// Make `device-width` in style sheets speak of the screen scripts see.
 pub fn Host.adopt_screen(mut h: Host) {
+    h.adopt_features()
     if !desktop_chrome(h) { return }
     h.o.screen = screen_of(h)
+    h.view.css.media = media_of(h.o, h.view.size)
+}
+
+/// Make style sheets and `matchMedia` know the features of the browser the profile names.
+pub fn Host.adopt_features(mut h: Host) {
+    if h.o.posture == h.tools.browser { return }
+    h.o.posture = h.tools.browser
     h.view.css.media = media_of(h.o, h.view.size)
 }
 

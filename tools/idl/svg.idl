@@ -645,8 +645,7 @@ SVGViewElement includes SVGFitToViewBox;
 SVGViewElement includes SVGZoomAndPan;
 
 // ---- css-masking, filter-effects, svg-animations: the classes of these elements and what most of them share ----
-[Exposed=Window] interface SVGClipPathElement : SVGElement {
-  [SameObject] readonly attribute SVGAnimatedTransformList transform;
+[Exposed=Window] interface SVGClipPathElement : SVGGraphicsElement {
   [SameObject] readonly attribute SVGAnimatedEnumeration clipPathUnits;
 };
 [Exposed=Window] interface SVGMaskElement : SVGElement {

@@ -1214,7 +1214,7 @@ interface ElementInternals {
 
   readonly attribute HTMLFormElement? form;
 
-  undefined setValidity(ValidityStateFlags flags,
+  undefined setValidity(optional ValidityStateFlags flags = {},
                         optional DOMString message,
                         optional HTMLElement anchor);
   readonly attribute boolean willValidate;

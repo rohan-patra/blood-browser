@@ -4,9 +4,10 @@ namespace web
 
 priv const CHROME_ON_MAC: bool = std.os.target() is .MacOs
 
-/// Whether Chrome lacks this whole interface.
+/// Whether this whole interface is absent: what Chrome lacks under a Chrome profile, and without one
+/// what is only there to be Chrome.
 pub fn chrome_hides(h: Host, name: str) -> bool {
-    if !h.tools.browser { return false }
+    if !h.tools.browser { return name == "DevicePosture" }
     let scope = h.platform.realm.worker_cls
     match name {
         "CSSStyleProperties" | "CSSColorValue" | "CSSRGB" | "CSSHSL" | "CSSHWB" | "CSSLab" | "CSSLCH" |
@@ -23,10 +24,10 @@ pub fn chrome_hides(h: Host, name: str) -> bool {
     }
 }
 
-/// Whether Chrome lacks this member of interface `cls`, which it otherwise has.
+/// Whether this member of interface `cls` is absent, as `chrome_hides` says of interfaces.
 pub fn chrome_hides_member(h: Host, cls: u16, name: str) -> bool {
-    if !h.tools.browser { return false }
     let at: str = IFACES[cls].name
+    if !h.tools.browser { return chrome_only_member(at, name) }
     // `<svg>` takes none of the window's handlers that `<body>` takes.
     if at == "SVGSVGElement" { return name.starts_with("on") }
     if h.platform.realm.worker_cls != 0 && chrome_window_only(h, at, name) { return true }
@@ -65,6 +66,39 @@ pub fn chrome_hides_member(h: Host, cls: u16, name: str) -> bool {
     }
 }
 
+/// Members that are only there to be Chrome: without a Chrome profile the engine doesn't have them.
+priv fn chrome_only_member(at: str, name: str) -> bool {
+    match name {
+        "devicePosture" => at == "Navigator"
+        "ongamepadconnected" | "ongamepaddisconnected" => true
+        "onblur" | "onerror" | "onfocus" | "onload" | "onresize" | "onscroll" => at == "HTMLBodyElement" || at == "HTMLFrameSetElement"
+        _ => false
+    }
+}
+
+/// The constructor of interface `cls` and its length. Chrome's two here can't be constructed.
+pub fn chrome_ctor(h: Host, cls: u16) -> (u32, u32) {
+    if h.tools.browser && (cls == CLS_PROCESSING_INSTRUCTION || cls == CLS_INTERSECTION_OBSERVER_ENTRY) { return (0, 0) }
+    (IFACES[cls].ctor, IFACES[cls].ctor_len)
+}
+
+/// Chrome's `@font-face` rule has no `style` to assign to.
+pub fn chrome_setter(h: Host, cls: u16, name: str, set: u32) -> u32 {
+    if h.tools.browser && cls == CLS_CSS_FONT_FACE_RULE && name == "style" { 0xffffffff } else { set }
+}
+
+/// The `length` of a method, where `chrome_need` makes Chrome's longer.
+pub fn chrome_length(h: Host, cls: u16, name: str, len: u32) -> u32 {
+    if h.tools.browser && cls == CLS_ELEMENT_INTERNALS && name == "setValidity" { 1 } else { len }
+}
+
+/// What Chrome has on an interface's own prototype and we inherit: the `transform` of `<clipPath>`,
+/// which isn't a graphics element there.
+pub fn chrome_borrowed_members(mut rt: js.Runtime, cls: u16, p: js.Value) {
+    if cls != CLS_SVG_CLIP_PATH_ELEMENT || !rt.host.tools.browser { return }
+    web.bind.borrow_attribute(mut rt, CLS_SVG_GRAPHICS_ELEMENT, p, "transform")
+}
+
 /// Members of an interface workers share with windows that only a window has.
 priv fn chrome_window_only(h: Host, at: str, name: str) -> bool {
     match name {
@@ -99,7 +133,10 @@ pub fn chrome_style_float(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value
 /// Chrome's style rules aren't grouping rules, though nested rules live in them: `CSSStyleRule` has its
 /// own `cssRules`.
 pub fn chrome_parent(rt: js.Runtime, cls: u16) -> u16 {
-    if cls == CLS_CSS_STYLE_RULE && rt.host.tools.browser { CLS_CSS_RULE } else { web.IFACES[cls].parent }
+    if !rt.host.tools.browser { return web.IFACES[cls].parent }
+    if cls == CLS_CSS_STYLE_RULE { CLS_CSS_RULE }
+    else if cls == CLS_SVG_CLIP_PATH_ELEMENT { CLS_SVG_ELEMENT }
+    else { web.IFACES[cls].parent }
 }
 
 pub fn chrome_nesting_members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value) {

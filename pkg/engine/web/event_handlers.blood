@@ -44,6 +44,8 @@ priv fn handler_source(h: Host, r: Ref, name: str, a: base.Atom) -> base.NodeId 
 /// original listener position across edits and .onclick assignments.
 priv fn sync_handler(mut rt: js.Runtime, r: Ref, name: str) {
     if rt.host.events.input.silent { return }
+    // Without a Chrome profile there are no gamepad handlers.
+    if !rt.host.tools.browser && name.starts_with("gamepad") { return }
     if name.is_empty() || name.len() > 64 || handler_target(rt.host.doc, r, name) != r { return }
     let key = "on$name"
     let .Some(a) = rt.host.doc.atoms.find(key) else { return }

@@ -121,4 +121,10 @@ test "a scrollbar's room adds to the width a box takes from its contents" {
     let t = run(d,st,mut db,Map.new(),Options { viewport:base.Size { w:300.0,h:120.0 } })
     assert rect(t,box.ix).w == 54.0
     assert rect(t,child.ix).w == 30.0
+    // A stable gutter's room doesn't widen the box.
+    e.set_sheets([])
+    d.set_attr(box,base.atom.STYLE,"display:inline-block;overflow:auto;scrollbar-gutter:stable;padding:5px;border:2px solid")
+    let again = e.style_all(mut d)
+    let stable = run(d,again,mut db,Map.new(),Options { viewport:base.Size { w:300.0,h:120.0 } })
+    assert rect(stable,box.ix).w == 44.0
 }

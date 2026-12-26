@@ -44,6 +44,7 @@ priv fn take_profile(mut c: Cdp, mut p: web.Page, who: net.Identity) {
     c.config.user_agent = who.user_agent.clone()
     p.host.keep_identities(who.profile, who.user_agent)
     p.host.tools.identify(who.profile, c.agent())
+    p.host.adopt_features()
     p.host.io.set_profile(who.profile, who.user_agent)
     send_headers(c, p)
     if changed {

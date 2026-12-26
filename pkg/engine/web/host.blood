@@ -50,6 +50,8 @@ pub struct PageOptions {
     pub gamut: u8 = 0
     /// The screen for `device-width`; without one it is the viewport.
     pub screen: base.Size = base.Size { w: 0.0, h: 0.0 }
+    /// Set with a Chrome profile (desktop.blood): the media feature `device-posture`.
+    pub posture: bool = false
     /// Laid out as on a phone: the screen is as large as the window then, whatever the layout's width.
     pub phone: bool = false
     /// Opt in only for a known RGB stripe output. Default screenshots are grayscale.
@@ -519,7 +521,7 @@ priv fn empty_tree(size: base.Size) -> layout.Tree {
 
 pub fn media_of(o: PageOptions, size: base.Size) -> css.Media {
     let screen = if o.phone && o.screen.w <= 0.0 { base.Size { w: o.width, h: o.height } } else { o.screen }
-    css.Media { device_width: screen.w, device_height: screen.h, standalone:o.standalone, scripting: o.scripts, width: size.w, height: size.h, resolution: o.scale, hover: o.pointing is .Mouse, pointer_none: o.pointing is .None, dark: o.dark, reduced_motion: o.reduced_motion, contrast: o.more_contrast, forced_colors: o.forced_colors, reduced_transparency: o.less_transparency, reduced_data: o.less_data, gamut: o.gamut, print: o.print }
+    css.Media { device_width: screen.w, device_height: screen.h, standalone:o.standalone, scripting: o.scripts, posture: o.posture, width: size.w, height: size.h, resolution: o.scale, hover: o.pointing is .Mouse, pointer_none: o.pointing is .None, dark: o.dark, reduced_motion: o.reduced_motion, contrast: o.more_contrast, forced_colors: o.forced_colors, reduced_transparency: o.less_transparency, reduced_data: o.less_data, gamut: o.gamut, print: o.print }
 }
 
 /// Make document `ix` the current one. Cheap: two structs trade places.

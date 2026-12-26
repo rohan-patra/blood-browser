@@ -310,6 +310,16 @@ priv fn look(mut rt: js.Runtime, o: Handle, i: u64, stamp: f64, framed: bool, wi
     rt.host.slots.intersection_observer.at[o.ix].queue.push(v)
 }
 
+priv fn rect_from(mut rt: js.Runtime, r: DOMRectInit) -> js.Value {
+    let h = DOMRectReadOnly_new(mut rt, r.x, r.y, r.width, r.height)
+    wrap_dom_rect_read_only(mut rt, h)
+}
+pub fn IntersectionObserverEntry_new(mut rt: js.Runtime, init: IntersectionObserverEntryInit) -> Handle {
+    let root_bounds = if init.root_bounds is .Some(r) { rect_from(mut rt, r) } else { js.NULL }
+    let rect = rect_from(mut rt, init.bounding_client_rect)
+    let shared = rect_from(mut rt, init.intersection_rect)
+    add_intersection_observer_entry(mut rt, IntersectionObserverEntry { time: init.time, root_bounds, rect, shared, inside: init.is_intersecting, visible: init.is_visible, ratio: init.intersection_ratio, target: init.target })
+}
 priv fn seen(rt: js.Runtime, this: Handle) -> view IntersectionObserverEntry { rt.host.slots.intersection_observer_entry.at[this.ix] }
 priv fn rect_handle(rt: js.Runtime, v: js.Value) -> Handle { if v.is_object() { Handle { ix: unwrap(rt, v).ix } } else { NO_HANDLE } }
 pub fn IntersectionObserverEntry_time(rt: js.Runtime, this: Handle) -> f64 { seen(rt, this).time }

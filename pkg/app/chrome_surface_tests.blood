@@ -47,12 +47,32 @@ test "with a Chrome profile the names Chrome lacks are absent" {
     }
 }
 
-test "without a profile the engine keeps its own names" {
+/// What a Chrome profile changes or takes away, asked without one.
+priv const PLAIN_PROBE: str = r##"(() => {
+    const t = f => { try { return String(f()) } catch (e) { return e.name } }
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('@font-face { font-family: x }')
+    const face = sheet.cssRules[0]
+    face.style = 'font-family: y'
+    document.body.setAttribute('ongamepadconnected', '1')
+    const rect = {}
+    return ['ShadowRealm' in window, 'SharedArrayBuffer' in window, 'StyleMedia' in window,
+        t(() => new ProcessingInstruction('x', 'y').target),
+        t(() => new IntersectionObserverEntry({ time: 1, rootBounds: null, boundingClientRect: rect, intersectionRect: rect,
+            isIntersecting: true, isVisible: true, intersectionRatio: 1, target: document.body }).time),
+        t(() => NodeFilter.prototype.SHOW_ALL), t(() => typeof SVGClipPathElement.prototype.getCTM), face.style.cssText,
+        matchMedia('(device-posture)').matches, matchMedia('(device-posture: continuous)').matches,
+        typeof DevicePosture, 'devicePosture' in navigator, ElementInternals.prototype.setValidity.length,
+        FontFaceSet.prototype.keys === FontFaceSet.prototype.values, Object.getOwnPropertyNames(TextEncoder.prototype)[0],
+        Object.hasOwn(HTMLBodyElement.prototype, 'onload'), 'ongamepadconnected' in window, typeof document.body.ongamepadconnected]
+})()"##
+
+test "without a profile the engine keeps its own surface" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let o = render(Job { what:.Evaluate, source:"['ShadowRealm' in window, 'SharedArrayBuffer' in window, 'StyleMedia' in window]",
-            url:"https://surface.test/", html:.Some("<body></body>") })
+        let o = render(Job { what:.Evaluate, source:PLAIN_PROBE, url:"https://surface.test/", html:.Some("<body></body>") })
         assert o.ok()
-        assert std.text.from_utf8(o.body)? == "[true,true,true]"
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"[true,true,true,"x","1","4294967295","function","font-family: y;",false,false,"undefined",false,0,true,"constructor",false,false,"undefined"]"##
     }
 }
 
@@ -99,7 +119,7 @@ test "with a Chrome profile style objects name the descriptors of at-rules" {
 
 /// Where a page is told its window and screen are.
 priv const SCREEN_PROBE: str = r##"[innerWidth, innerHeight, outerWidth, outerHeight, screen.width, screen.height,
-    screen.availWidth, screen.availHeight, navigator.devicePosture.type,
+    screen.availWidth, screen.availHeight, navigator.devicePosture?.type ?? '',
     matchMedia('(device-width: 1920px)').matches, matchMedia('(device-posture: continuous)').matches,
     matchMedia('(device-posture)').matches, matchMedia('(device-posture: folded)').matches]"##
 
@@ -113,7 +133,7 @@ fn screen_answer(profile: str) -> str needs { std.sys.Host, std.tasks.Tasks } {
 test "with a Chrome profile the window has a frame and the screen holds it" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         assert screen_answer("chrome") == "[1280,720,1280,807,1920,1080,1920,1080,\"continuous\",true,true,true,false]"
-        assert screen_answer("") == "[1280,720,1280,720,1280,720,1280,720,\"continuous\",false,true,true,false]"
+        assert screen_answer("") == "[1280,720,1280,720,1280,720,1280,720,\"\",false,false,false,false]"
     }
 }
 
@@ -131,6 +151,8 @@ priv const SHAPE_PROBE: str = r##"(() => {
         names(chrome).join(), chrome.loadTimes.name, Object.getOwnPropertyDescriptor(window, 'chrome').configurable,
         Object.keys(Error).join(), names(HTMLBodyElement.prototype).filter(n => n.startsWith('on')).join(),
         t(() => { document.body.onblur = () => 1; return window.onblur === document.body.onblur }),
+        names(SVGClipPathElement.prototype).join(),
+        t(() => { const s = new CSSStyleSheet(); s.replaceSync('@font-face { font-family: x }'); s.cssRules[0].style = 'font-family: y'; return s.cssRules[0].style.fontFamily }),
     ]
 })()"##
 
@@ -142,7 +164,7 @@ test "with a Chrome profile interfaces list their members in Chrome's order" {
         assert o.ok()
         // As retail Chrome 159 answers the same probe.
         let got = std.text.from_utf8(o.body) ?? ""
-        assert got == r##"["x,y,width,height,constructor","length,name,prototype,fromRect","length,clear,getItem,key,removeItem,setItem,constructor","selectorText,style,styleMap,cssRules,deleteRule,insertRule,constructor",true,1,"TypeError","TypeError",false,"TypeError",false,"keys","loadTimes,csi,app","",true,"stackTraceLimit","onblur,onerror,onfocus,onload,onresize,onscroll,onafterprint,onbeforeprint,onbeforeunload,onhashchange,onlanguagechange,onmessage,onmessageerror,onoffline,ononline,onpagehide,onpageshow,onpopstate,onrejectionhandled,onstorage,onunhandledrejection,onunload,ongamepadconnected,ongamepaddisconnected","true"]"##
+        assert got == r##"["x,y,width,height,constructor","length,name,prototype,fromRect","length,clear,getItem,key,removeItem,setItem,constructor","selectorText,style,styleMap,cssRules,deleteRule,insertRule,constructor",true,1,"TypeError","TypeError",false,"TypeError",false,"keys","loadTimes,csi,app","",true,"stackTraceLimit","onblur,onerror,onfocus,onload,onresize,onscroll,onafterprint,onbeforeprint,onbeforeunload,onhashchange,onlanguagechange,onmessage,onmessageerror,onoffline,ononline,onpagehide,onpageshow,onpopstate,onrejectionhandled,onstorage,onunhandledrejection,onunload,ongamepadconnected,ongamepaddisconnected","true","clipPathUnits,transform,constructor","x"]"##
     }
 }
 

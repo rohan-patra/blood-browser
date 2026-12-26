@@ -80,21 +80,26 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     rt.set_tag(p, IFACES[cls].name)
     let id = IFACES[cls].ctor
     let c = p
-    // `NodeFilter` is a callback interface: its constants, and no prototype.
-    let plain = cls == web.CLS_NODE_FILTER
+    // Chrome's `NodeFilter` is a callback interface: its constants, and no prototype.
+    let plain = cls == web.CLS_NODE_FILTER && rt.host.tools.browser
+    // Chrome names `constructor` last.
+    let late = rt.host.tools.browser && !plain && flags & NAMESPACE == 0
     if plain {
         c = rt.new_ctor(rt.host.bindings.modules[id >> 16], id & 65535, IFACES[cls].name, 0, js.UNDEFINED)
     } else if flags & NAMESPACE == 0 {
-        c = rt.new_late_ctor(rt.host.bindings.modules[id >> 16], id & 65535, IFACES[cls].name, IFACES[cls].ctor_len, p)
+        let (id, len) = chrome_ctor(rt.host, cls)
+        let m = rt.host.bindings.modules[id >> 16]
+        c = if late { rt.new_late_ctor(m, id & 65535, IFACES[cls].name, len, p) } else { rt.new_ctor(m, id & 65535, IFACES[cls].name, len, p) }
         if parent != 0 { rt.change_proto(c.ix(), rt.host.bindings.ctor[parent].ix()) }
     }
     rt.host.bindings.proto[cls] = p
     rt.host.bindings.ctor[cls] = c
     let _ = rt.root(c)
     web.bind.members(mut rt, cls, p, c, false)
+    chrome_borrowed_members(mut rt, cls, p)
     chrome_style_float(mut rt, cls, p, c)
     chrome_nesting_members(mut rt, cls, p, c)
-    if flags & NAMESPACE == 0 && !plain { rt.name_ctor(p, c) }
+    if late { rt.name_ctor(p, c) }
     p
 }
 
@@ -211,6 +216,23 @@ priv fn accessor_native(mut rt: js.Runtime, id: u32, name: str, len: u32, fixed:
     f
 }
 
+/// The attribute `name` of interface `cls` defined again on `p`, with functions of its own.
+pub fn borrow_attribute(mut rt: js.Runtime, cls: u16, p: js.Value, name: str) {
+    for i in web.IFACES[cls].from..web.IFACES[cls].to {
+        let d = web.member_at(web.IFACES[cls].area, i)
+        if d.kind != 1 || d.name != name { continue }
+        let get = accessor_native(mut rt, d.get, d.name, 0, false)
+        let set = accessor_native(mut rt, d.set, d.name, 1, false)
+        let key = rt.key(d.name)
+        let _ = rt.ordinary_define(p.ix(), key, js.Desc.accessor(get, set, js.ENUMERABLE | js.CONFIGURABLE))
+    }
+}
+
+/// An argument Chrome insists on and the standard doesn't.
+pub fn chrome_need(mut rt: js.Runtime, a: js.Args, n: u32, what: str) fails { js.Throw } {
+    if rt.host.tools.browser { need(mut rt, a, n, what)? }
+}
+
 pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool) {
     let global = web.IFACES[cls].flags & web.GLOBAL != 0
     // Indexed getters imply @@iterator even without an explicit iterable<>
@@ -221,7 +243,7 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
     let unscopables = js.UNDEFINED
     let insecure: Option<bool> = .None
     for i in web.IFACES[cls].from..web.IFACES[cls].to {
-        let d = web.member_at(web.IFACES[cls].area, i)
+        let d = if rt.host.tools.browser { web.chrome_member_at(web.IFACES[cls].area, i) } else { web.member_at(web.IFACES[cls].area, i) }
         // TouchEvent is constructible on desktop, but the touch-handler
         // attributes themselves are a capability signal for touch screens.
         if !rt.host.tools.touch && d.name.starts_with("ontouch") { continue }
@@ -274,14 +296,14 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
             let get = if projection != 0 {
                 rt.node_getter(rt.host.bindings.modules[d.get >> 16], d.get & 65535, "get ${d.name}", projection)
             } else { accessor_native(mut rt, d.get, d.name, 0, fixed) }
-            let set = accessor_native(mut rt, d.set, d.name, 1, fixed)
+            let set = accessor_native(mut rt, web.chrome_setter(rt.host, cls, d.name, d.set), d.name, 1, fixed)
             let _ = rt.ordinary_define(dest.ix(), key, js.Desc.accessor(get, set, flags))
         } else {
-            let f = native(mut rt, d.get, d.name, d.len)
-            // A setlike's `keys` answers as `values` does, under its own name.
+            let f = native(mut rt, d.get, d.name, web.chrome_length(rt.host, cls, d.name, d.len))
+            // A setlike's `keys` answers as `values` does; in Chrome, under its own name.
             if d.get >> 16 == 3 && d.name == "values" && d.flags & 4 != 0 {
                 let keys = rt.key("keys")
-                let listed = native(mut rt, d.get, "keys", d.len)
+                let listed = if rt.host.tools.browser { native(mut rt, d.get, "keys", d.len) } else { f }
                 rt.define(dest, keys, listed)
             }
             rt.define_flags(dest, key, f, if fixed { flags } else { js.PLAIN })
