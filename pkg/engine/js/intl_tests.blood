@@ -166,3 +166,9 @@ test "Intl.DateTimeFormat checks Temporal endpoint types after coercing ordinary
     verify_script("try{Intl.DateTimeFormat().format(new Temporal.PlainMonthDay(3,4))}catch(e){e.name}","RangeError")?
     verify_script("let a=new Temporal.PlainDate(2025,2,3);Intl.DateTimeFormat('en',{timeZone:'-07:00'}).formatRangeToParts(a,a)[0].source","shared")?
 }
+
+/// Answers of Chrome 159. The built-in histories end with 2040.
+test "Intl keeps changing the clocks after its built-in history ends" {
+    let f = "(z,y,m)=>Intl.DateTimeFormat('en-GB',{timeZone:z,hour:'2-digit',minute:'2-digit'}).format(Date.UTC(y,m,15,12))"
+    verify_script("let f=$f; ['America/New_York','Europe/Dublin','Australia/Lord_Howe'].map(z=>f(z,2050,0)+' '+f(z,2100,6)).join()","07:00 08:00,12:00 13:00,23:00 22:30")?
+}

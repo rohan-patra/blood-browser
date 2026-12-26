@@ -123,6 +123,11 @@ priv fn ic_offset(zone: i64, ms: i64) -> i64 {
         if minute*60000 > ms { break }
         value = ic_tz_field(s,mut i,offsets)
     }
+    // The history ends with 2040; a zone that still changed its clocks then goes on doing so.
+    if ms >= 2240611200000 {
+        let rule = ic_rule((zone-2000).to_u64())
+        if rule != "" { return js.date.rule_minutes(rule,ms/1000) ?? value }
+    }
     value
 }
 
