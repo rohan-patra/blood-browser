@@ -57,6 +57,10 @@ What a request, session or context asks for wins over the server's default.
   `productSub`, `oscpu` and `buildID` (Firefox only), `userAgentData` (Chrome
   and Brave only) and `window.chrome` (Chrome and Brave). The same in frames
   and workers.
+- **PDF viewer:** the desktop profiles report one, as the HTML standard
+  describes it: `navigator.pdfViewerEnabled`, five `plugins` and two
+  `mimeTypes`. No PDF is shown, so a page that embeds one instead of linking
+  it shows nothing. `safari_ios` and no profile report no viewer.
 
 TLS, HTTP/2 and the names come from
 [tls-client](https://github.com/bogdanfinn/tls-client) (see

@@ -37,6 +37,9 @@ pub fn Tools.hints(t: Tools) -> std.json.Value {
 priv fn chromium(h: Host) -> bool { h.tools.browser == .Some(.Chrome) || h.tools.browser == .Some(.Brave) }
 priv fn firefox(h: Host) -> bool { h.tools.browser == .Some(.Firefox) }
 
+/// Whether pages are told of a PDF viewer: every desktop browser we can look like has one.
+pub fn pdf_viewer(h: Host) -> bool { h.tools.browser.is_some() && h.tools.browser != .Some(.SafariIos) }
+
 /// Whether the chosen browser lacks this member or interface. Scripts tell browsers apart by what
 /// exists, so it must be absent, not merely empty. Without a profile nothing changes.
 pub fn foreign(h: Host, name: str) -> bool {

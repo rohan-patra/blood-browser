@@ -67,3 +67,16 @@ test "without a profile pages see our own browser, and a user agent wins over a 
         assert j_at(mine, "brands").encode() == "[]"
     }
 }
+
+/// A frame has its own heap, so its viewer objects are made there.
+test "frames have the profile's PDF viewer too" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let probe = "(() => { const w = document.body.appendChild(document.createElement('iframe')).contentWindow; return [navigator, w.navigator].map(n => [n.pdfViewerEnabled, n.plugins.length, n.mimeTypes['application/pdf']?.enabledPlugin.name ?? null]) })()"
+        for (name, one) in [("chrome_154", r#"[true,5,"PDF Viewer"]"#), ("", "[false,0,null]")] {
+            let o = render(Job { what:.Evaluate, source:probe.clone(), profile:base.own(name), url:"https://pdf.test/", html:.Some("<body></body>") })
+            assert o.ok()
+            let got = std.text.from_utf8(o.body) ?? ""
+            assert got == "[${one},${one}]"
+        }
+    }
+}
