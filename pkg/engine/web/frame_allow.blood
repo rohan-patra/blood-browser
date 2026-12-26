@@ -88,12 +88,10 @@ priv fn frame_inherits(h: Host, doc: u32, above: net.Hints, origin: str, allowed
     (allowed & ~ruled) | (matched & ruled)
 }
 
-/// For the navigation of the frame holding `doc` to `url`: `hints` are the embedder's.
-priv fn frame_navigation_hints(h: Host, doc: u32, mut hints: net.Hints, url: str) {
-    let origin = url_origin(url)
-    let (declared, matched) = frame_allow(h, doc, origin)
-    if declared == 0 { return }
-    let header = hints.allowed(declared_hints(hints) & declared, origin)
-    hints.disabled |= declared & ~matched & ~header
-    if matched != 0 { hints.delegated.push((matched, move origin)) }
+/// For the navigation of the frame holding `doc`: `hints` are the embedder's. Every address the
+/// navigation goes through, redirects too, is judged by its own origin.
+priv fn frame_navigation_hints(h: Host, doc: u32, mut hints: net.Hints) {
+    let v: view View = frame_view(h, doc)
+    hints.framed = v.allow.declared
+    hints.framed_to = v.allow.to.clone()
 }

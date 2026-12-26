@@ -115,7 +115,7 @@ priv fn Host.stamp_shown_hints(mut h: Host, mut req: net.Request) {
     // A frame's navigation goes by the document around it.
     let doc = if req.dest is .Frame && h.view.parent != NO_SLOT { h.view.parent } else { h.at }
     let hints = hint_policy_of(h, doc)
-    if req.dest == .Frame && doc != h.at { frame_navigation_hints(h, h.at, mut hints, req.url) }
+    if req.dest == .Frame && doc != h.at { frame_navigation_hints(h, h.at, mut hints) }
     hints.enabled = frame_view(h, top).hints.asked
     for d in frame_view(h, top).hints.delegated { hints.enabled |= d.0 }
     if req.dest != .Frame { hints.enabled |= frame_view(h, doc).hints.meta }

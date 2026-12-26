@@ -264,3 +264,22 @@ test "a frame's allow holds from its navigation to the next one" {
         assert got == ["/after?loose false", "/after?tight true", "/after?deep-tight true", "/after?deep-loose false", "/kid?again true", "/kid?again-tight false"]
     }
 }
+
+test "every address a frame's navigation is redirected to is judged by its own origin" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (_, seen) = hints_run("chrome", "", ["{a}/redirects"])
+        let got: Vec<str> = []
+        for tag in ["star", "first", "last", "both", "src", "bare"] {
+            for path in ["/land?$tag", "/own?$tag"] {
+                for head in seen {
+                    if head.starts_with("GET $path ") { got.push("$path ${hints_field(head, "sec-ch-ua-arch") != "-"}"); break }
+                }
+            }
+        }
+        // As retail Chrome 159 sends them.
+        assert got == [
+            "/land?star true", "/own?star true", "/land?first false", "/own?first false", "/land?last true", "/own?last true",
+            "/land?both true", "/own?both true", "/land?src false", "/own?src false", "/land?bare false", "/own?bare false",
+        ]
+    }
+}
