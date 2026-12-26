@@ -345,8 +345,14 @@ pub fn StorageManager_estimate(mut rt: js.Runtime) -> js.Value {
     let profile = rt.host.state_profile()
     for area in rt.host.platform.areas { if area.origin == origin && !area.session && area.profile == profile { used = area.data.bytes } }
     win_put(mut rt, o, "usage", js.Value.uint(used))
-    win_put(mut rt, o, "quota", js.Value.uint(STORAGE_BYTES))
+    win_put(mut rt, o, "quota", js.Value.uint(shown_quota(rt, used)))
     o
+}
+
+/// The quota a page is told. Chrome's is the usage plus 10 GiB, or plus the disk if that is smaller; the
+/// presented machine's isn't. What can really be kept is still `STORAGE_BYTES`.
+priv fn shown_quota(rt: js.Runtime, used: u64) -> u64 {
+    if rt.host.tools.browser { used + 10 * 1024 * 1024 * 1024 } else { STORAGE_BYTES }
 }
 
 /// Validate web protocol handlers without registering anything on the OS.

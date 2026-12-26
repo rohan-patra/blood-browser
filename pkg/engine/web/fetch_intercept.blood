@@ -35,6 +35,7 @@ priv fn service_request(mut h:Host, reg:u32, move req:net.Request) -> net.ReqId 
 /// new document is installed, not while the old origin is still running.
 pub fn Host.start_control_navigation(mut h:Host,move req:net.Request) -> net.ReqId {
     h.stamp_hints(mut req)
+    h.stamp_security(mut req)
     let reg = service_route(mut h,req)
     if reg == NO_SLOT { return h.io.start(move req) }
     service_begin(mut h,reg,move req,true)
@@ -110,8 +111,8 @@ priv fn service_fetch_event(mut rt:js.Runtime, reg:u32, id:u64) fails { js.Throw
         let s = bytes_stream(mut rt,req.body.clone())?
         wrap_readable_stream(mut rt,s)
     }
-    let passed: Option<(net.Dest,net.Hints)> = if req.hints is .Some(hints) { .Some((req.dest,hints.clone())) } else { .None }
-    let r = add_request(mut rt,Request {url:strip_fragment(req.url),method:req.method.clone(),referrer:req.referrer.clone(),body,headers,mode,credentials,signal,destination,passed})
+    let passed: Option<(net.Dest,net.Hints,bool)> = if req.hints is .Some(hints) { .Some((req.dest,hints.clone(),req.from_css)) } else { .None }
+    let r = add_request(mut rt,Request {url:strip_fragment(req.url),method:req.method.clone(),referrer:req.referrer.clone(),body,headers,mode,credentials,signal,destination,passed,priority:req.priority})
     let v = wrap_request(mut rt,r)
     let h = new_event(mut rt,CLS_FETCH_EVENT,"fetch",EventInit {cancelable:true})
     event_field(mut rt,h,"pending",js.Value.int(1))

@@ -2,7 +2,7 @@
 /// response or in a `<meta>`, and documents without an address of their own have their creator's. A
 /// client can turn them off for the pages it opens. `frame_policy.blood` has `frame-ancestors`, and
 /// how an expression covers an origin, and `csp_trusted.blood` Trusted Types. Reports aren't sent anywhere;
-/// `upgrade-insecure-requests` does nothing.
+/// `upgrade-insecure-requests` is acted on by `netio/exchange.blood`.
 namespace web
 
 pub struct CspRule { name: str, sources: Vec<str> }
@@ -147,6 +147,8 @@ priv fn csp_strict(r: CspRule, name: str) -> bool { name.starts_with("script-src
 priv fn csp_url(mut h: Host, name: str, url: str, node: base.NodeId, parser: bool, quiet: bool) -> bool {
     if h.view.csp.is_empty() { return true }
     let u = std.url.parse(url) catch { std.Malformed { .. } => return true }
+    // The policy is asked about the address that will be asked for.
+    if u.scheme == "http" && upgrades(h.view.csp) && !net.is_trustworthy(u) && (try std.url.parse(net.https_address(u.clone()))) is .Ok(next) { u = next.clone() }
     let own = origin_parts(if h.view.opaque_origin { fetch_origin(h.doc.url) } else { frame_origin(h, h.at) }) ?? OriginParts {}
     let nonce = if name is "script-src-elem" | "style-src-elem" { csp_nonce(h, node) } else { "" }
     // A policy that lists every hash of the element's `integrity` allows the file, which is checked when it comes.
@@ -323,4 +325,32 @@ priv fn csp_style_attribute(mut h: Host, n: base.NodeId) {
     let text = base.own(attr_or_empty(h.doc, n, base.atom.STYLE))
     // Nor a page that the browser makes around a text, a picture or a feed: the server's policy is about its own markup.
     if text == "" || h.view.self_made || csp_inline(mut h, "style-src-attr", n, text) { let _ = h.doc.unstyled.remove(n.ix) } else { let _ = h.doc.unstyled.insert(n.ix) }
+}
+
+// -- What the asking document, and those around it, say about plain http ------------------------
+
+/// The document `doc` takes this from: who made a worker, the page around a frame, who made a blank page.
+priv fn security_parent(h: Host, doc: u32) -> u32 {
+    if h.platform.workers.find_index({ w => w.doc == doc }) is .Some(i) { return h.platform.workers[i].owner }
+    let v = frame_view(h, doc)
+    if v.parent != NO_SLOT { return v.parent }
+    let url: view str = frame_tree(h, doc).url
+    if url.is_empty() || url.starts_with("about:") || url.starts_with("blob:") || url.starts_with("data:") { v.creator } else { NO_SLOT }
+}
+
+pub fn Host.stamp_security(h: Host, mut req: net.Request) {
+    if req.dest is .Document || !h.tools.browser { return }
+    req.from_worker = h.is_worker(h.at)
+    // A frame's navigation is judged by the pages around the frame.
+    let at = if req.dest is .Frame { frame_view(h, h.at).parent } else { h.at }
+    for _i in 0..MAX_FRAME_DEPTH + 20 {
+        if at == NO_SLOT { break }
+        if net.secure_client(frame_tree(h, at).url) { req.secure_page = true }
+        if upgrades(frame_view(h, at).csp) { req.upgrade_insecure = true }
+        at = security_parent(h, at)
+    }
+}
+
+priv fn upgrades(policies: Vec<CspPolicy>) -> bool {
+    policies.any({ p => !p.report && p.rules.any({ r => r.name == "upgrade-insecure-requests" }) })
 }

@@ -170,16 +170,14 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
         let r = request_referer(i.req,p,i.url)
         if !r.is_empty() { mine.push(net.Header { name: "referer", value: move r }) }
     }
-    // Brotli and Zstandard only over TLS, where no old middlebox can mangle them, and not for a
-    // stream a script reads: they are decoded at the end.
-    let live = i.req.stream && (was == .Fetch || was == .Xhr)
+    // Brotli and Zstandard only over TLS, where no old middlebox can mangle them. Without a
+    // browser to be like, a stream a script reads asks for gzip, the one decoded most cheaply.
+    let live = !who.named && i.req.stream && (was == .Fetch || was == .Xhr)
     let ranged = i.req.headers.any({ h => std.text.eq_ignore_ascii_case(h.name,"range") })
     mine.push(net.Header { name: "accept-encoding", value: if ranged { "identity" } else if secure && !live { who.encodings() } else if live { "gzip" } else { "gzip, deflate" } })
     if !i.config.accept_language.is_empty() { mine.push(net.Header { name: "accept-language", value: net.own(i.config.accept_language) }) }
     if !i.cookie.is_empty() { mine.push(net.Header { name: "cookie", value: net.own(i.cookie) }) }
-    let p = who.priority(was, i.h2)
-    // Passed on, it keeps its urgency, and is read in pieces like all a worker fetches.
-    if i.req.passed.is_some() && !p.is_empty() && !p.ends_with("i") { p = "$p, i" }
+    let p = who.priority(i.req, i.h2)
     if !p.is_empty() { mine.push(net.Header { name: "priority", value: p }) }
     for m in move mine {
         let over: Option<net.Header> = .None

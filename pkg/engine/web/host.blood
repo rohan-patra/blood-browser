@@ -226,6 +226,8 @@ pub struct View {
     pub no_popups: bool = false
     pub free_popups: bool = false
     pub retired: bool = false
+    /// The request for its icon, cancelled when it goes.
+    pub icon: Option<net.ReqId> = .None
     pub redirects: u32 = 0
     pub depth: u32 = 0
     /// Client hints: client_hints.blood.
@@ -458,6 +460,8 @@ pub linear struct Host {
     pub image_ix: Map<str, u32>
     /// The pictures asked for now are those of style sheets.
     pub css_pictures: bool = false
+    /// The picture now asked for was named by `srcset` or `<picture>`.
+    priv image_set: bool = false
     pub pictures: paint.Images
     pub paint_cache: paint.Cache
     pub db: fonts.FontDb

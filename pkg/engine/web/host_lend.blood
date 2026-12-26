@@ -39,6 +39,7 @@ priv fn lend_host(mut a: Host, mut b: Host) {
     std.mem.swap(mut a.images, mut b.images)
     std.mem.swap(mut a.image_ix, mut b.image_ix)
     std.mem.swap(mut a.css_pictures, mut b.css_pictures)
+    std.mem.swap(mut a.image_set, mut b.image_set)
     std.mem.swap(mut a.pictures, mut b.pictures)
     std.mem.swap(mut a.paint_cache, mut b.paint_cache)
     std.mem.swap(mut a.db, mut b.db)

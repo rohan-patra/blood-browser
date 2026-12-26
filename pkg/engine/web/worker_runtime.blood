@@ -15,6 +15,8 @@ priv struct WorkerInfo {
     owner: u32
     /// The documents that connected to a shared worker. It ends with the last of them.
     clients: Vec<u32> = []
+    /// The window tools are told it is in.
+    home: u32 = NO_SLOT
     endpoint: u32
     url: str
     origin: str
@@ -70,12 +72,13 @@ priv fn post_worker(mut h: Host, doc: u32, move mail: WorkerMail) {
 
 priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, module: bool, credentials: RequestCredentials, extended: bool, endpoint: u32) -> u32 fails { js.Throw } {
     if !rt.host.o.scripts { fail win_error(mut rt, "InvalidStateError", "Workers need a page event loop") }
-    let .Some(script) = rt.host.resolve(url) else { fail win_error(mut rt, "SyntaxError", "Invalid worker URL") }
+    let .Some(script) = rt.host.resolve(url) else { fail win_error(mut rt, "SyntaxError", "'$url' is not a valid URL.") }
     let origin = WindowOrWorkerGlobalScope_origin(rt)
     let blob_key = if script.starts_with("blob:") { strip_fragment(script) } else { "" }
     let own = !blob_key.is_empty() && rt.host.network.objects.contains(blob_key) && blob_access(rt.host,blob_key)
+    // Another origin's script is refused at once; what only the answer shows (a redirect, a 404) is an event.
     if !own && !script.starts_with("data:") && (fetch_origin(script) != origin || origin == "null") {
-        return NO_SLOT
+        fail win_error(mut rt, "SecurityError", "Script at '$script' cannot be accessed from origin '$origin'.")
     }
     // Windows of two profiles never have a worker in common.
     let profile = rt.host.state_profile()
@@ -229,13 +232,16 @@ pub fn Host.running_workers(h: Host) -> Vec<WorkerView> {
     }
     out
 }
-/// The window whose documents made it, through other workers or not.
-pub fn Host.worker_window(h: Host, ix: u32) -> u32 {
+/// The window whose documents made it, through other workers or not; and from then on that one, while it is
+/// open. Who owns a shared or service worker changes, and Chrome keeps one target for its life.
+pub fn Host.worker_window(mut h: Host, ix: u32) -> u32 {
+    if h.window_doc(h.platform.workers[ix].home) != NO_SLOT { return h.platform.workers[ix].home }
     let owner = h.platform.workers[ix].owner
     for _i in 0..h.platform.workers.len() {
         if h.platform.workers.find_index({ w => w.doc == owner }) is .Some(j) { owner = h.platform.workers[j].owner } else { break }
     }
-    h.window_of(owner)
+    h.platform.workers[ix].home = h.window_of(owner)
+    h.platform.workers[ix].home
 }
 /// Whether document `doc` is a worker's.
 pub fn Host.is_worker(h: Host, doc: u32) -> bool { h.platform.workers.any({ w => w.doc == doc }) }

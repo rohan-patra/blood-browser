@@ -9,7 +9,7 @@ priv const CHROME_RUNNING_STATE: u32 = 3
 priv const CHROME_CSI: u32 = 4
 priv const CHROME_LOAD_TIMES: u32 = 5
 
-priv fn install_chrome(mut rt: js.Runtime) {
+fn install_chrome(mut rt: js.Runtime) {
     let m = rt.add_mod(js.NativeMod { f: chrome_call })
     let chrome = rt.new_object()
     let app = rt.new_object()
@@ -26,8 +26,15 @@ priv fn install_chrome(mut rt: js.Runtime) {
         win_put(mut rt, chrome, f.0, call)
     }
     win_put(mut rt, chrome, "app", app)
-    let key = rt.key("chrome")
     let g = rt.global()
+    // Chrome lists these two right before `chrome`.
+    for name in ["Temporal", "WebAssembly"] {
+        let key = rt.key(name)
+        let .Ok(.Some(d)) = try rt.get_own(g.ix(), key) else { continue }
+        let .Ok(_) = try rt.delete_own(g.ix(), key) else { continue }
+        let _ = rt.ordinary_define(g.ix(), key, d)
+    }
+    let key = rt.key("chrome")
     rt.define_flags(g, key, chrome, js.ENUMERABLE | js.WRITABLE | js.CONFIGURABLE)
 }
 
