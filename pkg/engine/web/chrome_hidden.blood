@@ -1,0 +1,209 @@
+/// What we have and retail Chrome doesn't. Pages ask what exists before they ask what it does, so
+/// with a Chrome profile these names are absent. Measured on Chrome 159 on Linux.
+namespace web
+
+priv const CHROME_ON_MAC: bool = std.os.target() is .MacOs
+
+/// Whether this whole interface is absent: what Chrome lacks under a Chrome profile, and without one
+/// what is only there to be Chrome.
+pub fn chrome_hides(h: Host, name: str) -> bool {
+    if !h.tools.browser { return name == "DevicePosture" }
+    let scope = h.platform.realm.worker_cls
+    match name {
+        "CSSStyleProperties" | "CSSColorValue" | "CSSRGB" | "CSSHSL" | "CSSHWB" | "CSSLab" | "CSSLCH" |
+        "CSSOKLab" | "CSSOKLCH" | "StyleMedia" => true
+        "CSS" | "CSSTransformValue" | "CSSTransformComponent" | "CSSMatrixComponent" | "CSSPerspective" |
+        "CSSRotate" | "CSSScale" | "CSSSkew" | "CSSTranslate" | "CSSVariableReferenceValue" |
+        "StylePropertyMapReadOnly" | "FontFaceSetLoadEvent" => scope != 0
+        "Client" | "Clients" | "ExtendableEvent" | "ExtendableMessageEvent" | "FetchEvent" | "ServiceWorker" |
+        "ServiceWorkerGlobalScope" => scope != 0 && scope != CLS_SERVICE_WORKER_GLOBAL_SCOPE
+        "XMLHttpRequest" | "XMLHttpRequestEventTarget" | "XMLHttpRequestUpload" | "FileReaderSync" =>
+            scope == CLS_SERVICE_WORKER_GLOBAL_SCOPE
+        "IdleDetector" | "Worker" => scope != 0 && scope != CLS_DEDICATED_WORKER_GLOBAL_SCOPE
+        _ => false
+    }
+}
+
+/// Whether this member of interface `cls` is absent, as `chrome_hides` says of interfaces.
+pub fn chrome_hides_member(h: Host, cls: u16, name: str) -> bool {
+    let at: str = IFACES[cls].name
+    if !h.tools.browser { return chrome_only_member(at, name) }
+    // `<svg>` takes none of the window's handlers that `<body>` takes.
+    if at == "SVGSVGElement" { return name.starts_with("on") }
+    if h.platform.realm.worker_cls != 0 && chrome_window_only(h, at, name) { return true }
+    match name {
+        "orientation" | "oncopy" | "oncut" | "onpaste" => at == "Window"
+        "onorientationchange" => at == "Window" || at == "HTMLBodyElement"
+        "onpagereveal" | "onpageswap" => at == "HTMLBodyElement" || at == "HTMLFrameSetElement"
+        "accessKeyLabel" | "htmlCustomElementRegistry" | "headingOffset" | "headingReset" => at == "HTMLElement"
+        "ariaOwnsElements" => at == "Element" || at == "ElementInternals"
+        "taintEnabled" => at == "Navigator"
+        // Desktop Chrome shares on Windows, macOS and ChromeOS, not on Linux.
+        "share" | "canShare" => at == "Navigator" && !CHROME_ON_MAC
+        "type" => at == "NetworkInformation" || at == "HTMLAreaElement"
+        "downlinkMax" | "ontypechange" => at == "NetworkInformation"
+        "hreflang" => at == "HTMLAreaElement"
+        "controls" => at == "HTMLImageElement"
+        "alpha" | "colorSpace" | "switch" => at == "HTMLInputElement"
+        "hspace" | "vspace" => at == "HTMLInputElement" || at == "HTMLEmbedElement"
+        "matches" => at == "CSSMediaRule" || at == "CSSSupportsRule"
+        "beginLayer" | "endLayer" => at == "CanvasRenderingContext2D" || at == "OffscreenCanvasRenderingContext2D"
+        "emHeightAscent" | "emHeightDescent" => at == "TextMetrics"
+        "presentationStyle" => at == "ClipboardItem"
+        "requestStorageAccessFor" => at == "Document"
+        "fastSeek" | "getStartDate" => at == "HTMLMediaElement"
+        "iterationComposite" => at == "KeyframeEffect"
+        "inBandMetadataTrackDispatchType" => at == "TextTrack"
+        "altitudeAngle" | "azimuthAngle" | "touchType" => at == "Touch"
+        "getModifierState" => at == "TouchEvent"
+        "region" | "lineAlign" | "positionAlign" => at == "VTTCue"
+        "onmessageerror" => at == "Worker"
+        "from" => at == "ReadableStream"
+        "orient" | "SVG_MARKER_ORIENT_AUTO_START_REVERSE" => at == "SVGMarkerElement"
+        "origin" | "protocol" | "username" | "password" | "host" | "hostname" | "port" | "pathname" | "search" |
+        "hash" => at == "SVGAElement"
+        _ => false
+    }
+}
+
+/// Members that are only there to be Chrome: without a Chrome profile the engine doesn't have them.
+priv fn chrome_only_member(at: str, name: str) -> bool {
+    match name {
+        "devicePosture" => at == "Navigator"
+        "style" => at == "CSSPageRule"
+        "system" | "symbols" | "additiveSymbols" | "negative" | "prefix" | "suffix" | "range" | "pad" | "speakAs" |
+        "fallback" => at == "CSSCounterStyleRule"
+        "ongamepadconnected" | "ongamepaddisconnected" => true
+        "onblur" | "onerror" | "onfocus" | "onload" | "onresize" | "onscroll" => at == "HTMLBodyElement" || at == "HTMLFrameSetElement"
+        _ => false
+    }
+}
+
+/// The constructor of interface `cls` and its length. Chrome's two here can't be constructed.
+pub fn chrome_ctor(h: Host, cls: u16) -> (u32, u32) {
+    if h.tools.browser && (cls == CLS_PROCESSING_INSTRUCTION || cls == CLS_INTERSECTION_OBSERVER_ENTRY) { return (0, 0) }
+    (IFACES[cls].ctor, IFACES[cls].ctor_len)
+}
+
+/// Chrome's `@font-face` rule has no `style` to assign to.
+pub fn chrome_setter(h: Host, cls: u16, name: str, set: u32) -> u32 {
+    if h.tools.browser && cls == CLS_CSS_FONT_FACE_RULE && name == "style" { 0xffffffff } else { set }
+}
+
+/// The `length` of a method, where `chrome_need` makes Chrome's longer.
+pub fn chrome_length(h: Host, cls: u16, name: str, len: u32) -> u32 {
+    if h.tools.browser && cls == CLS_ELEMENT_INTERNALS && name == "setValidity" { 1 } else { len }
+}
+
+/// What Chrome has on an interface's own prototype and we inherit: the `transform` of `<clipPath>`,
+/// which isn't a graphics element there.
+pub fn chrome_borrowed_members(mut rt: js.Runtime, cls: u16, p: js.Value) {
+    if cls != CLS_SVG_CLIP_PATH_ELEMENT || !rt.host.tools.browser { return }
+    web.bind.borrow_attribute(mut rt, CLS_SVG_GRAPHICS_ELEMENT, p, "transform")
+}
+
+/// Members of an interface workers share with windows that only a window has.
+priv fn chrome_window_only(h: Host, at: str, name: str) -> bool {
+    match name {
+        "productSub" | "vendor" | "vendorSub" | "taintEnabled" => at == "WorkerNavigator"
+        "memory" | "timing" | "navigation" | "eventCounts" | "interactionCount" => at == "Performance"
+        "toString" => at == "DOMMatrixReadOnly"
+        "setMatrixValue" => at == "DOMMatrix"
+        "parse" => at == "CSSStyleValue" || at == "CSSNumericValue"
+        "parseAll" => at == "CSSStyleValue"
+        "requestPermission" => at == "Notification" || at == "IdleDetector"
+        "persist" => at == "StorageManager"
+        "createObjectURL" | "revokeObjectURL" => at == "URL" && h.platform.realm.worker_cls == CLS_SERVICE_WORKER_GLOBAL_SCOPE
+        "onoffline" | "ononline" => at == "WorkerGlobalScope"
+        _ => false
+    }
+}
+
+/// Where the members every worker scope shares go. Chrome keeps them on
+/// `WorkerGlobalScope.prototype`; we otherwise make them the global's own.
+pub fn chrome_worker_scope(mut rt: js.Runtime) -> js.Value {
+    if !rt.host.tools.browser { return rt.global() }
+    prototype(mut rt, CLS_WORKER_GLOBAL_SCOPE)
+}
+
+/// Chrome's style objects are plain `CSSStyleDeclaration`s: there is no `CSSStyleProperties`, and
+/// `cssFloat` is on the one prototype. `p` and `c` are that interface's.
+pub fn chrome_style_float(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value) {
+    if cls != CLS_CSS_STYLE_DECLARATION || !rt.host.tools.browser { return }
+    web.bind.members(mut rt, CLS_CSS_STYLE_PROPERTIES, p, c, false)
+}
+
+/// Chrome's style rules aren't grouping rules, though nested rules live in them: `CSSStyleRule` has its
+/// own `cssRules`.
+pub fn chrome_parent(rt: js.Runtime, cls: u16) -> u16 {
+    if !rt.host.tools.browser { return web.IFACES[cls].parent }
+    if cls == CLS_CSS_STYLE_RULE { CLS_CSS_RULE }
+    else if cls == CLS_SVG_CLIP_PATH_ELEMENT { CLS_SVG_ELEMENT }
+    else { web.IFACES[cls].parent }
+}
+
+pub fn chrome_nesting_members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value) {
+    if cls != CLS_CSS_STYLE_RULE || !rt.host.tools.browser { return }
+    web.bind.members(mut rt, CLS_CSS_GROUPING_RULE, p, c, false)
+}
+
+/// What the engine itself defines and Chrome doesn't. `SharedArrayBuffer` is a global only for an
+/// isolated page; `WebAssembly.Memory` makes its buffers anyway.
+pub fn chrome_hide_intrinsics(mut rt: js.Runtime) {
+    if !rt.host.tools.browser { return }
+    let g = rt.global()
+    let _ = chrome_delete(mut rt, g, "ShadowRealm")
+    if !WindowOrWorkerGlobalScope_cross_origin_isolated() { let _ = chrome_delete(mut rt, g, "SharedArrayBuffer") }
+    for n in ["allKeyed", "allSettledKeyed"] { let _ = chrome_delete_in(mut rt, "Promise", false, n) }
+    for n in ["chunks", "windows"] { let _ = chrome_delete_in(mut rt, "Iterator", true, n) }
+    for n in ["immutable", "sliceToImmutable", "transferToImmutable"] { let _ = chrome_delete_in(mut rt, "ArrayBuffer", true, n) }
+    let _ = chrome_show_trace_limit(mut rt)
+}
+
+/// `Object.keys(Error)` names `stackTraceLimit` in Chrome.
+priv fn chrome_show_trace_limit(mut rt: js.Runtime) -> bool {
+    try {
+        let error = rt.get_str(rt.global(), "Error")?
+        let key = rt.key("stackTraceLimit")
+        let limit = rt.get(error, key) ?? js.UNDEFINED
+        if !error.is_object() || limit == js.UNDEFINED { return false }
+        if !chrome_delete(mut rt, error, "stackTraceLimit") { return false }
+        rt.define_flags(error, key, limit, js.ENUMERABLE | js.WRITABLE | js.CONFIGURABLE)
+        true
+    } catch { js.Throw { v: _ } => false }
+}
+
+/// Whether the name is gone.
+priv fn chrome_delete(mut rt: js.Runtime, o: js.Value, name: str) -> bool {
+    let key = rt.key(name)
+    try { rt.delete(o, key)? } catch { js.Throw { v: _ } => false }
+}
+
+/// Delete `name` from the global `owner`, or from its prototype.
+priv fn chrome_delete_in(mut rt: js.Runtime, owner: str, proto: bool, name: str) -> bool {
+    try {
+        let o = rt.get_str(rt.global(), owner)?
+        if proto { o = rt.get_str(o, "prototype")? }
+        o.is_object() && chrome_delete(mut rt, o, name)
+    } catch { js.Throw { v: _ } => false }
+}
+
+/// Chrome's timer functions are enumerable, the `clear` ones take no argument for certain, and a
+/// worker has them, with `structuredClone`, on `WorkerGlobalScope.prototype`.
+pub fn chrome_timers(mut rt: js.Runtime) {
+    if !rt.host.tools.browser { return }
+    let g = rt.global()
+    let to = if rt.host.platform.realm.worker_cls == 0 { g } else { chrome_worker_scope(mut rt) }
+    for name in ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "structuredClone"] {
+        let key = rt.key(name)
+        let f = rt.get(g, key) ?? js.UNDEFINED
+        if !f.is_object() { continue }
+        if name.starts_with("clear") {
+            let length = rt.key("length")
+            rt.define_flags(f, length, js.Value.uint(0), js.CONFIGURABLE)
+        }
+        // Defining over a property keeps its flags.
+        let _ = chrome_delete(mut rt, g, name)
+        rt.define_flags(to, key, f, js.ENUMERABLE | js.WRITABLE | js.CONFIGURABLE)
+    }
+}

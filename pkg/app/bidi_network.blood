@@ -144,12 +144,13 @@ priv fn wire_header_size(h: std.json.Value) -> u64 {
 
 /// The cookies of a request as BiDi lists them: those of the jar that fit its address, and once the
 /// request is out only those that its Cookie header had.
-priv fn request_cookies(f: Front, t: u64, url: str, line: Option<str>, now: i64, part: bool = false) -> str {
+priv fn request_cookies(f: Front, t: u64, id: str, url: str, line: Option<str>, now: i64, part: bool = false) -> str {
     let c = find_context(f,f.targets[t].ctx) ?? return "[]"
+    let who = if f.targets[t].arriving is .Some(a) && a.0 == id { a.1.clone() } else { f.targets[t].profile.clone() }
     let sent: Vec<str> = []
     if line is .Some(text) { for pair in text.split(";") { sent.push(base.own(pair.trim())) } }
     let out: Vec<str> = []
-    for ck in jar_for(f,c,f.targets[t].profile) {
+    for ck in jar_for(f,c,who) {
         if ck.expires is .Some(end) && end <= now || !cookie_applies(ck,url,f.targets[t].url) { continue }
         let away = part && net.cookie_site(url) != net.cookie_site(f.targets[t].url)
         if away && !(ck.same_site == "None" && ck.secure) { continue }
@@ -289,7 +290,7 @@ priv fn net_event(mut f: Front, t: u64, method: str, v: std.json.Value, now: i64
         let url = j_str(j_at(v,"request"),"url")
         url.push(j_str(j_at(v,"request"),"urlFragment"))
         let nav = if j_str(v, "type") == "Document" { q(j_str(v, "loaderId")) } else { "null" }
-        let request = bidi_request(v, id, now, request_cookies(f,t,url,.None,now/1000,j_str(v,"type") != "Document" || j_str(v,"frameId") != ctx),j_str(v,"frameId") != ctx)
+        let request = bidi_request(v, id, now, request_cookies(f,t,id,url,.None,now/1000,j_str(v,"type") != "Document" || j_str(v,"frameId") != ctx),j_str(v,"frameId") != ctx)
         let frame_id = j_str(v,"frameId")
         let frame = if f.drivers[d].frames.any({ child => child.t == t && child.id == frame_id }) { frame_id } else { ctx.clone() }
         let started = j_num(v,"timestamp",mono())
@@ -363,7 +364,7 @@ priv fn net_event(mut f: Front, t: u64, method: str, v: std.json.Value, now: i64
                 let line = header_value(j_at(v,"headers"),"cookie")
                 let record: view Traffic = f.drivers[d].traffic[index]
                 let cookies = if record.cookie_override { overridden_cookies(record.request, line) }
-                    else { request_cookies(f,t,record.url,.Some(line),now/1000) }
+                    else { request_cookies(f,t,record.id,record.url,.Some(line),now/1000) }
                 wire_request(mut f.drivers[d].traffic[index],j_at(v,"headers"),"",0.0,cookies)
                 return
             }

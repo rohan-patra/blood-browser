@@ -24,6 +24,8 @@ pub struct Top {
     pub scripted: bool = false
     /// Clients have heard that its blank document is committed.
     pub landed: bool = false
+    /// Opened at an address whose document is still to come.
+    pub opening: bool = false
     pub submission: Option<net.Request> = .None
 }
 
@@ -69,6 +71,7 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     let ix = h.add_document(move v)
     h.parked[ix].view.context = ix
     h.tops.push(Top { context: ix, doc: ix, opener: by, name: base.own(name) })
+    if opener { h.keep_opened(ix, by) }
     if opener {
         for i in 0..h.tools.preload.len() {
             let script = h.tools.preload[i].clone()
@@ -235,7 +238,7 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     if is_script_url(to) {
         if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].scripted = true }
         send_script_url(mut rt.host, context, to)
-    } else if !to.is_empty() && to != "about:blank" { send_to(mut rt.host, context, to) }
+    } else if !to.is_empty() && to != "about:blank" { send_to(mut rt.host, context, to); rt.host.opened_at(context) }
     hold_window(mut rt.host, context)
     peer_window(mut rt, context)?
 }
@@ -261,7 +264,7 @@ priv fn follow_elsewhere(mut rt: js.Runtime, n: base.NodeId, url: str) -> bool {
     if rt.host.tops.len() >= MAX_WINDOWS || !rt.host.o.scripts { return true }
     let size = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
     let context = open_top(mut rt.host, true, name, size)
-    if is_script_url(url) { send_script_url(mut rt.host, context, url) } else if url != "about:blank" { send_to(mut rt.host, context, url) }
+    if is_script_url(url) { send_script_url(mut rt.host, context, url) } else if url != "about:blank" { send_to(mut rt.host, context, url); rt.host.opened_at(context) }
     true
 }
 
@@ -362,6 +365,7 @@ pub fn Page.close_window(mut p: Page, context: u32) {
     if top_index(p.host, context) is .Some(i) { p.host.tops[i].closed = true }
     let _ = sweep_windows(mut p.host)
     tell_leaving(mut p)
+    p.host.release_closed()
 }
 
 /// Make room for the next document of the window that shows the current one, and enter it. A window
@@ -382,6 +386,7 @@ pub fn Page.fresh_document(mut p: Page, url: str) {
     v.creator = p.host.view.initiator
     if v.creator == NO_SLOT || frame_view(p.host, v.creator).retired { v.creator = NO_SLOT }
     retire_window(mut p.host, context)
+    p.host.arrive_identity(context)
     let ix = p.host.add_document(move v)
     if top_index(p.host, context) is .Some(i) { p.host.tops[i].doc = ix }
     p.host.enter(ix)
@@ -398,6 +403,7 @@ priv fn restart_window(mut p: Page, url: str) {
     let from = p.host.doc.url.clone()
     let blank = p.host.view.blank
     let sheet = take_sheet(mut p.host)
+    p.host.forget_identities(window)
     reset_page(mut p)
     p.host.view.css.borrow_ua(mut sheet)
     journal_reset(mut p.host, window, 0)

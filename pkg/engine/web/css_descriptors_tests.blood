@@ -1,0 +1,18 @@
+namespace web
+
+test "asking whether a property is a descriptor allocates nothing when it is not" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.tools.identify("chrome", "")
+    for name in ["fontDisplay", "font-display"] { assert chrome_descriptor(rt, name) is .Some(d) && d == "font-display" }
+    for name in ["font-Display", "fontdisplay", "font-", "font-display-x"] { assert chrome_descriptor(rt, name) is .None }
+    // The names a style object lists and the ones it looks up must not drift apart.
+    for d in DESCRIPTORS { assert chrome_descriptor(rt, d) is .Some(_) }
+    let before = std.perf.heap_bytes()
+    let found: u32 = 0
+    for _ in 0..1000 {
+        for name in ["color", "background-color", "width"] { if chrome_descriptor(rt, name) is .Some(_) { found += 1 } }
+    }
+    assert std.perf.heap_bytes() == before
+    assert found == 0
+}

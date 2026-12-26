@@ -1,0 +1,107 @@
+namespace app
+
+/// What a shared worker answers: who it is, and who its request came from.
+priv const WHO_WORKER: str = "onconnect = e => { const p = e.ports[0]; p.onmessage = () => fetch('/echo?w' + Math.random()).then(r => r.text()).then(t => p.postMessage(navigator.userAgent.toLowerCase() + '|' + t)) }"
+
+/// Answers until asked to quit. A picture is 2 wide for Chrome 146, else 1.
+priv fn share_server(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    loop {
+        let conn = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move conn) }
+        let got = std.bytes.Bytes.new()
+        loop {
+            if std.sys.Net.recv_upto(conn, mut got, 4096)? == 0 { break }
+            if std.text.from_utf8_lossy(got).contains("\r\n\r\n") { break }
+        }
+        let head = std.text.from_utf8_lossy(got).lower()
+        if head.starts_with("get /quit") { return }
+        let from = head.find("user-agent: ") ?? continue
+        let rest = base.own(head[from + 12..])
+        let agent = base.own(rest[..rest.find("\r\n") ?? rest.len()])
+        let kind = if head.starts_with("get /worker") { "text/javascript" }
+            else if head.starts_with("get /pic") { "image/svg+xml" }
+            else if head.starts_with("get /echo") { "text/plain" }
+            else { "text/html" }
+        let body = if head.starts_with("get /worker") { base.own(WHO_WORKER) }
+            else if head.starts_with("get /pic") { "<svg xmlns='http://www.w3.org/2000/svg' width='${if agent.contains("chrome/146") { "2" } else { "1" }}' height='1'/>" }
+            else if head.starts_with("get /echo") { agent.clone() }
+            else { "<!doctype html><body>$agent</body>" }
+        let reply = "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n$body"
+        std.sys.Net.send(conn, std.bytes.of_str(reply))?
+    }
+}
+
+/// Listen for what another window of the origin might say.
+priv const LISTEN: str = "window.said = []; window.heard = []; window.bc = new BroadcastChannel('x'); bc.onmessage = e => said.push(e.data); onstorage = e => heard.push(e.newValue); 0"
+priv const CONNECT: str = "window.reply = ''; const s = new SharedWorker('/worker', 'same'); s.port.onmessage = e => { reply = e.data }; s.port.postMessage(1); 0"
+priv const PICTURE: str = "window.img = new Image(); img.src = '/pic'; 0"
+
+priv fn in_tab(mut tabs: Vec<Cdp>, mut p: web.Page, i: u64, source: str) -> str needs { std.tasks.Tasks } {
+    use_tab(mut tabs[i], mut p)
+    let said = value_of(mut p, source)
+    drive_page(mut tabs[i], mut p)
+    said
+}
+
+test "windows of two profiles share nothing that either could tell the other by" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { share_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config { profile: "chrome_146" }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome_146" })
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.first = window.open('$site/one'); window.second = window.open('$site/two'); 0")
+                    drive_page(mut c, mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    for i in 1..3 {
+                        use_tab(mut tabs[i], mut p)
+                        drive_page(mut tabs[i], mut p)
+                    }
+                    use_tab(mut tabs[0], mut p)
+                    switch_to(mut tabs[0], "none")?
+                    go_to(mut tabs[0], mut p, "$site/b")?
+
+                    // The popup of the old profile is first at everything.
+                    let _ = in_tab(mut tabs, mut p, 1, LISTEN)
+                    let _ = in_tab(mut tabs, mut p, 1, CONNECT)
+                    let _ = in_tab(mut tabs, mut p, 1, PICTURE)
+                    let blob = in_tab(mut tabs, mut p, 1, "window.url = URL.createObjectURL(new Blob(['old'])); url")
+                    let _ = in_tab(mut tabs, mut p, 0, LISTEN)
+                    let _ = in_tab(mut tabs, mut p, 0, CONNECT)
+                    let _ = in_tab(mut tabs, mut p, 0, PICTURE)
+                    let _ = in_tab(mut tabs, mut p, 0, "window.got = ''; fetch('$blob').then(r => r.text()).then(t => { got = t }, () => { got = 'refused' }); bc.postMessage('from opener'); localStorage.s = 'opener'; 0")
+                    let _ = in_tab(mut tabs, mut p, 2, "bc = new BroadcastChannel('x'); bc.postMessage('from second'); localStorage.t = 'second'; 0")
+                    out.push(in_tab(mut tabs, mut p, 1, "reply"))
+                    out.push(in_tab(mut tabs, mut p, 0, "reply"))
+                    out.push(in_tab(mut tabs, mut p, 1, "said.join() + '|' + heard.join() + '|' + img.naturalWidth"))
+                    out.push(in_tab(mut tabs, mut p, 0, "said.join() + '|' + heard.join() + '|' + img.naturalWidth + '|' + got"))
+
+                    // The worker keeps its profile when the window that started it has gone.
+                    p.close_window(tabs[1].window)
+                    let _ = in_tab(mut tabs, mut p, 0, "0")
+                    let _ = in_tab(mut tabs, mut p, 2, CONNECT)
+                    out.push(in_tab(mut tabs, mut p, 2, "reply"))
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let ours = wire_of("")
+        let chrome = wire_of("chrome_146")
+        assert seen == ["$chrome|$chrome", "$ours|$ours", "from second|second|2", "||1|refused", "$chrome|$chrome"]
+    }
+}

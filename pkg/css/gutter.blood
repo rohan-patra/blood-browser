@@ -6,9 +6,12 @@ pub fn Styles.viewport_gutter(s: Styles, root: base.NodeId, width: f32) -> (f32,
     let id = style_id(s,root,.None)
     if id >= s.resolved.len() { return (0.0,0.0) }
     let props = s.resolved[id].props
-    let .Some(v) = read_field(props, prop.SCROLLBAR_GUTTER) else { return (0.0,0.0) }
-    let both = key(v) == kw.BOTH_EDGES || key(pick(v,1)) == kw.BOTH_EDGES
-    if key(v) != kw.STABLE && !both { return (0.0,0.0) }
+    let stable = read_field(props, prop.SCROLLBAR_GUTTER)
+    let both = false
+    if stable is .Some(v) { both = key(v) == kw.BOTH_EDGES || key(pick(v,1)) == kw.BOTH_EDGES }
+    if !(stable is .Some(v) && (key(v) == kw.STABLE || both)) {
+        return (0.0, custom_scrollbar(s, root, id, width))
+    }
     let mode = kw.AUTO
     if read_field(props,prop.SCROLLBAR_WIDTH) is .Some(m) { mode = key(m) }
     if mode == kw.NONE { return (0.0,0.0) }
@@ -19,6 +22,29 @@ pub fn Styles.viewport_gutter(s: Styles, root: base.NodeId, width: f32) -> (f32,
         if s.pool[bar].width is .Len(w) { size = std.f32.max(0.0,s.resolve(w,width).round()) }
     }
     (if both { size } else { 0.0 },size)
+}
+
+/// Whether the room `viewport_gutter` gives `n` is a styled scrollbar's, which adds to what the box's contents
+/// want. A `scrollbar-gutter` one comes out of them.
+pub fn Styles.gutter_is_styled_bar(s: Styles, n: base.NodeId) -> bool {
+    let id = style_id(s,n,.None)
+    if id >= s.resolved.len() { return false }
+    let .Some(v) = read_field(s.resolved[id].props, prop.SCROLLBAR_GUTTER) else { return true }
+    key(v) != kw.STABLE && key(v) != kw.BOTH_EDGES && key(pick(v,1)) != kw.BOTH_EDGES
+}
+
+/// The width a styled scrollbar takes from a box that always has one. Unlike the platform's own, which we don't
+/// draw, a `::-webkit-scrollbar` one is the page's, and it takes this room in Chrome everywhere. A box that scrolls
+/// only when it has to (`overflow: auto`) and the bar along the bottom take no room yet.
+priv fn custom_scrollbar(s: Styles, n: base.NodeId, id: u32, width: f32) -> f32 {
+    let bar = style_id(s,n,.Scrollbar)
+    if bar >= s.pool.len() || !(s.pool[s.of_node[n.ix]].overflow_y is .Scroll) { return 0.0 }
+    let props = s.resolved[id].props
+    // The standard properties win over the WebKit ones.
+    if read_field(props,prop.SCROLLBAR_WIDTH) is .Some(m) { if key(m) != kw.AUTO { return 0.0 } }
+    if read_field(props,prop.SCROLLBAR_COLOR) is .Some(c) { if key(c) != kw.AUTO { return 0.0 } }
+    if s.pool[bar].display is .None { return 0.0 }
+    if s.pool[bar].width is .Len(w) { std.f32.max(0.0,s.resolve(w,width).round()) } else { 15.0 }
 }
 
 /// `overflow-anchor: none`: neither this nor what is in it says where a scrolled page has to stay.

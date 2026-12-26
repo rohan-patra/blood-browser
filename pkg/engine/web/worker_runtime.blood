@@ -26,6 +26,8 @@ priv struct WorkerInfo {
     /// Its script is here and starts to run.
     loaded: bool = false
     source: Option<str> = .None
+    /// The profile it was started under, which it keeps: `identity_kept.blood`.
+    profile: str = ""
 }
 priv enum MailKind { Start, Message, Connect, Error, Broadcast, Routed, Stream(StreamFlight) }
 priv struct WorkerMail {
@@ -73,10 +75,12 @@ priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, modu
     if !own && !script.starts_with("data:") && (fetch_origin(script) != origin || origin == "null") {
         return NO_SLOT
     }
+    // Windows of two profiles never have a worker in common.
+    let profile = rt.host.state_profile()
     if shared {
         for i in 0..rt.host.platform.workers.len() {
             let w: view WorkerInfo = rt.host.platform.workers[i]
-            if !w.stopped && w.shared && w.creator_origin == origin && (origin != "null" || w.owner == rt.host.at) && w.url == script && w.name == name {
+            if !w.stopped && w.shared && w.creator_origin == origin && (origin != "null" || w.owner == rt.host.at) && w.url == script && w.name == name && w.profile == profile {
                 if w.module != module || w.credentials != credentials || w.extended != extended { return NO_SLOT }
                 return i.to_u32()
             }
@@ -104,7 +108,7 @@ priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, modu
     // A data: worker has its own opaque global. Only matching a shared
     // worker uses the constructor's origin; nested fetches must not.
     let principal = if script.starts_with("data:") { "null" } else { origin.clone() }
-    rt.host.platform.workers.push(WorkerInfo { serial, paused, doc, owner, endpoint, url: script.clone(), origin:move principal, creator_origin:move origin, name: base.own(name), shared, module, credentials, extended, source: move source })
+    rt.host.platform.workers.push(WorkerInfo { serial, paused, doc, owner, endpoint, url: script.clone(), origin:move principal, creator_origin:move origin, name: base.own(name), shared, module, credentials, extended, source: move source, profile: move profile })
     // One without an address of its own has the policies of who makes it; `worker_load.blood` reads the others.
     let policies = if script.starts_with("blob:") || script.starts_with("data:") { rt.host.view.csp.clone() } else { [] }
     rt.host.enter(doc)
@@ -258,7 +262,8 @@ priv fn install_worker(mut rt: js.Runtime) {
         let dedicated = rt.key("DedicatedWorkerGlobalScope")
         let _ = try rt.delete(g,dedicated)
     }
-    web.bind.members(mut rt, CLS_WORKER_GLOBAL_SCOPE, g, js.UNDEFINED, true)
+    let scope = chrome_worker_scope(mut rt)
+    web.bind.members(mut rt, CLS_WORKER_GLOBAL_SCOPE, scope, js.UNDEFINED, true)
     web.bind.members(mut rt, cls, g, js.UNDEFINED, true)
     // XMLHttpRequest is available in workers but its document-valued
     // attribute is [Exposed=Window] (member exposure isn't generated).

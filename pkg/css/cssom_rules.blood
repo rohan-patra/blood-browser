@@ -29,16 +29,21 @@ pub fn is_margin_box(name: str) -> bool {
     false
 }
 
-pub fn parse_rules(text: str) -> Vec<RawRule> {
+pub fn parse_rules(text: str) -> Vec<RawRule> { parse_rules_for(text, false) }
+/// `paged`: with `size` and `page-orientation` among the declarations, as Chrome shows rules.
+pub fn parse_rules_for(text: str, paged: bool) -> Vec<RawRule> {
     let s = tokenize(text)
+    s.paged = paged
     sheet_namespaces(mut s)
     let out: Vec<RawRule> = []
     rule_list(s, 0, end_of(s), "", 0, mut out)
     out
 }
 /// One rule and nothing else, as `insertRule` takes it.
-pub fn parse_rule(text: str, parent: str) -> Option<RawRule> {
+pub fn parse_rule(text: str, parent: str) -> Option<RawRule> { parse_rule_for(text, parent, false) }
+pub fn parse_rule_for(text: str, parent: str, paged: bool) -> Option<RawRule> {
     let s = tokenize(text)
+    s.paged = paged
     sheet_namespaces(mut s)
     let a: u32 = 0
     let z = end_of(s)
@@ -242,7 +247,7 @@ priv fn page_body(s: Src, start: u32, end: u32, mut r: RawRule) {
             continue
         }
         if parse_decl(s, a, i) is .Some(d) { let _ = r.decls.add(d, true) }
-        else {
+        else if !s.paged {
             for d in descriptors(s, a, i) {
                 if d.0 == "size" || d.0 == "page-orientation" || d.0 == "marks" || d.0 == "bleed" { r.descs.push((d.0.clone(), d.1.clone())) }
             }

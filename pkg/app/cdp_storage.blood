@@ -131,9 +131,9 @@ priv fn share_database(mut f: Front, ctx: u64, from: u64, v: std.json.Value) nee
 /// as soon as the caller gets its promise result.
 priv fn publish_storage(mut c: Cdp, mut p: web.Page) {
     let changed = std.mem.take(mut p.host.tools.storage_dirty)
-    for o in changed {
+    for (o, profile) in changed {
         let items: Vec<str> = []
-        for kv in p.host.local_storage(o) { items.push("${q(kv.0)}:${q(kv.1)}") }
-        c.tell_front("{\"op\":\"storage\",\"profile\":${q(p.host.tools.profile)},\"origin\":${q(o)},\"items\":{${std.text.join(items, ",")}}}")
+        for kv in p.host.local_storage(o, profile) { items.push("${q(kv.0)}:${q(kv.1)}") }
+        c.tell_front("{\"op\":\"storage\",\"profile\":${q(profile)},\"origin\":${q(o)},\"items\":{${std.text.join(items, ",")}}}")
     }
 }

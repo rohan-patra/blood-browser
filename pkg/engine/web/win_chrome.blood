@@ -20,12 +20,15 @@ priv fn install_chrome(mut rt: js.Runtime) {
               ("installState", CHROME_INSTALL_STATE), ("runningState", CHROME_RUNNING_STATE)] {
         chrome_method(mut rt, app, m, f.0, f.1)
     }
-    chrome_method(mut rt, chrome, m, "loadTimes", CHROME_LOAD_TIMES)
-    chrome_method(mut rt, chrome, m, "csi", CHROME_CSI)
+    // Chrome's two have no names.
+    for f in [("loadTimes", CHROME_LOAD_TIMES), ("csi", CHROME_CSI)] {
+        let call = rt.new_native(m, f.1, "", 0)
+        win_put(mut rt, chrome, f.0, call)
+    }
     win_put(mut rt, chrome, "app", app)
     let key = rt.key("chrome")
     let g = rt.global()
-    rt.define_flags(g, key, chrome, js.ENUMERABLE | js.WRITABLE)
+    rt.define_flags(g, key, chrome, js.ENUMERABLE | js.WRITABLE | js.CONFIGURABLE)
 }
 
 priv fn chrome_method(mut rt: js.Runtime, o: js.Value, m: u32, name: str, id: u32) {

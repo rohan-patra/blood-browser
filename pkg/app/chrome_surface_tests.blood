@@ -1,0 +1,228 @@
+namespace app
+
+/// What a window, a frame and each kind of worker say about names retail Chrome 159 doesn't have.
+priv const SURFACE_PROBE: str = r##"(async () => {
+    const look = `(() => {
+        const names = ['ShadowRealm', 'SharedArrayBuffer', 'CSSStyleProperties', 'CSSColorValue', 'CSSRGB', 'CSSOKLCH', 'StyleMedia'];
+        const have = names.filter(n => n in globalThis);
+        if (typeof window === 'object') {
+            for (const n of ['orientation', 'onorientationchange', 'oncopy', 'oncut', 'onpaste']) if (n in window) have.push(n);
+        } else {
+            for (const n of ['CSS', 'FetchEvent', 'ServiceWorker', 'StylePropertyMapReadOnly']) if (n in globalThis) have.push(n);
+            if ('vendor' in navigator) have.push('vendor');
+            if ('parse' in CSSStyleValue) have.push('parse');
+            if (Object.hasOwn(globalThis, 'setTimeout') || Object.hasOwn(globalThis, 'fetch')) have.push('own');
+        }
+        const d = Object.getOwnPropertyDescriptor(typeof window === 'object' ? window : WorkerGlobalScope.prototype, 'clearTimeout');
+        const wasm = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer.constructor.name;
+        return [have.join(), d.enumerable, d.value.length, wasm];
+    })()`
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    const code = `postMessage(${look})`
+    const worker = await new Promise((done) => {
+        const w = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+        w.onmessage = (e) => done(e.data)
+        w.onerror = (e) => done(String(e.message))
+    })
+    const style = document.body.style
+    const about = [Object.getPrototypeOf(style).constructor.name, getComputedStyle(document.body).constructor.name,
+        Object.hasOwn(CSSStyleDeclaration.prototype, 'cssFloat'), Object.hasOwn(style, 'cssFloat'),
+        Object.prototype.toString.call(window.styleMedia), 'oncopy' in document, 'onorientationchange' in document.body,
+        typeof SVGSVGElement.prototype.onunload, 'onunload' in SVGSVGElement.prototype]
+    style.cssFloat = 'left'
+    about.push(style.float)
+    return { top: eval(look), frame: frame.contentWindow.eval(look), worker, about }
+})()"##
+
+test "with a Chrome profile the names Chrome lacks are absent" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:SURFACE_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        let got = std.text.from_utf8(o.body) ?? ""
+        // As retail Chrome 159 answers the same probe.
+        let scope = r#"["",true,0,"SharedArrayBuffer"]"#
+        let about = r#"["CSSStyleDeclaration","CSSStyleDeclaration",true,false,"[object StyleMedia]",true,false,"undefined",false,"left"]"#
+        assert got == "{\"top\":$scope,\"frame\":$scope,\"worker\":$scope,\"about\":$about}"
+    }
+}
+
+/// The old file system's constants are still in Chrome, on a secure page or not.
+test "with a Chrome profile window has TEMPORARY and PERSISTENT" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for url in ["https://surface.test/", "http://surface.test/"] {
+            let o = render(Job { what:.Evaluate, source:"[window.TEMPORARY, window.PERSISTENT, Window.PERSISTENT, Object.keys(Window.prototype).join()]",
+                profile:"chrome", url:base.own(url), html:.Some("<body></body>") })
+            assert o.ok()
+            let got = std.text.from_utf8(o.body) ?? ""
+            assert got == r##"[0,1,1,"TEMPORARY,PERSISTENT"]"##
+        }
+    }
+}
+
+/// What a Chrome profile changes or takes away, asked without one.
+priv const PLAIN_PROBE: str = r##"(() => {
+    const t = f => { try { return String(f()) } catch (e) { return e.name } }
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('@font-face { font-family: x }')
+    const face = sheet.cssRules[0]
+    face.style = 'font-family: y'
+    document.body.setAttribute('ongamepadconnected', '1')
+    const rect = {}
+    return ['ShadowRealm' in window, 'SharedArrayBuffer' in window, 'StyleMedia' in window,
+        t(() => new ProcessingInstruction('x', 'y').target),
+        t(() => new IntersectionObserverEntry({ time: 1, rootBounds: null, boundingClientRect: rect, intersectionRect: rect,
+            isIntersecting: true, isVisible: true, intersectionRatio: 1, target: document.body }).time),
+        t(() => NodeFilter.prototype.SHOW_ALL), t(() => typeof SVGClipPathElement.prototype.getCTM), face.style.cssText,
+        matchMedia('(device-posture)').matches, matchMedia('(device-posture: continuous)').matches,
+        typeof DevicePosture, 'devicePosture' in navigator, ElementInternals.prototype.setValidity.length,
+        FontFaceSet.prototype.keys === FontFaceSet.prototype.values, Object.getOwnPropertyNames(TextEncoder.prototype)[0],
+        Object.hasOwn(HTMLBodyElement.prototype, 'onload'), 'ongamepadconnected' in window, typeof document.body.ongamepadconnected]
+})()"##
+
+test "without a profile the engine keeps its own surface" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:PLAIN_PROBE, url:"https://surface.test/", html:.Some("<body></body>") })
+        assert o.ok()
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"[true,true,true,"x","1","4294967295","function","font-family: y;",false,false,"undefined",false,0,true,"constructor",false,false,"undefined"]"##
+    }
+}
+
+/// What style objects and an `@font-face` rule say about descriptors.
+priv const DESCRIPTOR_PROBE: str = r##"(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('@font-face { font-family: x; src: url(a.woff); font-display: swap }')
+    const face = sheet.cssRules[0].style
+    const out = [face.fontDisplay, face['font-display'], face.getPropertyValue('font-display')]
+    face.fontDisplay = 'nonsense'
+    out.push(face.fontDisplay)
+    face.setProperty('font-display', 'optional')
+    out.push(face.cssText)
+    face.removeProperty('font-display')
+    out.push(face.fontDisplay, face.length)
+    face.sizeAdjust = '50%'
+    out.push(face.cssText)
+    const el = document.body.style
+    el.fontDisplay = 'swap'
+    out.push('fontDisplay' in el, el.fontDisplay, el.length, el.cssText, el.getPropertyValue('font-display'),
+        CSS.supports('font-display', 'swap'), 'size' in el, el.src)
+    const computed = getComputedStyle(document.body)
+    out.push('fontDisplay' in computed, computed.fontDisplay)
+    try { computed.fontDisplay = 'swap'; out.push('wrote') } catch (e) { out.push(e.name) }
+    const keys = Object.keys(el)
+    out.push(keys.includes('fontDisplay'), keys.includes('webkitTransform'), keys.indexOf('accentColor'),
+        keys.indexOf('additiveSymbols'), keys.at(-1))
+    out.push(face.fontFamily, face.getPropertyValue('font-family'))
+    face.fontFamily = 'y'
+    out.push(face.fontFamily, face.getPropertyValue('font-family'), face.cssText)
+    return out
+})()"##
+
+test "with a Chrome profile style objects name the descriptors of at-rules" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:DESCRIPTOR_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        // As retail Chrome 159 answers the same probe.
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"["swap","swap","swap","swap","font-family: x; src: url(\"a.woff\"); font-display: optional;","",2,"font-family: x; src: url(\"a.woff\"); size-adjust: 50%;",true,"",0,"","",false,true,"",true,"","NoModificationAllowedError",true,true,0,1,"zoom","x","x","y","y","font-family: y; src: url(\"a.woff\"); size-adjust: 50%;"]"##
+    }
+}
+
+priv const RULE_DESCRIPTOR_PROBE: str = r##"(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('@page { @top-left { content: "a" } } a { color: red; font-display: swap; src: url(x) } @font-face { font-family: x }')
+    const style = sheet.cssRules[1].style, face = sheet.cssRules[2].style, margin = sheet.cssRules[0].cssRules[0].style
+    const out = [style.cssText, style.fontDisplay, style.getPropertyValue('src')]
+    for (const s of [style, margin]) {
+        s.fontDisplay = 'swap'; s.setProperty('font-display', 'swap'); s['unicode-range'] = 'U+0-7F'; s.src = 'url(a)'; s.syntax = 'x'
+        out.push(s.cssText, s.fontDisplay, s.getPropertyValue('unicode-range'))
+    }
+    face.syntax = 'x'; face.range = '1 2'; face.size = 'A4'; face.setProperty('system', 'cyclic')
+    out.push(face.cssText, face.syntax, face.size)
+    for (const v of ['x', 'A4', 'A4 landscape', '10px 20px', 'auto', 'letter a4', '1 2', '-1px', 'portrait A5', '0']) {
+        style.removeProperty('size'); style.size = v; out.push(v + '=' + style.size)
+    }
+    return out
+})()"##
+
+/// `'fontDisplay' in` any style object, but only an `@font-face` rule keeps one.
+test "with a Chrome profile a rule takes only the descriptors it has" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:RULE_DESCRIPTOR_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        // As retail Chrome 159 answers the same probe.
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"["color: red;","","","color: red;","","","content: \"a\";","","","font-family: x;","","","x=","A4=a4","A4 landscape=a4 landscape","10px 20px=10px 20px","auto=auto","letter a4=","1 2=","-1px=","portrait A5=a5","0=0px"]"##
+    }
+}
+
+/// Where a page is told its window and screen are.
+priv const SCREEN_PROBE: str = r##"[innerWidth, innerHeight, outerWidth, outerHeight, screen.width, screen.height,
+    screen.availWidth, screen.availHeight, navigator.devicePosture?.type ?? '',
+    matchMedia('(device-width: 1920px)').matches, matchMedia('(device-posture: continuous)').matches,
+    matchMedia('(device-posture)').matches, matchMedia('(device-posture: folded)').matches]"##
+
+fn screen_answer(profile: str) -> str needs { std.sys.Host, std.tasks.Tasks } {
+    let o = render(Job { what:.Evaluate, source:SCREEN_PROBE, profile:base.own(profile), url:"https://surface.test/",
+        html:.Some("<body></body>") })
+    assert o.ok()
+    std.text.from_utf8(o.body) ?? ""
+}
+
+test "with a Chrome profile the window has a frame and the screen holds it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert screen_answer("chrome") == "[1280,720,1280,807,1920,1080,1920,1080,\"continuous\",true,true,true,false]"
+        assert screen_answer("") == "[1280,720,1280,720,1280,720,1280,720,\"\",false,false,false,false]"
+    }
+}
+
+priv const SHAPE_PROBE: str = r##"(() => {
+    const names = o => Object.getOwnPropertyNames(o)
+    const t = f => { try { return String(f()) } catch (e) { return e.name } }
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('.a { color: red; .b { color: blue } }')
+    const rule = sheet.cssRules[0]
+    return [
+        names(DOMRect.prototype).join(), names(DOMRectReadOnly).join(), names(Storage.prototype).join(),
+        names(CSSStyleRule.prototype).join(), Object.getPrototypeOf(CSSStyleRule.prototype) === CSSRule.prototype, rule.cssRules.length,
+        t(() => new ProcessingInstruction('a', 'b')), t(() => new IntersectionObserverEntry({})), 'prototype' in NodeFilter,
+        t(() => new NodeFilter()), FontFaceSet.prototype.keys === FontFaceSet.prototype.values, FontFaceSet.prototype.keys.name,
+        names(chrome).join(), chrome.loadTimes.name, Object.getOwnPropertyDescriptor(window, 'chrome').configurable,
+        Object.keys(Error).join(), names(HTMLBodyElement.prototype).filter(n => n.startsWith('on')).join(),
+        t(() => { document.body.onblur = () => 1; return window.onblur === document.body.onblur }),
+        names(SVGClipPathElement.prototype).join(),
+        t(() => { const s = new CSSStyleSheet(); s.replaceSync('@font-face { font-family: x }'); s.cssRules[0].style = 'font-family: y'; return s.cssRules[0].style.fontFamily }),
+    ]
+})()"##
+
+/// Scripts read the order members were defined in, and what an interface does and doesn't allow.
+test "with a Chrome profile interfaces list their members in Chrome's order" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:SHAPE_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        // As retail Chrome 159 answers the same probe.
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"["x,y,width,height,constructor","length,name,prototype,fromRect","length,clear,getItem,key,removeItem,setItem,constructor","selectorText,style,styleMap,cssRules,deleteRule,insertRule,constructor",true,1,"TypeError","TypeError",false,"TypeError",false,"keys","loadTimes,csi,app","",true,"stackTraceLimit","onblur,onerror,onfocus,onload,onresize,onscroll,onafterprint,onbeforeprint,onbeforeunload,onhashchange,onlanguagechange,onmessage,onmessageerror,onoffline,ononline,onpagehide,onpageshow,onpopstate,onrejectionhandled,onstorage,onunhandledrejection,onunload,ongamepadconnected,ongamepaddisconnected","true","clipPathUnits,transform,constructor","x"]"##
+    }
+}
+
+/// Chrome draws these from a font that has them, where they take no room.
+test "a combining mark its letter's font lacks takes no room" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let source = r##"(() => {
+            const s = document.body.appendChild(document.createElement('span'))
+            s.style.font = '16px "Liberation Serif"'
+            const w = t => { s.textContent = t; return s.getBoundingClientRect().width }
+            return [w('\u033f'), w('a\u033f') - w('a'), w('L\u0301\u032f') - w('L\u0301')]
+        })()"##
+        let o = render(Job { what:.Evaluate, source, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == "[0,0,0]"
+    }
+}

@@ -12,6 +12,7 @@ MISSING.md. How to use it: docs/bindings.md.
 import os, re, sys
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chrome_order
 from model import Model, NUM, HANDLERS, VIEWS, camel, ident, norm, scan_hand, snake
 from webidl import STRINGS, Type
 
@@ -843,6 +844,8 @@ class Gen:
             lines, lead, ps, doc = self.head(f, iface, o.static)
             conv, names = self.arguments(o.args, ps, f)
             need = ['%sneed(mut rt, a, %d, %s)?' % (B, minimum, q(what))] if minimum else []
+            if what in chrome_order.REQUIRED:
+                need.append('%schrome_need(mut rt, a, %d, %s)?' % (B, chrome_order.REQUIRED[what], q(what)))
             return lines, need, conv + self.finish(o.type, f, self.call(f, lead, names), 'CEReactions' in o.ext, doc)
 
         def build():
@@ -1293,14 +1296,16 @@ class Gen:
         # Only the shared table knows absolute numbers. A partial Window in fetch.idl
         # adds a fetch arm and a descriptor here; it must never dirty gen_html.blood.
         tables = []
+        orders = []
         for a in self.areas:
             o = HEADER + 'namespace web.gen\n\n'
             o += self.dispatch(a)
             o += '\n'.join(self.bodies[a])
-            table, at = [], 0
+            table, at, order = [], 0, []
             for i in self.all:
                 if i.area == a:
                     r = self.dedupe(i, rows[i.name])
+                    order += [at + r.index(row) for row in chrome_order.sort(i.name, r, F_STATIC, K_ARRAY_ITER)]
                     idents[i.name] = (at, at + len(r))
                     at += len(r)
                     if r:
@@ -1309,8 +1314,9 @@ class Gen:
             table = ''.join(table)
             if table:
                 tables.append('pub const MEMBERS_%s: [web.Member; %d] = [\n%s]\n' % (a.upper(), at, re.sub(r',\n$', '\n', table)))
+                orders.append(chrome_order.table(a, order))
             files['gen_%s.blood' % a] = o.rstrip() + '\n'
-        files['gen_table.blood'] = self.table_file(ctors, idents) + 'namespace web.gen\n\n' + '\n'.join(tables)
+        files['gen_table.blood'] = self.table_file(ctors, idents) + 'namespace web.gen\n\n' + '\n'.join(tables + orders)
         types = '\n'.join(self.types[n] for n in sorted(self.types) if self.types[n])
         helpers = '\n'.join(self.helpers[k] for k in sorted(self.helpers))
         files['gen_convert.blood'] = self.conversions() + '\nnamespace web\n\n' + types + '\nnamespace web.gen\n\n' + helpers
@@ -1358,6 +1364,12 @@ class Gen:
             if self.members[a]:
                 o += '        %d => web.gen.MEMBERS_%s[i].clone()\n' % (k, a.upper())
         o += '        _ => web.Member { name: "", kind: 0, len: 0, flags: 0, get: 0, set: 0 }\n    }\n}\n\n'
+        o += '/// The same rows in the order Chrome defines members: its i-th is one of them.\n'
+        o += 'pub fn chrome_member_at(area: u8, i: u32) -> web.Member {\n    match area {\n'
+        for k, a in enumerate(self.areas):
+            if self.members[a]:
+                o += '        %d => web.gen.MEMBERS_%s[web.gen.CHROME_ORDER_%s[i].to_u64()].clone()\n' % (k, a.upper(), a.upper())
+        o += '        _ => web.member_at(area, i)\n    }\n}\n\n'
         o += '/// The dispatcher of a module: the high half of a native reference.\npub fn module_fn(m: u32) -> js.NativeMod {\n    match m {\n        1 => js.NativeMod { f: web.bind.call_reflect }\n        2 => js.NativeMod { f: web.bind.call_handler }\n        3 => js.NativeMod { f: web.bind.call_iter }\n'
         for k, a in enumerate(self.areas):
             o += '        %d => js.NativeMod { f: web.gen.call_%s }\n' % (k + FIRST_AREA, a)

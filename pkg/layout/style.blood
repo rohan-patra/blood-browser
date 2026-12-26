@@ -154,6 +154,8 @@ pub const W_VIEWPORT_OVERFLOW: u32 = 65536
 pub const W_IMAGE: u32 = 131072
 pub const W_SCROLLER_TEXT: u32 = 262144
 pub const W_SPLIT: u32 = 524288
+/// The box's gutter is the room of a `::-webkit-scrollbar`.
+pub const W_STYLED_BAR: u32 = 33554432
 priv const W_RUBY: u32 = 1048576
 priv const W_ANNOTATION: u32 = 2097152
 priv const W_UPRIGHT: u32 = 4194304

@@ -1,0 +1,68 @@
+/// `size` and `page-orientation`, which Chrome keeps in declaration blocks like any property. The
+/// cascade here has no use for them, so only scripts' blocks are read this way.
+namespace css
+
+/// The declarations of a block, those two among them.
+pub fn Decls.parse_paged(text: str) -> Decls {
+    if text.is_empty() { return Decls {} }
+    let s = tokenize(text)
+    s.paged = true
+    Decls.from_block(block_of(s))
+}
+
+/// The value as the block keeps it, `None` when the property doesn't take it. `name` in lower case.
+pub fn paged_value(name: str, value: str) -> Option<str> {
+    let text = value.trim()
+    if text.contains("var(") { return .Some(base.own(text)) }
+    let low = to_lower(text)
+    if is_wide(kw_find(low)) { return .Some(low) }
+    match name {
+        "size" => page_size(text)
+        "page-orientation" => if low == "upright" || low == "rotate-left" || low == "rotate-right" { .Some(low) } else { .None }
+        _ => .None
+    }
+}
+
+/// The priority of one of the two, which `Decls.important` doesn't find by name.
+pub fn Decls.paged_important(d: Decls, name: str) -> bool {
+    for x in d.items { if x.id == 0 && x.name == name { return x.important } }
+    false
+}
+
+pub fn is_paged(name: str) -> bool { name == "size" || name == "page-orientation" }
+
+/// `size` as Chrome takes it: `auto`, one or two lengths, or a paper and which way up, in lower case.
+priv fn page_size(text: str) -> Option<str> {
+    let parts: Vec<str> = []
+    for word in text.split(" ") { if !word.is_empty() { parts.push(to_lower(word)) } }
+    if parts.len() == 1 && parts[0] == "0" { return .Some("0px") }
+    if text.starts_with("calc(") && text.ends_with(")") { return .Some(base.own(text)) }
+    if parts.len() == 1 {
+        let p: str = parts[0].clone()
+        return if p == "auto" || page_paper(p) || page_way(p) || page_length(p) { .Some(p) } else { .None }
+    }
+    if parts.len() != 2 { return .None }
+    let a: str = parts[0].clone()
+    let b: str = parts[1].clone()
+    if page_length(a) && page_length(b) { return .Some("$a $b") }
+    let (sheet, way) = if page_paper(a) { (a, b) } else { (b, a) }
+    if !page_paper(sheet) || !page_way(way) { return .None }
+    // Upright is what a paper is unless told otherwise.
+    .Some(if way == "portrait" { sheet } else { "$sheet $way" })
+}
+
+priv fn page_paper(word: str) -> bool {
+    match word {
+        "a5" | "a4" | "a3" | "b5" | "b4" | "jis-b5" | "jis-b4" | "letter" | "legal" | "ledger" => true
+        _ => false
+    }
+}
+
+priv fn page_way(word: str) -> bool { word == "portrait" || word == "landscape" }
+
+priv fn page_length(word: str) -> bool {
+    for unit in ["px", "cm", "mm", "in", "pt", "pc", "rem", "em", "ex", "ch", "vw", "vh", "q"] {
+        if word.ends_with(unit) { return (std.num.parse_f64(word[0..word.len() - unit.len()]) ?? -1.0) >= 0.0 }
+    }
+    false
+}

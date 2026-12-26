@@ -4,6 +4,8 @@ namespace web
 pub struct NetworkState {
     pub objects: Map<str, Blob> = Map.new()
     priv opaque_creators: Map<str,u32> = Map.new()
+    /// The profile each object URL was made under, when it was one.
+    priv object_profiles: Map<str,str> = Map.new()
     pub sequence: u64 = 0
     pub modules: Map<u32,u32> = Map.new()
     priv links: Map<u32,StreamLink> = Map.new()
@@ -62,7 +64,8 @@ priv fn blob_access(h:Host, key:str) -> bool {
     let origin = fetch_origin(key)
     let ix = h.platform.realm.worker_ix
     let current = if ix < h.platform.workers.len() { h.platform.workers[ix].origin.clone() } else { frame_origin(h,h.at) }
-    if current != origin { return false }
+    // A URL is of no use to a window of another profile, as if in another browser.
+    if current != origin || (h.network.object_profiles.lookup(key) ?? "") != h.state_profile() { return false }
     origin != "null" || h.network.opaque_creators.lookup(key) == .Some(blob_principal(h))
 }
 
@@ -75,6 +78,8 @@ pub fn URL_create_object_url(mut rt: js.Runtime, obj: Handle) -> str {
         let creator = blob_principal(rt.host)
         rt.host.network.opaque_creators.insert(key.clone(),creator)
     }
+    let profile = rt.host.state_profile()
+    if !profile.is_empty() { rt.host.network.object_profiles.insert(key.clone(), move profile) }
     rt.host.network.objects.insert(key.clone(), move b)
     key
 }
@@ -82,6 +87,7 @@ pub fn URL_revoke_object_url(mut rt: js.Runtime, url: str) {
     if blob_access(rt.host,url) {
         let _ = rt.host.network.objects.remove(url)
         let _ = rt.host.network.opaque_creators.remove(url)
+        let _ = rt.host.network.object_profiles.remove(url)
     }
 }
 

@@ -75,7 +75,8 @@ pub linear struct Tools {
     /// A script set `document.cookie`.
     pub cookies_dirty: bool = false
     /// Origins whose `localStorage` a script changed.
-    pub storage_dirty: Vec<str> = []
+    /// Origins of `localStorage` that changed, each with its profile.
+    pub storage_dirty: Vec<(str, str)> = []
     pub databases: Vec<DatabaseImage> = []
     /// Pages to open in processes of their own.
     pub popups: Vec<Detached> = []
@@ -766,7 +767,7 @@ priv fn announce_window(mut h: Host, window: u32) -> bool {
     loader.push_hex(std.bytes.load_u64_le(digest, 16), 16, .Upper)
     loader.push_hex(std.bytes.load_u64_le(digest, 24), 16, .Upper)
     h.tops[i].loader = loader.to_str() ?? ""
-    h.tools.tell_front(h.tops[i].number, "{\"op\":\"window\",\"id\":\"${h.tops[i].id}\",\"opener\":\"$opener\",\"pending\":true}")
+    h.tools.tell_front(h.tops[i].number, "{\"op\":\"window\",\"id\":\"${h.tops[i].id}\",\"opener\":\"$opener\",\"pending\":true,\"profile\":${quoted(h.window_identity(window))}}")
     true
 }
 

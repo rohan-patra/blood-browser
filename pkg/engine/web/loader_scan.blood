@@ -557,6 +557,7 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
     let size = base.Size { w: number_attr(h.doc, n, base.atom.WIDTH, 300.0), h: number_attr(h.doc, n, base.atom.HEIGHT, 150.0) }
     let v = View.new(h.o, size)
     frame_sandbox(mut v, h.view, h.doc, n)
+    v.allow = frame_rules(h, up, n)
     v.parent = up
     v.owner = n
     v.depth = depth

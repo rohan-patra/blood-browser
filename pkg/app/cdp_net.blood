@@ -335,7 +335,7 @@ priv fn shown_request(c: Cdp, mut p: web.Page, req: net.Request, held: bool, who
     }
     if credentials {
         let pairs: Vec<str> = []
-        let cookies = p.all_cookies()
+        let cookies = p.cookies_of_request(req.who)
         let top = if req.dest == .Document { req.url.clone() } else { c.frames[0].url.clone() }
         let client = if req.dest == .Frame { req.url.clone() } else { req.referrer.clone() }
         let ancestor = req.dest != .Document && client != "" && net.cookie_site(client) != net.cookie_site(top)
@@ -438,6 +438,8 @@ priv fn request_started(mut c: Cdp, mut p: web.Page, id: net.ReqId, req: net.Req
     if frame != owner && !c.sess.any({ s => s.worker == frame && s.network }) { frame = owner }
     let address = if frame == owner { ",\"frameId\":\"$fid\"" } else { "" }
     let notify = network_audience(c)
+    // The front process has the jars of every profile, and is told which one this request reads.
+    if notify && req.who is .Some(w) && w.profile != c.config.profile { c.tell_front("{\"op\":\"arriving\",\"id\":\"$name\",\"profile\":${q(w.profile)}}") }
     let rj = if notify { shown_request(c, mut p, req, held, false) } else { "" }
     let started = mono()
     if notify {

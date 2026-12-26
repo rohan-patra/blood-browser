@@ -104,13 +104,14 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
     }
     if name == "cookies" {
         let c = find_context(f,ctx) ?? return .Some(tool_bad("Browser closed. Open a new one."))
+        let who = if find_target(f,tab) is .Some(t) { window_profile(f,t.to_u64(),c) } else { shown_of(f,c) }
         if action == "clear" {
-            f.contexts[c].cookies = "[]"
-            share_cookies(mut f,c,.None,shown_of(f,c))
+            keep_cookies(mut f,c,who,"[]")
+            share_cookies(mut f,c,.None,who)
             return .Some(ToolResult { text:"Cookies cleared." })
         } else {
             let text = ""
-            for cookie in jar_of(f,c) { text.push("${cookie.name} ${cookie.domain}${cookie.path}\n") }
+            for cookie in jar_for(f,c,who) { text.push("${cookie.name} ${cookie.domain}${cookie.path}\n") }
             return .Some(ToolResult { text:tool_slice(tool_mask(text,browser.masks),args) })
         }
     }

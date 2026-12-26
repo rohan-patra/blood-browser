@@ -80,7 +80,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         if who != 0 { c.answer(who, old_cmd, .Ok("{\"frameId\":\"$fid\",\"loaderId\":\"$old_loader\",\"errorText\":\"net::ERR_ABORTED\"}")) }
     }
     // A waiting profile is for this navigation, and becomes the page's when its document does.
-    let who = pending_identity(c)
+    let who = navigation_identity(c, p)
     let changing = who is .Some(w) && w.profile != c.config.profile
     if p.host.view.arrival is .Traverse && c.config.history_cache && !changing && !c.wanted(.Fetch) {
         let saved = p.host.cached_loader()
@@ -434,10 +434,14 @@ priv fn next_look(c: Cdp, p: web.Page) -> u64 {
 priv fn share_page_storage(mut c:Cdp,mut p:web.Page) {
     if p.host.tools.cookies_dirty {
         p.host.tools.cookies_dirty = false
-        let all = p.all_cookies()
-        c.tell_front("{\"op\":\"cookies\",\"profile\":${q(p.host.tools.profile)},\"list\":${cookies_json(all)}}")
+        // Each profile some window shows has a jar of its own.
+        for name in p.host.profiles_shown() {
+            p.host.show_profile(name)
+            let all = p.all_cookies()
+            c.tell_front("{\"op\":\"cookies\",\"profile\":${q(name)},\"list\":${cookies_json(all)}}")
+        }
+        p.host.apply_identity()
     }
-
 }
 
 /// Actions which may replace the document must wait for the command reply.

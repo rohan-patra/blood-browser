@@ -24,6 +24,7 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         if flags & mask == 0 || flags & VISIBLE == 0 || insecure && flags & SECURE != 0 { continue }
         let name = IFACES[i].name
         if i == CLS_MODEL_CONTEXT && !rt.host.platform.model_context { continue }
+        if chrome_hides(rt.host, name) { continue }
         // Web Audio is part of a Chrome profile. Its interfaces all come from one IDL file.
         if !rt.host.tools.browser && IFACES[i].area == IFACES[CLS_AUDIO_NODE].area { continue }
         let key = rt.key(name)
@@ -50,6 +51,7 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         rt.change_proto(g.ix(), p.ix())
         web.bind.members(mut rt, CLS_WINDOW, g, js.UNDEFINED, true)
     }
+    chrome_hide_intrinsics(mut rt)
 }
 
 /// A script looks at the descriptor of a global that hasn't been made yet: it is made now, and seen as the plain
@@ -66,21 +68,41 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     sync_world(mut rt)
     let old = rt.host.bindings.proto[cls]
     if old.is_object() { return old }
-    let parent = IFACES[cls].parent
+    let parent = chrome_parent(rt, cls)
+    // Chrome has no interface between a style object and `CSSStyleDeclaration`.
+    if cls == CLS_CSS_STYLE_PROPERTIES && rt.host.tools.browser {
+        let base_proto = prototype(mut rt, parent)
+        rt.host.bindings.proto[cls] = base_proto
+        rt.host.bindings.ctor[cls] = rt.host.bindings.ctor[parent]
+        return base_proto
+    }
     let flags = IFACES[cls].flags
     let base_proto = if parent != 0 { prototype(mut rt, parent) } else { rt.proto(if flags & ERROR_PROTO != 0 { js.P_ERROR } else { js.P_OBJECT }) }
     let p = rt.new_object_with(base_proto, js.CLASS_OBJECT, 0)
     rt.set_tag(p, IFACES[cls].name)
     let id = IFACES[cls].ctor
     let c = p
-    if flags & NAMESPACE == 0 {
-        c = rt.new_ctor(rt.host.bindings.modules[id >> 16], id & 65535, IFACES[cls].name, IFACES[cls].ctor_len, p)
+    // Chrome's `NodeFilter` is a callback interface: its constants, and no prototype.
+    let plain = cls == web.CLS_NODE_FILTER && rt.host.tools.browser
+    // Chrome names `constructor` last.
+    let late = rt.host.tools.browser && !plain && flags & NAMESPACE == 0
+    if plain {
+        c = rt.new_ctor(rt.host.bindings.modules[id >> 16], id & 65535, IFACES[cls].name, 0, js.UNDEFINED)
+    } else if flags & NAMESPACE == 0 {
+        let (id, len) = chrome_ctor(rt.host, cls)
+        let m = rt.host.bindings.modules[id >> 16]
+        c = if late { rt.new_late_ctor(m, id & 65535, IFACES[cls].name, len, p) } else { rt.new_ctor(m, id & 65535, IFACES[cls].name, len, p) }
         if parent != 0 { rt.change_proto(c.ix(), rt.host.bindings.ctor[parent].ix()) }
     }
     rt.host.bindings.proto[cls] = p
     rt.host.bindings.ctor[cls] = c
     let _ = rt.root(c)
     web.bind.members(mut rt, cls, p, c, false)
+    chrome_borrowed_members(mut rt, cls, p)
+    chrome_style_float(mut rt, cls, p, c)
+    chrome_nesting_members(mut rt, cls, p, c)
+    if late { rt.name_ctor(p, c) }
+    // After the name: it moves `constructor`.
     if IFACES[cls].area == IFACES[CLS_AUDIO_NODE].area { audio_property_order(mut rt, cls, p) }
     p
 }
@@ -213,6 +235,23 @@ priv fn accessor_native(mut rt: js.Runtime, id: u32, name: str, len: u32, fixed:
     f
 }
 
+/// The attribute `name` of interface `cls` defined again on `p`, with functions of its own.
+pub fn borrow_attribute(mut rt: js.Runtime, cls: u16, p: js.Value, name: str) {
+    for i in web.IFACES[cls].from..web.IFACES[cls].to {
+        let d = web.member_at(web.IFACES[cls].area, i)
+        if d.kind != 1 || d.name != name { continue }
+        let get = accessor_native(mut rt, d.get, d.name, 0, false)
+        let set = accessor_native(mut rt, d.set, d.name, 1, false)
+        let key = rt.key(d.name)
+        let _ = rt.ordinary_define(p.ix(), key, js.Desc.accessor(get, set, js.ENUMERABLE | js.CONFIGURABLE))
+    }
+}
+
+/// An argument Chrome insists on and the standard doesn't.
+pub fn chrome_need(mut rt: js.Runtime, a: js.Args, n: u32, what: str) fails { js.Throw } {
+    if rt.host.tools.browser { need(mut rt, a, n, what)? }
+}
+
 pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool) {
     let global = web.IFACES[cls].flags & web.GLOBAL != 0
     // Indexed getters imply @@iterator even without an explicit iterable<>
@@ -223,7 +262,7 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
     let unscopables = js.UNDEFINED
     let insecure: Option<bool> = .None
     for i in web.IFACES[cls].from..web.IFACES[cls].to {
-        let d = web.member_at(web.IFACES[cls].area, i)
+        let d = if rt.host.tools.browser { web.chrome_member_at(web.IFACES[cls].area, i) } else { web.member_at(web.IFACES[cls].area, i) }
         // TouchEvent is constructible on desktop, but the touch-handler
         // attributes themselves are a capability signal for touch screens.
         if !rt.host.tools.touch && d.name.starts_with("ontouch") { continue }
@@ -231,6 +270,7 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
         if !rt.host.platform.model_context && d.name == "modelContext" { continue }
         // Chrome has no `oscpu`, and scripts tell browsers apart by what exists.
         if rt.host.tools.browser && d.name == "oscpu" { continue }
+        if web.chrome_hides_member(rt.host, cls, d.name) { continue }
         if d.flags & 128 != 0 {
             if insecure.is_none() {
                 insecure = .Some(rt.host.doc.url.starts_with("http:") && !web.WindowOrWorkerGlobalScope_is_secure_context(rt.host.doc))
@@ -242,7 +282,8 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
             let v = if d.flags & 64 != 0 { js.Value.num(-d.get.to_f64()) } else { js.Value.uint(d.get.to_u64()) }
             let key = rt.key(d.name)
             if !own { rt.define_flags(c, key, v, js.ENUMERABLE) }
-            if global == own { rt.define_flags(p, key, v, js.ENUMERABLE) }
+            // A global interface's constants are the global's own; Chrome leaves them on the prototype.
+            if (if rt.host.tools.browser { !own } else { global == own }) { rt.define_flags(p, key, v, js.ENUMERABLE) }
             continue
         }
         let stat = d.flags & 1 != 0
@@ -275,13 +316,15 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
             let get = if projection != 0 {
                 rt.node_getter(rt.host.bindings.modules[d.get >> 16], d.get & 65535, "get ${d.name}", projection)
             } else { accessor_native(mut rt, d.get, d.name, 0, fixed) }
-            let set = accessor_native(mut rt, d.set, d.name, 1, fixed)
+            let set = accessor_native(mut rt, web.chrome_setter(rt.host, cls, d.name, d.set), d.name, 1, fixed)
             let _ = rt.ordinary_define(dest.ix(), key, js.Desc.accessor(get, set, flags))
         } else {
-            let f = native(mut rt, d.get, d.name, d.len)
+            let f = native(mut rt, d.get, d.name, web.chrome_length(rt.host, cls, d.name, d.len))
+            // A setlike's `keys` answers as `values` does; in Chrome, under its own name.
             if d.get >> 16 == 3 && d.name == "values" && d.flags & 4 != 0 {
                 let keys = rt.key("keys")
-                rt.define(dest, keys, f)
+                let listed = if rt.host.tools.browser { native(mut rt, d.get, "keys", d.len) } else { f }
+                rt.define(dest, keys, listed)
             }
             rt.define_flags(dest, key, f, if fixed { flags } else { js.PLAIN })
             if d.flags & 4 != 0 { rt.define_flags(dest, js.sym.AT_ITERATOR, f, js.HIDDEN) }

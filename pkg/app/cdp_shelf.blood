@@ -83,9 +83,15 @@ priv fn send_shelved(mut f: Front, c: u64, t: u64, mine: str) needs { std.sys.Po
     }
 }
 
-/// What a command of session `s` about context `c` works on: the profile of its page, else the one in hand.
-priv fn session_profile(f: Front, s: u32, c: u64) -> str {
-    let t = f.sessions[s].target
-    if !(f.sessions[s].kind is .Browser) && t < f.targets.len() && f.targets[t].ctx == f.contexts[c].id { return f.targets[t].profile.clone() }
+/// What a command about the window of target `t` in context `c` works on: the profile it shows, else the
+/// one in hand.
+priv fn window_profile(f: Front, t: u64, c: u64) -> str {
+    if t < f.targets.len() && f.targets[t].ctx == f.contexts[c].id { return f.targets[t].profile.clone() }
     shown_of(f, c)
+}
+
+/// The same for a command of session `s`. One of the browser's is about no window.
+priv fn session_profile(f: Front, s: u32, c: u64) -> str {
+    if f.sessions[s].kind is .Browser { return shown_of(f, c) }
+    window_profile(f, f.sessions[s].target.to_u64(), c)
 }
