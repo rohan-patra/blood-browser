@@ -81,7 +81,7 @@ test "both halves of the hybrid exchange count" {
     let answer = sealed.clone()
     answer.push_bytes(std.crypto.x25519_public(theirs))
     let second = std.crypto.x25519_shared(theirs, tls.array32(share.view_range(1184, 1216)))?
-    let out: [u8; 64] = [0; 64]
+    let out: [u8; 66] = [0; 66]
     assert (try agree(seed, G_HYBRID, answer, mut out)) is .Ok(64)
     assert out[0..32] == first[0..32] && out[32..64] == second[0..32]
     // A short answer, and an X25519 half that adds nothing.

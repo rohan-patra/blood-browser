@@ -195,7 +195,7 @@ pub struct Conn {
     priv write_secret: [u8; 48]
     priv resumption: [u8; 48]
     /// Our (EC)DHE result in TLS 1.2, between the server's key and our flight.
-    priv shared: [u8; 64]
+    priv shared: [u8; 66]
     priv shared_len: u64
     priv share: Vec<u8>
     priv extended: bool
@@ -245,7 +245,7 @@ pub fn Conn.new(mut cl: Client, host: str, alpn: [str], seed: [u8; 32], now: i64
         inbox: std.bytes.Bytes.new(), hs: std.bytes.Bytes.new(), raw: std.bytes.Bytes.with_capacity(512),
         transcript: transcript_new(.Sha256), v13: false, suite: 0, group: if cl.look is .Some(_) { 0 } else { G_X25519 }, retried: false,
         read: half_off(), write: half_off(), secret: [0; 48], read_secret: [0; 48], write_secret: [0; 48],
-        resumption: [0; 48], shared: [0; 64], shared_len: 0, share: [], extended: false, wants_ticket: false,
+        resumption: [0; 48], shared: [0; 66], shared_len: 0, share: [], extended: false, wants_ticket: false,
         asked_cert: false, offer: .None, resumed: false, leaf: [], key: .None, not_after: 0, truncated: false, idle: 0,
         era: cl.era, look: cl.look.clone(), alps: 0, stapled: false, most: MAX_PLAIN, delegate: [], delegate_scheme: 0,
     }

@@ -41,7 +41,10 @@ offers both versions, with an X25519 share. No retry on an unauthenticated versi
 alert, extra TCP connection or fallback to an older protocol. A TLS 1.3 HelloRetryRequest
 can change the share or supply a cookie once on the same connection.
 
-- ECDHE X25519, P-256 or P-384. TLS 1.2 ECDHE_RSA and ECDHE_ECDSA with AES-128-GCM,
+- ECDHE X25519, P-256 or P-384, and P-521 (from `pkg/webcrypto`) under a profile that offers it:
+  no P-521 certificates or signatures. A group, signature or suite a profile offers and this
+  client lacks fails with an error naming it; [docs/PROFILES.md](../../docs/PROFILES.md) lists them.
+  TLS 1.2 ECDHE_RSA and ECDHE_ECDSA with AES-128-GCM,
   AES-256-GCM and ChaCha20-Poly1305; TLS 1.3 has the corresponding three AEAD suites.
   RSA PKCS#1 handshake signatures are 1.2 only. RSA-PSS, P-256/P-384 ECDSA and Ed25519
   are supported. SNI for DNS names, ALPN and downgrade sentinels. No RSA key transport,

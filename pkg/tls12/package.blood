@@ -10,5 +10,7 @@ Package {
         Dep { name: "brotli", source: .Blood }
         Dep { name: "mlkem" }
         Dep { name: "profile" }
+        // P-521 key exchange.
+        Dep { name: "webcrypto" }
     ]
 }
