@@ -34,10 +34,20 @@ pub fn HTMLMediaElement_can_play_type(t: str) -> str {
 }
 
 /// Whether `decodingInfo` calls one stream supported, so that it agrees with `canPlayType`. As in Chrome, only
-/// for a type that says all it takes, with one codec of the kind asked about.
-pub fn media_stream_supported(video: bool, t: str) -> bool {
+/// for a type that says all it takes, with one codec of the kind asked about. `source`: asked for Media Source,
+/// which takes fewer containers than a file does.
+pub fn media_stream_supported(video: bool, t: str, source: bool) -> bool {
     if HTMLMediaElement_can_play_type(t) != "probably" { return false }
     let list = media_codecs(t[t.find(";") ?? t.len()..]).lower()
+    if source {
+        let taken = match t[..t.find(";") ?? t.len()].trim().lower() {
+            "video/mp4" | "video/webm" | "audio/webm" => true
+            "audio/mp4" => list != "mp3" && list != "mp4a.69"
+            "audio/mpeg" | "audio/aac" => list.is_empty()
+            _ => false
+        }
+        if !taken { return false }
+    }
     if list.is_empty() { return !video }
     if list.contains(",") || list == "vp9" { return false }
     let family = list[..list.find(".") ?? list.len()]
