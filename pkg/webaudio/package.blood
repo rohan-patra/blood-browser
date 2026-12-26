@@ -1,0 +1,7 @@
+/// The Web Audio processing graph, following Chromium's renderer algorithms in f32 so that
+/// offline renders match retail Chrome sample for sample. Holds no capability.
+Package {
+    name: "webaudio"
+    caps: []
+    deps: []
+}

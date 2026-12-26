@@ -1,0 +1,352 @@
+namespace webaudio
+
+// Chrome's FFTFrame runs rustfft, which on an x86-64 machine with AVX and FMA uses its AVX
+// planner. The arithmetic below is that planner's, lane by lane, for the power-of-two sizes Web
+// Audio asks for: the same butterfly decompositions, the same order of operations and the same
+// fused multiplies, so every output bit matches.
+
+@derive(Copy)
+struct C {
+    re: f32 = 0.0
+    im: f32 = 0.0
+}
+
+priv fn twiddle(index: u64, len: u64, inverse: bool) -> C {
+    let angle = -2.0 * std.f64.PI / len.to_f64() * index.to_f64()
+    let s = std.f64.sin(angle).to_f32()
+    C { re: std.f64.cos(angle).to_f32(), im: if inverse { -s } else { s } }
+}
+
+priv fn add(a: C, b: C) -> C { C { re: a.re + b.re, im: a.im + b.im } }
+priv fn sub(a: C, b: C) -> C { C { re: a.re - b.re, im: a.im - b.im } }
+priv fn neg(a: C) -> C { C { re: -a.re, im: -a.im } }
+
+/// `AvxVector::mul_complex`: which cross product is fused depends on the operand order.
+priv fn mul(left: C, right: C) -> C {
+    C {
+        re: std.f32.fma(left.re, right.re, -(left.im * right.im))
+        im: std.f32.fma(left.re, right.im, left.im * right.re)
+    }
+}
+
+priv fn rot(v: C, inverse: bool) -> C {
+    if inverse { C { re: -v.im, im: v.re } } else { C { re: v.im, im: -v.re } }
+}
+
+priv fn eighth1(v: C, inverse: bool, h: f32) -> C {
+    let s = add(rot(v, inverse), v)
+    C { re: h * s.re, im: h * s.im }
+}
+
+priv fn eighth3(v: C, inverse: bool, h: f32) -> C {
+    let s = sub(rot(v, inverse), v)
+    C { re: h * s.re, im: h * s.im }
+}
+
+priv fn bf4(x0: C, x1: C, x2: C, x3: C, inverse: bool) -> [C; 4] {
+    let m0 = add(x0, x2)
+    let m2 = sub(x0, x2)
+    let m1 = add(x1, x3)
+    let m3 = rot(sub(x1, x3), inverse)
+    [add(m0, m1), add(m2, m3), sub(m0, m1), sub(m2, m3)]
+}
+
+priv fn bf8(x: [C; 8], inverse: bool, h: f32) -> [C; 8] {
+    let a = bf4(x[0], x[2], x[4], x[6], inverse)
+    let b = bf4(x[1], x[3], x[5], x[7], inverse)
+    b[1] = eighth1(b[1], inverse, h)
+    b[2] = rot(b[2], inverse)
+    b[3] = eighth3(b[3], inverse, h)
+    [
+        add(a[0], b[0]), add(a[1], b[1]), add(a[2], b[2]), add(a[3], b[3])
+        sub(a[0], b[0]), sub(a[1], b[1]), sub(a[2], b[2]), sub(a[3], b[3])
+    ]
+}
+
+/// A complex FFT of one power-of-two size in one direction, not normalised.
+pub struct Fft {
+    len: u64
+    inverse: bool
+    /// The innermost butterfly and its row and column counts.
+    base: u64
+    rows: u64
+    /// Mixed radix stages applied around the butterfly, innermost first.
+    radices: Vec<u64>
+    base_tw: Vec<C>
+    level_tw: Vec<Vec<C>>
+    t16: [C; 2]
+    t32: [C; 6]
+}
+
+/// Sizes below 16 are never asked for: the smallest real FFT Web Audio makes has 32 points.
+pub fn Fft.new(len: u64, inverse: bool) -> Fft
+    requires len >= 16
+{
+    let (base, radices): (u64, Vec<u64>) = if len <= 512 {
+        (len, [])
+    } else if len == 1024 {
+        (256, [4])
+    } else if len == 2048 {
+        (256, [8])
+    } else if len == 4096 {
+        (512, [8])
+    } else if len == 8192 {
+        (256, [8, 4])
+    } else if len == 16384 {
+        (256, [8, 8])
+    } else {
+        (512, [8, 8])
+    }
+    let rows: u64 = match base {
+        16 | 32 => 4
+        512 => 16
+        _ => 8
+    }
+    let cols = base / rows
+    let base_tw: Vec<C> = Vec.with_capacity(base)
+    for x in 0..cols {
+        for i in 0..rows { base_tw.push(twiddle(i * x, base, inverse)) }
+    }
+    let level_tw: Vec<Vec<C>> = []
+    let size = base
+    for r in radices {
+        let total = size * r
+        let tw: Vec<C> = Vec.with_capacity(total)
+        for x in 0..size {
+            for i in 0..r { tw.push(twiddle(i * x, total, inverse)) }
+        }
+        level_tw.push(move tw)
+        size = total
+    }
+    Fft {
+        len: size
+        inverse: inverse
+        base: base
+        rows: rows
+        radices: radices
+        base_tw: base_tw
+        level_tw: level_tw
+        t16: [twiddle(1, 16, inverse), twiddle(3, 16, inverse)]
+        t32: [
+            twiddle(1, 32, inverse), twiddle(2, 32, inverse), twiddle(3, 32, inverse)
+            twiddle(5, 32, inverse), twiddle(6, 32, inverse), twiddle(7, 32, inverse)
+        ]
+    }
+}
+
+/// `column_butterfly16_loadfn`, over `x[0..16]` in place.
+priv fn bf16(mut x: [C; 32], inverse: bool, h: f32, t: [C; 2]) {
+    let m1 = bf4(x[1], x[5], x[9], x[13], inverse)
+    m1[1] = mul(m1[1], t[0])
+    m1[2] = eighth1(m1[2], inverse, h)
+    m1[3] = mul(m1[3], t[1])
+    let m2 = bf4(x[2], x[6], x[10], x[14], inverse)
+    m2[1] = eighth1(m2[1], inverse, h)
+    m2[2] = rot(m2[2], inverse)
+    m2[3] = eighth3(m2[3], inverse, h)
+    let m3 = bf4(x[3], x[7], x[11], x[15], inverse)
+    m3[1] = mul(m3[1], t[1])
+    m3[2] = eighth3(m3[2], inverse, h)
+    m3[3] = mul(m3[3], neg(t[0]))
+    let m0 = bf4(x[0], x[4], x[8], x[12], inverse)
+    for i in 0u64..4 {
+        let o = bf4(m0[i], m1[i], m2[i], m3[i], inverse)
+        x[i] = o[0]
+        x[i + 4] = o[1]
+        x[i + 8] = o[2]
+        x[i + 12] = o[3]
+    }
+}
+
+/// `column_butterfly32_loadfn`, in place.
+priv fn bf32(mut x: [C; 32], inverse: bool, h: f32, t: [C; 6]) {
+    let m1 = bf4(x[1], x[9], x[17], x[25], inverse)
+    m1[1] = mul(m1[1], t[0])
+    m1[2] = mul(m1[2], t[1])
+    m1[3] = mul(m1[3], t[2])
+    let m2 = bf4(x[2], x[10], x[18], x[26], inverse)
+    m2[1] = mul(m2[1], t[1])
+    m2[2] = eighth1(m2[2], inverse, h)
+    m2[3] = mul(m2[3], t[4])
+    let m3 = bf4(x[3], x[11], x[19], x[27], inverse)
+    m3[1] = mul(m3[1], t[2])
+    m3[2] = mul(m3[2], t[4])
+    m3[3] = mul(m3[3], rot(t[0], inverse))
+    let m4 = bf4(x[4], x[12], x[20], x[28], inverse)
+    m4[1] = eighth1(m4[1], inverse, h)
+    m4[2] = rot(m4[2], inverse)
+    m4[3] = eighth3(m4[3], inverse, h)
+    let m5 = bf4(x[5], x[13], x[21], x[29], inverse)
+    m5[1] = mul(m5[1], t[3])
+    m5[2] = mul(m5[2], rot(t[1], inverse))
+    m5[3] = mul(m5[3], rot(t[5], inverse))
+    let m6 = bf4(x[6], x[14], x[22], x[30], inverse)
+    m6[1] = mul(m6[1], t[4])
+    m6[2] = eighth3(m6[2], inverse, h)
+    m6[3] = mul(m6[3], neg(t[1]))
+    let m7 = bf4(x[7], x[15], x[23], x[31], inverse)
+    m7[1] = mul(m7[1], t[5])
+    m7[2] = mul(m7[2], rot(t[4], inverse))
+    m7[3] = mul(m7[3], neg(t[3]))
+    let m0 = bf4(x[0], x[8], x[16], x[24], inverse)
+    for i in 0u64..4 {
+        let o = bf8([m0[i], m1[i], m2[i], m3[i], m4[i], m5[i], m6[i], m7[i]], inverse, h)
+        for k in 0u64..8 { x[i + 4 * k] = o[k] }
+    }
+}
+
+/// One FFT of `n` points (4, 8, 16 or 32) over `x[0..n]`, in place.
+priv fn small(mut x: [C; 32], n: u64, f: Fft, h: f32) {
+    if n == 4 {
+        let o = bf4(x[0], x[1], x[2], x[3], f.inverse)
+        for i in 0u64..4 { x[i] = o[i] }
+    } else if n == 8 {
+        let o = bf8([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]], f.inverse, h)
+        for i in 0u64..8 { x[i] = o[i] }
+    } else if n == 16 {
+        bf16(mut x, f.inverse, h, f.t16)
+    } else {
+        bf32(mut x, f.inverse, h, f.t32)
+    }
+}
+
+priv fn butterfly(f: Fft, mut data: Vec<C>, at: u64, mut scratch: Vec<C>, h: f32) {
+    let rows = f.rows
+    let cols = f.base / rows
+    let x: [C; 32] = [C {}; 32]
+    for c in 0..cols {
+        for r in 0..rows { x[r] = data[at + c + cols * r] }
+        small(mut x, rows, f, h)
+        scratch[c * rows] = x[0]
+        for i in 1..rows { scratch[c * rows + i] = mul(x[i], f.base_tw[c * rows + i]) }
+    }
+    for j in 0..rows {
+        for k in 0..cols { x[k] = scratch[j + rows * k] }
+        small(mut x, cols, f, h)
+        for k in 0..cols { data[at + j + rows * k] = x[k] }
+    }
+}
+
+priv fn stage(f: Fft, level: u64, len: u64, mut data: Vec<C>, at: u64, mut scratch: Vec<C>, h: f32) {
+    if level == 0 {
+        butterfly(f, mut data, at, mut scratch, h)
+        return
+    }
+    let radix = f.radices[level - 1]
+    let row = len / radix
+    let x: [C; 32] = [C {}; 32]
+    for c in 0..row {
+        for r in 0..radix { x[r] = data[at + c + row * r] }
+        small(mut x, radix, f, h)
+        data[at + c] = x[0]
+        // The mixed radix stages multiply with the twiddle on the left.
+        for i in 1..radix { data[at + c + row * i] = mul(f.level_tw[level - 1][c * radix + i], x[i]) }
+    }
+    for r in 0..radix { stage(f, level - 1, row, mut data, at + row * r, mut scratch, h) }
+    for r in 0..radix {
+        for c in 0..row { scratch[c * radix + r] = data[at + r * row + c] }
+    }
+    for i in 0..len { data[at + i] = scratch[i] }
+}
+
+/// Transforms `data` (of `f.len` points) in place, using `scratch` of the same length.
+fn Fft.run(f: Fft, mut data: Vec<C>, mut scratch: Vec<C>) {
+    stage(f, f.radices.len(), f.len, mut data, 0, mut scratch, std.f32.sqrt(0.5))
+}
+
+/// Chrome's `FFTFrame` over `size` real points: a half-size complex FFT whose packed result
+/// keeps DC in `re[0]` and Nyquist in `im[0]`.
+pub struct RealFft {
+    size: u64
+    half: u64
+    forward_plan: Fft
+    inverse_plan: Fft
+    twiddles: Vec<C>
+    data: Vec<C>
+    scratch: Vec<C>
+}
+
+pub fn RealFft.new(size: u64) -> RealFft
+    requires size >= 32 && size % 2 == 0
+{
+    let half = size / 2
+    let twiddles: Vec<C> = Vec.with_capacity(half)
+    for k in 0..half {
+        let angle = -2.0 * std.f64.PI * k.to_f64() / size.to_f64()
+        twiddles.push(C {
+            re: (0.5 * std.f64.cos(angle)).to_f32()
+            im: (0.5 * std.f64.sin(angle)).to_f32()
+        })
+    }
+    let data: Vec<C> = Vec.with_capacity(half)
+    let scratch: Vec<C> = Vec.with_capacity(half)
+    for _ in 0..half {
+        data.push(C {})
+        scratch.push(C {})
+    }
+    RealFft {
+        size: size
+        half: half
+        forward_plan: Fft.new(half, false)
+        inverse_plan: Fft.new(half, true)
+        twiddles: twiddles
+        data: data
+        scratch: scratch
+    }
+}
+
+priv fn times(a: C, b: C) -> C {
+    C { re: a.re * b.re - a.im * b.im, im: a.re * b.im + a.im * b.re }
+}
+
+/// Transforms `input[0..size]` into `re` and `im` (each at least `size / 2` long).
+pub fn RealFft.forward(mut f: RealFft, input: [f32], mut re: [f32], mut im: [f32]) {
+    let half = f.half
+    for k in 0..half { f.data[k] = C { re: input[2 * k], im: input[2 * k + 1] } }
+    f.forward_plan.run(mut f.data, mut f.scratch)
+    let z0 = f.data[0]
+    re[0] = z0.re + z0.im
+    im[0] = z0.re - z0.im
+    for k in 1..=(half - 1) / 2 {
+        let zk = f.data[k]
+        let zm = f.data[half - k]
+        let even = C { re: 0.5 * (zk.re + zm.re), im: 0.5 * (zk.im - zm.im) }
+        let odd = C { re: zk.im + zm.im, im: -(zk.re - zm.re) }
+        let w = times(f.twiddles[k], odd)
+        let x = add(even, w)
+        let y = sub(even, w)
+        re[k] = x.re
+        im[k] = x.im
+        re[half - k] = y.re
+        im[half - k] = -y.im
+    }
+    let middle = half / 2
+    re[middle] = f.data[middle].re
+    im[middle] = -f.data[middle].im
+}
+
+/// The inverse of `forward`, scaled, into `output[0..size]`.
+pub fn RealFft.inverse(mut f: RealFft, re: [f32], im: [f32], mut output: [f32]) {
+    let half = f.half
+    f.data[0] = C { re: 0.5 * (re[0] + im[0]), im: 0.5 * (re[0] - im[0]) }
+    for k in 1..=(half - 1) / 2 {
+        let x = C { re: re[k], im: im[k] }
+        let y = C { re: re[half - k], im: -im[half - k] }
+        let sum = add(x, y)
+        let even = C { re: sum.re * 0.5, im: sum.im * 0.5 }
+        let t = f.twiddles[k]
+        let odd = times(C { re: t.re, im: -t.im }, sub(x, y))
+        let i_odd = C { re: -odd.im, im: odd.re }
+        f.data[k] = add(even, i_odd)
+        let d = sub(even, i_odd)
+        f.data[half - k] = C { re: d.re, im: -d.im }
+    }
+    let middle = half / 2
+    f.data[middle] = C { re: re[middle], im: -im[middle] }
+    f.inverse_plan.run(mut f.data, mut f.scratch)
+    let scale: f32 = 1.0 / half.to_f32()
+    for k in 0..half {
+        output[2 * k] = f.data[k].re * scale
+        output[2 * k + 1] = f.data[k].im * scale
+    }
+}
