@@ -7,11 +7,12 @@ const SAY = 'JSON.stringify([sent, navigator.userAgent, typeof window.chrome, na
 
 export async function profiles(bin, run, check, base) {
   const list = (await run('profiles')).out.toString().split('\n');
-  check('profiles: names, one per line', list.includes('chrome_154') && list.includes('safari_27_2'), list.join());
+  check('profiles: names, one per line', list.includes('chrome_154') && list.every((n) => !n || n.startsWith('chrome_')), list.join());
   const info = JSON.parse((await run('profiles', '--json')).out.toString() || '{}');
-  check('profiles: --json aliases', /^firefox_\d+$/.test(info.aliases?.firefox), JSON.stringify(info.aliases));
+  check('profiles: --json aliases', /^chrome_\d+$/.test(info.aliases?.chrome), JSON.stringify(info.aliases));
   const ua = (name) => info.profiles?.find((p) => p.name === name)?.userAgent;
-  const chrome = ua(info.aliases?.chrome), firefox = ua(info.aliases?.firefox);
+  // The newest release, and an older one to tell it from.
+  const chrome = ua(info.aliases?.chrome), older = ua('chrome_120');
 
   // Whether the server and the page were both told `agent`.
   const is = (said, agent) => { try { const [sent, own] = JSON.parse(said); return sent === agent && own === agent; } catch { return false; } };
@@ -21,17 +22,17 @@ export async function profiles(bin, run, check, base) {
     await new Promise((r) => p.on('close', r));
     try { return JSON.parse(out); } catch { return out; }
   };
-  let said = await cli(['--profile', 'firefox']);
-  check('profiles: CLI flag', is(said, firefox), said);
+  let said = await cli(['--profile', 'chrome_120']);
+  check('profiles: CLI flag', is(said, older), said);
   said = await cli([], { BLOOD_PROFILE: 'chrome' });
   check('profiles: environment default', is(said, chrome) && JSON.parse(said)[2] === 'object', said);
-  said = await cli(['--profile', 'firefox'], { BLOOD_PROFILE: 'chrome' });
-  check('profiles: flag over environment', is(said, firefox), said);
+  said = await cli(['--profile', 'chrome_120'], { BLOOD_PROFILE: 'chrome' });
+  check('profiles: flag over environment', is(said, older), said);
   said = await cli(['--profile', 'none'], { BLOOD_PROFILE: 'chrome' });
   check('profiles: none over environment', said !== '' && !is(said, chrome), said);
   said = await cli(['--profile', 'chrome', '--user-agent', 'Mine/1.0']);
   check('profiles: user agent over profile', is(said, 'Mine/1.0'), said);
-  said = await cli(['--profile', 'netscape']);
+  said = await cli(['--profile', 'firefox']);
   check('profiles: unknown name', String(said).includes('blood-browser profiles'), said);
 
   // A server, and the address it says it listens on.
@@ -46,7 +47,7 @@ export async function profiles(bin, run, check, base) {
     return { url, text: () => text, stop: () => p.kill() };
   };
 
-  const cdp = await serve('--cdp', '--profile', 'firefox');
+  const cdp = await serve('--cdp', '--profile', 'chrome_120');
   try {
     check('profiles: DevTools server starts', !!cdp.url, cdp.text());
     const ws = new WebSocket(cdp.url);
@@ -77,18 +78,18 @@ export async function profiles(bin, run, check, base) {
       return (await call('Runtime.evaluate', { expression: SAY, returnByValue: true }, session)).result.value;
     };
     const version = await call('Browser.getVersion');
-    check('profiles: DevTools version names the server default', version.userAgent === firefox, version.userAgent);
+    check('profiles: DevTools version names the server default', version.userAgent === older, version.userAgent);
     let s = await open({});
     said = await visit(s);
-    check('profiles: DevTools server default', is(said, firefox), said);
+    check('profiles: DevTools server default', is(said, older), said);
     await call('Blood.setProfile', { profile: 'chrome' }, s);
     said = (await call('Runtime.evaluate', { expression: 'navigator.userAgent', returnByValue: true }, s)).result.value;
-    check('profiles: Blood.setProfile leaves the page shown alone', said === firefox, said);
+    check('profiles: Blood.setProfile leaves the page shown alone', said === older, said);
     said = await visit(s);
     check('profiles: Blood.setProfile at the next navigation', is(said, chrome) && JSON.parse(said)[2] === 'object', said);
     await call('Blood.setProfile', { profile: 'none' }, s);
     said = await visit(s);
-    check('profiles: Blood.setProfile none', !is(said, chrome) && !is(said, firefox) && JSON.parse(said)[2] === 'undefined', said);
+    check('profiles: Blood.setProfile none', !is(said, chrome) && !is(said, older) && JSON.parse(said)[2] === 'undefined', said);
     const refused = await call('Blood.setProfile', { profile: 'netscape' }, s).then(() => '', (e) => e.message);
     check('profiles: Blood.setProfile refuses an unknown name', refused.includes('blood-browser profiles'), refused);
     said = await visit(await open({ bloodProfile: 'chrome' }));
@@ -103,11 +104,11 @@ export async function profiles(bin, run, check, base) {
   try {
     const root = driver.url.replace(/^ws/, 'http').replace(/\/(session)?$/, '');
     const post = async (at, body) => (await (await fetch(root + at, { method: 'POST', body: JSON.stringify(body) })).json()).value;
-    const made = await post('/session', { capabilities: { alwaysMatch: { 'blood:profile': 'firefox' } } });
-    check('profiles: WebDriver capabilities', made.capabilities?.userAgent === firefox && made.capabilities?.['blood:profile'] === info.aliases.firefox, JSON.stringify(made));
+    const made = await post('/session', { capabilities: { alwaysMatch: { 'blood:profile': 'chrome_120' } } });
+    check('profiles: WebDriver capabilities', made.capabilities?.userAgent === older && made.capabilities?.['blood:profile'] === 'chrome_120', JSON.stringify(made));
     await post(`/session/${made.sessionId}/url`, { url: `${base}/who` });
     said = await post(`/session/${made.sessionId}/execute/sync`, { script: `return ${SAY}`, args: [] });
-    check('profiles: WebDriver page', is(said, firefox), JSON.stringify(said));
+    check('profiles: WebDriver page', is(said, older), JSON.stringify(said));
     await fetch(`${root}/session/${made.sessionId}`, { method: 'DELETE' });
   } catch (e) { check('profiles: WebDriver', false, `${e.message} ${driver.text()}`); }
   driver.stop();
@@ -131,9 +132,9 @@ export async function profiles(bin, run, check, base) {
   });
   const tool = async (name, args) => JSON.stringify((await rpc('tools/call', { name, arguments: args })).result ?? {});
   await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'smoke', version: '1' } });
-  await tool('goto', { url: `${base}/who`, profile: 'firefox' });
+  await tool('goto', { url: `${base}/who`, profile: 'chrome_120' });
   said = await tool('evaluate', { expression: '[sent, navigator.userAgent].join("|")' });
-  check('profiles: MCP goto', said.includes(`${firefox}|${firefox}`), said);
+  check('profiles: MCP goto', said.includes(`${older}|${older}`), said);
   said = await tool('goto', { url: `${base}/who`, profile: 'chrome' });
   check('profiles: MCP keeps the profile of an open browser', said.includes('first call'), said);
   mcp.kill();
@@ -149,8 +150,8 @@ export async function profiles(bin, run, check, base) {
     const all = await (await fetch(`${root}/v1/profiles`)).json();
     check('profiles: HTTP list', all.profiles.length === info.profiles.length, JSON.stringify(all).slice(0, 200));
     const eval_ = async (body) => (await fetch(`${root}/v1/evaluate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).text();
-    said = await eval_({ url: `${base}/who`, script: '[sent, navigator.userAgent].join("|")', profile: 'firefox' });
-    check('profiles: HTTP field', said.includes(`${firefox}|${firefox}`), said);
+    said = await eval_({ url: `${base}/who`, script: '[sent, navigator.userAgent].join("|")', profile: 'chrome_120' });
+    check('profiles: HTTP field', said.includes(`${older}|${older}`), said);
     said = await eval_({ url: `${base}/who`, script: '1', profile: 'netscape' });
     check('profiles: HTTP unknown name', said.includes('blood-browser profiles'), said);
   } catch (e) { check('profiles: HTTP', false, e.message); }

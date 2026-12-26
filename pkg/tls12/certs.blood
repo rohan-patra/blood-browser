@@ -14,16 +14,13 @@ priv fn on_certificate(mut c: Conn, cl: Client, msg: [u8], sent: [u8]) fails { E
     let list = get_vec(mut r, msg, 3)?
     done(r)?
     let certs: Vec<std.bytes.Span> = Vec.with_capacity(4)
-    let delegated: Option<Reader> = .None
     while list.at < list.end {
         if certs.len() >= MAX_CERTS { fail Error { kind: .BadCertificate, message: "The server sent more than $MAX_CERTS certificates.", answer: AL_BAD_CERT } }
         let one = get_vec(mut list, msg, 3)?
         if left(one) == 0 { fail broken(AL_DECODE, "The server sent an empty certificate.") }
         if c.v13 {
             let exts = get_vec(mut list, msg, 2)?
-            let credential = entry_extensions(c, msg, exts)?
-            // One for an issuer means nothing (RFC 9345 4.1.1).
-            if certs.is_empty() { delegated = credential }
+            entry_extensions(c, msg, exts)?
         }
         certs.push(std.bytes.Span { off: one.at.to_u32(), len: left(one).to_u32() })
     }
@@ -47,7 +44,6 @@ priv fn on_certificate(mut c: Conn, cl: Client, msg: [u8], sent: [u8]) fails { E
         c.key = .Some(v.leaf.key)
         c.not_after = v.leaf.not_after
     }
-    if delegated is .Some(d) { take_credential(mut c, msg, d)? }
     absorb(mut c.transcript, sent)
     if !c.v13 && SUITES[c.suite].sealed { seal12(mut c)? }
     c.step = if c.v13 { .Verify13 } else if SUITES[c.suite].sealed { .Done12 } else { .Key12 }

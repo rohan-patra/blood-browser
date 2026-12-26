@@ -59,7 +59,7 @@ Repeating `evaluate` re-executes the expression, including its side effects.
 ending in the query assignment with `--search-url`. Queries go to that
 provider. The tests use a local search endpoint, not a live provider.
 
-To have sites see another browser, start with `--profile chrome` or set
+To have sites see Chrome, start with `--profile chrome` or set
 `BLOOD_PROFILE`, or let the model pass `profile` to `goto`, `search` or
 `tabs` while no tab is open. See [connection profiles](PROFILES.md).
 

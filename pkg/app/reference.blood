@@ -44,7 +44,7 @@ Browser control server, separate from the rendering API.
   --disable-extensions  Disable extension debugging
   --window-size=W,H  Initial viewport width and height
   --user-agent=TEXT  User-Agent
-  --profile=NAME  Look like a browser: chrome, firefox, safari, ... (see profiles); BLOOD_PROFILE
+  --profile=NAME  Look like Chrome: chrome or a version (see profiles); BLOOD_PROFILE
   --lang=TEXT  Language
   --proxy-server=URL  Proxy for page requests
   --proxy-bypass-list=HOSTS  Hosts that skip the proxy

@@ -46,12 +46,12 @@ test "the seed alone decides a hello" {
     let b = dressed("chrome_154")
     assert hello_of(mut a, 1) == hello_of(mut b, 1)
     assert codes_of(hello_of(mut a, 2)) != codes_of(hello_of(mut a, 3))
-    let f = dressed("firefox_148")
-    assert codes_of(hello_of(mut f, 2)) == codes_of(hello_of(mut f, 3))
+    let old = dressed("chrome_103")
+    assert codes_of(hello_of(mut old, 2)) == codes_of(hello_of(mut old, 3))
 }
 
 test "old hellos are padded to 512 bytes" {
-    for name in ["chrome_103", "firefox_102", "safari_16_0"] {
+    for name in ["chrome_103", "chrome_112"] {
         let cl = dressed(name)
         assert hello_of(mut cl, 1).len() == 517
     }
@@ -81,7 +81,7 @@ test "both halves of the hybrid exchange count" {
     let answer = sealed.clone()
     answer.push_bytes(std.crypto.x25519_public(theirs))
     let second = std.crypto.x25519_shared(theirs, tls.array32(share.view_range(1184, 1216)))?
-    let out: [u8; 66] = [0; 66]
+    let out: [u8; 64] = [0; 64]
     assert (try agree(seed, G_HYBRID, answer, mut out)) is .Ok(64)
     assert out[0..32] == first[0..32] && out[32..64] == second[0..32]
     // A short answer, and an X25519 half that adds nothing.
@@ -92,27 +92,14 @@ test "both halves of the hybrid exchange count" {
 
 test "compressed certificates are bounded and must have been asked for" {
     let body: Vec<u8> = [25, 0, 0, 9, 0, 2, 0, 0, 4, 0, 0, 1, 0x3b]
-    for name in ["chrome_154", "safari_16_0"] {
-        let cl = dressed(name)
+    for name in ["chrome_154", ""] {
+        let cl = if name.is_empty() { test_client(Options {}) } else { dressed(name) }
         let wire = std.bytes.Bytes.new()
         let c = Conn.new(mut cl, T_HOST, ["h2"], [1; 32], T_NOW, mut wire)
         match try on_compressed(mut c, cl, body) {
             .Ok(_) => assert false
             .Err(e) => assert e.message.contains(if name == "chrome_154" { "can't be unpacked" } else { "nobody offered" })
         }
-    }
-}
-
-test "a record size limit shortens records" {
-    let r = rig(true)
-    let reader = half_off()
-    half_from_secret(mut reader, SUITES[r.c.suite], r.secret[0..32])
-    assert (try limit_records(mut r.c, 62)).is_err()
-    assert (try limit_records(mut r.c, 1000)).is_ok()
-    assert r.c.send(Vec.filled(2500u64, 0x61u8), mut r.wire)
-    for want in [1000u64, 1000u64, 500u64] {
-        let (kind, got) = sent(mut r, mut reader)
-        assert kind == REC_DATA && got.len() == want
     }
 }
 
@@ -130,31 +117,4 @@ test "a session stays with the hello it was made under" {
     assert r.cl.tickets.is_empty()
     r.cl.imitate(.None)
     assert hello_of(mut r.cl, 1) == hello_of(mut test_client(Options {}), 1)
-}
-
-// Two leaves for site.example.test with the DelegationUsage extension, made by tools/loopback: the first has
-// keyUsage digitalSignature, the second no keyUsage at all.
-priv const DC_LEAF: str = "3082019a30820140a003020102020106300a06082a8648ce3d040302300f310d300b06035504031304726f6f74301e170d3236313232363032343532355a170d3237303132353033343532355a3015311330110603550403130a64656c65676174696e673059301306072a8648ce3d020106082a8648ce3d0301070342000490593150ae6672b59d092aac5ef78cbabf85ffa02b2d3be586c0cf1c83af16f52ccc165f03e728f0abf269c79767ed576d1540e751d3f7f82f4d91602ce8d850a38186308183300e0603551d0f0101ff04040302078030130603551d25040c300a06082b06010505070301300c0603551d130101ff04023000301f0603551d23041830168014f7e45d54a32229e8545bc3e6a133395af862664d301c0603551d11041530138211736974652e6578616d706c652e74657374300f06092b0601040182da4b2c04020500300a06082a8648ce3d0403020348003045022100c6f841f6e2a89f01b63b3b2571a67885bcc798ff4b24b59a35b03774d48bd499022064222cac817b35dae50aafbf8bff5dc94e77a365dbe665fdb54d840e45bc9e1a"
-priv const DC_LEAF_NO_USAGE: str = "3082019130820137a003020102020107300a06082a8648ce3d040302300f310d300b06035504031304726f6f74301e170d3236313232363032343532355a170d3237303132353033343532355a301e311c301a0603550403131364656c65676174696e672d6e6f2d75736167653059301306072a8648ce3d020106082a8648ce3d030107034200041eb8cac7510cf70edc2dcde2d7419495d5ee8af7d1672b95a56a40ba582ca6632d34f77e6ee23c2b394611a8d2ec42fb80c1e998398d361d8a11854bcf18cabca375307330130603551d25040c300a06082b06010505070301300c0603551d130101ff04023000301f0603551d23041830168014f7e45d54a32229e8545bc3e6a133395af862664d301c0603551d11041530138211736974652e6578616d706c652e74657374300f06092b0601040182da4b2c04020500300a06082a8648ce3d0403020348003045022100df562e35801718af4961ea32aae22fafd9fd9b897226c1330e9c2a02a97d39e80220209211e6aa60c04ebd4d7f6801e3a0b6fcdc467567c05f4ffe4c4d3285fe3589"
-
-/// Whether a delegated credential under `leaf` is refused before its signature, one wrong byte, is looked at.
-priv fn refused_early(leaf: str) -> bool {
-    let cl = dressed("firefox_148")
-    let wire = std.bytes.Bytes.new()
-    let c = Conn.new(mut cl, T_HOST, ["h2"], [1; 32], T_NOW, mut wire)
-    c.leaf = unhex(leaf)
-    let cert = try { tls.Cert.parse_anchor(c.leaf)? } catch { tls.CertRejected { .. } => { assert false; return false } }
-    c.key = .Some(cert.key)
-    c.now = cert.not_before + 1000
-    // valid_time 2000, ecdsa_secp256r1_sha256, a 1-byte key, the same algorithm, a 1-byte signature.
-    let msg: Vec<u8> = [0, 0, 7, 0xd0, 4, 3, 0, 0, 1, 0, 4, 3, 0, 1, 0]
-    match try take_credential(mut c, msg, Reader { at: 0, end: msg.len() }) {
-        .Ok(_) => { assert false; false }
-        .Err(e) => e.message.contains("delegated credential isn't valid")
-    }
-}
-
-test "only a certificate whose keyUsage allows signing may delegate" {
-    assert !refused_early(DC_LEAF)
-    assert refused_early(DC_LEAF_NO_USAGE)
 }
