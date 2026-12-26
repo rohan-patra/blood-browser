@@ -1,0 +1,97 @@
+/// What a page reads in a controlled window, with a Chrome profile and without one.
+namespace app
+
+priv const WINDOW_READS: str = "[navigator.webdriver, screen.width, screen.height, outerWidth - innerWidth, outerHeight - innerHeight].join(' ')"
+priv const POINTER_WATCH: str = "onpointermove = e => { const a = e.getCoalescedEvents(), b = e.getCoalescedEvents(), c = a[0]; globalThis.got = [e.screenX - e.clientX, e.screenY - e.clientY, a.length, c === b[0] && c !== e, c.type, c.isTrusted, c.bubbles, c.screenY === e.screenY, c.getCoalescedEvents().length].join(' ') }; 0"
+priv const UNTRUSTED: str = "const x = new PointerEvent('pointermove'), y = new PointerEvent('pointermove', {coalescedEvents: [x]}); [y.getCoalescedEvents()[0] === x, x.getCoalescedEvents().length].join(' ')"
+priv const TIMING: str = "(w => { const e = w.performance.getEntriesByType('navigation'), n = e[0]; return [e.length, n && n.requestStart < n.responseStart && n.responseEnd <= n.domInteractive && n.domInteractive <= n.loadEventEnd && n.duration > 0].join(' ') })"
+priv const LANGUAGES: str = "[navigator.language, navigator.languages.join('+'), Intl.NumberFormat().resolvedOptions().locale].join(' ')"
+
+/// Nothing a page hands to the console may run its code while a client listens.
+priv const CONSOLE_TRAPS: str = "let ran = 0; const o = { get a() { ran++; return 1 } }, e = new Error('x'), t = () => { ran++ }; Object.defineProperty(e, 'stack', { get: t }); console.log(o, e, new Proxy({}, { get: t, ownKeys() { ran++; return [] }, getOwnPropertyDescriptor: t })); ran"
+
+priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs { std.tasks.Tasks } {
+    let (c, p) = window_of_test(move io, CdpPageConfig { profile: base.own(profile) })
+    p.host.tools.on = true
+    p.host.adopt_screen()
+    let out: Vec<str> = []
+    try {
+        go_to(mut c, mut p, "$site/a")?
+        out.push(value_of(mut p, WINDOW_READS))
+        let _ = value_of(mut p, POINTER_WATCH)
+        mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseMoved\",\"x\":10,\"y\":20}") ?? .Null)?
+        out.push(value_of(mut p, "got"))
+        out.push(value_of(mut p, UNTRUSTED))
+        out.push(value_of(mut p, "$TIMING(window)"))
+        let _ = value_of(mut p, "location.reload(); 0")
+        drive_page(mut c, mut p)
+        out.push(value_of(mut p, "$TIMING(window)"))
+        go_to(mut c, mut p, "$site/b")?
+        let (_, at) = p.host.page_history(c.window)
+        history_to(mut c, mut p, at - 1)?
+        drive_page(mut c, mut p)
+        out.push(value_of(mut p, "location.pathname + ' ' + $TIMING(window)"))
+        let _ = value_of(mut p, "document.body.innerHTML = '<iframe src=/inner style=\"position:absolute;left:100px;top:50px;border:0\"></iframe>'; 0")
+        drive_page(mut c, mut p)
+        out.push(value_of(mut p, "$TIMING(frames[0])"))
+        let _ = value_of(mut p, "frames[0].onmousemove = e => { globalThis.got = [e.clientX, e.clientY, e.screenX, e.screenY].join(' ') }; 0")
+        mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseMoved\",\"x\":110,\"y\":70}") ?? .Null)?
+        out.push(value_of(mut p, "got"))
+        set_locale(mut p, "fr-FR,fr;q=0.9")
+        out.push(value_of(mut p, LANGUAGES))
+        set_locale(mut p, "fr_FR")
+        out.push(value_of(mut p, LANGUAGES))
+        // Where `TZ` put the page is where a client's zone goes back to.
+        p.host.tools.home_zone = "Asia/Tokyo"
+        for zone in ["", "UTC", ""] {
+            let _ = p.set_zone(zone)
+            out.push(value_of(mut p, "new Date(0).getTimezoneOffset()"))
+        }
+        c.sess.push(PageSess { ix: 1, sid: "", runtime: true })
+        out.push(value_of(mut p, CONSOLE_TRAPS))
+        drive_page(mut c, mut p)
+        out.push(if std.text.from_utf8_lossy(c.tx).contains("Runtime.consoleAPICalled") { "said" } else { "unsaid" })
+    } catch { e => out.push("failed: ${e.message}") }
+    p.close()
+    out
+}
+
+priv fn driven_as(profile: str) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+    defer { std.sys.Net.close_quiet(move listener) }
+    let port = std.sys.Net.local_port(listener)?
+    let seen: Vec<str> = []
+    scope {
+        let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+        seen = net.with_io(net.Config { profile: base.own(profile) }, { move io => driven(move io, profile, "http://127.0.0.1:$port") })
+        if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+            let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+            std.sys.Net.close_quiet(move spare)
+        }
+        let _ = std.tasks.Task.join(move server)
+    }
+    seen
+}
+
+test "a controlled window of a Chrome profile reads as Chrome's own" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let chrome = driven_as("chrome_154")?
+        let none = driven_as("")?
+        assert chrome.len() == 15 && none.len() == 15
+        assert chrome[0] == "false 1920 1080 0 87"
+        assert chrome[1] == "0 87 1 true pointermove true false true 0"
+        // Without one the window is the viewport, on a screen of its size.
+        assert none[0] == "true 1280 720 0 0"
+        assert none[1] == "0 0 1 true pointermove true false true 0"
+        for seen in [chrome.clone(), none.clone()] {
+            assert seen[2] == "true 0"
+            assert seen[3] == "1 true" && seen[4] == "1 true" && seen[5] == "/a 1 true" && seen[6] == "1 true"
+            assert seen[8] == "fr-FR fr-FR+fr fr-FR" && seen[9] == "fr-FR fr-FR fr-FR"
+            assert seen[10] == "-540" && seen[11] == "0" && seen[12] == "-540"
+            assert seen[13] == "0" && seen[14] == "said"
+        }
+        // In a frame the offset of the frame counts too.
+        assert chrome[7] == "10 20 110 157"
+        assert none[7] == "10 20 110 70"
+    }
+}
