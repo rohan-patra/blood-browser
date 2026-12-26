@@ -116,6 +116,8 @@ pub struct Client {
     priv extra: Vec<Vec<u8>>
     priv tickets: Vec<Ticket>
     priv look: Option<profile.Hello> = .None
+    /// Goes up when `look` changes. A connection may only leave tickets to its own era.
+    priv era: u64 = 0
 }
 
 pub fn Client.new(move roots: tls.TrustStore, move options: Options) -> Client {
@@ -139,9 +141,14 @@ pub fn Client.add_intermediate(mut cl: Client, bytes: [u8]) -> bool {
     added
 }
 
-/// Make every connection from here on say the hello of a named browser. A new Client per hello: sessions made under
-/// one must not be offered under another.
-pub fn Client.imitate(mut cl: Client, move hello: profile.Hello) { cl.look = .Some(move hello) }
+/// Make every connection from here on say the hello of a named browser, or our own again for `.None`.
+/// Sessions made under one hello are never offered under another, so they are forgotten, also those
+/// that open connections have yet to receive.
+pub fn Client.imitate(mut cl: Client, move hello: Option<profile.Hello>) {
+    cl.look = move hello
+    cl.era += 1
+    cl.forget_sessions()
+}
 
 /// Forget every session, as when a page's profile is cleared.
 pub fn Client.forget_sessions(mut cl: Client) {
@@ -202,6 +209,8 @@ pub struct Conn {
     priv not_after: i64
     priv truncated: bool
     priv idle: u32
+    /// The client's era when this began.
+    priv era: u64
     /// The hello to imitate.
     priv look: Option<profile.Hello>
     /// The application settings extension the server took up, or 0.
@@ -238,7 +247,7 @@ pub fn Conn.new(mut cl: Client, host: str, alpn: [str], seed: [u8; 32], now: i64
         read: half_off(), write: half_off(), secret: [0; 48], read_secret: [0; 48], write_secret: [0; 48],
         resumption: [0; 48], shared: [0; 64], shared_len: 0, share: [], extended: false, wants_ticket: false,
         asked_cert: false, offer: .None, resumed: false, leaf: [], key: .None, not_after: 0, truncated: false, idle: 0,
-        look: cl.look.clone(), alps: 0, stapled: false, most: MAX_PLAIN, delegate: [], delegate_scheme: 0,
+        era: cl.era, look: cl.look.clone(), alps: 0, stapled: false, most: MAX_PLAIN, delegate: [], delegate_scheme: 0,
     }
     if now < -9223372036 || now > 9223372036 {
         c.state = .Failed

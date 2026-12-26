@@ -3,7 +3,7 @@ namespace tls12
 
 priv fn dressed(name: str) -> Client {
     let cl = test_client(Options {})
-    if profile.find(name) is .Some(p) { cl.imitate(p.hello) } else { assert false }
+    if profile.find(name) is .Some(p) { cl.imitate(.Some(p.hello)) } else { assert false }
     cl
 }
 
@@ -114,4 +114,20 @@ test "a record size limit shortens records" {
         let (kind, got) = sent(mut r, mut reader)
         assert kind == REC_DATA && got.len() == want
     }
+}
+
+test "a session stays with the hello it was made under" {
+    // type, length, lifetime, age_add, nonce, ticket, no extensions
+    let msg: Vec<u8> = [4, 0, 0, 15, 0, 0, 1, 0, 0, 0, 0, 0, 1, 9, 0, 1, 8, 0, 0]
+    let r = rig(true)
+    assert (try on_ticket13(mut r.c, mut r.cl, msg)).is_ok()
+    assert r.cl.tickets.len() == 1
+    let hello = (profile.find("chrome_154") ?? { assert false; return }).hello
+    r.cl.imitate(.Some(hello))
+    assert r.cl.tickets.is_empty()
+    // The old connection is still open, and its server sends another.
+    assert (try on_ticket13(mut r.c, mut r.cl, msg)).is_ok()
+    assert r.cl.tickets.is_empty()
+    r.cl.imitate(.None)
+    assert hello_of(mut r.cl, 1) == hello_of(mut test_client(Options {}), 1)
 }

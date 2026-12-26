@@ -227,7 +227,7 @@ priv fn on_finished12(mut c: Conn, mut cl: Client, msg: [u8], last: bool, mut wi
     if c.resumed { send_finished12(mut c, mut wire) }
     let kept = std.mem.replace<Option<Ticket>>(mut c.offer, .None)
     match move kept {
-        .Some(t) => save_ticket(mut cl, move t)
+        .Some(t) => if c.era == cl.era { save_ticket(mut cl, move t) }
         .None => ()
     }
     wipe(mut c.secret)

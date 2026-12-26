@@ -244,7 +244,7 @@ priv fn on_ticket13(mut c: Conn, mut cl: Client, msg: [u8]) fails { Error } {
     check_extra_extensions(msg, exts, false)?
     if left(ticket) == 0 { fail broken(AL_DECODE, "The server sent an empty session ticket.") }
     // A ticket so big that it bloats every hello isn't worth it.
-    if !c.resume || life == 0 || left(ticket) > 8192 { return }
+    if !c.resume || c.era != cl.era || life == 0 || left(ticket) > 8192 { return }
     let alg = SUITES[c.suite].hash
     let n = alg.len()
     let psk: [u8; 48] = [0; 48]

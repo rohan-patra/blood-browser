@@ -91,7 +91,7 @@ priv fn run(a: Args) -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys
     if !a.extra.is_empty() { let _ = client.add_intermediate(std.sys.Fs.read(a.extra)?) }
     if !a.profile.is_empty() {
         let .Some(p) = profile.find(a.profile) else { return say("error=unknown_profile name=${a.profile}", 2) }
-        client.imitate(p.hello)
+        client.imitate(.Some(p.hello))
     }
     let addr = if a.connect.is_empty() {
         let found = try { std.sys.Dns.resolve(a.host)? } catch { e => return say("error=dns host=${a.host} detail=$e", 2) }

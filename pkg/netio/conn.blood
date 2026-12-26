@@ -332,6 +332,13 @@ pub fn Io.load_roots(mut io: Io) needs { std.sys.Fs, std.sys.TlsRoots } {
         for der in pem_certificates(std.sys.Fs.read(path) ?? []) { let _ = try store.insert_der(der) }
     }
     io.roots.push(tls12.Client.new(move store, tls12.Options { insecure: io.config.insecure }))
+    io.imitate()
+}
+
+/// Make TLS connections from here on say the hello of the profile in the config.
+priv fn Io.imitate(mut io: Io) {
+    if io.roots.is_empty() { return }
+    io.roots[0].imitate(match profile.find(io.config.profile) { .Some(p) => .Some(p.hello), .None => .None })
 }
 
 /// The certificates in a PEM file.
