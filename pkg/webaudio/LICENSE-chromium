@@ -178,8 +178,11 @@ Assembled from these files in third_party/blink/renderer/modules/webaudio:
       audio_playback_stats.idl
   Copyright (C) 2010 Google Inc. All rights reserved. [A]
       audio_buffer.idl audio_listener.idl audio_param.idl channel_merger_node.idl
+  Copyright (C) 2010, Google Inc. All rights reserved.
+  Copyright (C) 2011 Apple Inc. All rights reserved. [B]
+      audio_context.idl
   Copyright (C) 2010, Google Inc. All rights reserved. [B]
-      analyser_node.idl audio_buffer_source_node.idl audio_context.idl
+      analyser_node.idl audio_buffer_source_node.idl
       audio_destination_node.idl audio_node.idl audio_processing_event.idl
       channel_splitter_node.idl convolver_node.idl delay_node.idl gain_node.idl panner_node.idl
       script_processor_node.idl

@@ -24,7 +24,7 @@ The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. 
 | `log10f` after Newlib's `ef_log10.c` (Sun's fdlibm, converted to float by Ian Lance Taylor) and `logf` after Arm's optimized-routines (commit 6798b50) | `pkg/webaudio/math.blood` | [Sun's notice](#newlib-log10f); MIT, copyright 2017-2019 Arm Limited ([text](#arm-optimized-routines)) |
 | Gradient dither and angle, blend modes and the text contrast table after Skia | `pkg/raster/shade.blood`, `pkg/raster/blit.blood`, `pkg/paint/text.blood` | BSD 3-Clause, copyright Google Inc. ([text](#skia)) |
 | Interface definitions of the web standards, from web-platform-tests | `tools/idl/*.idl` except `webaudio.idl`, and the bindings generated from them | BSD 3-Clause, copyright web-platform-tests contributors; W3C and WHATWG specification terms |
-| Web Audio interface definitions, from Chromium's IDL | `tools/idl/webaudio.idl` and the bindings generated from it | BSD 3-Clause and BSD 2-Clause, copyright Google Inc. and The Chromium Authors ([files, notices and texts](pkg/webaudio/LICENSE-chromium)) |
+| Web Audio interface definitions, from Chromium's IDL | `tools/idl/webaudio.idl` and the bindings generated from it | BSD 3-Clause and BSD 2-Clause, copyright Google Inc., Apple Inc. and The Chromium Authors ([files, notices and texts](pkg/webaudio/LICENSE-chromium)) |
 
 The font code is ours. Its fitting and shaping rules follow the behaviour of FreeType and HarfBuzz.
 
