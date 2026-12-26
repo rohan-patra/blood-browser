@@ -70,7 +70,7 @@ priv fn hints_asked(seen: Vec<str>, host: str, path: str) -> Vec<str> {
 /// Opens a page as `profile` and runs `steps` on it: a URL to go to, or `=` and an expression whose
 /// value is collected, or `~` and one to wait for. `{a}` and `{b}` stand for the two origins of the server.
 priv fn hints_run(profile: str, user_agent: str, steps: Vec<str>) -> (Vec<str>, Vec<str>)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks, std.sys.Process } {
     let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
     let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 16 }) catch { std.sys.IoError { .. } => return ([], []) }
     defer { std.sys.Net.close_quiet(move listener) }

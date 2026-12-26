@@ -13,7 +13,7 @@ priv fn preflight_seen(listener: std.os.Fd) -> Vec<str> needs { std.sys.Net } fa
 }
 
 /// What a server sees of a cross-origin `PUT`: the preflight's head, then the request's.
-priv fn preflighted(profile_name: str, driver: Vec<Header>) -> Vec<str> needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks } {
+priv fn preflighted(profile_name: str, driver: Vec<Header>) -> Vec<str> needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Process, std.tasks.Tasks } {
     let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
     let out: Vec<str> = []
     if (try std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })) is .Ok(listener) {
