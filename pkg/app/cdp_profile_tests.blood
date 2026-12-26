@@ -609,3 +609,93 @@ test "a paused navigation shows the cookies of the profile it goes under" {
         assert seen.contains("\"op\":\"arriving\"")
     }
 }
+
+/// Let a new window go, as the front process does, and run it.
+priv fn run_tab(mut c: Cdp, mut p: web.Page) needs { std.tasks.Tasks } {
+    use_tab(mut c, mut p)
+    front_says(mut c, mut p, 0, std.json.Value.parse("{\"op\":\"run\"}") ?? .Null)
+    drive_page(mut c, mut p)
+}
+
+/// With a client attached a popup's own `Cdp` sends it on its way, not the page's loop.
+priv fn with_client(mut p: web.Page) {
+    let heard = std.sync.Channel.unbounded<Vec<u8>>()
+    p.host.tools.connect(heard.sink(), .None)
+    heard.release()
+}
+
+test "a window opened at an address takes its opener's profile for that document" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config { profile: "chrome_146" }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome_146" })
+                let out: Vec<str> = []
+                let paths = ""
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.other = window.open('$site/popup'); 0")
+                    with_client(mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    // The opener takes another profile before the popup's document has come.
+                    use_tab(mut tabs[0], mut p)
+                    switch_to(mut tabs[0], "none")?
+                    go_to(mut tabs[0], mut p, "$site/b")?
+                    run_tab(mut tabs[1], mut p)
+                    paths = "$paths${value_of(mut p, "location.pathname")}"
+                    who_is(mut tabs[1], mut p, mut out)
+
+                    use_tab(mut tabs[1], mut p)
+                    // Nobody here would answer the window that waits for its client to set up.
+                    p.host.tools.on = false
+                    let _ = value_of(mut p, "document.cookie = 'k=popup'; localStorage.k = 'popup'; window.inner = window.open('$site/inner'); 0")
+                    with_client(mut p)
+                    let _ = new_windows(mut tabs, mut p)
+                    run_tab(mut tabs[2], mut p)
+                    paths = "$paths${value_of(mut p, "location.pathname")}"
+                    who_is(mut tabs[2], mut p, mut out)
+                    use_tab(mut tabs[2], mut p)
+                    go_to(mut tabs[2], mut p, "$site/next")?
+                    who_is(mut tabs[2], mut p, mut out)
+
+                    use_tab(mut tabs[1], mut p)
+                    p.host.tools.on = false
+                    let _ = value_of(mut p, "window.asked = window.open('$site/asked'); 0")
+                    with_client(mut p)
+                    let _ = new_windows(mut tabs, mut p)
+                    switch_to(mut tabs[3], "none")?
+                    run_tab(mut tabs[3], mut p)
+                    paths = "$paths${value_of(mut p, "location.pathname")}"
+                    who_is(mut tabs[3], mut p, mut out)
+                } catch { e => out.push("failed: ${e.message}") }
+                out.push(move paths)
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let ours = wire_of("")
+        let chrome = wire_of("chrome_146")
+        assert seen.len() == 13
+        assert seen[12] == "/popup/inner/asked"
+        assert seen[0] == "Google Inc.|object||undefined"
+        assert seen[1] == chrome && seen[2] == chrome
+        assert seen[3] == "Google Inc.|object|k=popup|popup"
+        assert seen[4] == chrome && seen[5] == chrome
+        assert seen[6] == "|undefined||undefined"
+        assert seen[7] == ours && seen[8] == ours
+        assert seen[9] == "|undefined||undefined"
+        assert seen[10] == ours && seen[11] == ours
+    }
+}

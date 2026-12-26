@@ -85,15 +85,34 @@ priv fn Host.remember_identity(mut h: Host, at: u64) {
     h.tools.cookies_dirty = true
 }
 
+/// `window` was opened at an address: the document that comes from there is its opener's doing.
+fn Host.opened_at(mut h: Host, window: u32) {
+    for i in 0..h.tops.len() { if h.tops[i].context == window { h.tops[i].opening = true } }
+}
+
+/// Whether `window` still waits for the document it was opened for, which takes its opener's profile.
+pub fn Host.opening(h: Host, window: u32) -> bool {
+    for t in h.tops { if t.context == window { return t.opening && !t.closed } }
+    false
+}
+
+/// The next document of `window` is here. The one it was opened for keeps the profile of the blank one.
+fn Host.arrive_identity(mut h: Host, window: u32) {
+    if !h.opening(window) { h.release_identity(window); return }
+    for i in 0..h.tops.len() { if h.tops[i].context == window { h.tops[i].opening = false } }
+}
+
 /// Give up what closed windows kept, once their documents have heard that they are leaving.
 fn Host.release_closed(mut h: Host) {
     if h.identities.kept.is_empty() || h.telling { return }
     for i in 0..h.tops.len() { if h.tops[i].closed && h.tops[i].doc == NO_SLOT { h.release_identity(h.tops[i].context) } }
 }
 
-/// Every window has gone but one, which starts over as the profile last taken.
-pub fn Host.forget_identities(mut h: Host) {
+/// Every window has gone but `window`, which starts over as the profile last taken, or as its opener's
+/// when it is only now getting its document.
+pub fn Host.forget_identities(mut h: Host, window: u32) {
     if h.identities.kept.is_empty() { return }
+    if h.opening(window) && kept_at(h, window) is .Some(i) { h.identities.latest = h.identities.kept[i].profile.clone() }
     for i in 0..h.identities.kept.len() { h.remember_identity(i) }
     h.identities.kept.clear()
     let latest = h.identities.latest.clone()
@@ -108,7 +127,8 @@ pub fn Host.window_identity(h: Host, window: u32) -> str {
 
 /// The profile the next document of `window` takes, when it isn't the one the window keeps.
 pub fn Host.profile_after(h: Host, window: u32) -> Option<str> {
-    if kept_at(h, window).is_some() { .Some(h.identities.latest.clone()) } else { .None }
+    let .Some(i) = kept_at(h, window) else { return .None }
+    .Some(if h.opening(window) { h.identities.kept[i].profile.clone() } else { h.identities.latest.clone() })
 }
 
 /// Every profile some window shows, or showed until it closed.
