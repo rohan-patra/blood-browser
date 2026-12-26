@@ -105,6 +105,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         return .Some("{\"frameId\":\"$fid\"}")
     }
     if !said { c.started(0, target, loader) }
+    take_profile(mut c, mut p)
     c.frames[0].loading = false
     c.start_loading(0)
     if target.starts_with("about:") {

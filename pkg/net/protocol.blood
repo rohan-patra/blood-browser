@@ -209,6 +209,8 @@ pub enum Cmd {
     /// Only changes the configured proxy. Never attach these to a request.
     ProxyLogin { user: str, password: str }
     SetHeaders(Vec<Header>)
+    /// Another browser to imitate, for the requests that follow. `user_agent` is only what the user set, "" for the profile's own.
+    SetProfile { profile: str, user_agent: str }
     IgnoreCertificateErrors(bool)
     Quit
 }

@@ -43,6 +43,16 @@ the WebSocket cap counts both protocols. A deployment under a path prefix
 can use `--url-base=/wd/hub`; this applies to WebDriver, not CDP. Use
 `--max-clients` to leave room for both HTTP requests and WebSockets.
 
+## Connection profile
+
+`blood:profile` in the capabilities (classic or BiDi), or in BiDi's
+`browser.createUserContext`, names a [connection profile](PROFILES.md).
+It wins over the server's `--profile`; `none` asks for our own identity.
+
+```py
+options.set_capability("blood:profile", "firefox")
+```
+
 ## Conformance
 
 [Counts by group, gains, losses and CDP guard locations](../tests/webdriver/RESULTS.md).

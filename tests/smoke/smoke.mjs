@@ -10,6 +10,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { decode } from '../lab/png.mjs';
 import { depth } from './depth.mjs';
+import { profiles } from './profiles.mjs';
 
 const bin = path.resolve(process.argv[2] ?? 'out/blood-browser');
 const PAGE = `<!doctype html><html><head><meta charset=utf-8><title>Smoke</title><link rel=stylesheet href="s/style.css"></head>
@@ -39,6 +40,7 @@ const server = http.createServer((req, res) => {
   else if (req.url === '/dir/page.html') send(200, 'text/html; charset=utf-8', PAGE);
   else if (req.url === '/dir/s/style.css') send(200, 'text/css', CSS);
   else if (req.url === '/js') send(200, 'text/html', JS);
+  else if (req.url === '/who') send(200, 'text/html', `<!doctype html><script>var sent=${JSON.stringify(req.headers['user-agent'] ?? '')}</script>`);
   else if (req.url === '/text') send(200, 'text/markdown', 'word '.repeat(600), { 'content-security-policy': "default-src 'none'" });
   else if (req.url === '/kinds') send(200, 'text/html', KINDS);
   else if (req.url.startsWith('/u.js')) send(200, 'text/javascript', 'window.r=(window.r||[]).concat("\u0161".length)');
@@ -131,6 +133,7 @@ check('agent: a command without a model', agent.code === 0 && agent.out.toString
 fs.writeFileSync(`${dir}/saved.js`, `await page.goto(${JSON.stringify(`${base}/start`)}); return page.extract({ first: 'li' });`);
 const saved = await run('run', `${dir}/saved.js`, '--allow-private-networks');
 check('run: a saved script', saved.code === 0 && saved.out.toString().trim() === '{"first":"first"}', saved.out + saved.err);
+if (process.argv.includes('--js')) await profiles(bin, run, check, base);
 await depth(bin, check);
 server.close(); fs.rmSync(dir, { recursive: true });
 console.log(`${pass} passed, ${fail} failed`);

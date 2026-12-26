@@ -89,6 +89,10 @@ npx -y @context-dot-dev/blood-browser html example.com
 
 `blood-browser --help` lists everything.
 
+## Look like another browser
+
+`--profile chrome` (or `firefox`, `safari`, `safari_ios`, `brave`, or an exact release such as `firefox_148`) makes the TLS handshake, HTTP/2, request headers and `navigator` those of that browser. `BLOOD_PROFILE` sets it for every command, and `blood-browser profiles` lists the names. It's off by default, and page script can still tell the difference. [What it covers, and every way to choose it](docs/PROFILES.md)
+
 ## Use it with your tools
 
 | Works with | Run |
@@ -198,7 +202,7 @@ Connect to `ws://127.0.0.1:9222/?token=secret`. Pick your own token, and never o
 It's early, and it's moving fast. Not there yet:
 
 - **Audio and video** don't play.
-- **Sites that block bots** will block this one too. It gives its own name and doesn't hide.
+- **Sites that block bots** will block this one too. It gives its own name unless you choose a [profile](docs/PROFILES.md), and it doesn't hide that it's automated.
 - **Very heavy web apps** can be slow.
 - **Windows** has no version yet. Use WSL or Docker. Intel Macs too.
 - **It hasn't had a security audit.** Don't open pages you don't trust on a machine with secrets.

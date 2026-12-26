@@ -1,0 +1,31 @@
+/// `Blood.setProfile`, and the change it makes at the next navigation.
+namespace app
+
+priv fn cdp_profile(params: std.json.Value, key: str) -> str fails { CdpError } {
+    profile_named(j_str(params, key)) catch { e => fail cdp_params(e.message) }
+}
+
+priv fn blood_command(mut c: Cdp, method: str, v: std.json.Value) -> str fails { CdpError } {
+    match method {
+        "Blood.setProfile" => {
+            if !j_at(v, "profile").is_str() { fail cdp_params("Expected a profile name, or none") }
+            c.next_profile = .Some(cdp_profile(v, "profile")?)
+            "{}"
+        }
+        _ => fail unknown(method)
+    }
+}
+
+/// The document shown keeps the names it has seen, so this comes with the next one.
+priv fn take_profile(mut c: Cdp, mut p: web.Page) {
+    let .Some(name) = c.next_profile.take() else { return }
+    // Ours was filled in for a page without a profile; it is no choice of the user's.
+    if c.config.user_agent == net.DEFAULT_USER_AGENT { c.config.user_agent = "" }
+    c.config.profile = name.clone()
+    p.host.tools.identify(name, c.agent())
+    p.host.io.send(.SetProfile { profile: name, user_agent: c.config.user_agent.clone() })
+    send_headers(c, p)
+    // A page from the history would come back with the other browser's names.
+    p.evict_history()
+    c.parkable = false
+}

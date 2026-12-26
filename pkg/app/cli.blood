@@ -9,6 +9,7 @@ blood-browser COMMAND [OPTIONS] URL ...
   tables --format json|csv; extract --spec JSON; eval --script JAVASCRIPT
   pdf: print to PDF; serve: HTTP API (serve --help)
   doctor: check the host; version: print version
+  profiles: browsers --profile can look like (--json for details)
   serve --webdriver: WebDriver server (serve --webdriver --help)
   serve --cdp: DevTools server (serve --cdp --help)
   agent: interactive browser or one-shot tasks (agent --help)
@@ -78,6 +79,7 @@ priv fn page_spec() -> cli.Spec {
     option(mut s, "cookie", "b", "name=value (repeatable)")
     option(mut s, "cookie-file", "", "JSON object or array, Netscape file or name=value lines")
     option(mut s, "user-agent", "A", "User-Agent header")
+    option(mut s, "profile", "", "Look like a browser: chrome, firefox, safari, ... (see profiles); none for our own")
     option(mut s, "language", "", "Accept-Language header")
     option(mut s, "proxy", "", "HTTP(S) or SOCKS5 proxy URL")
     option(mut s, "no-proxy", "", "Comma-separated hosts to bypass proxy")
@@ -140,9 +142,9 @@ priv struct Batch {
     width: u64
 }
 
-priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs } fails { ApiError, std.sys.IoError } {
+priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs, std.sys.Env } fails { ApiError, std.sys.IoError } {
     let r = ApiRequest { job: Job { what, native_depth: NATIVE_DEPTH } }
-    for name in ["paper","margin","page-ranges","html","width","height","scale","selector","format","text-aa","fixed-font","quality","animations","wait-until","wait-for","wait-function","delay-ms","advance-ms","settle-ms","timeout","header","cookie","user-agent","language","proxy","no-proxy","script","spec","clock-ms","seed"] {
+    for name in ["paper","margin","page-ranges","html","width","height","scale","selector","format","text-aa","fixed-font","quality","animations","wait-until","wait-for","wait-function","delay-ms","advance-ms","settle-ms","timeout","header","cookie","user-agent","profile","language","proxy","no-proxy","script","spec","clock-ms","seed"] {
         let key = if name == "timeout" { "timeout_ms" } else { name.replace("-", "_") }
         for v in values(m, name) { set_field(mut r, key, .Str(v.clone()), true)? }
     }
@@ -168,6 +170,7 @@ priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs } fails { 
         cookies_from(mut r, std.text.from_utf8_slice(bytes) ?? fail bad("cookie file isn't UTF-8"))?
     }
     if has(m, "block") { set_field(mut r, "block", .Str(std.text.join(values(m, "block"), ",")), true)? }
+    if !has(m, "profile") { r.job.profile = env_profile()? }
     r.job.links = !has(m, "no-links")
     r.job.images = !has(m, "no-images")
     r.job.scripts = !has(m, "no-javascript")
@@ -226,9 +229,9 @@ priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.o
 
 /// A bare URL needs neither the option grammar nor a copy of the arguments.
 /// Use the ordinary validations and job defaults, including for errors.
-priv fn parse_batch(what: What, args: Vec<str>) -> Batch needs { std.sys.Fs } fails { ApiError, cli.Usage, std.sys.IoError } {
+priv fn parse_batch(what: What, args: Vec<str>) -> Batch needs { std.sys.Fs, std.sys.Env } fails { ApiError, cli.Usage, std.sys.IoError } {
     if args.len() == 2 && !args[1].starts_with("-") {
-        let job = Job { what, url: tidy_url(args[1])?, native_depth: NATIVE_DEPTH }
+        let job = Job { what, url: tidy_url(args[1])?, profile: env_profile()?, native_depth: NATIVE_DEPTH }
         check_job(job)?
         let urls: Vec<str> = [job.url.clone()]
         return Batch { job: move job, urls, output: "-", synced: false, json: false, width: 4 }
@@ -255,6 +258,11 @@ priv fn command(args: Vec<str>, entered: u64) -> u8 needs { std.sys.Host, std.ta
         "serve" => return serve(config(cli.matches(service_spec(), args.slice(1, args.len()))?)?)?
         "reference" => { std.sys.Stdio.write_out(reference_json())?; return 0 }
         "doctor" => return doctor()?
+        "profiles" => {
+            if args.len() > 2 || args.len() == 2 && args[1] != "--json" { fail bad("write profiles or profiles --json") }
+            std.sys.Stdio.write_out(if args.len() == 2 { "${profiles_json()}\n" } else { "${std.text.join(profile.names(), "\n")}\n" })?
+            return 0
+        }
         "help" | "--help" | "-h" => { let _ = cli.matches(page_spec(), ["--help"])?; return 0 }
         _ => ()
     }

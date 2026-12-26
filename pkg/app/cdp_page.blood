@@ -105,6 +105,7 @@ pub struct Cdp {
     bindings: Vec<BindingRec> = []
     target_insecure: bool = false
     parkable: bool = false
+    next_profile: Option<str> = .None
     restoring: bool = false
     quit: bool = false
     /// Its number between this process and the front one, and the engine's for its window.
@@ -316,6 +317,8 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     let seed = std.bytes.load_u64_le(io.seed, 0)
     let events = io.rx.sink()
     let page = web.Page.open(move io, page_options_of(config))
+    // Before the first realm: what `navigator` and `window` have depends on the browser.
+    page.host.tools.identify(config.profile, config.user_agent)
     page.prepare_navigation(window)
     page.lend_sheet(mut window)
     page.host.tools.connect(out.share(), .Some(web.Relay.new(sinks.sink(), move events)))

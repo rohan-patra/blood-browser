@@ -55,21 +55,34 @@ pub fn Window_navigator(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS
 pub fn Window_client_information(mut rt: js.Runtime) -> js.Value { Window_navigator(mut rt) }
 pub fn NavigatorID_app_code_name() -> str { "Mozilla" }
 pub fn NavigatorID_app_name() -> str { "Netscape" }
-pub fn NavigatorID_app_version(rt: js.Runtime) -> str { app_version_of(NavigatorID_user_agent(rt)) }
+pub fn NavigatorID_app_version(rt: js.Runtime) -> str {
+    let agent = NavigatorID_user_agent(rt)
+    // Firefox gives only the system here: "5.0 (X11)".
+    if firefox(rt.host) && agent.starts_with("Mozilla/5.0 (") {
+        if (try agent.find(";")) is .Ok(i) { return "5.0 (${agent[13..i]})" }
+    }
+    app_version_of(agent)
+}
 priv fn app_version_of(agent: str) -> str {
     if (try agent.find("/")) is .Ok(i) { return base.own(agent[i + 1..]) }
     base.own(agent)
 }
 pub fn NavigatorID_user_agent(rt: js.Runtime) -> str {
-    if rt.host.tools.agent.is_empty() { net.DEFAULT_USER_AGENT } else { rt.host.tools.agent.clone() }
+    rt.host.tools.user_agent()
 }
 pub fn NavigatorID_platform(rt: js.Runtime) -> str {
+    // A browser with a profile says "Linux x86_64" here and "Linux" in its client hints.
+    if rt.host.tools.browser.is_some() {
+        return if rt.host.tools.platform.is_empty() { rt.host.tools.own_platform.clone() } else { rt.host.tools.platform.clone() }
+    }
     ua_text(rt,"platform",if rt.host.tools.platform.is_empty() { net.DEFAULT_PLATFORM } else { rt.host.tools.platform.clone() })
 }
 pub fn NavigatorID_oscpu() -> str { if std.os.target() is .MacOs { "Intel Mac OS X 10.15" } else { net.DEFAULT_PLATFORM } }
 pub fn NavigatorID_product() -> str { "Gecko" }
-pub fn NavigatorID_product_sub() -> str { "20030107" }
-pub fn NavigatorID_vendor() -> str { "" }
+pub fn NavigatorID_product_sub(rt: js.Runtime) -> str { if firefox(rt.host) { "20100101" } else { "20030107" } }
+pub fn NavigatorID_vendor(rt: js.Runtime) -> str { rt.host.tools.vendor.clone() }
+/// Firefox has frozen it at this.
+pub fn NavigatorID_build_id() -> str { "20181001000000" }
 pub fn NavigatorID_vendor_sub() -> str { "" }
 pub fn NavigatorID_taint_enabled() -> bool { false }
 pub fn NavigatorLanguage_language(rt: js.Runtime) -> str { if rt.host.tools.language.is_empty() { "en-US" } else { rt.host.tools.language.clone() } }

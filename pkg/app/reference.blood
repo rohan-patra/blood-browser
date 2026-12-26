@@ -11,6 +11,7 @@ WebDriver HTTP and WebDriver BiDi server. Keep it private.
   --max-clients=N  Shared WebSocket limit (256); also caps WebDriver sessions
   --max-sessions=N  WebDriver session limit (16; range 1 to 128)
   --url-base=PATH  Prefix WebDriver routes, not DevTools routes
+  --profile=NAME  Look like a browser (see blood-browser profiles); BLOOD_PROFILE
   --process-per-page  Start a fresh process for every independent page; disable reuse
   --cdp  Also accept DevTools connections on this port
 """
@@ -43,6 +44,7 @@ Browser control server, separate from the rendering API.
   --disable-extensions  Disable extension debugging
   --window-size=W,H  Initial viewport width and height
   --user-agent=TEXT  User-Agent
+  --profile=NAME  Look like a browser: chrome, firefox, safari, ... (see profiles); BLOOD_PROFILE
   --lang=TEXT  Language
   --proxy-server=URL  Proxy for page requests
   --proxy-bypass-list=HOSTS  Hosts that skip the proxy
@@ -64,6 +66,7 @@ priv fn reference_json() -> str {
     }
     let environment: Vec<Pair> = [
         Pair { name: "BLOOD_BROWSER_TOKEN", value: "Bearer token for HTTP, DevTools and WebDriver. A token file (HTTP only) or explicit token takes precedence." },
+        Pair { name: "BLOOD_PROFILE", value: "Browser to look like when no --profile, field or capability says: a name from blood-browser profiles, or none." },
         Pair { name: "BLOOD_TRACE_CLI", value: "Set to 1 with --timings for CLI start and finish timestamps in nanoseconds on stderr (one page)." },
         Pair { name: "BLOOD_LOAD_TRACE", value: "Set to 1 with --timings to list the order of page tasks and network turns, for diagnosis." },
         Pair { name: "BLOOD_DATA_CAP", value: "Milliseconds the default wait gives an answer that can hardly change a finished page. Defaults to 150." },

@@ -9,6 +9,7 @@ pub struct SyncHook { pub run: fn(mut Host, u64, u64) -> () }
 pub struct SyncPolicy {
     pub id: str
     pub agent: str
+    pub profile: str = ""
     pub auth: bool
     pub blocked: Vec<str>
     pub extra: Vec<net.Header>

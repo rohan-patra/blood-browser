@@ -95,7 +95,7 @@ if (version !== versions[0] && !version.startsWith(versions[0] + '-')) die('--ve
 
 const notices = () => {
   let text = fs.readFileSync(path.join(root, 'LICENSE'), 'utf8') + '\n\n' + fs.readFileSync(path.join(root, 'THIRD-PARTY.md'), 'utf8');
-  for (const file of ['UNICODE-LICENSE.txt', 'pkg/fonts/OFL.txt', 'pkg/avif/NOTICE', 'pkg/webcrypto/LICENSE', 'packaging/blood-notices.md']) {
+  for (const file of ['UNICODE-LICENSE.txt', 'pkg/fonts/OFL.txt', 'pkg/avif/NOTICE', 'pkg/webcrypto/LICENSE', 'pkg/profile/LICENSE-tls-client', 'packaging/blood-notices.md']) {
     text += '\n\n======== ' + file + ' ========\n\n' + fs.readFileSync(path.join(root, file), 'utf8');
   }
   return text;

@@ -17,6 +17,7 @@ When authentication is on, send the bearer token with every request.
 | `/ready` | GET |
 | `/metrics` | GET |
 | `/openapi.json` | GET |
+| `/v1/profiles` | GET |
 | `/v1/render` | GET, POST |
 | `/v1/screenshot` | GET, POST |
 | `/v1/markdown` | GET, POST |
@@ -73,6 +74,7 @@ Supply url or html. evaluate needs script; extract needs spec. Use json for a re
 | `prefer_markdown` | boolean (default `false`). Markdown only. Prefer text/markdown to HTML on document requests. |
 | `print_background` | boolean |
 | `print_media` | boolean |
+| `profile` | string. Browser the page is loaded as: chrome, brave, firefox, safari, safari_ios or a name from /v1/profiles. none is our own identity. Without it, what the server was started with. |
 | `proxy` | string |
 | `quality` | integer |
 | `reduced_motion` | boolean |

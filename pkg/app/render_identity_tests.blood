@@ -11,3 +11,59 @@ test "one-shot navigator identity follows the HTTP user agent from the first scr
         assert plain.ok() && std.text.from_utf8(plain.body)? == "[\"Plain\",\"Plain\"]"
     }
 }
+
+/// What a window, a frame and a worker of a page say about the browser they are in.
+priv const IDENTITY_PROBE: str = r##"(async () => {
+    const say = (w) => [w.navigator.userAgent, w.navigator.vendor, w.navigator.platform, w.navigator.productSub,
+        'userAgentData' in w.navigator, typeof w.navigator.oscpu, typeof w.navigator.buildID, typeof w.chrome, w.navigator.webdriver]
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    const code = "postMessage([navigator.userAgent, navigator.platform, 'userAgentData' in navigator])"
+    const worker = await new Promise((done) => {
+        const w = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+        w.onmessage = (e) => done(e.data)
+        w.onerror = (e) => done(String(e.message))
+    })
+    const d = navigator.userAgentData
+    const brands = d ? d.brands.map((b) => b.brand + ' ' + b.version) : null
+    return { top: say(window), frame: say(frame.contentWindow), worker, brands }
+})()"##
+
+priv fn identity_of(profile: str, agent: str) -> std.json.Value needs { std.sys.Host, std.tasks.Tasks } {
+    let o = render(Job { what:.Evaluate, source:IDENTITY_PROBE, profile:base.own(profile), user_agent:base.own(agent),
+        url:"https://identity.test/", html:.Some("<body></body>") })
+    assert o.ok()
+    std.json.Value.parse(std.text.from_utf8(o.body) ?? "") ?? .Null
+}
+
+test "pages, frames and workers look like the chosen browser" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for name in ["chrome_154", "firefox_148", "safari_27_2"] {
+            let .Some(p) = profile.find(name) else { assert false; continue }
+            let v = identity_of(name, "")
+            let chromium = p.is_chromium()
+            let gecko = p.family is .Firefox
+            let want_top = "[${q(p.user_agent())},${q(p.vendor())},${q(p.platform())},\"${if gecko { "20100101" } else { "20030107" }}\",$chromium,\"${if gecko { "string" } else { "undefined" }}\",\"${if gecko { "string" } else { "undefined" }}\",\"${if chromium { "object" } else { "undefined" }}\",false]"
+            let top = j_at(v, "top").encode()
+            let frame = j_at(v, "frame").encode()
+            assert top == want_top
+            assert frame == want_top
+            let worker = j_at(v, "worker").encode()
+            assert worker == "[${q(p.user_agent())},${q(p.platform())},$chromium]"
+            if chromium { assert j_at(v, "brands").encode().contains("Chromium 154") } else { assert j_at(v, "brands").is_null() }
+        }
+    }
+}
+
+test "without a profile pages see our own browser, and a user agent wins over a profile's" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let own = identity_of("", "")
+        assert j_at(own, "top").encode().contains(q(net.DEFAULT_USER_AGENT))
+        // No window.chrome without a profile.
+        assert j_at(own, "top").encode().contains("\"undefined\",false]")
+        let mine = identity_of("chrome_154", "Mine/1.0")
+        assert j_at(mine, "top").encode().starts_with("[\"Mine/1.0\",")
+        assert j_at(mine, "worker").encode().starts_with("[\"Mine/1.0\",")
+        // Chrome's names, but none of its brands: they would say the other browser.
+        assert j_at(mine, "brands").encode() == "[]"
+    }
+}

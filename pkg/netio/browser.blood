@@ -33,6 +33,9 @@ pub fn user_agent_of(config: net.Config) -> str {
     DEFAULT_USER_AGENT
 }
 
+/// The `Accept` a request of this kind goes with, for whoever reports the request.
+pub fn accept_of(config: net.Config, d: net.Dest) -> str { browser_of(config).accept(d) }
+
 fn Browser.accept(b: Browser, d: net.Dest) -> str {
     let page = d == .Document || d == .Frame
     if b.firefox {

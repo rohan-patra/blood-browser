@@ -23,8 +23,12 @@ pub fn main() -> u8 {
                 if wants_driver(args) { std.sys.Stdio.write_out(DRIVER_HELP)?; return 0 }
                 if wants_cdp(args) { std.sys.Stdio.write_out(CDP_HELP)?; return 0 }
             }
-            if wants_driver(args) { return cdp_serve(driver_config(args, std.sys.Env.var("BLOOD_BROWSER_TOKEN") ?? "")?)? }
-            if wants_cdp(args) { return cdp_serve(cdp_config(args, std.sys.Env.var("BLOOD_BROWSER_TOKEN") ?? "")?)? }
+            if wants_driver(args) || wants_cdp(args) {
+                let token = std.sys.Env.var("BLOOD_BROWSER_TOKEN") ?? ""
+                let cfg = if wants_driver(args) { driver_config(args, token)? } else { cdp_config(args, token)? }
+                cfg.page.profile = profile_from_env(args, cfg.page.profile)?
+                return cdp_serve(move cfg)?
+            }
             command(args, entered)?
         } catch {
             cli.Usage { message, usage, code, kind } => cli.report(cli.Usage { message, usage, code, kind })

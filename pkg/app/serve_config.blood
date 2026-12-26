@@ -3,6 +3,7 @@ namespace app
 priv struct ServerConfig {
     host: str, port: u16, token: str
     private_networks: bool
+    profile: str
     pool: PoolConfig
     in_flight:u64
     queue: u64, connections: u64, body_limit: u64
@@ -27,6 +28,7 @@ priv fn service_spec() -> cli.Spec {
     option(mut s, "io-timeout", "", "Read, keep-alive or write deadline in ms (10000)")
     option(mut s, "token", "", "Bearer token (prefer BLOOD_BROWSER_TOKEN or --token-file)")
     option(mut s, "token-file", "", "Read bearer token from file")
+    option(mut s, "profile", "", "Browser pages look like unless a request says (env BLOOD_PROFILE; see profiles)")
     flag(mut s, "allow-private-networks", "Allow private destinations even with authentication")
     s
 }
@@ -57,8 +59,9 @@ priv fn config(m: cli.Matches) -> ServerConfig needs { std.sys.Host, std.os.Libc
     // budget (including -j) is a hard limit. Linux can observe CPU stalls.
     let elastic = warm && !has(m,"workers") && std.os.target() is .Linux
     let in_flight = number(m,"in-flight",if elastic { 3*resident } else { resident },resident,64)?
+    let profile = if has(m, "profile") { profile_named(value(m, "profile", ""))? } else { env_profile()? }
     ServerConfig {
-        in_flight, host, port: number(m, "port", 9222, 1, 65535)?.to_u16(), token, private_networks
+        profile, in_flight, host, port: number(m, "port", 9222, 1, 65535)?.to_u16(), token, private_networks
         pool: PoolConfig {
             size: resident, warm, max_pages: number(m, "max-pages", 200, 1, 1_000_000)?
             memory: number(m, "memory-mb", 1024, 1, 65_536)? * 1_048_576

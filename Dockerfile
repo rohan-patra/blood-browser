@@ -16,7 +16,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates fonts-dejavu-core fonts-liberation fonts-noto-color-emoji $FONTS \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=fetch /opt/bin/blood-browser /usr/local/bin/
-COPY LICENSE THIRD-PARTY.md UNICODE-LICENSE.txt pkg/fonts/OFL.txt pkg/avif/NOTICE packaging/blood-notices.md /usr/share/doc/blood-browser/
+COPY LICENSE THIRD-PARTY.md UNICODE-LICENSE.txt pkg/fonts/OFL.txt pkg/avif/NOTICE pkg/profile/LICENSE-tls-client packaging/blood-notices.md /usr/share/doc/blood-browser/
 COPY --chmod=755 packaging/docker-entrypoint.sh /usr/local/bin/
 USER 65534:65534
 ENV HOME=/tmp

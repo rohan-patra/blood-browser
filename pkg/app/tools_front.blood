@@ -70,6 +70,21 @@ priv fn tool_output(browser:ToolBrowser,result:ToolResult) -> ToolResult {
     ToolResult { text:tool_mask(result.text,browser.masks),failed:result.failed,replay:tool_mask(result.replay,browser.masks) }
 }
 
+/// Take `name` for the browser `ctx`, or say why not. A browser with a tab keeps what it started
+/// with: sites have seen it.
+priv fn tool_profile(mut f: Front, ctx: str, name: str) -> str {
+    let wanted = profile_named(name) catch { e => return e.message.clone() }
+    let c = find_context(f,ctx) ?? return "Browser closed. Open a new one."
+    let current = f.contexts[c].profile.clone() ?? f.cfg.page.profile.clone()
+    if wanted == current { return "" }
+    if f.targets.any({ t => t.live && t.ctx == ctx }) {
+        let shown = if current == "" { "our own" } else { current.clone() }
+        return "This browser's profile is $shown. Choose one with the first call: close every tab or start a new browser."
+    }
+    f.contexts[c].profile = .Some(wanted)
+    ""
+}
+
 /// Some: answer immediately. None: match the "tool" control frame by
 /// browser.active and seq. Call tool_output on either result before use.
 priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:std.json.Value) -> Option<ToolResult> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
@@ -82,6 +97,10 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
     if !tool_admit(mut f.cfg.tool_policy.rate,std.perf.now_ns()) { return .Some(tool_bad("Busy. Retry in one second.")) }
     let timeout = j_num(args,"timeoutMs",30000.0).to_u64()
     let action = j_str(args,"action")
+    if j_has(args,"profile") {
+        let why = tool_profile(mut f,ctx,j_str(args,"profile"))
+        if why != "" { return .Some(tool_bad(why)) }
+    }
     if name == "cookies" {
         let c = find_context(f,ctx) ?? return .Some(tool_bad("Browser closed. Open a new one."))
         if action == "clear" {

@@ -100,6 +100,8 @@ pub struct Job {
     pub spec: str = ""
 
     pub user_agent: str = ""
+    /// The browser the page is loaded as, "" for our own. A `user_agent` wins over its name.
+    pub profile: str = ""
     pub accept_language: str = ""
     pub headers: Vec<Pair> = []
     /// `value` is a `Set-Cookie` line and `name` the URL it belongs to, "" for the job's own URL.

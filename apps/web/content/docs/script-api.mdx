@@ -22,7 +22,7 @@ See the [shared field definitions](/docs/mcp-tools#fields) for types and bounds.
 | `page.fill` | None | `timeoutMs`, `ref`, `selector`, `role`, `name`, `text`, `frame`, `value`, `secret` | `selector`, `value` |
 | `page.find` | None | `timeoutMs`, `ref`, `selector`, `role`, `name`, `text`, `frame`, `offset`, `limit` | `selector` |
 | `page.forms` | None | `timeoutMs`, `offset`, `limit`, `frame` | None |
-| `page.goto` | `url` | `timeoutMs` | `url` |
+| `page.goto` | `url` | `timeoutMs`, `profile` | `url` |
 | `page.hover` | None | `timeoutMs`, `ref`, `selector`, `role`, `name`, `text`, `frame` | `selector` |
 | `page.html` | None | `timeoutMs`, `selector`, `offset`, `limit`, `frame` | `selector` |
 | `page.links` | None | `timeoutMs`, `selector`, `offset`, `limit`, `frame` | `selector` |
@@ -30,10 +30,10 @@ See the [shared field definitions](/docs/mcp-tools#fields) for types and bounds.
 | `page.press` | `key` | `timeoutMs`, `ref`, `selector`, `role`, `name`, `text`, `frame` | `key` |
 | `page.screenshot` | None | `timeoutMs` | PNG filename |
 | `page.scroll` | None | `timeoutMs`, `x`, `y` | `y` |
-| `page.search` | `query` | `timeoutMs` | `query` |
+| `page.search` | `query` | `timeoutMs`, `profile` | `query` |
 | `page.select` | `value` | `timeoutMs`, `ref`, `selector`, `role`, `name`, `text`, `frame` | `selector`, `value` |
 | `page.structured_data` | None | `timeoutMs`, `offset`, `limit`, `frame` | None |
-| `page.tabs` | None | `timeoutMs`, `action`, `tab`, `offset`, `limit` | `action` |
+| `page.tabs` | None | `timeoutMs`, `action`, `tab`, `offset`, `limit`, `profile` | `action` |
 | `page.tree` | None | `timeoutMs`, `offset`, `limit`, `frame` | None |
 | `page.upload` | `filename`, `data` | `timeoutMs`, `ref`, `selector`, `role`, `name`, `text`, `frame` | None |
 | `page.wait` | None | `timeoutMs`, `ref`, `selector`, `role`, `name`, `text`, `frame`, `ms` | `selector` or `ms` |

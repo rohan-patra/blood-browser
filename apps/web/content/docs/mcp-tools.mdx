@@ -25,7 +25,8 @@ blood-browser serve --mcp [--host IP] [--port N] [--max-clients N] [--tools LIST
 | Both | `--allow-private-networks` for trusted private sites |
 | Both | `--search-url` HTTPS_PREFIX |
 | Both | `--window-size` WIDTHxHEIGHT (800x600) |
-| Both | `--download-dir` DIR to enable saving downloads. |
+| Both | `--download-dir` DIR to enable saving downloads |
+| Both | `--profile` NAME to look like a browser (see blood-browser profiles, or set BLOOD_PROFILE). |
 | Both | Without `--tools` all tools are available. Local files and private networks are off by default. |
 
 ## Calls
@@ -47,7 +48,7 @@ Unknown fields are rejected.
 | `fill` | Replace a field with value, or pass secret as an allowed environment NAME, never a password. | None | `ref`, `selector`, `role`, `name`, `text`, `frame`, `value`, `secret` |
 | `find` | Find matching nodes by CSS, exact role and accessible name, or visible text. | None | `ref`, `selector`, `role`, `name`, `text`, `frame`, `offset`, `limit` |
 | `forms` | Inspect forms and their controls without exposing field values. | None | `offset`, `limit`, `frame` |
-| `goto` | Open an absolute HTTP(S) URL in the current tab. Wait for load. | `url` | None |
+| `goto` | Open an absolute HTTP(S) URL in the current tab. Wait for load. | `url` | `profile` |
 | `hover` | Move the pointer over a unique element. | None | `ref`, `selector`, `role`, `name`, `text`, `frame` |
 | `html` | Read serialized live HTML, optionally scoped by CSS selector. | None | `selector`, `offset`, `limit`, `frame` |
 | `links` | List page links with resolved destinations. | None | `selector`, `offset`, `limit`, `frame` |
@@ -55,10 +56,10 @@ Unknown fields are rejected.
 | `press` | Press a key such as Enter or Tab, optionally focusing a target first. | `key` | `ref`, `selector`, `role`, `name`, `text`, `frame` |
 | `screenshot` | Capture the visible viewport as a PNG image. | None | None |
 | `scroll` | Scroll by x and y CSS pixels, down one viewport step by default. | None | `x`, `y` |
-| `search` | Navigate to web search results. The query goes to the configured search provider. | `query` | None |
+| `search` | Navigate to web search results. The query goes to the configured search provider. | `query` | `profile` |
 | `select` | Choose an option by its exact value in a select control. | `value` | `ref`, `selector`, `role`, `name`, `text`, `frame` |
 | `structured_data` | Read metadata and embedded structured data. | None | `offset`, `limit`, `frame` |
-| `tabs` | List, open, switch or close tabs in this browser. Use tab IDs from list. | None | `action`, `tab`, `offset`, `limit` |
+| `tabs` | List, open, switch or close tabs in this browser. Use tab IDs from list. | None | `action`, `tab`, `offset`, `limit`, `profile` |
 | `tree` | Inspect the rendered page, frames and shadow roots. Reuse short element refs until navigation. | None | `offset`, `limit`, `frame` |
 | `upload` | Attach supplied base64 bytes and a filename to a file input. Never reads a host path. | `filename`, `data` | `ref`, `selector`, `role`, `name`, `text`, `frame` |
 | `wait` | Wait for a selector, role, text or ref, or delay for ms. Use timeoutMs to bound the wait. | None | `ref`, `selector`, `role`, `name`, `text`, `frame`, `ms` |
@@ -80,6 +81,7 @@ Unknown fields are rejected.
 | `ms` | `integer`; minimum 0; maximum 60000 |
 | `name` | `string`; Exact accessible name, optionally with role. |
 | `offset` | `integer`; minimum 0; Continue at nextOffset from the previous result. |
+| `profile` | `string`; Browser to look like to sites. Leave it out for our own honest identity; choose one only when a site needs a particular browser. Set it on the first call: a browser keeps one identity, since switching would make it inconsistent. One of none, chrome, brave, firefox, safari, safari_ios, or a version: chrome_103, chrome_104, chrome_105, chrome_106, chrome_107, chrome_108, chrome_109, chrome_110, chrome_111, chrome_112, chrome_116, chrome_117, chrome_120, chrome_130, chrome_131, chrome_133, chrome_144, chrome_146, chrome_150, chrome_152, chrome_154, brave_146, firefox_102, firefox_104, firefox_105, firefox_106, firefox_108, firefox_110, firefox_117, firefox_120, firefox_123, firefox_132, firefox_133, firefox_135, firefox_146, firefox_147, firefox_148, safari_15_6_1, safari_16_0, safari_27_2, safari_ios_15_5, safari_ios_15_6, safari_ios_16_0, safari_ios_17_0, safari_ios_18_0, safari_ios_18_5, safari_ios_26_0. |
 | `query` | `string` |
 | `ref` | `string`; Short reference from tree or elements, e.g. e3. |
 | `role` | `string` |

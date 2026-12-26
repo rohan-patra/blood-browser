@@ -50,6 +50,8 @@ priv struct Context {
     databases: Vec<web.DatabaseImage> = []
     /// `localStorage`, by origin, as the pages last told it.
     storage: Map<str, str>
+    /// Asked for with the context: `bloodProfile`. None takes what the server was started with.
+    profile: Option<str> = .None
 }
 
 priv struct Target {
@@ -142,6 +144,8 @@ priv struct CdpPageConfig {
     width: u32 = 800
     height: u32 = 600
     user_agent: str = ""
+    /// The browser the pages look like, "" for our own. A `user_agent` wins over its name.
+    profile: str = ""
     language: str = ""
     proxy: str = ""
     no_proxy: str = ""
