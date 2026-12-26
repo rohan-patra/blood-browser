@@ -192,6 +192,12 @@ priv fn audio_reset_node(mut rt: js.Runtime, c: u32, id: u32) {
         audio_drop_reverb(mut rt, c, s)
     } else if kind == webaudio.NODE_SHAPER {
         rt.host.slots.base_audio_context.at[c].graph[0].shapers[s] = webaudio.WaveShaper.new()
+    } else if kind == webaudio.NODE_DELAY {
+        let was = rt.host.slots.base_audio_context.at[c].graph[0].delays[s].bytes()
+        let rate = rt.host.slots.base_audio_context.at[c].graph[0].rate
+        rt.host.slots.base_audio_context.at[c].graph[0].delays[s] = webaudio.DelayLine.new(0.0, rate)
+        let now_bytes = rt.host.slots.base_audio_context.at[c].graph[0].delays[s].bytes()
+        rt.host.slots.base_audio_context.at[c].graph[0].bytes = rt.host.slots.base_audio_context.at[c].graph[0].bytes + now_bytes - was
     }
 }
 

@@ -134,6 +134,8 @@ pub struct Graph {
     steps: Vec<f32>
     mono: Bus
     pub bytes: u64
+    /// Some node has gone without memory it needed, so the output is not what was asked for.
+    pub refused: bool
     /// Sources that finished since the engine last took them.
     pub ended: Vec<u32>
 }
@@ -171,6 +173,7 @@ pub fn Graph.new(rate: f64, channels: u32) -> Graph {
         steps: zeros(QUANTUM)
         mono: Bus.new(1)
         bytes: 0
+        refused: false
         ended: []
     }
     let _ = g.add_node(NODE_DESTINATION, 0, 1, 1, channels, COUNT_EXPLICIT, INTERPRETATION_SPEAKERS)
@@ -558,7 +561,7 @@ priv fn Graph.shape(mut g: Graph, n: u64, channels: u64) {
     g.outputs[n][0].resize(channels)
 }
 
-/// Processes one node. Returns false when a script has to run before its output is ready.
+/// Processes one node. Returns false when the host has to act before its output is ready.
 priv fn Graph.process(mut g: Graph, n: u64, mem: [Vec<u8>]) -> bool {
     let clock = g.clock()
     let kind = g.nodes[n].kind
@@ -604,10 +607,10 @@ priv fn Graph.process(mut g: Graph, n: u64, mem: [Vec<u8>]) -> bool {
     } else if kind == NODE_DELAY {
         let channels = g.mixed[n][0].channels
         g.shape(n, channels)
-        let discrete = g.nodes[n].interpretation == INTERPRETATION_DISCRETE
-        g.delays[s].set_channels(channels, discrete)
-        let p = g.nodes[n].params[0].to_u64()
-        g.delays[s].process(g.values[p], g.mixed[n][0], mut g.outputs[n][0])
+        if channels <= g.delays[s].channels { g.delay(n) }
+        else if g.delays[s].refused > 0 && channels >= g.delays[s].refused { g.silence(n) }
+        // A larger ring is for the host to allow.
+        else { return false }
     } else if kind == NODE_BIQUAD {
         let channels = g.mixed[n][0].channels
         g.shape(n, channels)
@@ -705,6 +708,30 @@ priv fn Graph.process(mut g: Graph, n: u64, mem: [Vec<u8>]) -> bool {
 }
 
 /// Fills one quantum of a ScriptProcessorNode; true when a full buffer is ready for the script.
+priv fn Graph.delay(mut g: Graph, n: u64) {
+    let s = g.nodes[n].state.to_u64()
+    let before = g.delays[s].bytes()
+    g.delays[s].set_channels(g.mixed[n][0].channels, g.nodes[n].interpretation == INTERPRETATION_DISCRETE)
+    g.bytes = g.bytes + g.delays[s].bytes() - before
+    let p = g.nodes[n].params[0].to_u64()
+    g.delays[s].process(g.values[p], g.mixed[n][0], mut g.outputs[n][0])
+}
+
+/// The bytes of the ring that the delay `run` stopped at needs for its input.
+pub fn Graph.ring_bytes(g: Graph, n: u64) -> u64 {
+    g.mixed[n][0].channels * g.delays[g.nodes[n].state.to_u64()].length * 4
+}
+
+/// After `run` stopped at a delay whose input gained channels: `allowed` makes the larger ring,
+/// otherwise the node is silent while its input stays that wide.
+pub fn Graph.finish_delay(mut g: Graph, n: u64, allowed: bool) {
+    if allowed { g.delay(n); return }
+    let s = g.nodes[n].state.to_u64()
+    g.delays[s].refused = g.mixed[n][0].channels
+    g.refused = true
+    g.silence(n)
+}
+
 priv fn Graph.run_script(mut g: Graph, n: u64) -> bool {
     let s = g.nodes[n].state.to_u64()
     let size = g.scripts[s].size

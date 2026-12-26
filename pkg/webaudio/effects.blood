@@ -84,6 +84,8 @@ pub struct DelayLine {
     pub channels: u64
     ring: Vec<f32>
     write_index: u64
+    /// The channel count the host had no memory for, or 0.
+    refused: u64
 }
 
 /// The ring a delay of at most `max_seconds` needs, in frames per channel.
@@ -98,8 +100,11 @@ pub fn DelayLine.new(max_seconds: f64, rate: f64) -> DelayLine {
         channels: 1
         ring: zeros(length)
         write_index: 0
+        refused: 0
     }
 }
+
+pub fn DelayLine.bytes(d: DelayLine) -> u64 { d.ring.len() * 4 }
 
 /// Changes the channel count, mixing what is in flight to the new layout.
 pub fn DelayLine.set_channels(mut d: DelayLine, channels: u64, discrete: bool) {

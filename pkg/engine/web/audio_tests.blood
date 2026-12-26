@@ -31,3 +31,30 @@ Promise.all([
     p.wait(.Function("out.length === 4"), 3000)?
     assert p.evaluate("out.join(', ')")? == "\"0.5 0.5 0 -0.75, 0.25 0.25 0 -0.75, 0.5 0.5 0 -0.75, 0.5 0.5 0 -0.75\""
 }
+
+test "a delay counts its whole ring, and one too large to make fails the render" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    audio_load(mut p, "var out = [];
+function run(seconds, rate) {
+    const c = new OfflineAudioContext(32, 256, rate), b = c.createBuffer(32, 256, rate), s = c.createBufferSource();
+    for (let i = 0; i < 32; i++) b.getChannelData(i).fill(0.5);
+    s.buffer = b; const d = new DelayNode(c, {maxDelayTime: seconds}); s.connect(d); d.connect(c.destination); s.start();
+    return c.startRendering().then(r => 'rendered', e => e.name + ': ' + e.message);
+}
+run(1, 48000).then(v => out.push(v)).then(() => run(6, 768000)).then(v => out.push(v)); 1")?
+    p.wait(.Function("out.length === 2"), 3000)?
+    assert p.evaluate("out.join(', ')")? == "\"rendered, RangeError: Page memory limit exceeded\""
+    // 32 channels of 48,128 frames in the first graph. The second kept its one channel of 4,608,128.
+    let grown: u32 = 0
+    let kept: u32 = 0
+    for r in 0..p.runtimes.len() {
+        for i in 0..p.runtimes[r].host.slots.base_audio_context.at.len() {
+            if p.runtimes[r].host.slots.base_audio_context.at[i].graph.len() == 0 { continue }
+            let bytes = p.runtimes[r].host.slots.base_audio_context.at[i].graph[0].bytes
+            if bytes > 6160000 && bytes < 7000000 { grown += 1 }
+            if bytes > 18432000 && bytes < 19000000 { kept += 1 }
+        }
+    }
+    assert grown == 1 && kept == 1
+}

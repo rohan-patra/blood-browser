@@ -484,17 +484,20 @@ pub fn DelayNode_new(mut rt: js.Runtime, context: Handle, options: DelayOptions)
         fail dom_error(mut rt, "NotSupportedError", "The max delay time provided (${audio_num(mut rt, max)}) is outside the range (0, 180).")
     }
     let rate = rt.host.slots.base_audio_context.at[context.ix].graph[0].rate
-    let bytes = webaudio.delay_frames(max, rate) * 8
+    // One channel to begin with. Rendering grows it to the input's.
+    let bytes = webaudio.delay_frames(max, rate) * 4
     let c = audio_prepare(mut rt, context, bytes)?
+    rt.room(bytes)?
     let shape = AudioShape { kind: webaudio.NODE_DELAY }
     let old = audio_take_released(mut rt, c, shape)
     let at = audio_state_of(rt, c, old)
     if at is .Some(s) {
-        let was = rt.host.slots.base_audio_context.at[c].graph[0].delays[s.to_u64()].length * 8
+        let was = rt.host.slots.base_audio_context.at[c].graph[0].delays[s.to_u64()].bytes()
         rt.host.slots.base_audio_context.at[c].graph[0].bytes -= was
     }
     let s = audio_place(mut rt.host.slots.base_audio_context.at[c].graph[0].delays, at, webaudio.DelayLine.new(max, rate))
     rt.host.slots.base_audio_context.at[c].graph[0].bytes += bytes
+    rt.charge(bytes)
     let params: [AudioParamSpec; 1] = [AudioParamSpec { value: 0.0, min: 0.0, max: max.to_f32(), name: "Delay.delayTime" }]
     let h = audio_finish_node(mut rt, context, CLS_DELAY_NODE, shape, old, s, params[0..])
     audio_channel_options(mut rt, h, options.base)?

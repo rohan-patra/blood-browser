@@ -104,11 +104,35 @@ priv fn audio_quantum(mut rt: js.Runtime, c: u32) {
     rt.host.slots.base_audio_context.at[c].rendering = true
     while true {
         let stop = rt.host.slots.base_audio_context.at[c].graph[0].run(rt.buffers[0..])
-        if stop is .Some(n) { audio_script(mut rt, c, n.to_u64()); continue }
+        if stop is .Some(n) {
+            if rt.host.slots.base_audio_context.at[c].graph[0].nodes[n.to_u64()].kind == webaudio.NODE_DELAY {
+                audio_grow_delay(mut rt, c, n.to_u64())
+            } else {
+                audio_script(mut rt, c, n.to_u64())
+            }
+            continue
+        }
         break
     }
     rt.host.slots.base_audio_context.at[c].rendering = false
     audio_collect_ended(mut rt, c)
+}
+
+/// A delay's ring holds its whole time for each channel of its input, which only rendering knows.
+priv fn audio_grow_delay(mut rt: js.Runtime, c: u32, n: u64) {
+    let bytes = rt.host.slots.base_audio_context.at[c].graph[0].ring_bytes(n)
+    let allowed = audio_grant(mut rt, c, bytes)
+    rt.host.slots.base_audio_context.at[c].graph[0].finish_delay(n, allowed)
+}
+
+/// Charges `bytes` about to be allocated for a context's graph, if the graph and the page may hold them.
+pub fn audio_grant(mut rt: js.Runtime, c: u32, bytes: u64) -> bool {
+    if rt.host.slots.base_audio_context.at[c].graph[0].bytes.saturating_add(bytes) > webaudio.MAX_GRAPH_BYTES { return false }
+    let refused = false
+    rt.room(bytes) catch { js.Throw { v } => { refused = true } }
+    if refused { return false }
+    rt.charge(bytes)
+    true
 }
 
 /// Sources that ended in the last quantum no longer need to be kept, but must still be told.
@@ -283,6 +307,11 @@ priv fn audio_render_slice(mut rt: js.Runtime, h: Handle) {
         let at = rt.host.slots.base_audio_context.at[c].graph[0].frame
         if audio_suspend_at(mut rt, h, at) { return }
         audio_quantum(mut rt, c)
+        if rt.host.slots.base_audio_context.at[c].graph[0].refused {
+            let e = rt.range_error("Page memory limit exceeded")
+            audio_fail_render(mut rt, h, e)
+            return
+        }
         audio_store_quantum(mut rt, c, at)
         if now() - began > AUDIO_SLICE_NS && rt.host.o.scripts {
             audio_queue(mut rt, AUDIO_JOB_RENDER, c, 0)
@@ -349,6 +378,16 @@ priv fn audio_state_task(mut rt: js.Runtime, h: Handle, what: u32, promise: js.V
         // Chrome fires two: one for the device, one for the renderer.
         for _ in 0..2 { let _ = fire_event(mut rt, audio_context_ref(rt, c), "error", false, false, false) }
     }
+}
+
+/// Ends an offline render that cannot give the output asked for.
+priv fn audio_fail_render(mut rt: js.Runtime, h: Handle, move e: js.Throw) {
+    let c = h.ix
+    rt.host.slots.base_audio_context.at[c].finished = true
+    rt.host.slots.base_audio_context.at[c].state = AUDIO_CLOSED
+    match move e { js.Throw { v } => rt.reject(rt.host.slots.base_audio_context.at[c].render_promise, v) }
+    audio_abandon_render(mut rt, c)
+    audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
 }
 
 /// Rejects what an offline context closed before its end still owes the page.
