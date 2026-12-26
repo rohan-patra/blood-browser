@@ -129,3 +129,12 @@ test "a draw that samples the level it writes is an error" {
         assert fx_draw(mut g) == want
     }
 }
+
+test "copies go to other levels of the texture that is read" {
+    let g = fx_chrome2()
+    fx_attached_texture(mut g,0,9728)
+    let _ = fx_run_call(mut g,"copyTexSubImage2D",[3553,1,0,0,0,0,2,2],0,0)
+    assert fx_last_error(mut g) == 0
+    let _ = fx_run_call(mut g,"copyTexSubImage2D",[3553,0,0,0,0,0,2,2],0,0)
+    assert fx_last_error(mut g) == 1282
+}
