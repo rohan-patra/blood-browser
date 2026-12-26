@@ -208,12 +208,27 @@ bounded 300 blood pkg fetch
 if test "$action" = toolchain; then
     exit 0
 fi
-# The disposable recipe was slower in both four-CPU comparisons.
-# Default to it only on a fresh install with at least eight
-# available Linux CPUs. Respect explicit choices and developer stores.
+warm_blood_store() {
+    cache=$HOME/.cache/blood
+    case ${XDG_CACHE_HOME:-} in /*) cache=$XDG_CACHE_HOME/blood ;; esac
+    case ${BLOOD_CACHE_DIR:-} in /*) cache=$BLOOD_CACHE_DIR ;; esac
+    root=$(pwd -P)
+    # Blood 0.0.23 names its default workspace store by a hash. Use its
+    # checkout marker instead of reproducing the hash or guessing a slot.
+    for ws in "$cache"/v1/ws/*; do
+        store=$ws/f36
+        test -d "$store/k2-objects" && test -f "$store/k2-cache/checkout-root.main" &&
+            test -f "$ws/origin" || continue
+        grep -Fxq -- "$root" "$store/k2-cache/checkout-root.main" 2>/dev/null || continue
+        if grep -Fq '"slot":null' "$ws/origin" 2>/dev/null; then return 0; fi
+    done
+    return 1
+}
+# The disposable recipe helps a fresh Linux build with at least eight CPUs.
+# Let Blood reuse a warmed default store and respect explicit cache choices.
 if test -z "${BLOOD_QUERY_V2_COLD+x}" && test -z "${BLOOD_OBJ_CACHE+x}" &&
-    test ! -d .blood/store-main/k2-objects && test "$os" = Linux &&
-    test "$(nproc 2>/dev/null || echo 1)" -ge 8; then
+    test -z "${BLOOD_DB+x}" && test "$os" = Linux &&
+    test "$(nproc 2>/dev/null || echo 1)" -ge 8 && ! warm_blood_store; then
     export BLOOD_QUERY_V2_COLD=1
 fi
 # The compiler's own peak is about 17 GB, however many threads it has, and the system needs some too. Say so now, not after

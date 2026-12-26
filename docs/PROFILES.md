@@ -19,7 +19,7 @@ error.
 | HTTP API and jobs | `"profile":"chrome"` in the body or `&profile=chrome` in the query; `GET /v1/profiles` lists them |
 | DevTools | The server's `--profile`; `Target.createBrowserContext` with `bloodProfile`; `Blood.setProfile {profile}`; `Blood.getProfiles` |
 | WebDriver | The capability `blood:profile` |
-| WebDriver BiDi | `blood:profile` in the session's capabilities or in `browser.createUserContext` |
+| WebDriver BiDi | `blood:profile` in the session's capabilities or in `browser.createUserContext`; only the latter in a [shared browser](WEBDRIVER.md#connection-profile) |
 | MCP and the agent | `--profile`, or the `profile` argument of `goto`, `search` or `tabs` |
 
 ```sh

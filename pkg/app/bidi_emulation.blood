@@ -183,6 +183,7 @@ priv fn emulate(mut f: Front, i: u64, d: u64, id: i64, op: str, v: std.json.Valu
         } else { driver_send(mut f,d,i,id,t,op,v)? }
         let index = f.calls.len() - 1
         f.calls[index].batch = batch
+        if !users.is_empty() { f.calls[index].closed = "{}" }
     }
     .None
 }

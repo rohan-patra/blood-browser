@@ -51,6 +51,11 @@ priv fn driver_closed(mut f: Front, t: u32) needs { std.sys.Clock, std.sys.Poll,
     while f.calls.find_index({ x => x.target == t }) is .Some(i) {
         let call = f.calls.swap_remove(i) ?? break
         if call.frames { page_adopted(mut f, call); continue }
+        if call.closed != "" {
+            // It was for the tabs there are, and this one no longer is.
+            if f.peers[call.peer].tag == call.tag && !f.calls.any({ other => other.batch == call.batch }) { driver_reply(mut f,call.peer,call.client,call.closed) }
+            continue
+        }
         if call.batch != 0 { f.calls.retain { other => other.batch != call.batch } }
         if f.peers[call.peer].tag == call.tag { 
             let bidi = f.peers[call.peer].bidi && !call.input
