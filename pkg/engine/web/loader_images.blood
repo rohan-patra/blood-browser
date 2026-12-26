@@ -254,10 +254,12 @@ priv fn show_image(mut h: Host, n: base.NodeId, url: str, density: f32, again: b
         let shared = !h.doc.has_attr(n, base.atom.CROSSORIGIN) || u.starts_with("data:") || u.starts_with("blob:")
         let rule = referrer_rule(h.doc, n)
         let width = if h.doc.nodes[n.ix].name == base.atom.IMG { element_width(h, n) } else { Option<net.Hints>.None }
+        h.image_set = h.doc.nodes[n.ix].name == base.atom.IMG && (h.doc.has_attr(n, base.atom.SRCSET) || css.picture_source(h.doc, n, media_of(h.o, h.view.size)) is .Some(_))
         let ix = if shared { want_picture(mut h, u, priority, .NoCors, .Include, "", "", rule, move width) } else {
             let cookies = std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.CROSSORIGIN), "use-credentials")
             readable_picture(mut h, u, priority, if cookies { .Include } else { .SameOrigin }, rule, move width)
         }
+        h.image_set = false
         let old = h.view.images.lookup(n.ix)
         let same = old is .Some(o) && o.ix == ix
         let again = again || same && (old ?? ImageUse { ix, density }).rule != rule_code(rule)

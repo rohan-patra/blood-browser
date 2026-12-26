@@ -2,7 +2,7 @@
 /// response or in a `<meta>`, and documents without an address of their own have their creator's. A
 /// client can turn them off for the pages it opens. `frame_policy.blood` has `frame-ancestors`, and
 /// how an expression covers an origin, and `csp_trusted.blood` Trusted Types. Reports aren't sent anywhere;
-/// `upgrade-insecure-requests` does nothing.
+/// `upgrade-insecure-requests` is acted on by `netio/mixed.blood`.
 namespace web
 
 pub struct CspRule { name: str, sources: Vec<str> }
@@ -147,6 +147,8 @@ priv fn csp_strict(r: CspRule, name: str) -> bool { name.starts_with("script-src
 priv fn csp_url(mut h: Host, name: str, url: str, node: base.NodeId, parser: bool, quiet: bool) -> bool {
     if h.view.csp.is_empty() { return true }
     let u = std.url.parse(url) catch { std.Malformed { .. } => return true }
+    // The policy is asked about the address that will be asked for.
+    if u.scheme == "http" && upgrades(h.view.csp) && !net.is_trustworthy(u) && (try std.url.parse("https:${url[5..]}")) is .Ok(next) { u = next.clone() }
     let own = origin_parts(if h.view.opaque_origin { fetch_origin(h.doc.url) } else { frame_origin(h, h.at) }) ?? OriginParts {}
     let nonce = if name is "script-src-elem" | "style-src-elem" { csp_nonce(h, node) } else { "" }
     // A policy that lists every hash of the element's `integrity` allows the file, which is checked when it comes.

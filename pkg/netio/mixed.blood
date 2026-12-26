@@ -1,0 +1,58 @@
+/// Mixed content: what a page loaded over https may not fetch over plain http. Scripts, sheets, frames, fonts
+/// and script requests are blocked; pictures and sound named by a plain attribute are asked for over https.
+/// Loopback stays as it is, and a near address is open to a page that is near itself.
+namespace net
+
+priv fn secure_client(url: str) -> bool { url.starts_with("https:") || url.starts_with("blob:https:") }
+
+/// This machine, or an address or name that only a local network has.
+priv fn near_host(host: str) -> bool {
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") { return true }
+    match host_ip(host) { .Some(ip) => !is_public(ip), .None => false }
+}
+
+priv fn client_host(url: str) -> str {
+    let text: view str = if url.starts_with("blob:") { url[5..] } else { url }
+    if (try std.url.parse(text)) is .Ok(u) { u.host.clone() } else { "" }
+}
+
+pub enum Mixed { Pass, Upgrade(str), Block }
+
+/// What the rules say about asking for `url`, the current hop of `req`.
+pub fn mixed_verdict(url: std.url.Url, req: net.Request) -> Mixed {
+    if url.scheme != "http" || req.dest is .Document { return .Pass }
+    let top: view str = if req.top.is_empty() { req.referrer } else { req.top }
+    let restricted = req.secure_page || secure_client(top) || req.above.any({ u => secure_client(u) }) ||
+        // A frame is judged by the pages around it, not by the one it shows now.
+        (req.dest != .Frame && secure_client(req.referrer))
+    let upgrade = req.upgrade_insecure
+    if !restricted && !upgrade || is_trustworthy(url) { return .Pass }
+    let passive = req.dest is .Image && !req.image_set || req.dest is .Media
+    let named = host_ip(url.host) is .None
+    if upgrade || passive && named { return .Upgrade(https_address(url)) }
+    if passive || near_host(url.host) && near_host(client_host(top)) { .Pass } else { .Block }
+}
+
+priv fn https_address(u: std.url.Url) -> str {
+    let authority = if u.port is .Some(80) { u.host.clone() } else { url_authority(u.clone()) }
+    let text = "https://$authority${url_target(u.clone())}"
+    if u.fragment is .Some(f) { text.push("#"); text.push(f) }
+    text
+}
+
+/// Apply the rules to the current hop, which may make it https. False: the job has failed.
+pub fn Io.mixed_content(mut io: Io, j: u32) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    let ji = j.to_u64()
+    match mixed_verdict(io.jobs[ji].url, io.jobs[ji].req) {
+        .Pass => true,
+        .Upgrade(text) => {
+            if (try std.url.parse(text)) is .Ok(next) { io.jobs[ji].url = next.clone() }
+            true
+        },
+        .Block => {
+            let url = io.jobs[ji].url.text.clone()
+            io.job_fail(j, .Blocked, "Mixed Content: the page was loaded over HTTPS, so its insecure request for '$url' is blocked")
+            false
+        },
+    }
+}

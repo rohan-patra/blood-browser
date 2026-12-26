@@ -144,6 +144,7 @@ priv fn ahead(mut h: Host, more: [u8], finish: bool) {
                 let .Some(best) = pick_candidate(list,0.0,h.o.scale) else { continue }
                 predicted = list[best.0].url.clone()
                 src = predicted
+                req.image_set = true
             }
             req.dest = .Image
             if a.doc.attr(n,base.atom.SIZES) is .Some(sizes) { req.hints = image_width_hints(h, sizes_width(h, sizes)) }

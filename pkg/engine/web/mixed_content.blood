@@ -1,0 +1,29 @@
+/// What the asking document, and those around it, say about plain http. `netio/mixed.blood` acts on it.
+namespace web
+
+priv fn secure_address(url: str) -> bool { url.starts_with("https:") || url.starts_with("blob:https:") }
+
+/// The document `doc` takes this from: who made a worker, the page around a frame, who made a blank page.
+priv fn security_parent(h: Host, doc: u32) -> u32 {
+    if h.platform.workers.find_index({ w => w.doc == doc }) is .Some(i) { return h.platform.workers[i].owner }
+    let v = frame_view(h, doc)
+    if v.parent != NO_SLOT { return v.parent }
+    let url: view str = frame_tree(h, doc).url
+    if url.is_empty() || url.starts_with("about:") || url.starts_with("blob:") || url.starts_with("data:") { v.creator } else { NO_SLOT }
+}
+
+pub fn Host.stamp_security(h: Host, mut req: net.Request) {
+    if req.dest is .Document { return }
+    // A frame's navigation is judged by the pages around the frame.
+    let at = if req.dest is .Frame { frame_view(h, h.at).parent } else { h.at }
+    for _i in 0..MAX_FRAME_DEPTH + 20 {
+        if at == NO_SLOT { break }
+        if secure_address(frame_tree(h, at).url) { req.secure_page = true }
+        if upgrades(frame_view(h, at).csp) { req.upgrade_insecure = true }
+        at = security_parent(h, at)
+    }
+}
+
+priv fn upgrades(policies: Vec<CspPolicy>) -> bool {
+    policies.any({ p => !p.report && p.rules.any({ r => r.name == "upgrade-insecure-requests" }) })
+}

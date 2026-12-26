@@ -452,6 +452,8 @@ pub linear struct Host {
     pub image_ix: Map<str, u32>
     /// The pictures asked for now are those of style sheets.
     pub css_pictures: bool = false
+    /// The picture now asked for was named by `srcset` or `<picture>`.
+    priv image_set: bool = false
     pub pictures: paint.Images
     pub paint_cache: paint.Cache
     pub db: fonts.FontDb

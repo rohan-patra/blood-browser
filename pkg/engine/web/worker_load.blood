@@ -55,15 +55,16 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     }
     if h.io.waker.is_none() || !(url.starts_with("https://") || url.starts_with("http://")) { return .None }
     if kind is .Entry && fetch_origin(url) != origin { return .None }
-    if kind is .Classic && origin.starts_with("https:") && url.starts_with("http:") { return .None }
     let credentials: net.Credentials = if kind is .Classic { .Include }
         else if worker.module { match worker.credentials { .Omit => .Omit, .Include => .Include, _ => .SameOrigin } }
         else { .SameOrigin }
     let mode: net.Mode = match kind { .Entry => .SameOrigin, .Classic => .NoCors, _ => .Cors }
     let dest: net.Dest = if kind is .Entry { .Worker } else { .Script }
     let referrer = if h.doc.url.starts_with("blob:") { "$origin/" } else { h.doc.url.clone() }
-    let id = h.io.start(net.Request { url: move url, dest, mode, credentials, referrer: move referrer,
-        referer_policy: "no-referrer", timeout_ms: 5000, hints: .Some(net.Hints { none: true }) })
+    let req = net.Request { url: move url, dest, mode, credentials, referrer: move referrer,
+        referer_policy: "no-referrer", timeout_ms: 5000, hints: .Some(net.Hints { none: true }) }
+    h.stamp_security(mut req)
+    let id = h.io.start(move req)
     let stop = std.num.min(h.deadline, now() + 5000000000)
     inspect_sync(mut h,hook,id.raw,stop)
     let ok = false
@@ -82,7 +83,7 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
                 let allowed = match kind {
                     .Entry => !cross
                     .Module | .Json => !head.opaque
-                    .Classic => !head.corp_blocked && !(origin.starts_with("https:") && head.url.starts_with("http:"))
+                    .Classic => !head.corp_blocked
                 }
                 ok = allowed && head.status >= 200 && head.status < 300 && worker_mime(kind,mime)
             }
