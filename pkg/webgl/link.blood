@@ -111,7 +111,6 @@ priv fn link_stages(mut p: Program, shaders: [Shader], chrome: bool) fails { Bad
     for f in fs.vars {
         if !f.used || f.kind / 100000 != 3 { continue }
         if !chrome && p.components + f.v.total() > 64 { fail Bad { why:"too many varying components" } }
-        if chrome && !packs(p.components,f) { fail Bad { why:"Could not pack varying ${f.name}\n" } }
         let found = false
         for v in vs.vars {
             if v.name == f.name && v.kind == f.kind && v.v.count == f.v.count {
@@ -122,6 +121,9 @@ priv fn link_stages(mut p: Program, shaders: [Shader], chrome: bool) fails { Bad
             }
         }
         if !found { fail Bad { why:"FRAGMENT varying ${f.name} does not match any VERTEX varying" } }
+    }
+    if chrome {
+        if unpacked(varyings(vs,fs)) is .Some(name) { fail Bad { why:"Could not pack varying $name\n" } }
     }
     p.vertex = shaders[p.vs].stage.clone()
     p.fragment = shaders[p.fs].stage.clone()

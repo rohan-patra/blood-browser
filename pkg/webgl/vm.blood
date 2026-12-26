@@ -41,6 +41,8 @@ priv struct Stage {
     vertex_id: u32 = 12
     instance: u32 = 13
     front: u32 = 14
+    /// The built-in varyings it names: 1 gl_PointSize, 2 gl_FragCoord, 4 gl_FrontFacing, 8 gl_PointCoord.
+    builtins: u32 = 0
 }
 
 priv fn splat(x: f32) -> simd<f32,4> { std.simd.f32x4.splat(x) }

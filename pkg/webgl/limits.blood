@@ -58,20 +58,18 @@ priv fn fits(target: u32, w: u32, h: u32, d: u32) -> bool {
     w <= most[0] && h <= most[1] && d <= most[2]
 }
 
-/// The uniforms and samplers one stage uses. Arrays of small types take a vector an element, as when packed.
+/// The uniforms and samplers one stage uses. Chrome counts a vector for each element and matrix column.
 priv fn check_stage(s: Stage) fails { Bad } {
     let stage = if s.vertex { "VERTEX" } else { "FRAGMENT" }
-    let components: u64 = 0
+    let vectors: u64 = 0
     let units: u64 = 0
-    let widest = false
     for v in s.vars {
         if !v.used || v.kind / 100000 != 1 { continue }
         let kind = v.kind % 100000
         if is_sampler(family(kind)) { units += v.v.count.to_u64(); continue }
-        components += v.v.total().to_u64()
-        widest = widest || v.v.count.to_u64()*cols(kind).to_u64() > MAX_UNIFORM_VECTORS.to_u64()
+        vectors += v.v.count.to_u64()*cols(kind).to_u64()
     }
-    if widest || components > MAX_UNIFORM_VECTORS.to_u64()*4 {
+    if vectors > MAX_UNIFORM_VECTORS.to_u64() {
         fail Bad { why:"$stage shader uniforms count exceeds MAX_${stage}_UNIFORM_VECTORS(4096)\n" }
     }
     if units > MAX_STAGE_UNITS.to_u64() {
@@ -79,7 +77,86 @@ priv fn check_stage(s: Stage) fails { Bad } {
         fail Bad { why:"$stage shader texture image units count exceeds $limit(32)\n" }
     }
 }
-/// Whether another varying fits after `used` components. An array takes a row for each element.
-priv fn packs(used: u32, v: Var) -> bool {
-    used+v.v.total() <= MAX_VARYING_COMPONENTS && v.v.count*cols(v.kind%100000) <= MAX_VARYING_VECTORS
+/// A varying as it is packed: the components of each of its rows, and how many rows it takes. `order` is where
+/// its type goes among the others.
+priv struct Packed { name: str, width: u32, rows: u32, order: u32 }
+/// A matrix of C columns takes C rows of R components for each element, but mat2 takes two whole rows.
+priv fn shaped(move name: str, kind: u32, n: u32, count: u32) -> Packed {
+    let c = cols(kind)
+    if kind == 35674 { return Packed { name,width:4,rows:std.num.min(count,64)*2,order:1 } }
+    if c > 1 {
+        let order: u32 = if kind is 35675 | 35685 | 35687 { 3 } else { 0 }
+        return Packed { name,width:std.num.max(1u32,std.num.min(4,n/c)),rows:std.num.min(count,64)*c,order }
+    }
+    let width = std.num.max(1u32,std.num.min(4,n))
+    let order: u32 = match width { 4 => 2, 3 => 4, 2 => 5, _ => 6 }
+    Packed { name,width,rows:std.num.min(count,64),order }
+}
+/// The varyings of a program, built-ins that the shaders name among them.
+priv fn varyings(vs: Stage, fs: Stage) -> Vec<Packed> {
+    let out: Vec<Packed> = []
+    for f in fs.vars {
+        if f.used && f.kind / 100000 == 3 { out.push(shaped(f.name.clone(),f.kind%100000,f.v.n,f.v.count)) }
+    }
+    let named = vs.builtins | fs.builtins
+    if (named & 2) != 0 { out.push(shaped("gl_FragCoord",35666,4,1)) }
+    if (named & 8) != 0 { out.push(shaped("gl_PointCoord",35664,2,1)) }
+    if (named & 4) != 0 { out.push(shaped("gl_FrontFacing",35670,1,1)) }
+    if (named & 1) != 0 { out.push(shaped("gl_PointSize",5126,1,1)) }
+    move out
+}
+/// Fits the varyings into 31 rows of four components by the rules of GLSL ES, as Chrome applies them: by type,
+/// longer arrays first, two to four components from the first column (two also from the last rows of the third),
+/// and single components in the fullest column that has room. Gives the first that does not fit.
+priv fn unpacked(list: Vec<Packed>) -> Option<str> {
+    // Bit `c` of a row is set when column `c` is taken.
+    let taken = [0u32;31]
+    let n = list.len()
+    let done: Vec<bool> = Vec.filled(n,false)
+    for _ in 0..n {
+        let at = n
+        for i in 0..n {
+            if done[i] { continue }
+            if at == n || list[i].order < list[at].order || (list[i].order == list[at].order && list[i].rows > list[at].rows) { at = i }
+        }
+        done[at] = true
+        let width = list[at].width
+        let rows = list[at].rows
+        if rows > MAX_VARYING_VECTORS { return .Some(list[at].name.clone()) }
+        let column: u32 = 0
+        if width == 1 {
+            let best = [0u32;4]
+            let room = [0u32;4]
+            for c in 0u32..4 {
+                let run: u32 = 0
+                for r in 0u32..31 {
+                    if (taken[r] & (1 << c)) != 0 { run = 0; continue }
+                    run += 1
+                    room[c] += 1
+                    best[c] = std.num.max(best[c],run)
+                }
+            }
+            for c in 1u32..4 { if best[c] >= rows && (best[column] < rows || room[c] < room[column]) { column = c } }
+        }
+        let mask = ((1u32 << width)-1) << column
+        let top: u32 = 31
+        for r in 0u32..MAX_VARYING_VECTORS-rows+1 {
+            if free_rows(taken,r,rows,mask) { top = r; break }
+        }
+        if top == 31 && width == 2 {
+            mask = 12
+            let r = MAX_VARYING_VECTORS-rows+1
+            while r > 0 {
+                r -= 1
+                if free_rows(taken,r,rows,mask) { top = r; break }
+            }
+        }
+        if top == 31 { return .Some(list[at].name.clone()) }
+        for r in top..top+rows { taken[r] |= mask }
+    }
+    .None
+}
+priv fn free_rows(taken: [u32;31], from: u32, rows: u32, mask: u32) -> bool {
+    for r in from..from+rows { if (taken[r] & mask) != 0 { return false } }
+    true
 }

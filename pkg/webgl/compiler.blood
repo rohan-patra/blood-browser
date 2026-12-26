@@ -94,6 +94,8 @@ fn C.skip(mut p: C, l: str, r: str) fails { Bad } {
 }
 fn C.lookup(mut p: C, name: str) -> Val fails { Bad } {
     p.steps -= (p.locals.len()-p.frame).to_i64()/4 + p.s.vars.len().to_i64()/4
+    // No shader may declare a name of these itself.
+    p.s.builtins |= match name { "gl_PointSize" => 1, "gl_FragCoord" => 2, "gl_FrontFacing" => 4, "gl_PointCoord" => 8, _ => 0 }
     let i = p.locals.len()
     while i > p.frame {
         i -= 1
