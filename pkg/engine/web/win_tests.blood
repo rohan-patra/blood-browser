@@ -273,3 +273,20 @@ test "permission overrides prefer exact origins and update existing status objec
     // As headless Chrome without an override.
     assert win_eval(mut rt, "grant.state==='prompt'")? == js.TRUE
 }
+
+/// What `script` leaves in `out` on a page of a Chrome profile, or of none.
+priv fn profile_page(browser: bool, script: str) -> str fails { LoadError, ScriptError, std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = browser
+    let _ = p.set_content("<body></body>", "https://a.test/")
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(script)?
+    p.evaluate("out")?
+}
+
+test "a profile lists chrome among the window's keys where Chrome does" {
+    let script = "var k = Object.keys(window); var out = [k[k.indexOf('chrome') - 1], k.indexOf('chrome') < k.length - 1, typeof chrome.csi].join()"
+    assert profile_page(true, script)? == "\"webkitCancelAnimationFrame,true,function\""
+    assert profile_page(false, "var out = typeof window.chrome")? == "\"undefined\""
+}

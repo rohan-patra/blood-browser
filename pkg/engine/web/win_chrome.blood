@@ -9,7 +9,7 @@ priv const CHROME_RUNNING_STATE: u32 = 3
 priv const CHROME_CSI: u32 = 4
 priv const CHROME_LOAD_TIMES: u32 = 5
 
-priv fn install_chrome(mut rt: js.Runtime) {
+fn install_chrome(mut rt: js.Runtime) {
     let m = rt.add_mod(js.NativeMod { f: chrome_call })
     let chrome = rt.new_object()
     let app = rt.new_object()
