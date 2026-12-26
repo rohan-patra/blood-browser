@@ -135,8 +135,8 @@ priv fn queue_script(mut h: Host, node: base.NodeId, parser: bool) {
 priv fn request_script(mut h: Host, ix: u32, url: str, module: bool) {
     let req = net.Request { url: base.own(url), dest: .Script, referrer: h.doc.url.clone() }
     let node = h.view.scripts.items[ix].node
-    // A module that the parser found is wanted as soon as a plain script, though it runs later.
-    let later = h.view.scripts.items[ix].order is .Async | .Ordered || (!module && h.view.scripts.items[ix].order is .Deferred)
+    // To a profile, a module that the parser found is wanted as soon as a plain script, though it runs later.
+    let later = h.view.scripts.items[ix].order is .Async | .Ordered || (!(module && h.tools.browser) && h.view.scripts.items[ix].order is .Deferred)
     req.priority = fetch_priority(h.doc, node, if later { .Low } else { .Auto })
     if module || (node.is_some() && h.doc.has_attr(node, base.atom.CROSSORIGIN)) {
         req.mode = .Cors

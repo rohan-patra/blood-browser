@@ -18,13 +18,6 @@ pub fn WebSocket_new(mut rt: js.Runtime, raw: str, protocols: js.Value) -> js.Va
     if (!url.starts_with("ws:") && !url.starts_with("wss:")) || url.contains("#") {
         fail dom_error(mut rt,"SyntaxError","Invalid WebSocket scheme or fragment")
     }
-    // A secure page may only open `wss:`, but for a socket that stays on this machine.
-    let asking = net.Request { url: "", dest: .WebSocket }
-    rt.host.stamp_security(mut asking)
-    if url.starts_with("ws:") && (asking.secure_page || asking.upgrade_insecure) && (try std.url.parse(url)) is .Ok(u) && !net.is_trustworthy(u) {
-        if !asking.upgrade_insecure { fail dom_error(mut rt,"SecurityError","Failed to construct 'WebSocket': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.") }
-        url = "wss:${url[3..]}"
-    }
     let names: Vec<str> = []
     let values = protocols
     let allowed = true
@@ -50,12 +43,23 @@ pub fn WebSocket_new(mut rt: js.Runtime, raw: str, protocols: js.Value) -> js.Va
     for name in names {
         if !http_token(name) || !seen.insert(std.text.ascii_lower_str(name)) { fail dom_error(mut rt,"SyntaxError","The subprotocol '$name' is invalid.") }
     }
+    // A secure page may only open `wss:`, but for a socket that stays on this machine.
+    let asking = net.Request { url: "", dest: .WebSocket }
+    rt.host.stamp_security(mut asking)
+    if url.starts_with("ws:") && (asking.secure_page || asking.upgrade_insecure) && (try std.url.parse(url)) is .Ok(u) && !net.is_trustworthy(u) {
+        if !asking.upgrade_insecure { fail dom_error(mut rt,"SecurityError","Failed to construct 'WebSocket': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.") }
+        url = "wss:${url[3..]}"
+    }
     let id = rt.host.io.fresh_id()
     let h = add_web_socket(mut rt,WebSocket { id:id.raw,origin:fetch_origin(url),url:url.clone() })
     let v = wrap_web_socket(mut rt,h)
     let token = rt.root(v).ix
     rt.host.loads.insert(id.raw,Pending { doc:rt.host.at,what:.Bound { api:API_WS,token } })
     // A long-lived websocket is not an HTTP fetch for network-idle waits.
+    if !rt.host.tools.browser && rt.host.doc.url.starts_with("https:") && url.starts_with("ws:") {
+        rt.host.backlog.push(.Failed { id,kind:.Blocked,message:"Insecure WebSocket in a secure context" })
+        return v
+    }
     if !allowed {
         rt.host.backlog.push(.Failed { id,kind:.Blocked,message:"Cannot confirm target address space" })
         return v

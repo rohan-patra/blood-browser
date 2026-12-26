@@ -47,7 +47,7 @@ test "per-browser network grants compare the whole normalized origin" {
 
 test "a secure page's plain http request fails as blocked, before any network" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let ok = with_io(net.Config {}, { move h =>
+        let ok = with_io(net.Config { profile: "chrome_154" }, { move h =>
             let id = h.start(net.Request { url: "http://b.test/x.js", dest: .Script, mode: .NoCors, referrer: "https://a.test/" })
             let got = h.next(3000000000)
             h.close()
