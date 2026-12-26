@@ -39,4 +39,4 @@ Selenium).
 - Don't commit fetched test suites, recorded pages or build output.
 
 By contributing you agree that your work is released under the
-[MIT licence](LICENSE).
+[MIT + No Claude licence](LICENSE) (MITNC-1.0).

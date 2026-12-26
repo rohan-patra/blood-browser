@@ -2,7 +2,7 @@
 
 From a trusted checkout, with the build and tests/usecases prerequisites, curl,
 Node 24, Python 3.12 with venv, Poppler (pdftotext) and the CLI clients
-from the MCP quickstart (`claude`, `codex` and `cursor-agent` on PATH):
+from the MCP page (`codex` on PATH):
 
     python3 -m venv /tmp/bb-docs-venv
     . /tmp/bb-docs-venv/bin/activate

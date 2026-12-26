@@ -123,6 +123,52 @@ run "$new" || wrong 'a given commit: the update asked for the index'
 git diff --quiet -- tools/profiles/chrome-versions.json || wrong 'a given commit: the build numbers changed'
 echo 'ok   a given commit: the build numbers in the repository are used'
 
+# An older commit than the one checked out: refused, unless --allow-older says so.
+fresh
+git -C third_party/tls-client checkout -q "$new"
+git commit -qam 'at the new commit'
+here=$(git rev-parse HEAD)
+if run "$old"; then wrong 'an older commit: went back without --allow-older'; fi
+grep -q 'allow-older' "$base/log" || wrong 'an older commit: no message'
+test -z "$(git status --porcelain --untracked-files=all)" && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$new" ||
+    wrong 'an older commit: the checkout changed'
+echo 'ok   an older commit: refused'
+run --allow-older "$old" || wrong 'an older commit with --allow-older: failed'
+test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" || wrong 'an older commit with --allow-older: the submodule did not move'
+grep -q 'goes back from' "$base/log" || wrong 'an older commit with --allow-older: went back without saying so'
+test "$(git rev-parse HEAD)" = "$here"
+echo 'ok   an older commit with --allow-older: goes back, and says so'
+
+# An untracked file in the submodule: refused, and kept.
+fresh
+echo stray >third_party/tls-client/stray
+if run "$new"; then wrong 'an untracked file in the submodule: the update went on'; fi
+grep -q 'third_party/tls-client has files' "$base/log" || wrong 'an untracked file in the submodule: no message'
+test -e third_party/tls-client/stray && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" ||
+    wrong 'an untracked file in the submodule: the checkout changed'
+echo 'ok   an untracked file in the submodule: refused'
+
+fresh
+run --help && grep -q 'update.sh v1.18.1' "$base/log" && grep -q -- '--allow-older' "$base/log" || wrong '--help: no usage'
+unchanged '--help: prints the usage and changes nothing'
+fresh
+if run --newest; then wrong 'an unknown option: taken as a commit'; fi
+grep -q 'Unknown option --newest' "$base/log" || wrong 'an unknown option: no message'
+unchanged 'an unknown option: refused'
+
+# Blood where ./install.sh puts it, when PATH has none.
+fresh
+mkdir -p "$base/home/.blood/bin" "$base/nopath"
+ln -sf "$base/bin/blood" "$base/home/.blood/bin/blood"
+for tool in git go python3 sh; do ln -sf "$(command -v $tool)" "$base/nopath/$tool"; done
+(PATH="$base/nopath:/usr/bin:/bin" HOME="$base/home"; command -v blood >/dev/null && exit 1; export PATH HOME; run "$new") ||
+    wrong 'blood in ~/.blood/bin: not found'
+echo 'ok   blood in ~/.blood/bin is found'
+fresh
+(PATH="$base/nopath:/usr/bin:/bin" HOME="$base/nohome"; command -v blood >/dev/null && exit 0; export PATH HOME
+    if run "$new"; then exit 1; fi; grep -q 'Missing blood.*install.sh toolchain' "$base/log") || wrong 'no blood: no clear message'
+unchanged 'no blood: says where to get it'
+
 for fail in generator replace-fails replace-interrupted; do
     fresh
     if (export FAIL=$fail; sh tools/profiles/generate.sh >"$base/log" 2>&1); then wrong "generate, $fail: passed"; fi
@@ -136,3 +182,44 @@ sh tools/profiles/generate.sh >"$base/log" 2>&1 || wrong 'generate: failed'
 test "$(cat "$base/repo.table")" = 'old table' || wrong 'generate: wrote over the table in place'
 rm "$base/repo.table"
 echo 'ok   generate: files are renamed into place'
+
+# --keep-edits (./install.sh build): an edit that isn't committed to a file it would change stops it.
+fresh
+git -C third_party/tls-client checkout -q "$new"
+echo '// mine' >>pkg/profile/table.blood
+if sh tools/profiles/generate.sh --keep-edits >"$base/log" 2>&1; then wrong 'generate --keep-edits: wrote over a hand edit'; fi
+grep -q "edits that aren't committed.*pkg/profile/table.blood" "$base/log" || wrong 'generate --keep-edits: no message'
+test "$(cat pkg/profile/table.blood)" = "$(printf 'old table\n// mine')" && test "$(cat docs/PROFILES.md)" = 'old doc' ||
+    wrong 'generate --keep-edits: a file changed'
+echo 'ok   generate --keep-edits: a hand edit stops it'
+# Unedited files are written; files that already are what it gives are left alone.
+git checkout -q -- pkg
+sh tools/profiles/generate.sh --keep-edits >"$base/log" 2>&1 || wrong 'generate --keep-edits: failed on unedited files'
+grep -q "$new" pkg/profile/table.blood || wrong 'generate --keep-edits: the table was not written'
+sh tools/profiles/generate.sh --keep-edits >"$base/log" 2>&1 || wrong 'generate --keep-edits: failed on its own output'
+grep -q Current "$base/log" || wrong 'generate --keep-edits: wrote its own output again'
+echo 'ok   generate --keep-edits: writes unedited files'
+if sh tools/profiles/generate.sh --keep >"$base/log" 2>&1; then wrong 'generate: an unknown option was taken'; fi
+grep -q -- '--keep-edits' "$base/log" || wrong 'generate: an unknown option gave no usage'
+echo 'ok   generate: an unknown option is refused'
+
+# A file the submodule ignores where the new commit tracks one: refused before anything changes, and kept.
+cd "$base/upstream"
+echo 'notes' >notes.txt
+git add notes.txt && git commit -qm notes
+notes=$(git rev-parse HEAD)
+fresh
+echo mine >third_party/tls-client/notes.txt
+echo notes.txt >>"$(git -C third_party/tls-client rev-parse --absolute-git-dir)/info/exclude"
+if run "$notes"; then wrong 'an ignored file in the way: the update went on'; fi
+grep -q 'ignores where tls-client .* notes.txt' "$base/log" || wrong 'an ignored file in the way: no message'
+test "$(cat third_party/tls-client/notes.txt)" = mine && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" &&
+    test -z "$(git status --porcelain --untracked-files=all)" || wrong 'an ignored file in the way: the checkout changed'
+echo 'ok   an ignored file in the submodule, in the way: refused'
+rm third_party/tls-client/notes.txt
+mkdir third_party/tls-client/notes.txt
+echo mine >'third_party/tls-client/notes.txt/é'
+if run "$notes"; then wrong 'an ignored directory in the way: the update went on'; fi
+grep -q 'ignores where tls-client .* notes.txt/é' "$base/log" || wrong 'an ignored directory in the way: no message'
+test "$(cat 'third_party/tls-client/notes.txt/é')" = mine && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" || wrong 'an ignored directory in the way: the checkout changed'
+echo 'ok   an ignored directory in the submodule, with a name Git quotes: refused'
