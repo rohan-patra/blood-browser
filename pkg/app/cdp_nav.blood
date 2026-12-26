@@ -241,6 +241,9 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     p.host.loads.insert(nav.req, web.Pending { doc: p.top, what: .Document })
     p.host.active += 1
     let waiting = backlog.any({ e => match e { .Head { id, .. } => id.raw == nav.req, _ => false } })
+    // And what arrived while it changed, as when a new profile reads its zone file, stays behind them.
+    let late = std.mem.take(mut p.host.backlog)
+    for e in move late { backlog.push(move e) }
     p.host.backlog = move backlog
     let done = head.clone()
     done.wire = .None
