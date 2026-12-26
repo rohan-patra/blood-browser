@@ -5,17 +5,17 @@ namespace web
 /// user set, "" for none, and wins over the profile's `User-Agent`.
 pub fn Tools.identify(mut t: Tools, name: str, agent: str) {
     t.agent = base.own(agent)
-    t.browser = .None
+    t.browser = false
     t.vendor = ""
     t.own_platform = ""
     t.own_agent = ""
     t.own_hints = .Null
     if profile.find(name) is .Some(p) {
-        t.browser = .Some(p.family)
+        t.browser = true
         t.vendor = p.vendor()
         t.own_platform = p.platform()
         t.own_agent = p.user_agent()
-        if p.is_chromium() { t.own_hints = std.json.Value.parse(p.client_hints()) ?? .Null }
+        t.own_hints = std.json.Value.parse(p.client_hints()) ?? .Null
     }
 }
 
@@ -29,7 +29,7 @@ pub fn Tools.user_agent(t: Tools) -> str {
 /// What `navigator.userAgentData` says: the hints the user gave, else the profile's. Under a user
 /// agent that isn't the profile's they are empty, as Chrome's are. null is our own browser's.
 pub fn Tools.hints(t: Tools) -> std.json.Value {
-    if t.client_hints.is_object() || t.browser.is_none() { return t.client_hints.clone() }
+    if t.client_hints.is_object() || !t.browser { return t.client_hints.clone() }
     if t.agent.is_empty() || t.agent == t.own_agent { return t.own_hints.clone() }
     std.json.Value.parse(r#"{"brands":[],"fullVersionList":[],"mobile":false,"platform":"","architecture":"","bitness":"","platformVersion":"","model":"","uaFullVersion":"","wow64":false,"formFactors":[]}"#) ?? .Null
 }
@@ -90,20 +90,4 @@ pub fn Tools.effective_type(t: Tools) -> str {
     let delay = t.net_delay
     let kbit = if t.net_down <= 0.0 { 1.0e9 } else { t.net_down * 8.0 / 1000.0 }
     if delay >= 2010.0 || kbit < 50.0 { "slow-2g" } else if delay >= 1420.0 || kbit < 70.0 { "2g" } else if delay >= 272.0 || kbit < 700.0 { "3g" } else { "4g" }
-}
-
-fn chromium(h: Host) -> bool { h.tools.browser == .Some(.Chrome) || h.tools.browser == .Some(.Brave) }
-priv fn firefox(h: Host) -> bool { h.tools.browser == .Some(.Firefox) }
-
-/// Whether pages are told of a PDF viewer: every desktop browser we can look like has one.
-pub fn pdf_viewer(h: Host) -> bool { h.tools.browser.is_some() && h.tools.browser != .Some(.SafariIos) }
-
-/// Whether the chosen browser lacks this member or interface. Scripts tell browsers apart by what
-/// exists, so it must be absent, not merely empty. Without a profile nothing changes.
-pub fn foreign(h: Host, name: str) -> bool {
-    // `buildID` is Firefox's alone, so our own browser doesn't have it either.
-    if name == "buildID" { return !firefox(h) }
-    if h.tools.browser.is_none() { return false }
-    if name == "userAgentData" || name == "NavigatorUAData" { return !chromium(h) }
-    name == "oscpu" && !firefox(h)
 }

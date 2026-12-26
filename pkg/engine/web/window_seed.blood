@@ -38,7 +38,7 @@ priv fn use_window_seed(mut p: Page) -> bool {
         // members on untrusted HTTP origins. The template is desktop and
         // unrestricted; never expose its descriptors to a mismatched page.
         // The template is our own browser; a profile has other members.
-        if p.host.tools.browser.is_some() || p.host.tools.touch || (p.host.doc.url.starts_with("http:") && !WindowOrWorkerGlobalScope_is_secure_context(p.host.doc)) { return false }
+        if p.host.tools.browser || p.host.tools.touch || (p.host.doc.url.starts_with("http:") && !WindowOrWorkerGlobalScope_is_secure_context(p.host.doc)) { return false }
         frame_exchange(mut p.runtimes, mut p.seed.ready)
         // Prepared before anybody knew how deep this page may go.
         limit_depth(mut p.runtimes[0], p.host.o.native_depth)
@@ -75,5 +75,5 @@ priv fn take_sheet(mut h: Host) -> css.UaCache {
 /// Refill at most once while waiting for a top-level response. Recheck
 /// document type, origin and device settings at use, not at request time.
 pub fn Page.prepare_navigation(mut p: Page, source: WindowSeed) {
-    if p.top == 0 && !p.host.tools.touch && p.host.tools.browser.is_none() { source.instantiate(mut p.seed) }
+    if p.top == 0 && !p.host.tools.touch && !p.host.tools.browser { source.instantiate(mut p.seed) }
 }
