@@ -8,14 +8,14 @@ def read(path):
     found = dict(re.findall(r"^priv fn (\w+)\(\) -> Profile \{\n(.*?)^\}", text, re.M | re.S))
     left = dict(re.findall(r"^///   (\w+): (.*)$", text, re.M))
     order = re.findall(r'^ {8}"(\w+)"$', text, re.M)
-    family = lambda n: re.match(r"[a-z_]+?(?=_\d)", n)[0]
-    return found, left, {family(n): n for n in order}
+    # The table lists them from old to new.
+    return found, left, order[-1] if order else None
 
 
 (old, old_left, old_best), (new, new_left, best) = read(sys.argv[1]), read(sys.argv[2])
 rows = [("New", [n for n in new if n not in old]), ("Changed", [n for n in new if n in old and old[n] != new[n]]),
         ("GONE", [n for n in old if n not in new]),
-        ("Newest", [f"{f} is now {n}" for f, n in best.items() if old_best.get(f) != n])]
+        ("Newest", [f"chrome is now {best}"] if old_best != best else [])]
 for title, names in rows:
     if names:
         print(f"{title}: {', '.join(names)}")

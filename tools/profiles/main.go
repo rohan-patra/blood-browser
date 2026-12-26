@@ -1,4 +1,4 @@
-// Command profiles writes pkg/profile/table.blood from the browser profiles of
+// Command profiles writes pkg/profile/table.blood from the Chrome profiles of
 // third_party/tls-client. It reads the library's own specifications, so new and
 // changed profiles need no work here; tools/profiles/update.sh fetches them.
 //
@@ -30,24 +30,24 @@ import (
 
 const grease = 0x0a0a
 
+// Only Chrome is offered. tls-client also describes other browsers and programs; generate drops every name
+// that doesn't match this, and that is the one place they are filtered out.
+var chrome = regexp.MustCompile(`^chrome_`)
+
 // Left out by choice. What we lack code for is found by check, not listed here.
 var skipped = map[string]string{
 	"chrome_116_PSK_PQ": "an experiment with the withdrawn X25519Kyber768Draft00",
-	"safari_ipad_15_6":  "no identity for iPadOS (pkg/profile/identity.blood)",
 }
-
-// Programs that aren't browsers, and Opera, by how their names begin.
-var others = regexp.MustCompile(`^(opera|zalando|nike|cloudscraper|mms|mesh|confirmed|okhttp4)(_|$)`)
 
 // What pkg/tls12 can do. Add here what it learns.
 var (
 	// can_share in look.blood.
-	canShare = []uint16{grease, 0x001d, 0x0017, 0x0018, 0x0019, 0x11ec}
+	canShare = []uint16{grease, 0x001d, 0x0017, 0x0018, 0x11ec}
 	// on_compressed in look.blood.
-	canUnpack = []uint16{1, 2, 3}
+	canUnpack = []uint16{2}
 	// Extensions it writes itself or whose answers it reads. The body of any other might belong to
 	// one connection, and an answer to it would end the handshake.
-	canExtend = []uint16{grease, 0, 5, 10, 11, 13, 16, 18, 21, 23, 27, 28, 34, 35, 43, 45, 51, 0x4469, 0x44cd, 0xca34, 0xfe0d, 0xff01}
+	canExtend = []uint16{grease, 0, 5, 10, 11, 13, 16, 18, 21, 23, 27, 35, 43, 45, 51, 0x4469, 0x44cd, 0xca34, 0xfe0d, 0xff01}
 	canCipher = []uint16{grease, 0x1301, 0x1302, 0x1303}
 )
 
@@ -58,27 +58,18 @@ var (
 	canSeal = []uint16{grease, 0x00ff, 0x5600, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0x009c, 0x009d}
 	// tls.SigScheme.from_code (TLS 1.3) and signature12 in flight12.blood.
 	canCheck = []uint16{grease, 0x0403, 0x0503, 0x0807, 0x0804, 0x0805, 0x0806, 0x0809, 0x080a, 0x080b, 0x0401, 0x0501, 0x0601}
-	// can_delegate in look.blood: the keys of delegated credentials.
-	canDelegate = []uint16{0x0403, 0x0503}
 )
 
 // IANA's names, for the legend under the table. A code missing here is printed without one.
 var codeNames = map[string]map[uint16]string{
-	"Group": {0x0100: "ffdhe2048", 0x0101: "ffdhe3072", 0x6399: "X25519Kyber768Draft00"},
-	"Signature": {0x0201: "rsa_pkcs1_sha1", 0x0202: "dsa_sha1", 0x0203: "ecdsa_sha1", 0x0402: "dsa_sha256",
-		0x0603: "ecdsa_secp521r1_sha512", 0x0904: "mldsa44", 0x0905: "mldsa65", 0x0906: "mldsa87"},
-	"Suite": {0x0033: "DHE_RSA_AES_128_CBC_SHA", 0x0039: "DHE_RSA_AES_256_CBC_SHA", 0x002f: "RSA_AES_128_CBC_SHA",
-		0x0035: "RSA_AES_256_CBC_SHA", 0x003c: "RSA_AES_128_CBC_SHA256", 0x003d: "RSA_AES_256_CBC_SHA256",
-		0x000a: "RSA_3DES_EDE_CBC_SHA", 0x0005: "RSA_RC4_128_SHA", 0xc007: "ECDHE_ECDSA_RC4_128_SHA",
-		0xc008: "ECDHE_ECDSA_3DES_EDE_CBC_SHA", 0xc009: "ECDHE_ECDSA_AES_128_CBC_SHA",
-		0xc00a: "ECDHE_ECDSA_AES_256_CBC_SHA", 0xc011: "ECDHE_RSA_RC4_128_SHA", 0xc012: "ECDHE_RSA_3DES_EDE_CBC_SHA",
-		0xc013: "ECDHE_RSA_AES_128_CBC_SHA", 0xc014: "ECDHE_RSA_AES_256_CBC_SHA",
-		0xc023: "ECDHE_ECDSA_AES_128_CBC_SHA256", 0xc024: "ECDHE_ECDSA_AES_256_CBC_SHA384",
-		0xc027: "ECDHE_RSA_AES_128_CBC_SHA256", 0xc028: "ECDHE_RSA_AES_256_CBC_SHA384"},
+	"Group":     {0x6399: "X25519Kyber768Draft00"},
+	"Signature": {0x0904: "mldsa44", 0x0905: "mldsa65", 0x0906: "mldsa87"},
+	"Suite": {0x002f: "RSA_AES_128_CBC_SHA", 0x0035: "RSA_AES_256_CBC_SHA",
+		0xc013: "ECDHE_RSA_AES_128_CBC_SHA", 0xc014: "ECDHE_RSA_AES_256_CBC_SHA"},
 }
 
-// The columns of the table: groups, signatures, suites, delegated credential keys.
-type gaps [4][]uint16
+// The columns of the table: groups, signatures, suites.
+type gaps [3][]uint16
 
 func missing(offered, can []uint16) []uint16 {
 	var out []uint16
@@ -109,19 +100,19 @@ func gapSection(list []entry, found map[string]gaps) string {
 	used := [3]map[uint16]bool{{}, {}, {}}
 	for _, e := range list {
 		g := found[e.name]
-		row := fmt.Sprintf("%s | %s | %s | %s |", cell(g[0]), cell(g[1]), cell(g[2]), cell(g[3]))
+		row := fmt.Sprintf("%s | %s | %s |", cell(g[0]), cell(g[1]), cell(g[2]))
 		if _, have := names[row]; !have {
 			rows = append(rows, row)
 		}
 		names[row] = append(names[row], "`"+e.name+"`")
-		for i, codes := range [3][]uint16{g[0], append(slices.Clone(g[1]), g[3]...), g[2]} {
+		for i, codes := range g {
 			for _, c := range codes {
 				used[i][c] = true
 			}
 		}
 	}
 	var out strings.Builder
-	out.WriteString(begin + "\n\n| Profiles | Groups | Signatures | Cipher suites | Delegated credential keys |\n|---|---|---|---|---|\n")
+	out.WriteString(begin + "\n\n| Profiles | Groups | Signatures | Cipher suites |\n|---|---|---|---|\n")
 	for _, row := range rows {
 		fmt.Fprintf(&out, "| %s | %s\n", strings.Join(names[row], " "), row)
 	}
@@ -146,13 +137,13 @@ var fields = []string{"clientHelloId", "headerPriority", "settings", "settingsOr
 	"connectionFlow", "streamID", "allowHTTP", "http3Settings", "http3SettingsOrder", "http3PriorityParam",
 	"http3PseudoHeaderOrder", "http3SendGreaseFrames"}
 
-var browser = regexp.MustCompile(`^(chrome|brave|firefox|safari_ios|safari)_(\d+)(?:_(\d+))?(?:_\d+)?$`)
+var version = regexp.MustCompile(`^chrome_(\d+)(?:_\d+)?$`)
 
 type entry struct {
-	name, family string
-	major, minor int
-	source       string
-	profile      profiles.ClientProfile
+	name    string
+	major   int
+	source  string
+	profile profiles.ClientProfile
 }
 
 func main() {
@@ -226,13 +217,12 @@ func generate() (string, string, error) {
 			return "", "", fmt.Errorf("tls-client's ClientProfile has a new field, %s. Fix: have write (tools/profiles/main.go) use it if it changes TLS or HTTP/2, then add it to fields", t.Field(i).Name)
 		}
 	}
-	families := map[string]struct {
-		rank int
-		name string
-	}{"chrome": {0, "Chrome"}, "brave": {1, "Brave"}, "firefox": {2, "Firefox"}, "safari": {3, "Safari"}, "safari_ios": {4, "SafariIos"}}
 	found := map[string]entry{}
 	left := map[string]string{}
 	for source, p := range profiles.MappedTLSClients {
+		if !chrome.MatchString(source) {
+			continue
+		}
 		if why, no := skipped[source]; no {
 			left[source] = why
 			continue
@@ -240,26 +230,23 @@ func generate() (string, string, error) {
 		// A _PSK profile is the same browser on a resumed connection. Our client resumes
 		// with real tickets, so the plain hello is the one to have.
 		name, psk := strings.CutSuffix(source, "_PSK")
-		m := browser.FindStringSubmatch(name)
+		m := version.FindStringSubmatch(name)
 		if m == nil {
-			if !others.MatchString(source) {
-				left[source] = "the name isn't one tools/profiles/main.go can read"
-			}
+			left[source] = "the name isn't one tools/profiles/main.go can read"
 			continue
 		}
 		if _, have := found[name]; have && psk {
 			continue
 		}
-		major, _ := strconv.Atoi(m[2])
-		minor, _ := strconv.Atoi(m[3])
-		found[name] = entry{name, m[1], major, minor, source, p}
+		major, _ := strconv.Atoi(m[1])
+		found[name] = entry{name, major, source, p}
 	}
 	list := make([]entry, 0, len(found))
 	bodies := map[string]string{}
 	lacks := map[string]gaps{}
 	for _, e := range found {
 		var body strings.Builder
-		g, err := write(&body, e, families[e.family].name)
+		g, err := write(&body, e)
 		if err != nil {
 			left[e.source] = err.Error()
 			continue
@@ -270,14 +257,8 @@ func generate() (string, string, error) {
 	}
 	sort.Slice(list, func(i, j int) bool {
 		a, b := list[i], list[j]
-		if a.family != b.family {
-			return families[a.family].rank < families[b.family].rank
-		}
 		if a.major != b.major {
 			return a.major < b.major
-		}
-		if a.minor != b.minor {
-			return a.minor < b.minor
 		}
 		return a.name < b.name
 	})
@@ -290,7 +271,7 @@ func generate() (string, string, error) {
 		}
 	}
 	out.WriteString("namespace profile\n\n")
-	out.WriteString("/// Every profile, each family from old to new.\npub fn names() -> Vec<str> {\n    [\n")
+	out.WriteString("/// Every profile, from old to new.\npub fn names() -> Vec<str> {\n    [\n")
 	for _, e := range list {
 		fmt.Fprintf(&out, "        %q\n", e.name)
 	}
@@ -305,7 +286,7 @@ func generate() (string, string, error) {
 	return out.String(), gapSection(list, lacks), nil
 }
 
-func write(out *strings.Builder, e entry, family string) (gaps, error) {
+func write(out *strings.Builder, e entry) (gaps, error) {
 	spec, err := e.profile.GetClientHelloSpec()
 	if err != nil {
 		if spec, err = tls.UTLSIdToSpec(e.profile.GetClientHelloId()); err != nil {
@@ -313,7 +294,7 @@ func write(out *strings.Builder, e entry, family string) (gaps, error) {
 		}
 	}
 	var exts []string
-	var codes, groups, shares, sigs, compression, aeads, lens, delegated []uint16
+	var codes, groups, shares, sigs, compression, aeads, lens []uint16
 	greased, anchors := 0, false
 	for _, x := range spec.Extensions {
 		code, body := uint16(0), []byte(nil)
@@ -373,12 +354,6 @@ func write(out *strings.Builder, e entry, family string) (gaps, error) {
 				anchors = !bytes.Equal(sorted, body)
 				body = sorted
 			}
-			// Delegated credentials: a length, then the schemes their keys may have.
-			if code == 34 {
-				for at := 2; at+1 < len(body); at += 2 {
-					delegated = append(delegated, uint16(body[at])<<8|uint16(body[at+1]))
-				}
-			}
 			switch x := x.(type) {
 			case *tls.SupportedCurvesExtension:
 				for _, g := range x.Curves {
@@ -405,11 +380,11 @@ func write(out *strings.Builder, e entry, family string) (gaps, error) {
 		return gaps{}, err
 	}
 	g := gaps{missing(groups, canShare), missing(sigs, canCheck),
-		missing(suites, append(slices.Clone(canCipher), canSeal...)), missing(delegated, canDelegate)}
+		missing(suites, append(slices.Clone(canCipher), canSeal...))}
 	// Chromium shuffles since version 110; the library records one of the orders.
-	shuffle := (e.family == "chrome" || e.family == "brave") && e.major >= 110
+	shuffle := e.major >= 110
 
-	fmt.Fprintf(out, "\npriv fn %s() -> Profile {\n    Profile {\n        name: %q, family: .%s, major: %d, minor: %d\n        hello: Hello {\n", e.name, e.name, family, e.major, e.minor)
+	fmt.Fprintf(out, "\npriv fn %s() -> Profile {\n    Profile {\n        name: %q, major: %d\n        hello: Hello {\n", e.name, e.name, e.major)
 	fmt.Fprintf(out, "            suites: %s\n            groups: %s\n            shares: %s\n            signatures: %s\n", hexes(suites), hexes(groups), hexes(shares), hexes(sigs))
 	fmt.Fprintf(out, "            compression: %s, shuffle: %t, shuffle_anchors: %t, ech_aeads: %s, ech_lens: %s\n            exts: [\n", decimals(compression), shuffle, anchors, decimals(aeads), decimals(lens))
 	for _, x := range exts {
@@ -456,34 +431,32 @@ func writeHTTP2(out *strings.Builder, p profiles.ClientProfile) error {
 	if len(settings) != len(values) {
 		return errors.New("a setting has no place in the order")
 	}
+	// Chromium leaves SETTINGS_MAX_FRAME_SIZE alone.
+	for id := range values {
+		if uint16(id) == 5 {
+			return errors.New("advertises a frame size, which pkg/netio lacks")
+		}
+	}
 	pseudo := ""
 	for _, name := range p.GetPseudoHeaderOrder() {
 		pseudo += name[1:2]
 	}
 	fmt.Fprintf(out, "            settings: [%s], window_update: %d, pseudo: %q\n", strings.Join(settings, ", "), p.GetConnectionFlow(), pseudo)
+	// Chromium sends no PRIORITY frames and counts streams from 1.
+	if len(p.GetPriorities()) > 0 || p.GetStreamID() > 1 {
+		return errors.New("sends PRIORITY frames or starts at a later stream, which pkg/netio lacks")
+	}
 	// What the library sends for a profile that names none, and what Chromium sends.
 	h := http2.PriorityParam{Exclusive: true, Weight: 255}
 	if own := p.GetHeaderPriority(); own != nil {
 		h = *own
 	}
-	fmt.Fprintf(out, "            headers: %s\n", priority(0, h))
-	var frames []string
-	first := uint32(1)
-	for _, f := range p.GetPriorities() {
-		frames = append(frames, priority(f.StreamID, f.PriorityParam))
-		if f.StreamID >= first {
-			first = f.StreamID + 2
-		}
-	}
-	if s := p.GetStreamID(); s != 0 {
-		first = s
-	}
-	fmt.Fprintf(out, "            priorities: [%s], first_stream: %d\n        }\n    }\n}\n", strings.Join(frames, ", "), first)
+	fmt.Fprintf(out, "            headers: %s\n        }\n    }\n}\n", priority(h))
 	return nil
 }
 
-func priority(stream uint32, p http2.PriorityParam) string {
-	return fmt.Sprintf("Priority { stream: %d, parent: %d, exclusive: %t, weight: %d }", stream, p.StreamDep, p.Exclusive, p.Weight)
+func priority(p http2.PriorityParam) string {
+	return fmt.Sprintf("Priority { parent: %d, exclusive: %t, weight: %d }", p.StreamDep, p.Exclusive, p.Weight)
 }
 
 // plain turns any GREASE value into the placeholder.

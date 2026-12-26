@@ -219,8 +219,6 @@ pub linear struct Runtime {
     pub regexp_cache: RegExpCache
 
     // -- Realms
-    /// Print a native function's body on three lines, as Firefox and Safari do. V8 uses one.
-    pub native_lines: bool = false
     pub realm: u32
     /// Several worlds share the page's objects (web/dom_world.blood). Whatever goes from one realm to
     /// another through a native is then translated: arguments and results of calls that natives make,

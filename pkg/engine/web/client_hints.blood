@@ -90,7 +90,7 @@ priv fn hint_policy_of(h: Host, doc: u32) -> net.Hints {
 
 /// Say what the request the current document is about to make may carry of client hints.
 pub fn Host.stamp_hints(mut h: Host, mut req: net.Request) {
-    if !chromium(h) { return }
+    if !h.tools.browser { return }
     if h.is_worker(h.at) {
         req.hints = .Some(net.Hints { none: true })
         return
@@ -134,7 +134,7 @@ priv fn hint_head(mut h: Host, head: net.Head) {
 
 /// For an image with `sizes`: `Width`, the width in device pixels its slot has.
 priv fn image_width_hints(h: Host, width: f32) -> Option<net.Hints> {
-    if !chromium(h) { return .None }
+    if !h.tools.browser { return .None }
     let pixels = "${std.f32.ceil(width * h.o.scale).to_i32()}"
     let values: Vec<net.Header> = []
     for name in ["width", "sec-ch-width"] { hint_put(mut values, name, pixels) }
