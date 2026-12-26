@@ -145,3 +145,20 @@ test "with a Chrome profile interfaces list their members in Chrome's order" {
         assert got == r##"["x,y,width,height,constructor","length,name,prototype,fromRect","length,clear,getItem,key,removeItem,setItem,constructor","selectorText,style,styleMap,cssRules,deleteRule,insertRule,constructor",true,1,"TypeError","TypeError",false,"TypeError",false,"keys","loadTimes,csi,app","",true,"stackTraceLimit","onblur,onerror,onfocus,onload,onresize,onscroll,onafterprint,onbeforeprint,onbeforeunload,onhashchange,onlanguagechange,onmessage,onmessageerror,onoffline,ononline,onpagehide,onpageshow,onpopstate,onrejectionhandled,onstorage,onunhandledrejection,onunload,ongamepadconnected,ongamepaddisconnected","true"]"##
     }
 }
+
+/// Chrome draws these from a font that has them, where they take no room.
+test "a combining mark its letter's font lacks takes no room" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let source = r##"(() => {
+            const s = document.body.appendChild(document.createElement('span'))
+            s.style.font = '16px "Liberation Serif"'
+            const w = t => { s.textContent = t; return s.getBoundingClientRect().width }
+            return [w('\u033f'), w('a\u033f') - w('a'), w('L\u0301\u032f') - w('L\u0301')]
+        })()"##
+        let o = render(Job { what:.Evaluate, source, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == "[0,0,0]"
+    }
+}
