@@ -56,6 +56,17 @@ on_path() { # new terminals find it; this one needs the printed line
     echo "  $line"
 }
 
+unreleased() { # GitHub sends releases/latest to the newest tag, or to the empty list when there is none
+    to=$(curl -sS --proto '=https' --max-time 60 -o /dev/null -w '%{redirect_url}' "https://github.com/$repo/releases/latest") || return 0
+    case $to in */releases/tag/*) return 0 ;; esac
+    case $0 in *install.sh) test -f "$(dirname "$0")/workspace.blood" && in_checkout=1 ;; esac
+    if test -n "${in_checkout:-}"; then how="  $0 build"
+    else how="  git clone --recurse-submodules https://github.com/$repo
+  cd blood-browser && ./install.sh build"; fi
+    printf '%s\n' "$repo has no releases yet, so there is no finished program to download. Nothing was installed." \
+        "Build it from source instead (about 20 GB of memory, 5 to 20 minutes):" "$how" >&2
+    exit 1
+}
 finished() {
     no() { echo "There is no finished program for this machine: $1. In a checkout, ./install.sh build compiles it." >&2; exit 1; }
     case "$(uname -s) $(uname -m)" in
@@ -82,7 +93,7 @@ finished() {
         case $release in latest) at=latest/download ;; *) at=download/$release ;; esac
         for name in SHA256SUMS "$asset"; do
             curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 -o "$work/$name" \
-                "https://github.com/$repo/releases/$at/$name" || { echo "Can't download $name." >&2; exit 1; }
+                "https://github.com/$repo/releases/$at/$name" || { test "$name" != SHA256SUMS || unreleased; echo "Can't download $name." >&2; exit 1; }
         done
     fi
     if command -v sha256sum >/dev/null; then sum=sha256sum; else sum='shasum -a 256'; fi

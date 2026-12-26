@@ -13,7 +13,19 @@ $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 if ($AddToPath -and $InstallDir.Contains(';')) { throw 'PATH entries cannot contain semicolons.' }
 $asset = 'blood-browser-windows-x64.exe'
 $target = Join-Path $InstallDir 'blood-browser.exe'
-$base = 'https://github.com/rohan-patra/blood-browser/releases/latest/download'
+$repo = 'rohan-patra/blood-browser'
+$base = "https://github.com/$repo/releases/latest/download"
+# GitHub sends releases/latest to the newest tag, or to the empty list when there is none.
+function Test-Unreleased {
+    try {
+        $request = [Net.WebRequest]::Create("https://github.com/$repo/releases/latest")
+        $request.AllowAutoRedirect = $false
+        $response = $request.GetResponse()
+        $location = $response.Headers['Location']
+        $response.Close()
+        return $location -and $location -notmatch '/releases/tag/'
+    } catch { return $false }
+}
 $stage = Join-Path $InstallDir ([guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($stage) | Out-Null
 try {
@@ -22,7 +34,14 @@ try {
         if ($FromDirectory) {
             Copy-Item -LiteralPath (Join-Path $FromDirectory $file) -Destination $path
         } else {
-            Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile $path
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile $path
+            } catch {
+                if ($file -eq 'SHA256SUMS' -and (Test-Unreleased)) {
+                    throw "$repo has no releases yet, so there is no finished program to download. Nothing was installed. Build it from source in a Linux checkout (git clone --recurse-submodules https://github.com/$repo): ./install.sh build for Linux or WSL, or the Windows steps under 'Build and test' in docs/WINDOWS.md."
+                }
+                throw
+            }
         }
     }
     $sums = Get-Content -LiteralPath (Join-Path $stage 'SHA256SUMS')

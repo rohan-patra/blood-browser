@@ -27,7 +27,7 @@ if [[ $what = all || $what = install ]]; then
     grep -q "$2" <<<"$out" && ! grep -q 'INSTALLED\|^blood-browser$' <<<"$out" || { echo "$out"; exit 1; }
     ok "$1: $2"
   }
-  refuse ubuntu:24.04 "Can't download SHA256SUMS" 'sh /w/install.sh --version v0.0.0'
+  refuse ubuntu:24.04 "Can't download SHA256SUMS\|has no releases yet" 'sh /w/install.sh --version v0.0.0'
   refuse centos:7 'needs glibc 2.28 or later' 'sh /w/install.sh'
   refuse alpine:latest 'needs glibc' 'sh /w/install.sh'
   mkdir "$work/bad"; echo no | gzip >"$work/bad/blood-browser-linux-x64.gz"; echo "$(printf '0%.0s' {1..64})  blood-browser-linux-x64.gz" >"$work/bad/SHA256SUMS"; chmod -R a+rX "$work"
@@ -39,7 +39,8 @@ if [[ $what = all || $what = public ]]; then
   mkdir -p "$work/pub"; block $install 1 >"$work/pub/line.sh"
   # The README opens with the same line.
   awk '/^```sh$/ { on = 1; next } /^```$/ { if (on) exit } on' README.md | cmp - "$work/pub/line.sh"
-  gh release download -R context-dot-dev/blood-browser -D "$work/pub/files" -p '*'
+  repo=$(sed -n 's/^repo=//p' install.sh)
+  gh release download -R "$repo" -D "$work/pub/files" -p '*'
   cp install.sh "$work/pub/files/install.sh"
   (cd "$work/pub" && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=stand-in -keyout key.pem -out cert.pem \
     -addext 'subjectAltName=DNS:github.com,DNS:raw.githubusercontent.com,DNS:release-assets.githubusercontent.com' 2>/dev/null)
@@ -47,7 +48,7 @@ if [[ $what = all || $what = public ]]; then
 import http.server, ssl, os
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        host, repo = self.headers['Host'], '/context-dot-dev/blood-browser/'
+        host, repo = self.headers['Host'], '/' + os.environ['REPO'] + '/'
         assert not self.headers.get('Authorization'), 'a token was sent'
         print(host, self.path, flush=True)
         name = os.path.basename(self.path)
@@ -63,7 +64,7 @@ s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()
 WEB
   chmod -R a+rX "$work"
   docker network create "$net" >/dev/null
-  docker run -d --name "$net-web" --network "$net" --network-alias github.com --network-alias raw.githubusercontent.com --network-alias release-assets.githubusercontent.com \
+  docker run -d --name "$net-web" --network "$net" -e REPO="$repo" --network-alias github.com --network-alias raw.githubusercontent.com --network-alias release-assets.githubusercontent.com \
     -v "$work/pub":/w:ro python:3-slim python3 /w/web.py >/dev/null
   docker run --rm --network "$net" -v "$work/pub":/w:ro ubuntu:24.04 sh -ec "$setup; cp /w/cert.pem /usr/local/share/ca-certificates/stand-in.crt; update-ca-certificates >/dev/null 2>&1; su me -c 'set -e; sh -e /w/line.sh; $use'" 2>&1 | tail -4
   docker logs "$net-web" 2>&1 | tail -5
