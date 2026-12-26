@@ -493,7 +493,8 @@ priv fn hollow(mut p: Page, d: u32) {
         p.host.free_heaps.push(realm)
     }
     let url = p.host.parked[d].doc.url.clone()
-    p.host.parked[d].doc = dom.Document.new()
+    // Pages may hold nodes of one that was theirs. A worker's has none.
+    p.host.parked[d].doc = if p.host.is_worker(d) { dom.Document.gone() } else { dom.Document.new() }
     p.host.parked[d].doc.url = url
     p.host.view_at(d) { v => {
         v.gone = true

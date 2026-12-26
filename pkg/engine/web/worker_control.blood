@@ -72,9 +72,7 @@ priv fn retire_worker(mut h: Host, ix: u32) {
     h.platform.workers[ix].source = .None
     // Keep scheduled message alarms: they own mail entries until delivery.
     h.scheduler.alarms.retain { a => a.doc != doc || a.kind is .Platform }
-    for i in 0..h.platform.workers.len() {
-        if h.platform.workers[i].owner == doc { retire_worker(mut h,i.to_u32()) }
-    }
+    stop_workers_of(mut h,doc)
 }
 
 /// Initial loads go through the ordinary asynchronous loader and tap, not

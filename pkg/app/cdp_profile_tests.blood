@@ -845,11 +845,12 @@ priv fn keep_server(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.I
         defer { std.sys.Net.close_quiet(move conn) }
         let head = request_head(conn)?
         if head.starts_with("get /quit") { return }
-        let kind = if head.starts_with("get /sw") || head.starts_with("get /shared") { "text/javascript" }
+        let kind = if head.starts_with("get /sw") || head.starts_with("get /shared") || head.starts_with("get /counted") { "text/javascript" }
             else if head.starts_with("get /echo") { "text/plain" }
             else { "text/html" }
         let body = if head.starts_with("get /sw") { "oninstall = () => skipWaiting(); onactivate = e => e.waitUntil(clients.claim()); onfetch = e => { if (e.request.url.includes('/echo')) e.respondWith(fetch(e.request).then(r => r.text()).then(t => new Response('through ' + t))); if (e.request.url.includes('/held')) e.respondWith(new Promise(f => self.release = f)) }; onmessage = () => release(new Response('answered'))" }
             else if head.starts_with("get /shared") { "onconnect = e => { const p = e.ports[0]; p.onmessage = m => p.postMessage(m.data) }" }
+            else if head.starts_with("get /counted") { "let n = 0; onconnect = e => { const p = e.ports[0]; p.onmessage = () => p.postMessage(++n) }" }
             else if head.starts_with("get /echo") { "heard" }
             else { "<!doctype html><body>page</body>" }
         let reply = "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n$body"
@@ -913,5 +914,75 @@ test "workers that outlive a window stay when it goes to other documents" {
             let _ = std.tasks.Task.join(move server)
         }
         assert seen == ["here|true", "answered", "still|through heard"]
+    }
+}
+
+/// Connect to a shared worker that counts what it's sent, from `scope`, and keep its answer in `said`.
+priv fn count_of(scope: str, name: str) -> str {
+    "window.said = ''; window.shared = new $scope.SharedWorker('/counted?$name'); shared.port.onmessage = e => { said = String(e.data) }; shared.port.postMessage(1); 0"
+}
+
+test "a shared or service worker ends with its last client and makes room for the next" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { keep_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.popup = window.open('$site/one'); 0")
+                    drive_page(mut c, mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    let _ = in_tab(mut tabs, mut p, 1, count_of("window", "kept"))
+                    let _ = in_tab(mut tabs, mut p, 0, count_of("window", "kept"))
+                    out.push(in_tab(mut tabs, mut p, 0, "said"))
+
+                    // A frame that's taken out was a client too.
+                    let _ = in_tab(mut tabs, mut p, 0, "document.body.append(document.createElement('iframe')); 0")
+                    let _ = in_tab(mut tabs, mut p, 0, count_of("frames[0]", "framed"))
+                    let _ = in_tab(mut tabs, mut p, 0, "document.querySelector('iframe').remove(); 0")
+                    out.push("${p.host.running_workers().len()}")
+
+                    use_tab(mut tabs[0], mut p)
+                    go_to(mut tabs[0], mut p, "$site/controlled/first")?
+                    let _ = in_tab(mut tabs, mut p, 0, "navigator.serviceWorker.register('/sw.js', { scope: '/controlled/' }); 0")
+                    let answered: u32 = 0
+                    let counted: u32 = 0
+                    // Each starts two workers: past the limits of 16 shared ones and 32 in all.
+                    for i in 0..20 {
+                        use_tab(mut tabs[0], mut p)
+                        go_to(mut tabs[0], mut p, "$site/outside$i")?
+                        go_to(mut tabs[0], mut p, "$site/controlled/$i")?
+                        let _ = in_tab(mut tabs, mut p, 0, count_of("window", "$i"))
+                        let _ = in_tab(mut tabs, mut p, 0, "window.got = ''; fetch('/echo').then(r => r.text()).then(t => { got = t }); 0")
+                        // Nothing says when a worker has answered: its script may still be on the way.
+                        for _ in 0..50 { if in_tab(mut tabs, mut p, 0, "said") == "1" { counted += 1; break } }
+                        if in_tab(mut tabs, mut p, 0, "got") == "through heard" { answered += 1 }
+                    }
+                    out.push("$counted $answered")
+                    use_tab(mut tabs[0], mut p)
+                    go_to(mut tabs[0], mut p, "$site/last")?
+                    out.push("${p.host.running_workers().len()}")
+                    let _ = in_tab(mut tabs, mut p, 1, "said = ''; shared.port.postMessage(1); 0")
+                    out.push(in_tab(mut tabs, mut p, 1, "said"))
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == ["2", "1", "20 20", "1", "3"]
     }
 }

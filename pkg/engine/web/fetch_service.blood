@@ -275,7 +275,7 @@ priv fn service_error(mut rt: js.Runtime, reg:u32, why:str, security:bool) {
 }
 priv fn service_boot(mut h: Host, reg:u32) -> bool {
     if h.services.registrations[reg].doc < h.documents() { return true }
-    if h.crowded() || h.platform.workers.len() >= 32 { return false }
+    if h.crowded() || running(h) >= 32 { return false }
     let url = h.services.registrations[reg].url.clone()
     let module = h.services.registrations[reg].module
     let source = h.services.registrations[reg].source.clone()
