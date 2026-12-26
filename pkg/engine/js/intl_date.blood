@@ -29,7 +29,14 @@ priv fn ic_date_options(mut rt: Runtime, o: Value, mut c: IC, tag: str, mode: u3
     }
     let zone = ic_zone_identifier(mut rt,o)?
     ic_put(mut c,"timeZone",zone)
-    ic_put(mut c,"_zone","${ic_zone_id(ic_zone_target(zone))}")
+    let target = ic_zone_target(zone)
+    let id = ic_zone_id(target)
+    ic_put(mut c,"_zone","$id")
+    // A formatter for the emulated zone reads the clock `Date` reads, which has the years before
+    // 1970 too, and keeps that clock when the emulation changes. A fixed offset has no need of it.
+    if id >= 2000 && rt.date_zone.name != "UTC" && target == ic_zone_target(rt.date_zone.name) {
+        ic_put(mut c,"_clock","${ic_keep_zone(mut rt)}")
+    }
     let fields = IC {}
     for i in 0..IC_FIELDS.len() {
         let k = IC_FIELDS[i]
@@ -172,9 +179,25 @@ priv fn ic_persian(mut p: js.date.Parts, ms: i64) {
     p.day = (cycle+1-(if m < 6 { m*31 } else { 186+(m-6)*30 })).to_u8()
 }
 
-priv fn ic_date_parts(c: IC, t: i64) -> Vec<ICPart> {
-    let offset = ic_offset(ic_num(c,"_zone"),t)
-    let local = t+offset*60000
+/// Where the heap keeps the emulated zone's clock for the formatters made with it.
+priv fn ic_keep_zone(mut rt: Runtime) -> u64 {
+    for i in 0..rt.intl_zones.len() {
+        if rt.intl_zones[i].name == rt.date_zone.name { return i }
+    }
+    rt.intl_zones.push(rt.date_zone.clone())
+    rt.intl_zones.len() - 1
+}
+
+/// Milliseconds to add to `t` for the wall clock of `c`'s zone: by the clock kept when it was made,
+/// else by the built-in data.
+priv fn ic_shift(rt: Runtime, c: IC, t: i64) -> i64 {
+    if !c.data.contains("_clock") { return ic_offset(ic_num(c,"_zone"),t)*60000 }
+    rt.intl_zones[ic_num(c,"_clock").to_u64()].offset_at((t.to_f64()/1000.0).floor().to_i64()).to_i64()*1000
+}
+
+priv fn ic_date_parts(c: IC, t: i64, shift: i64) -> Vec<ICPart> {
+    let offset = shift/60000
+    let local = t+shift
     let d = js.date.parts(local)
     let cal = ic(c,"calendar")
     if cal == "buddhist" { d.year += 543 }
@@ -332,6 +355,7 @@ priv fn ic_temporal_pattern(mut rt: Runtime, c: IC, k: u32) -> IC fails { Throw 
     for key in ["calendar","numberingSystem","timeZone","_zone"] { ic_put(mut result,key,ic(c,key)) }
     // Plain values already contain wall fields, including skipped local dates.
     if k != 0 { ic_put(mut result,"_zone","0") }
+    else { ic_put(mut result,"_clock",ic(c,"_clock")) }
     let date = k != 2
     let time = k == 0 || k == 2 || k == 3
     let ds = if date { ic(c,"dateStyle") } else { "" }
@@ -394,12 +418,13 @@ priv fn ic_format_date(mut rt: Runtime, c: IC, x: Value, y: Value, op: u32) -> V
 
 priv fn ic_render_date(mut rt: Runtime, c: IC, left: i64, right: i64, op: u32) -> Value fails { Throw } {
     let range = op == 5 || op == 6
-    let parts = ic_date_parts(c,left)
+    let from = ic_shift(rt,c,left)
+    let parts = ic_date_parts(c,left,from)
     if range {
-        let end = ic_date_parts(c,right)
-        let zone = ic_num(c,"_zone")
-        let first = js.date.parts(left+ic_offset(zone,left)*60000)
-        let last = js.date.parts(right+ic_offset(zone,right)*60000)
+        let to = ic_shift(rt,c,right)
+        let end = ic_date_parts(c,right,to)
+        let first = js.date.parts(left+from)
+        let last = js.date.parts(right+to)
         let different = first.day != last.day || first.year != last.year || first.month != last.month
         let interval = c.clone()
         let spec = ic(c,"_pattern")
@@ -415,8 +440,8 @@ priv fn ic_render_date(mut rt: Runtime, c: IC, left: i64, right: i64, op: u32) -
         }
         if spec != ic(c,"_pattern") {
             ic_put(mut interval,"_pattern",spec)
-            parts = ic_date_parts(interval,left)
-            end = ic_date_parts(interval,right)
+            parts = ic_date_parts(interval,left,from)
+            end = ic_date_parts(interval,right,to)
         }
         parts = ic_date_range(interval,parts,end)
     }

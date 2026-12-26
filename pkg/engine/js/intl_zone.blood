@@ -78,6 +78,42 @@ pub fn zone_spellings(name: str) -> Vec<str> {
     out
 }
 
+/// The identifier Chrome goes by for `name`, a link standing for its zone, or `None` for a name it
+/// refuses. Unlike `Intl`'s own `timeZone` option, case matters here.
+pub fn zone_identifier(name: str) -> Option<str> {
+    // These go by their own names, not their zones'.
+    if name == "UTC" || name == "GMT" || name == "EST5EDT" || name == "CST6CDT" || name == "MST7MDT" || name == "PST8PDT" { return .Some(base.own(name)) }
+    if name.starts_with("Etc/GMT+") || name.starts_with("Etc/GMT-") {
+        let n = std.num.parse_i64(name[8..]) ?? 99
+        if n > 0 && n <= (if name.byte(7) == '+' { 12 } else { 14 }) && name[8..] == "$n" { return .Some(base.own(name)) }
+    }
+    if ic_zone_link(std.text.ascii_lower_str(name)) is .Some(pair) {
+        return if pair.0 == name { .Some(pair.1.clone()) } else { .None }
+    }
+    if name.len() <= 80 { for t in IC_TIMEZONE.split(" ") { if t == name { return .Some(base.own(name)) } } }
+    .None
+}
+
+/// The zone `id`, as `zone_identifier` gives it, from the data built in for `Intl`. It knows nothing
+/// of the offsets before 1970.
+pub fn builtin_zone(id: str) -> js.date.Zone {
+    let zone = ic_zone_id(ic_zone_target(id))
+    if zone < 2000 { return js.date.Zone.history(id,zone,[],"") }
+    let s = ic_history((zone-2000).to_u64())
+    let i = s.find(" ") ?? s.len()
+    let first = std.num.parse_i64(s[..i]) ?? 0
+    i += 1
+    let minute: i64 = 0
+    let spans = IC_SPANS.split(" ")
+    let offsets = IC_OFFSETS.split(" ")
+    let changes: Vec<(i64,i64)> = []
+    while i < s.len() {
+        minute += ic_tz_field(s,mut i,spans)
+        changes.push((minute,ic_tz_field(s,mut i,offsets)))
+    }
+    js.date.Zone.history(id,first,changes,ic_rule((zone-2000).to_u64()))
+}
+
 /// Minutes east of UTC that `GMT+10:00` and the like say, `None` for anything else.
 pub fn zone_offset(name: str) -> Option<i64> {
     if !name.starts_with("GMT") && !name.starts_with("UTC") && !name.starts_with("+") && !name.starts_with("-") { return .None }
@@ -122,6 +158,11 @@ priv fn ic_offset(zone: i64, ms: i64) -> i64 {
         minute += ic_tz_field(s,mut i,spans)
         if minute*60000 > ms { break }
         value = ic_tz_field(s,mut i,offsets)
+    }
+    // The history ends with 2040; a zone that still changed its clocks then goes on doing so.
+    if ms >= 2240611200000 {
+        let rule = ic_rule((zone-2000).to_u64())
+        if rule != "" { return js.date.rule_minutes(rule,ms/1000) ?? value }
     }
     value
 }

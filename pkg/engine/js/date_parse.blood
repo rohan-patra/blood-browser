@@ -319,6 +319,15 @@ pub fn Zone.utc() -> Zone { Zone {} }
 /// Always so many minutes east of UTC.
 pub fn Zone.fixed(name: str, minutes: i64) -> Zone { Zone { name: base.own(name), first: (minutes * 60).to_i32() } }
 
+/// A zone from the built-in data, for a system without the zone's file: it starts `first` minutes east
+/// of UTC, changes to other offsets at minutes since 1970, and from then on follows `rule`, if any.
+pub fn Zone.history(name: str, first: i64, changes: Vec<(i64, i64)>, rule: str) -> Zone {
+    let z = Zone { name: base.own(name), first: (first * 60).to_i32() }
+    for i in 0..changes.len() { z.changes.push(Change { at: changes[i].0 * 60, offset: (changes[i].1 * 60).to_i32() }) }
+    if rule != "" { z.tail = footer(std.bytes.of_str(rule)) }
+    z
+}
+
 /// The name is a label, never a path.
 pub fn Zone.parse(name: str, b: [u8]) -> Option<Zone> {
     if b.len() > 1048576 { return .None }
@@ -455,6 +464,12 @@ priv fn tail_offset(t: Tail, seconds: i64) -> i32 {
         if end <= seconds && end > latest { latest = end; result = t.standard }
     }
     result
+}
+
+/// Minutes east of UTC that a POSIX TZ rule such as `EST5EDT,M3.2.0,M11.1.0` gives at `seconds`.
+pub fn rule_minutes(rule: str, seconds: i64) -> Option<i64> {
+    let t = footer(std.bytes.of_str(rule))?
+    .Some(tail_offset(t, seconds).to_i64() / 60)
 }
 
 /// Common en-US display names. For other zones keep the supplied IANA
