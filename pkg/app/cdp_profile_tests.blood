@@ -1,0 +1,178 @@
+namespace app
+
+/// Answers until asked to quit. Every page says which `User-Agent` asked for it.
+priv fn agent_server(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    loop {
+        let conn = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move conn) }
+        let got = std.bytes.Bytes.new()
+        loop {
+            if std.sys.Net.recv_upto(conn, mut got, 4096)? == 0 { break }
+            if std.text.from_utf8_lossy(got).contains("\r\n\r\n") { break }
+        }
+        let head = std.text.from_utf8_lossy(got).lower()
+        if head.starts_with("get /quit") { return }
+        let from = head.find("user-agent: ") ?? continue
+        let rest = base.own(head[from + 12..])
+        let agent = base.own(rest[..rest.find("\r\n") ?? rest.len()])
+        let reply = if head.starts_with("get /none") {
+            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+        } else {
+            let body = if head.starts_with("get /echo") { agent.clone() } else { "<!doctype html><body>$agent</body>" }
+            let kind = if head.starts_with("get /file") { "application/octet-stream" } else { "text/html" }
+            "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n$body"
+        }
+        std.sys.Net.send(conn, std.bytes.of_str(reply))?
+    }
+}
+
+/// A window on its own I/O thread, as a page process has one.
+priv fn window_of_test(move io: net.Handle, config: CdpPageConfig) -> (Cdp, web.Page) needs { std.tasks.Tasks } {
+    let p = web.Page.open(move io, web.PageOptions { scripts: true, visuals: false })
+    p.host.tools.identify(config.profile, config.user_agent)
+    p.host.io.tap.mode = .Watch
+    let c = Cdp {
+        id: "target", config: config.clone(), objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { id: "target", doc: 0, loader: "first" })
+    p.host.tools.names.insert(0, "target")
+    let _ = p.set_content("", "about:blank")
+    c.committed(p, 0)
+    (move c, move p)
+}
+
+/// Run until the navigation and what the page asked for are over.
+priv fn drive_page(mut c: Cdp, mut p: web.Page) needs { std.tasks.Tasks } {
+    let quiet: u32 = 0
+    for _ in 0..400 {
+        settle_until(mut c, mut p, true)
+        let _ = p.pump(std.perf.now_ns() + 10_000_000)
+        if c.nav.is_none() && p.host.active == 0 && p.host.io.tap.notes.is_empty() { quiet += 1 } else { quiet = 0 }
+        if quiet > 5 { break }
+    }
+}
+
+priv fn go_to(mut c: Cdp, mut p: web.Page, url: str) needs { std.tasks.Tasks } fails { CdpError } {
+    let _ = navigate(mut c, mut p, 0, url, "", 0, 0)?
+    drive_page(mut c, mut p)
+}
+
+priv fn switch_to(mut c: Cdp, name: str) fails { CdpError } {
+    let v = std.json.Value.parse("{\"profile\":${q(name)}}") ?? .Null
+    let _ = blood_command(mut c, "Blood.setProfile", v)?
+}
+
+priv fn value_of(mut p: web.Page, source: str) -> str needs { std.tasks.Tasks } {
+    let said = p.evaluate(source) ?? "threw"
+    let v = std.json.Value.parse(said) ?? return said
+    base.own(v.as_str() ?? said)
+}
+
+/// What the server sees in a request the document shown makes now.
+priv fn fetched(mut c: Cdp, mut p: web.Page) -> str needs { std.tasks.Tasks } {
+    let _ = value_of(mut p, "globalThis.got = ''; fetch('/echo?' + Math.random()).then(r => r.text()).then(t => { globalThis.got = t }); 0")
+    drive_page(mut c, mut p)
+    value_of(mut p, "globalThis.got")
+}
+
+priv fn wire_of(name: str) -> str { wire_agent(name, "").lower() }
+
+test "a navigation that keeps the old document keeps its identity" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => () } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    switch_to(mut c, "firefox_148")?
+                    for kept in ["$site/none", "$site/file", "http://127.0.0.1:1/refused"] {
+                        go_to(mut c, mut p, kept)?
+                        out.push(value_of(mut p, "navigator.userAgent").lower())
+                        out.push(fetched(mut c, mut p))
+                    }
+                    // The change is still waiting, and comes with the next document.
+                    go_to(mut c, mut p, "$site/b")?
+                    out.push(value_of(mut p, "document.body.textContent"))
+                    out.push(value_of(mut p, "navigator.userAgent").lower())
+                    out.push(fetched(mut c, mut p))
+                } catch { _ => out.push("failed") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let old = wire_of("")
+        let new = wire_of("firefox_148")
+        assert seen.len() == 9
+        assert seen[0] == old
+        assert seen[1] == old
+        assert seen[2] == old
+        assert seen[3] == old
+        assert seen[4] == old
+        assert seen[5] == old
+        assert seen[6] == new
+        assert seen[7] == new
+        assert seen[8] == new
+    }
+}
+
+test "a page from the history isn't brought back under a waiting profile" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => () } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { history_cache: true })
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "globalThis.mark = 'kept'")
+                    go_to(mut c, mut p, "$site/b")?
+                    let (_, at) = p.host.page_history(c.window)
+                    history_to(mut c, mut p, at - 1)?
+                    drive_page(mut c, mut p)
+                    // Without a change it does come back as it was.
+                    out.push(value_of(mut p, "String(globalThis.mark)"))
+                    go_to(mut c, mut p, "$site/c")?
+                    switch_to(mut c, "firefox_148")?
+                    let (_, here) = p.host.page_history(c.window)
+                    history_to(mut c, mut p, here - 1)?
+                    drive_page(mut c, mut p)
+                    out.push(value_of(mut p, "String(globalThis.mark)"))
+                    out.push(value_of(mut p, "document.body.textContent"))
+                    out.push(value_of(mut p, "navigator.userAgent").lower())
+                } catch { _ => out.push("failed") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        let new = wire_of("firefox_148")
+        assert seen.len() == 4
+        assert seen[0] == "kept"
+        assert seen[1] == "undefined"
+        assert seen[2] == new
+        assert seen[3] == new
+    }
+}
