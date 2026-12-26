@@ -656,32 +656,90 @@ test "draw buffers are iterated, depth is sized in WebGL 2 and each kind of erro
     assert canvas_gives(mut rt, "var g = gl('webgl'); g.enable(1); g.getExtension('WEBGL_lose_context').loseContext(); errs(g)", "37442")? == true
 }
 
-test "a shown frame empties a drawing buffer that isn't preserved" {
+priv const SHOWN: str = """
+function red(g) { g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT) }
+function read(g) { const p = new (g.canvas.ownerDocument || document).defaultView.Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, p); return p[0] ? 'R' : p[3] ? 'B' : '-' }
+function seen(g) { const x = g.canvas.ownerDocument.createElement('canvas').getContext('2d'); x.drawImage(g.canvas, 0, 0); const p = x.getImageData(0, 0, 1, 1).data; return p[0] ? 'R' : p[3] ? 'B' : '-' }
+function frames() { return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))) }
+function canvas(doc) { const c = doc.createElement('canvas'); c.width = c.height = 2; return doc.body.appendChild(c) }
+"""
+
+test "without a profile a shown frame leaves the drawing buffer" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
     let _ = p.set_content("<body></body>", "https://a.test/")
     p.wait(.Load, 1000)?
+    let _ = p.evaluate(SHOWN)?
     let _ = p.evaluate("""
-        function make(o) { const c = document.createElement('canvas'); c.width = c.height = 2; return c.getContext('webgl', o) }
-        function read(g) { const p = new Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, p); return p.join() }
-        function seen(g) { const x = document.createElement('canvas').getContext('2d'); x.drawImage(g.canvas, 0, 0); return x.getImageData(0, 0, 1, 1).data.join() }
-        var all = [make(), make({ preserveDrawingBuffer: true }), make(), make({ alpha: false })];
-        for (const i of [0, 1, 3]) document.body.appendChild(all[i].canvas);
-        all[0].canvas.id = 'first';
-        for (const g of all) { g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT) }
-        var before = all.map(seen).join(' ');
-        setTimeout(() => window.done = true, 200);
+        var g = canvas(document).getContext('webgl'); red(g);
+        var f = new OffscreenCanvas(2, 2).getContext('webgl', { preserveDrawingBuffer: true }); red(f); f.canvas.transferToImageBitmap();
+        requestAnimationFrame(() => requestAnimationFrame(() => window.got = read(g) + seen(g)))
         """)?
-    p.wait(.Function("window.done"), 5000)?
-    assert p.evaluate("before")? == "\"255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255\""
-    assert p.evaluate("all.map(seen).join(' ')")? == "\"0,0,0,0 255,0,0,255 255,0,0,255 0,0,0,255\""
-    assert p.evaluate("all.map(read).join(' ')")? == "\"0,0,0,0 255,0,0,255 255,0,0,255 0,0,0,255\""
+    p.wait(.Function("window.got"), 5000)?
+    assert p.evaluate("got")? == "\"RR\""
+}
+
+test "with a profile only a canvas whose frame is shown is emptied" {
+    let p = budget_page()?
+    defer p.close()
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(SHOWN)?
+    // As Chrome 159: what drawImage gives before the frame, then after it drawImage, whether toDataURL is
+    // what it was, and readPixels.
+    let _ = p.evaluate("""
+        const style = css => c => c.style.cssText = css;
+        const within = css => c => { const d = document.createElement('div'); d.style.cssText = css; c.replaceWith(d); d.appendChild(c) };
+        const rows = {
+            shown: style(''), covered: style('position:relative;top:10px;margin-bottom:-10px'), opaque: [style(''), { alpha: false }],
+            preserved: [style(''), { preserveDrawingBuffer: true }], undisplayed: style('display:none'), invisible: style('visibility:hidden'),
+            transparent: within('opacity:0'), below: style('margin-top:5000px'), narrow: style('width:0'), clipped: within('height:0;overflow:hidden'),
+            detached: c => c.remove(), framed: '', 'framed undisplayed': 'display:none', 'framed invisible': 'visibility:hidden',
+            'framed below': 'margin-top:5000px'
+        };
+        var got = [], all = {};
+        (async () => {
+            for (const [name, row] of Object.entries(rows)) {
+                let [setup, options] = [].concat(row), doc = document;
+                if (typeof setup === 'string') {
+                    const f = document.createElement('iframe'); f.style.cssText = setup; f.srcdoc = '<body></body>';
+                    await new Promise(r => { f.onload = r; document.body.appendChild(f) });
+                    doc = f.contentDocument; setup = style('');
+                }
+                const c = canvas(doc); c.id = name; const g = all[name] = c.getContext('webgl', options); setup(c);
+                await frames(); red(g);
+                const before = seen(g), url = c.toDataURL();
+                await frames();
+                got.push(name + ' ' + before + seen(g) + (c.toDataURL() === url ? '=' : '!') + read(g));
+                if (name !== 'shown') (doc === document ? c.closest('body > *') || c : doc.defaultView.frameElement).remove();
+            }
+            window.done = true;
+        })();
+        0
+        """)?
+    p.wait(.Function("window.done"), 20000)?
+    assert p.evaluate("got.join()")? == "\"shown R-!-,covered R-!-,opaque RB!B,preserved RR=R,undisplayed RR=R,invisible RR=R,transparent RR=R,below RR=R,narrow RR=R,clipped RR=R,detached RR=R,framed R-!-,framed undisplayed RR=R,framed invisible RR=R,framed below RR=R\""
     // The screen keeps the frame that was shown.
-    let shot = p.screenshot(ShotOptions { selector: "#first" })?
+    let shot = p.screenshot(ShotOptions { selector: "#shown" })?
     assert shot.px[0] == 255 && shot.px[1] == 0
+    // A frame that wasn't shown stays until one is, with nothing drawn in between.
+    let _ = p.evaluate("""
+        const c = all.undisplayed.canvas; document.body.appendChild(c); c.style.display = '';
+        frames().then(() => window.later = read(all.undisplayed))
+        """)?
+    p.wait(.Function("window.later"), 5000)?
+    assert p.evaluate("later")? == "\"-\""
+    // A hidden page shows none; a transferred canvas is shown whatever its placeholder's style.
+    p.host.tools.minimized = true
+    let _ = p.evaluate("""
+        const h = canvas(document).getContext('webgl'); red(h);
+        const d = canvas(document); d.style.display = 'none';
+        const t = d.transferControlToOffscreen().getContext('webgl'); red(t);
+        setTimeout(() => window.hidden = read(h) + read(t), 200)
+        """)?
+    p.wait(.Function("window.hidden"), 5000)?
+    assert p.evaluate("hidden")? == "\"R-\""
     assert p.evaluate("""
-        var f = new OffscreenCanvas(2, 2).getContext('webgl', { preserveDrawingBuffer: true });
-        f.clearColor(1, 0, 0, 1); f.clear(f.COLOR_BUFFER_BIT);
-        f.canvas.transferToImageBitmap(); read(f)
+        var o = new OffscreenCanvas(2, 2).getContext('webgl', { preserveDrawingBuffer: true }); red(o);
+        o.canvas.transferToImageBitmap(); const b = new Uint8Array(4); o.readPixels(0, 0, 1, 1, o.RGBA, o.UNSIGNED_BYTE, b); b.join()
         """)? == "\"0,0,0,0\""
 }

@@ -181,10 +181,15 @@ pub fn OffscreenCanvas_transfer_to_image_bitmap(mut rt: js.Runtime, this: Handle
     if r.is_none() { fail cv_error(mut rt,"InvalidStateError") }
     let b = cv_snapshot(cv(rt,r))
     if b.open_layers || b.bm.w == 0 || b.bm.h == 0 { fail cv_error(mut rt,"InvalidStateError") }
+    let browser = rt.host.tools.browser
     edit_cv(mut rt.host.slots,r) { mut c =>
         if !c.gl.is_empty() {
-            let _ = c.gl[0].state.composited(true)
-            c.gl[0].drawn = false
+            if browser {
+                let _ = c.gl[0].state.composited(true)
+                c.gl[0].drawn = false
+            } else {
+                c.gl[0].state.unshown()
+            }
         }
         let opaque = !c.settings.alpha
         c.surface.edit_channels { mut px, mut fp =>

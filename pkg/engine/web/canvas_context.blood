@@ -482,18 +482,36 @@ pub fn CanvasState_reset(mut rt: js.Runtime, this: Ref) {
     }
 }
 
-/// A frame was shown. As Chrome, the WebGL canvases that were on it (in the document, or behind a
-/// placeholder) are empty afterwards unless they preserve their drawing buffer.
-priv fn cv_shown(mut rt: js.Runtime) {
-    let doc = rt.host.at.to_u64()
-    let shown: Vec<Ref> = []
-    for k in rt.host.canvases.nodes.keys_view() {
-        if k >> 32 != doc { continue }
-        if !rt.host.canvases.placeholders.contains(k) && !connected(rt.host.doc,base.NodeId { ix:k.to_u32() }) { continue }
-        if rt.host.canvases.nodes.lookup(k) is .Some(r) { shown.push(r) }
+/// Whether a canvas of this document is painted where it could be seen: its element and the frames around
+/// it have a box that `visibility` and opacity don't hide, and some of it is inside the viewport and what
+/// clips it there. Covered by something else counts as seen.
+priv fn cv_presented(mut rt: js.Runtime, n: base.NodeId) -> bool {
+    if Document_hidden(rt,dom.PAGE) || !connected(rt.host.doc,n) { return false }
+    let home = rt.host.at
+    let el = n
+    let painted = false
+    loop {
+        if !Element_check_visibility(mut rt,el,CheckVisibilityOptions { check_opacity:true,check_visibility_css:true }) { break }
+        if rt.host.view.parent == NO_SLOT { painted = true; break }
+        el = rt.host.view.owner
+        rt.host.enter(rt.host.view.parent)
     }
-    for r in shown {
+    rt.host.enter(home)
+    painted && seen_window(mut rt.host,0) is .Some(port) &&
+        shared_rect(rt.host,IntersectionObserver {},n,port) is .Some(r) && r.w > 0.0 && r.h > 0.0
+}
+/// A frame was shown. As Chrome with a profile, a WebGL canvas whose picture was taken for it (one that is
+/// presented, or was transferred) is empty afterwards unless it preserves its drawing buffer. One that
+/// wasn't taken keeps what was drawn until a frame takes it.
+priv fn cv_shown(mut rt: js.Runtime) {
+    if !rt.host.tools.browser { return }
+    let doc = rt.host.at.to_u64()
+    let keys: Vec<u64> = []
+    for k in rt.host.canvases.nodes.keys_view() { if k >> 32 == doc { keys.push(k) } }
+    for k in keys {
+        let .Some(r) = rt.host.canvases.nodes.lookup(k) else { continue }
         if r.cls == CLS_IMAGE_BITMAP_RENDERING_CONTEXT || cv(rt,r).gl.is_empty() || !gl_of(rt,r).drawn { continue }
+        if !rt.host.canvases.placeholders.contains(k) && !cv_presented(mut rt,base.NodeId { ix:k.to_u32() }) { continue }
         edit_cv(mut rt.host.slots,r) { mut c =>
             c.gl[0].drawn = false
             c.gl[0].hidden = c.gl[0].state.composited(false)
