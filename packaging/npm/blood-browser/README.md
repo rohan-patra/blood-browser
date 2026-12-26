@@ -13,10 +13,10 @@ npx -y @context-dot-dev/blood-browser screenshot example.com -o page.png
 npx -y @context-dot-dev/blood-browser serve --cdp        # for Playwright and Puppeteer
 ```
 
-As an MCP server for Claude Code, Codex or Cursor:
+As an MCP server, for Codex (other MCP clients run the same command):
 
 ```sh
-claude mcp add blood-browser -- npx -y @context-dot-dev/blood-browser mcp
+codex mcp add blood-browser -- npx -y @context-dot-dev/blood-browser mcp
 ```
 
 Or install the command once: `npm install -g @context-dot-dev/blood-browser`, then `blood-browser --help`.

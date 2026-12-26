@@ -9,7 +9,7 @@
     {
       "name": "blood-browser",
       "source": "./packaging/claude-plugin",
-      "description": "Blood Browser as an MCP server: a headless browser in one file. Build it from source first; the plugin starts blood-browser from PATH.",
+      "description": "Blood Browser as an MCP server: a headless browser in one file, started with npx.",
       "version": "0.1.1"
     }
   ]

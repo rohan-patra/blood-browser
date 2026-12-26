@@ -1,8 +1,10 @@
 {
   "mcpServers": {
     "blood-browser": {
-      "command": "blood-browser",
+      "command": "npx",
       "args": [
+        "-y",
+        "@context-dot-dev/blood-browser",
         "mcp"
       ]
     }

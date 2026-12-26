@@ -61,24 +61,25 @@ def tools(replies):
 
 
 def clients():
-    # No client is installed: check what any client would be given and would see.
-    where, config, check = examples('mcp', 'sh json sh')
+    # Codex keeps the command in a home of its own; nothing connects or asks a model. The page's check, and the
+    # command Codex kept, both start the server.
+    register, check = examples('mcp', 'sh sh')
     sh = lambda code: run('/bin/sh', '-ec', code)
-    path = Path(sh(where).strip())
-    assert path.resolve() == args.bin.resolve()
-    entry = json.loads(config)['mcpServers']['blood-browser']
-    assert entry['args'] == ['mcp', '--profile', 'chrome', '--tools', 'tabs,tree']
-    assert ' '.join(entry['args']) in check
+    sh(register)
+    out = run('codex', 'mcp', 'get', 'blood-browser', '--json')
+    kept = json.loads(out[out.index('{'):])['transport']
+    assert Path(kept['command']).resolve() == args.bin.resolve(), kept
+    assert kept['args'] == ['mcp', '--profile', 'chrome'], kept
     assert tools(sh(check)) == ['tabs', 'tree']
-    # The configured entry, started the way a client starts it.
     sent = re.findall(r"^  '(\{.*\})'", check, re.M)
     assert len(sent) == 3
-    messages = '\n'.join(sent) + '\n'
-    started = subprocess.run([str(path), *entry['args']], input=messages, cwd=home, env=env,
-                             capture_output=True, text=True, timeout=30)
+    started = subprocess.run([kept['command'], *kept['args'], '--tools', 'tabs,tree'], input='\n'.join(sent) + '\n',
+                             cwd=home, env=env, capture_output=True, text=True, timeout=30)
     assert started.returncode == 0, started.stderr[:500]
     assert tools(started.stdout) == ['tabs', 'tree']
-    print('3/3 setup blocks: the configured server and the check both list tabs and tree under --profile chrome')
+    run('codex', 'mcp', 'remove', 'blood-browser')
+    assert 'blood-browser' not in run('codex', 'mcp', 'list')
+    print('2/2 setup blocks: Codex kept the command, which starts the server with --profile chrome; the check lists tabs and tree')
 
 
 def policy(port, token):
@@ -139,11 +140,13 @@ signal.signal(signal.SIGALRM, abort)
 signal.signal(signal.SIGTERM, abort)
 with tempfile.TemporaryDirectory() as directory:
     home = Path(directory).resolve()
-    (home / 'bin').mkdir()
+    for name in ['.codex','bin']:
+        (home / name).mkdir()
     (home / 'bin/blood-browser').symlink_to(args.bin.resolve(strict=True))
     if not args.clients_only:
         (home / 'node_modules').symlink_to(args.modules.resolve(strict=True))
-    env = dict(PATH=str(home/'bin')+':'+os.environ['PATH'], HOME=str(home), NODE_PATH=str(home/'node_modules'))
+    env = dict(PATH=str(home/'bin')+':'+os.environ['PATH'], HOME=str(home), CODEX_HOME=str(home/'.codex'),
+               NODE_PATH=str(home/'node_modules'))
     if not args.clients_only:
         print(run('node',str(ROOT/'tools/docs/mcp.mjs'),'--bin',str(args.bin.resolve())).strip())
         server()

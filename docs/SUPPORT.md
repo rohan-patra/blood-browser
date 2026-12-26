@@ -14,7 +14,7 @@ The website's landing page is built from the two lists below, so keep each item 
 - **WebDriver BiDi.** Navigation, scripts, console messages, downloads, workers and network interception, from Selenium and Puppeteer.
 - **Agent.** Use explicit commands or ask a local model to read a page through llama.cpp or Ollama.
 - **Saved scripts.** Run JavaScript files with the page API without a model.
-- **MCP server.** Connect Claude Code, Codex or Cursor over standard I/O, or use Streamable HTTP.
+- **MCP server.** Connect Codex, Cursor or another MCP client over standard I/O, or use Streamable HTTP.
 - **HTTP service.** Return several outputs from a single page load, with optional bearer authentication.
 - **Web Audio.** With a Chrome profile, pages can build audio graphs, render them offline and decode audio files; nothing plays aloud.
 

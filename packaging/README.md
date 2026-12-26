@@ -13,7 +13,7 @@
   and newer; `systems.sh` tests a program on ten real systems, `compare.mjs` times two builds ([portability](PORTABILITY.md)).
 - `npm/`: the npm packages (`pack.mjs`, never publishes) and their container tests (`test/test.sh`).
 - `docker/`: the image `ghcr.io/context-dot-dev/blood-browser` from built programs: `build.sh`, `test.sh`.
-- `mcp/` and `claude-plugin/`: `server.json` for the MCP registry, Cursor and VS Code install links, a Claude Code plugin.
+- `mcp/`: `server.json` for the MCP registry, Cursor and VS Code install links. `claude-plugin/` is the original's, unchanged.
 
 The npm packages, the image and the registry entry carry the original project's names. Its workflows publish
 them only from `context-dot-dev/blood-browser`; this fork publishes none of them.

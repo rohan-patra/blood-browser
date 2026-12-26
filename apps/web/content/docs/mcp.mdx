@@ -9,33 +9,18 @@ standard I/O. `--profile chrome` makes the browser's TLS, HTTP/2 and
 headers match Chrome's to sites. The npm package and the one-click
 installs are the original Blood Browser's, without this fork's profiles.
 
-Find the full path of the program you built:
+For Codex, which changes your user configuration, not just this project:
 
 ```sh
-command -v blood-browser
+codex mcp add blood-browser -- "$(command -v blood-browser)" mcp --profile chrome
 ```
 
-Most clients read a JSON configuration with an entry like this, under a
-key such as `mcpServers`. Put the path from above in `command`. The
-setup below registers only `tabs` and `tree`. Use a new name if
-`blood-browser` is taken.
-
-```json
-{
-  "mcpServers": {
-    "blood-browser": {
-      "command": "/home/you/.local/bin/blood-browser",
-      "args": ["mcp", "--profile", "chrome", "--tools", "tabs,tree"]
-    }
-  }
-}
-```
-
-Clients that register servers from the command line take the same
-program and arguments after their `mcp add NAME --` (or their own
-separator): `"$(command -v blood-browser)" mcp --profile chrome --tools tabs,tree`.
-See your client's documentation for where its configuration lives and
-whether it applies to one project or all of them.
+Other MCP clients run the same command: the full path of
+`blood-browser`, then `mcp --profile chrome`. Clients configured with a
+JSON file take that path as `"command"` and
+`["mcp", "--profile", "chrome"]` as `"args"`. Add `--tools tabs,tree` to
+start with only those two tools. Use a new name if `blood-browser` is
+taken. `codex mcp remove blood-browser` removes the registration.
 
 ## Check the server
 
@@ -56,8 +41,8 @@ identity.
 
 ## Use the browser
 
-Restart the client after editing its configuration. To open a site,
-add `goto` to the comma-separated list. Start with a site you control.
+Restart the client after editing its configuration. With `--tools`, add
+`goto` to the comma-separated list to open a site. Start with a site you control.
 Ask the client to open the URL, then use `tree` to report the heading.
 If the client can't see a tool, check the list before changing permissions.
 
