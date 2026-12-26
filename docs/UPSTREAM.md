@@ -36,6 +36,22 @@ blood test --all-reaching
 New browser versions come from another place: `tools/profiles/update.sh`, described in
 [PROFILES.md](PROFILES.md#update-the-profiles).
 
+## Files that differ on purpose
+
+Keep these changes when a merge touches them:
+
+- `install.sh`, `install.ps1` and `tests/docs/oneline` name this repository, and the installers say when it has no
+  release.
+- The install, server and MCP docs, `docs/WINDOWS.md`, `packaging/MAC.md`, the website's install tabs and
+  `apps/web/lib/site.ts` point at this fork, and label the npm package, the Docker image and the one-click installs
+  as the original's. So do the READMEs in `packaging/npm/blood-browser` and `packaging/mcp`.
+- The Claude Code plugin (`packaging/claude-plugin`, `.claude-plugin/marketplace.json`) starts the `blood-browser`
+  on PATH instead of npx.
+- The Dockerfiles copy every licence text, and `.dockerignore` lets them in. The image labels name this fork.
+- `THIRD-PARTY.md` credits what the profiles and Web Audio code take from others.
+- CI and PR tests run on `ubuntu-24.04` instead of the `jog-*` runners, CodeQL checks out the submodule, and
+  `.github/CODEOWNERS` names this fork's owner. Jobs that publish stay limited to `context-dot-dev/blood-browser`.
+
 ## Keep merges small
 
 - Put new code in new files. In a file of the original project, add only the call to it.
