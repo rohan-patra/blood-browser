@@ -247,6 +247,7 @@ priv fn interval(at: Vec<f32>, t: f32) -> u64 {
 }
 
 /// Skia's 8x8 ordered dither, less than half a level either way, for the eight pixels from `x`.
+/// After the `dither` stage of Skia's SkRasterPipeline_opts.h, BSD 3-Clause: see THIRD-PARTY.md.
 @overflow(wrap)
 priv fn dither8(x: u32, y: u32) -> simd<f32, 8> {
     let v: [f32; 8] = [0.0; 8]
@@ -269,7 +270,8 @@ priv fn floor8(v: simd<f32, 8>) -> simd<f32, 8> {
 @inline(always)
 priv fn fract8(v: simd<f32, 8>) -> simd<f32, 8> { v - floor8(v) }
 
-/// The angle of (x, y) in turns, clockwise from +x on a y-down canvas. Skia's polynomial.
+/// The angle of (x, y) in turns, clockwise from +x on a y-down canvas. Skia's polynomial, from
+/// SkRasterPipeline_opts.h, BSD 3-Clause: see THIRD-PARTY.md.
 @inline
 priv fn unit_angle(x: simd<f32, 8>, y: simd<f32, 8>) -> simd<f32, 8> {
     let z = splat8(0.0)

@@ -4,9 +4,15 @@
 # `./install.sh build` runs this when Go is there; without Go the files in the repository are used, which were
 # made the same way.
 #
-#   tools/profiles/generate.sh           write them
-#   tools/profiles/generate.sh --check   fail when they aren't what the submodule and the snapshot give (CI)
+#   tools/profiles/generate.sh                write them
+#   tools/profiles/generate.sh --check        fail when they aren't what the submodule and the snapshot give (CI)
+#   tools/profiles/generate.sh --keep-edits   write them, but stop if one that would change has edits that aren't
+#                                             committed (./install.sh build), so that hand edits are never lost
 set -eu
+case ${1:-} in
+    ''|--check|--keep-edits) ;;
+    *) sed -n '7,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 root=$(cd ../.. && pwd)
 files="pkg/profile/table.blood pkg/profile/versions.blood docs/PROFILES.md"
@@ -41,6 +47,18 @@ fi
 if test "${1:-}" = --check; then
     echo "Out of date:$changed. Fix: tools/profiles/generate.sh" >&2
     exit 1
+fi
+if test "${1:-}" = --keep-edits && git -C "$root" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
+    edited=
+    git -C "$root" update-index -q --refresh >/dev/null 2>&1 || true
+    for f in $changed; do
+        git -C "$root" diff --quiet HEAD -- "$f" || edited="$edited $f"
+    done
+    if test -n "$edited"; then
+        echo "These generated files have edits that aren't committed, and generating them again would write over them:$edited." >&2
+        echo "Nothing was changed. Fix: undo the edits (git checkout --$edited), commit them, or build with the files as they are: KEEP_PROFILES=1 ./install.sh build" >&2
+        exit 1
+    fi
 fi
 # shellcheck disable=SC2086
 replace_all "$stage" "$root" $changed

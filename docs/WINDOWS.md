@@ -1,8 +1,10 @@
 # Windows x64 CLI
 
+> This page comes from the original Blood Browser. Its downloads and npm packages don't have the Chrome profiles, and this fork publishes no Windows release. To use profiles on Windows, [build the program](#build-and-test) or use WSL. Profiles haven't been tested on Windows.
+
 ## Install and update
 
-Download [install.ps1](https://github.com/context-dot-dev/blood-browser/releases/latest/download/install.ps1) from the latest release and review it. In x64 PowerShell, run the following commands from its download directory.
+Download [install.ps1](https://github.com/rohan-patra/blood-browser/releases/latest/download/install.ps1) from the fork's latest release and review it. Until the fork has a Windows release, it says so and installs nothing. In x64 PowerShell, run the following commands from its download directory.
 
 ```powershell
 .\install.ps1 -AddToPath
@@ -28,7 +30,7 @@ if (-not ((Get-Content SHA256SUMS) -contains "$hash  $exe")) { throw 'Unexpected
 .\blood-browser-windows-x64.exe html example.com
 ```
 
-Releases containing the Windows npm package also work with `npx -y @context-dot-dev/blood-browser html example.com`. Leave optional dependencies enabled. Node and the launcher resolve a matching `@context-dot-dev/blood-browser-win32-x64` package locally.
+The original Blood Browser's npm package, without the profiles, also works with `npx -y @context-dot-dev/blood-browser html example.com` in releases that contain its Windows package. Leave optional dependencies enabled. Node and the launcher resolve a matching `@context-dot-dev/blood-browser-win32-x64` package locally.
 
 ## Scope
 

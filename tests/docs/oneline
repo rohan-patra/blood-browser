@@ -1,5 +1,6 @@
 #!/bin/bash
-# The one-line install, word for word from the docs, in clean containers; then the Docker lines.
+# The one-line install, word for word from the docs, in clean containers; then the Docker lines. While the repository
+# has no release, the line has to say so and install nothing.
 #   tests/docs/oneline [install|public|docker]      default: all
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -9,7 +10,12 @@ trap 'docker rm -f "$net-web" "$net-run" >/dev/null 2>&1 || :; docker compose -p
 what=${1:-all}
 # block FILE N: the Nth ```bash block
 block() { awk -v n="$2" '/^```bash$/ { i++; on = i == n; next } /^```$/ { on = 0 } on' "$1"; }
+# first FILE: the first ```sh block
+first() { awk '/^```sh$/ { on = 1; next } /^```$/ { if (on) exit } on' "$1"; }
 install=apps/web/content/docs/install.mdx
+repo=$(sed -n 's/^repo=//p' install.sh)
+released=; if gh release view -R "$repo" >/dev/null 2>&1; then released=1; fi
+none="has no releases yet"
 server=apps/web/content/docs/server.mdx
 ok() { echo "ok: $1"; }
 use='. /etc/profile; export PATH="$HOME/.local/bin:$PATH"; blood-browser version; blood-browser doctor 2>/dev/null | grep -q "trusted roots: [1-9]"; test "$(blood-browser markdown --html "<h1>Tea</h1>")" = "# Tea"; blood-browser screenshot --html "<p>Tea" -o /tmp/a.png; test -s /tmp/a.png'
@@ -17,29 +23,31 @@ setup='export DEBIAN_FRONTEND=noninteractive; if command -v apt-get >/dev/null; 
 
 if [[ $what = all || $what = install ]]; then
   cp install.sh "$work/install.sh"; chmod -R a+rX "$work"
-  for image in ubuntu:20.04 debian:13 fedora:latest; do
-    docker run --rm -v "$work":/w:ro "$image" sh -ec "$setup; sh /w/install.sh; $use" 2>&1 | tail -3
-    ok "the finished program, as root of $image"
-  done
   # What can't work says so and installs nothing.
   refuse() { # IMAGE MESSAGE COMMAND
     out=$(docker run --rm -v "$work":/w:ro "$1" sh -c "$setup; $3 && echo INSTALLED; ls /usr/local/bin" 2>&1) || :
     grep -q "$2" <<<"$out" && ! grep -q 'INSTALLED\|^blood-browser$' <<<"$out" || { echo "$out"; exit 1; }
     ok "$1: $2"
   }
-  refuse ubuntu:24.04 "Can't download SHA256SUMS" 'sh /w/install.sh --version v0.0.0'
+  for image in ubuntu:20.04 debian:13 fedora:latest; do
+    if [[ -z $released ]]; then refuse "$image" "$none" 'sh /w/install.sh'; continue; fi
+    docker run --rm -v "$work":/w:ro "$image" sh -ec "$setup; sh /w/install.sh; $use" 2>&1 | tail -3
+    ok "the finished program, as root of $image"
+  done
+  refuse ubuntu:24.04 "Can't download SHA256SUMS\|$none" 'sh /w/install.sh --version v0.0.0'
   refuse centos:7 'needs glibc 2.28 or later' 'sh /w/install.sh'
   refuse alpine:latest 'needs glibc' 'sh /w/install.sh'
-  mkdir "$work/bad"; echo no | gzip >"$work/bad/blood-browser-linux-x64.gz"; echo "$(printf '0%.0s' {1..64})  blood-browser-linux-x64.gz" >"$work/bad/SHA256SUMS"; chmod -R a+rX "$work"
+  mkdir "$work/bad"; echo no | gzip >"$work/bad/blood-browser-linux-x64.gz"; echo notices >"$work/bad/NOTICES.txt"; echo "$(printf '0%.0s' {1..64})  blood-browser-linux-x64.gz" >"$work/bad/SHA256SUMS"; chmod -R a+rX "$work"
   refuse ubuntu:24.04 "doesn't match its SHA-256" 'sh /w/install.sh --from /w/bad'
 fi
 
 if [[ $what = all || $what = public ]]; then
   # The line itself, as an ordinary user, against a stand-in for GitHub: no token, plain curl, redirects as there.
-  mkdir -p "$work/pub"; block $install 1 >"$work/pub/line.sh"
-  # The README opens with the same line.
-  awk '/^```sh$/ { on = 1; next } /^```$/ { if (on) exit } on' README.md | cmp - "$work/pub/line.sh"
-  gh release download -R context-dot-dev/blood-browser -D "$work/pub/files" -p '*'
+  mkdir -p "$work/pub/files"; block $install 1 >"$work/pub/line.sh"
+  # The README and the install page open with the same block.
+  first README.md | cmp - <(first $install)
+  ok 'README.md and install.mdx open with the same block'
+  if [[ $released ]]; then gh release download -R "$repo" -D "$work/pub/files" -p '*'; fi
   cp install.sh "$work/pub/files/install.sh"
   (cd "$work/pub" && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=stand-in -keyout key.pem -out cert.pem \
     -addext 'subjectAltName=DNS:github.com,DNS:raw.githubusercontent.com,DNS:release-assets.githubusercontent.com' 2>/dev/null)
@@ -47,11 +55,15 @@ if [[ $what = all || $what = public ]]; then
 import http.server, ssl, os
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        host, repo = self.headers['Host'], '/context-dot-dev/blood-browser/'
+        host, repo = self.headers['Host'], '/' + os.environ['REPO'] + '/'
         assert not self.headers.get('Authorization'), 'a token was sent'
         print(host, self.path, flush=True)
         name = os.path.basename(self.path)
-        if host == 'github.com' and self.path.startswith(repo + 'releases/latest/download/'):
+        have = os.path.exists('/w/files/SHA256SUMS')
+        if host == 'github.com' and self.path == repo + 'releases/latest':
+            # The newest tag, or the empty list when there is no release.
+            self.send_response(302); self.send_header('Location', 'https://github.com' + repo + ('releases/tag/v1' if have else 'releases')); self.end_headers(); return
+        if host == 'github.com' and self.path.startswith(repo + 'releases/latest/download/') and have:
             self.send_response(302); self.send_header('Location', 'https://release-assets.githubusercontent.com/' + name); self.end_headers(); return
         if (host, self.path) == ('raw.githubusercontent.com', repo + 'main/install.sh') or host == 'release-assets.githubusercontent.com':
             data = open('/w/files/' + name, 'rb').read()
@@ -63,11 +75,19 @@ s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()
 WEB
   chmod -R a+rX "$work"
   docker network create "$net" >/dev/null
-  docker run -d --name "$net-web" --network "$net" --network-alias github.com --network-alias raw.githubusercontent.com --network-alias release-assets.githubusercontent.com \
+  docker run -d --name "$net-web" --network "$net" -e REPO="$repo" --network-alias github.com --network-alias raw.githubusercontent.com --network-alias release-assets.githubusercontent.com \
     -v "$work/pub":/w:ro python:3-slim python3 /w/web.py >/dev/null
-  docker run --rm --network "$net" -v "$work/pub":/w:ro ubuntu:24.04 sh -ec "$setup; cp /w/cert.pem /usr/local/share/ca-certificates/stand-in.crt; update-ca-certificates >/dev/null 2>&1; su me -c 'set -e; sh -e /w/line.sh; $use'" 2>&1 | tail -4
-  docker logs "$net-web" 2>&1 | tail -5
-  ok 'the plain curl line, without a login'
+  trust="$setup; cp /w/cert.pem /usr/local/share/ca-certificates/stand-in.crt; update-ca-certificates >/dev/null 2>&1"
+  if [[ $released ]]; then
+    docker run --rm --network "$net" -v "$work/pub":/w:ro ubuntu:24.04 sh -ec "$trust; su me -c 'set -e; sh -e /w/line.sh; $use'" 2>&1 | tail -4
+    docker logs "$net-web" 2>&1 | tail -5
+    ok 'the plain curl line, without a login'
+  else
+    out=$(docker run --rm --network "$net" -v "$work/pub":/w:ro ubuntu:24.04 sh -c "$trust; su me -c 'sh -e /w/line.sh && echo INSTALLED; ls ~/.local/bin'" 2>&1) || :
+    grep -q "$none" <<<"$out" && grep -q 'git clone --recurse-submodules' <<<"$out" && ! grep -q 'INSTALLED\|^blood-browser$' <<<"$out" ||
+      { echo "$out"; docker logs "$net-web" 2>&1 | tail -5; exit 1; }
+    ok 'the plain curl line, without a release: says so and names the build'
+  fi
 fi
 
 if [[ $what = all || $what = docker ]]; then

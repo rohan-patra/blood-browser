@@ -25,7 +25,8 @@ workers and queued data together.
 ## Linux with Docker
 
 The root `Dockerfile` takes the finished program, so the image is built in
-seconds:
+seconds. Until this fork has a release there is no finished program to take;
+use `docker build -f packaging/source.Dockerfile -t blood-browser .` instead.
 
 ```bash
 docker build -t blood-browser .

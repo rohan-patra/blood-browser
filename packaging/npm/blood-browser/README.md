@@ -1,5 +1,9 @@
 # Blood Browser
 
+> This package is the original Blood Browser's, `@context-dot-dev/blood-browser`. It doesn't have the Chrome
+> profiles of the fork at [rohan-patra/blood-browser](https://github.com/rohan-patra/blood-browser), which publishes
+> no npm package; build the fork from source to get them.
+
 A whole browser in one file, built for scraping, automation and AI agents. Written from scratch in
 [Blood](https://blood-lang.org) by [Context.dev](https://link.context.dev/blood). No Chromium inside.
 
@@ -9,10 +13,10 @@ npx -y @context-dot-dev/blood-browser screenshot example.com -o page.png
 npx -y @context-dot-dev/blood-browser serve --cdp        # for Playwright and Puppeteer
 ```
 
-As an MCP server for Claude Code, Codex or Cursor:
+As an MCP server, for Codex (other MCP clients run the same command):
 
 ```sh
-claude mcp add blood-browser -- npx -y @context-dot-dev/blood-browser mcp
+codex mcp add blood-browser -- npx -y @context-dot-dev/blood-browser mcp
 ```
 
 Or install the command once: `npm install -g @context-dot-dev/blood-browser`, then `blood-browser --help`.
@@ -32,4 +36,4 @@ npm installs the program for your system as an optional package, for example
 If optional packages are turned off (`--omit=optional`), the command says so.
 
 [Docs](https://bloodbrowser.context.dev) · [Source](https://github.com/context-dot-dev/blood-browser) ·
-MIT licence; fonts and other third-party parts keep their own terms (NOTICES.txt).
+MIT + No Claude licence (MITNC-1.0); the original Blood Browser (MIT), fonts and other third-party parts keep their own terms (NOTICES.txt).
