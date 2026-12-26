@@ -1,0 +1,16 @@
+/// Chrome on Linux places no glyph between pixels at one device pixel a CSS pixel: every advance and
+/// `ch` is a whole number of them, and pages see it in the width of any text they measure.
+namespace fonts
+
+pub fn FontDb.set_whole_advances(mut db: FontDb, on: bool) {
+    if db.whole == on { return }
+    db.whole = on
+    db.words.clear()
+}
+
+/// An advance of `adv` px as the font has it, then `kern` px more, rounded after each.
+@inline
+priv fn whole_advance(adv: f32, kern: f32, whole: bool) -> f32 {
+    if !whole { return adv + kern }
+    std.f32.round(std.f32.round(adv) + kern)
+}

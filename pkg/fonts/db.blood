@@ -59,6 +59,8 @@ pub struct FontDb {
     /// Synthesized on demand, never serialized.
     priv last_resort: Option<u32> = .None
     priv words: Vec<CachedRun> = []
+    /// See whole.blood.
+    priv whole: bool = false
     priv miss: Vec<Miss>
     priv buf: Buf
     /// Goes up when the fonts change, so callers can drop what they cached.
@@ -314,7 +316,7 @@ pub fn FontDb.metrics(mut db: FontDb, f: FaceId, size: f32) -> Metrics {
     if ok {
         let data = db.files[face.file.to_u64()].data.view_of()
         let g = glyph_for(data, face.font, '0')
-        if g != 0 { zero = scale_advance(units_advance(data, face.font, g), advance_scale(size, face.font.upem)) }
+        if g != 0 { zero = whole_advance(scale_advance(units_advance(data, face.font, g), advance_scale(size, face.font.upem)), 0.0, db.whole) }
         if xh <= 0.0 { xh = glyph_top(data, face.font, 'x') * k }
         if ch <= 0.0 { ch = glyph_top(data, face.font, 'H') * k }
     }
