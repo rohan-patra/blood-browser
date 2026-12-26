@@ -1,0 +1,91 @@
+#!/bin/sh
+# `./install.sh build update` builds what it pulled: the profile table from the tls-client commit the pulled tree
+# records, not the one checked out before. Local changes in the submodule stop it before it pulls. A clone without
+# the submodule builds from the tables in the repository. Local only: made-up repositories, stand-ins for Blood,
+# Go and the generator.
+set -eu
+test "$(uname -s)" = Linux || exit 0
+src=$(pwd)
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+export HOME=$dir PREFIX="$dir/prefix" BUILD_ANYWAY=1 XDG_CACHE_HOME="$dir/cache"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+# Submodules from local paths.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
+unset BLOOD_QUERY_V2_COLD BLOOD_OBJ_CACHE BLOOD_DB BLOOD_CACHE_DIR
+bin="$HOME/.blood/bin"
+mkdir -p "$bin"
+cat >"$bin/blood" <<'STUB'
+#!/bin/sh
+set -eu
+case "$1" in
+    --version) echo "blood 0.0.23 (mode test)" ;;
+    pkg) test "$2" = fetch ;;
+    build) printf '#!/bin/sh\necho "blood-browser 0.0.0"\n' >"$4" ;;
+    *) exit 88 ;;
+esac
+STUB
+printf '%s\n' '#!/bin/sh' 'exit 1' >"$bin/curl"
+printf '%s\n' '#!/bin/sh' 'exit 0' >"$bin/go"
+chmod +x "$bin"/*
+export PATH="$bin:$PATH"
+q() { git "$@" >/dev/null 2>&1; }
+
+# tls-client with two commits.
+q init -q -b main "$dir/lib"
+echo 'module lib' >"$dir/lib/go.mod"
+q -C "$dir/lib" add go.mod && q -C "$dir/lib" commit -m one
+old=$(git -C "$dir/lib" rev-parse HEAD)
+echo 'module lib // two' >"$dir/lib/go.mod"
+q -C "$dir/lib" commit -am two
+new=$(git -C "$dir/lib" rev-parse HEAD)
+
+# The repository, at the old commit. Its generator writes down the commit it was given.
+up=$dir/up
+q init -q -b main "$up"
+cp "$src/install.sh" "$src/workspace.blood" "$up/"
+mkdir -p "$up/tools/profiles"
+printf '%s\n' '#!/bin/sh' 'cd "$(dirname "$0")/../.."' 'git -C third_party/tls-client rev-parse HEAD >"$HOME/generated"' \
+    >"$up/tools/profiles/generate.sh"
+chmod +x "$up/tools/profiles/generate.sh"
+q -C "$dir/lib" checkout -q "$old"
+q -C "$up" submodule add "$dir/lib" third_party/tls-client
+q -C "$up" add -A && q -C "$up" commit -m first
+q clone -q --recurse-submodules "$up" "$dir/mine"
+q clone -q "$up" "$dir/bare"
+q -C "$up/third_party/tls-client" checkout -q "$new"
+q -C "$up" commit -qam 'newer profiles'
+
+update() { (cd "$1" && ./install.sh build update) >"$dir/out" 2>&1; }
+
+# A clone with the submodule: the pulled commit, both for the generator and in the checkout.
+update "$dir/mine" || { cat "$dir/out"; exit 1; }
+test "$(cat "$HOME/generated")" = "$new" || { echo "generated from $(cat "$HOME/generated"), not $new"; exit 1; }
+test "$(git -C "$dir/mine/third_party/tls-client" rev-parse HEAD)" = "$new"
+test -z "$(git -C "$dir/mine" status --porcelain)"
+"$PREFIX/bin/blood-browser" >/dev/null
+
+# Local changes in the submodule: nothing pulled, nothing lost, and a message saying why.
+q -C "$up/third_party/tls-client" checkout -q "$old"
+q -C "$up" commit -qam 'back again'
+echo 'local' >>"$dir/mine/third_party/tls-client/go.mod"
+rm "$HOME/generated"
+if update "$dir/mine"; then echo 'built over local changes in the submodule'; exit 1; fi
+grep -q 'third_party/tls-client has changes' "$dir/out" || { cat "$dir/out"; exit 1; }
+grep -q local "$dir/mine/third_party/tls-client/go.mod"
+test "$(git -C "$dir/mine" rev-parse HEAD)" != "$(git -C "$up" rev-parse HEAD)"
+test ! -e "$HOME/generated"
+# A submodule moved without committing it (as tools/profiles/update.sh leaves it) stops it as well.
+q -C "$dir/mine/third_party/tls-client" checkout -q -- go.mod
+q -C "$dir/mine/third_party/tls-client" checkout -q "$old"
+if update "$dir/mine"; then echo 'built over a moved submodule'; exit 1; fi
+grep -q 'third_party/tls-client has changes' "$dir/out" || { cat "$dir/out"; exit 1; }
+test "$(git -C "$dir/mine/third_party/tls-client" rev-parse HEAD)" = "$old"
+
+# A clone without the submodule: the tables in the repository, and no submodule fetched.
+update "$dir/bare" || { cat "$dir/out"; exit 1; }
+grep -q 'Using the browser profiles in the repository' "$dir/out" || { cat "$dir/out"; exit 1; }
+test ! -e "$dir/bare/third_party/tls-client/go.mod"
+test ! -e "$HOME/generated"
+echo 'installer update ok'

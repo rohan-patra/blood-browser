@@ -42,6 +42,7 @@ Keep these changes when a merge touches them:
 
 - `install.sh`, `install.ps1` and `tests/docs/oneline` name this repository, and the installers say when it has no
   release.
+- `./install.sh build update` moves `third_party/tls-client` to the commit it pulled (`tests/buildtime/update.sh`).
 - The install, server and MCP docs, `docs/WINDOWS.md`, `packaging/MAC.md`, the website's install tabs and
   `apps/web/lib/site.ts` point at this fork, and label the npm package, the Docker image and the one-click installs
   as the original's. So do the READMEs in `packaging/npm/blood-browser` and `packaging/mcp`.

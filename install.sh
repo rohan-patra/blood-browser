@@ -119,8 +119,17 @@ esac
 cd "$(dirname "$0")"
 test -f workspace.blood || { echo 'Building needs a checkout of the repository.' >&2; exit 1; }
 if test "$action" = update-build; then
-    # Re-read the installer and pins after advancing the checked-out branch.
+    # Re-read the installer and pins after advancing the checked-out branch. The profile table is made from the
+    # tls-client submodule, so it has to move to the commit the pulled tree records, but never over local work.
+    lib=third_party/tls-client
+    if test -e "$lib/.git"; then
+        if test -n "$(git -C "$lib" status --porcelain)" || ! git diff --quiet HEAD -- "$lib"; then
+            echo "$lib has changes that aren't committed in this checkout, so nothing was pulled. Fix: commit or undo them, then run this again." >&2
+            exit 1
+        fi
+    fi
     git pull --ff-only
+    if test -e "$lib/.git"; then git submodule sync --quiet -- "$lib" && git submodule update --quiet -- "$lib"; fi
     exec ./install.sh build --prefix "$prefix"
 fi
 version=$(sed -n 's/.*toolchain: "\([0-9.]*\)".*/\1/p' workspace.blood)
