@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bogdanfinn/fhttp/http2"
 	"github.com/bogdanfinn/tls-client/profiles"
 	"github.com/bogdanfinn/tls-client/trust_anchors"
 	tls "github.com/bogdanfinn/utls"
@@ -446,17 +445,12 @@ func writeHTTP2(out *strings.Builder, p profiles.ClientProfile) error {
 	if len(p.GetPriorities()) > 0 || p.GetStreamID() > 1 {
 		return errors.New("sends PRIORITY frames or starts at a later stream, which pkg/netio lacks")
 	}
-	// What the library sends for a profile that names none, and what Chromium sends.
-	h := http2.PriorityParam{Exclusive: true, Weight: 255}
-	if own := p.GetHeaderPriority(); own != nil {
-		h = *own
+	// pkg/netio gives HEADERS Chromium's priority, as the library does for a profile that names none.
+	if own := p.GetHeaderPriority(); own != nil && !own.Exclusive {
+		return errors.New("sends HEADERS that aren't exclusive, which pkg/netio lacks")
 	}
-	fmt.Fprintf(out, "            headers: %s\n        }\n    }\n}\n", priority(h))
+	fmt.Fprint(out, "        }\n    }\n}\n")
 	return nil
-}
-
-func priority(p http2.PriorityParam) string {
-	return fmt.Sprintf("Priority { parent: %d, exclusive: %t, weight: %d }", p.StreamDep, p.Exclusive, p.Weight)
 }
 
 // plain turns any GREASE value into the placeholder.

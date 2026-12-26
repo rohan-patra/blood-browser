@@ -734,7 +734,7 @@ pub fn mixed_verdict(url: std.url.Url, req: net.Request) -> Mixed {
     if near_host(url.host) && (passive || near_host(client_host(top))) { .Pass } else { .Block }
 }
 
-priv fn https_address(u: std.url.Url) -> str {
+pub fn https_address(u: std.url.Url) -> str {
     let authority = if u.port is .Some(80) { u.host.clone() } else { url_authority(u.clone()) }
     let text = "https://$authority${url_target(u.clone())}"
     if u.fragment is .Some(f) { text.push("#"); text.push(f) }

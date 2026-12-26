@@ -148,7 +148,7 @@ priv fn csp_url(mut h: Host, name: str, url: str, node: base.NodeId, parser: boo
     if h.view.csp.is_empty() { return true }
     let u = std.url.parse(url) catch { std.Malformed { .. } => return true }
     // The policy is asked about the address that will be asked for.
-    if u.scheme == "http" && upgrades(h.view.csp) && !net.is_trustworthy(u) && (try std.url.parse("https:${url[5..]}")) is .Ok(next) { u = next.clone() }
+    if u.scheme == "http" && upgrades(h.view.csp) && !net.is_trustworthy(u) && (try std.url.parse(net.https_address(u.clone()))) is .Ok(next) { u = next.clone() }
     let own = origin_parts(if h.view.opaque_origin { fetch_origin(h.doc.url) } else { frame_origin(h, h.at) }) ?? OriginParts {}
     let nonce = if name is "script-src-elem" | "style-src-elem" { csp_nonce(h, node) } else { "" }
     // A policy that lists every hash of the element's `integrity` allows the file, which is checked when it comes.

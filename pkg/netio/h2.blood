@@ -60,10 +60,6 @@ priv struct H2Stream {
 /// A header block that isn't complete yet. `promised` is the stream of a push that it announces.
 priv struct H2Block { stream: u32, end: bool, bytes: std.bytes.Bytes, promised: u32 = 0 }
 
-/// The priority fields that go in front of each request's header block.
-@derive(Copy)
-priv struct H2Priority { depends: u32, weight: u8 }
-
 pub struct H2 {
     /// Our windows for the server, per stream and for the connection.
     priv stream_window: u32
@@ -82,8 +78,7 @@ pub struct H2 {
     /// Whether our settings leave the server free to push, and the last stream it promised.
     priv pushes: bool = false
     priv promised: u32 = 0
-    priv priority: Option<H2Priority> = .None
-    /// Only a profile's connection has one: it writes header blocks as that browser does.
+    /// Only a profile's connection has one: it writes header blocks and their priority as that browser does.
     priv encoder: Vec<HpackEncoder> = []
     priv streams: Vec<H2Stream> = []
     /// Part of a frame.
@@ -161,13 +156,9 @@ pub fn H2.open_as(p: profile.Http2, mut out: std.bytes.Bytes) -> H2 {
     }
     h2_frame(mut out, 4, 0, 0, s)
     if p.window_update > 0 { h2_number(mut out, 8, 0, p.window_update) }
-    // All at zero stands for no priority.
-    let h = p.headers
-    let priority: Option<H2Priority> = if h.parent == 0 && !h.exclusive && h.weight == 0 { .None }
-        else { .Some(H2Priority { depends: h.parent | (if h.exclusive { 0x8000_0000 } else { 0 }), weight: h.weight }) }
     let conn_window = H2_FIRST_WINDOW + p.window_update
     H2 {
-        stream_window, conn_window, credit: conn_window, list_max, pushes, priority
+        stream_window, conn_window, credit: conn_window, list_max, pushes
         encoder: [HpackEncoder.new()], held: std.bytes.Bytes.new(), decoder: HpackDecoder.new(table)
     }
 }
@@ -200,21 +191,19 @@ pub fn H2.request(mut h: H2, urgency: u8, fields: Vec<http.H2Field>, end: bool, 
         http.hpack_encode_stateless(fields, mut b)
     } else { h.encoder[0].encode(fields, mut b) }
     let weight = H2_WEIGHTS[std.num.min(urgency, 4).to_u64()]
-    let priority = h.priority
-    if priority is .Some(p) {
-        let parent = 0u32
-        let least = 255u8
-        for s in h.streams {
-            if s.weight >= weight && s.weight <= least { parent = s.id; least = s.weight }
-        }
-        priority = .Some(H2Priority { depends: parent | (p.depends & 0x8000_0000), weight })
+    // Exclusive, on stream 0 unless another is at least as urgent.
+    let ranked = !h.encoder.is_empty()
+    let depends = 0x8000_0000u32
+    let least = 255u8
+    for s in h.streams {
+        if s.weight >= weight && s.weight <= least { depends = s.id | 0x8000_0000; least = s.weight }
     }
     let at: u64 = 0
     while true {
         let lead = std.bytes.Bytes.new()
-        if at == 0 && priority is .Some(p) {
-            h2_put_u32(mut lead, p.depends)
-            lead.push_byte(p.weight)
+        if at == 0 && ranked {
+            h2_put_u32(mut lead, depends)
+            lead.push_byte(weight)
         }
         let n = std.num.min(H2_FRAME - lead.len(), b.len() - at)
         let last = at + n == b.len()
