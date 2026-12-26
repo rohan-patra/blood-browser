@@ -2,11 +2,12 @@
 /// Chrome 159 sends them.
 namespace web
 
-/// Hints the frame's `allow` names, and those whose list takes the frame's origin.
-@derive(Copy)
-priv struct FrameAllow {
-    declared: u64 = 0
-    matched: u64 = 0
+/// What a frame's `allow` said when the frame last navigated: it holds until the next time.
+pub struct FrameRules {
+    /// The hints it names.
+    priv declared: u64 = 0,
+    /// A set of those and an origin that gets them, `*` for any.
+    priv to: Vec<(u64, str)> = []
 }
 
 /// The set of the hints the policy feature `ch-…` rules over.
@@ -25,26 +26,23 @@ priv fn url_origin(url: str) -> str {
     "null"
 }
 
-/// The `allow` of the frame that holds document `doc`, for that document at `origin`.
-priv fn frame_allow(h: Host, doc: u32, origin: str) -> FrameAllow {
-    let out = FrameAllow {}
-    let parent = frame_view(h, doc).parent
-    let owner = frame_view(h, doc).owner
-    if parent == NO_SLOT || owner.is_none() { return out }
+/// Read the `allow` of the frame `owner` in document `parent`, for a navigation that starts now.
+priv fn frame_rules(h: Host, parent: u32, owner: base.NodeId) -> FrameRules {
+    let out = FrameRules {}
     let tree: view dom.Document = frame_tree(h, parent)
     let text = base.own(ha(tree, owner, "allow"))
     if text.is_empty() { return out }
     for member in text.split(";") {
         let feature = ""
-        let ok = false
         let listed = false
+        let origins: Vec<str> = []
         for word in member.split_whitespace() {
             if feature.is_empty() { feature = base.own(word); continue }
             listed = true
-            if word == "*" { ok = true }
-            else if word == "'self'" { ok = ok || origin == frame_origin(h, parent) }
-            else if word == "'src'" { ok = ok || origin == src_origin(h, parent, owner) }
-            else if word != "'none'" && url_origin(word) == origin { ok = true }
+            if word == "*" { origins.push("*") }
+            else if word == "'self'" { origins.push(frame_origin(h, parent)) }
+            else if word == "'src'" { origins.push(src_origin(h, parent, owner)) }
+            else if word != "'none'" { origins.push(url_origin(word)) }
         }
         let set = feature_hints(feature)
         // The first mention of a feature counts.
@@ -52,9 +50,19 @@ priv fn frame_allow(h: Host, doc: u32, origin: str) -> FrameAllow {
         if set == 0 { continue }
         out.declared |= set
         // With no list, only the address in `src` gets it.
-        if if listed { ok } else { origin == src_origin(h, parent, owner) } { out.matched |= set }
+        if !listed { origins.push(src_origin(h, parent, owner)) }
+        for origin in origins { out.to.push((set, origin.clone())) }
     }
     out
+}
+
+/// What the frame that holds document `doc` gives that document at `origin`: the hints its `allow`
+/// names, and those of them this origin gets.
+priv fn frame_allow(h: Host, doc: u32, origin: str) -> (u64, u64) {
+    let v: view View = frame_view(h, doc)
+    let matched = 0u64
+    for r in v.allow.to { if r.1 == "*" || r.1 == origin { matched |= r.0 } }
+    (v.allow.declared, matched)
 }
 
 /// The origin of the address in a frame's `src`; the embedder's for a blank one.
@@ -74,18 +82,18 @@ priv fn declared_hints(hints: net.Hints) -> u64 {
 
 /// Of the hints a parent allows `origin` (`allowed`), those its frame `doc` at that origin has.
 priv fn frame_inherits(h: Host, doc: u32, above: net.Hints, origin: str, allowed: u64) -> u64 {
-    let a = frame_allow(h, doc, origin)
+    let (declared, matched) = frame_allow(h, doc, origin)
     // A header that names a feature decides alone; otherwise the frame's own `allow` does.
-    let ruled = a.declared & ~declared_hints(above)
-    (allowed & ~ruled) | (a.matched & ruled)
+    let ruled = declared & ~declared_hints(above)
+    (allowed & ~ruled) | (matched & ruled)
 }
 
 /// For the navigation of the frame holding `doc` to `url`: `hints` are the embedder's.
 priv fn frame_navigation_hints(h: Host, doc: u32, mut hints: net.Hints, url: str) {
     let origin = url_origin(url)
-    let a = frame_allow(h, doc, origin)
-    if a.declared == 0 { return }
-    let header = hints.allowed(declared_hints(hints) & a.declared, origin)
-    hints.disabled |= a.declared & ~a.matched & ~header
-    if a.matched != 0 { hints.delegated.push((a.matched, move origin)) }
+    let (declared, matched) = frame_allow(h, doc, origin)
+    if declared == 0 { return }
+    let header = hints.allowed(declared_hints(hints) & declared, origin)
+    hints.disabled |= declared & ~matched & ~header
+    if matched != 0 { hints.delegated.push((matched, move origin)) }
 }

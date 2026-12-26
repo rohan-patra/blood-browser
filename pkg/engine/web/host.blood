@@ -148,6 +148,8 @@ pub const MAX_FRAMES: u32 = 256
 /// Everything about one document except the tree itself.
 pub struct View {
     pub phase: Phase = .Empty
+    /// The `allow` of the frame it is in, as of the navigation that brought it: frame_allow.blood.
+    pub allow: FrameRules = FrameRules {}
     /// The viewport of a phone: geom_phone.blood.
     pub phone: Option<Phone> = .None
     pub phone_dirty: bool = true
