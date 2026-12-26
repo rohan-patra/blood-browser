@@ -103,7 +103,8 @@ network identity: a change in one of them changes it for all.
   shown, so a page that embeds one instead of linking it shows nothing. Without
   a profile there is no viewer.
 - **Under automation:** `navigator.webdriver` is `false` under CDP, WebDriver
-  and BiDi. A window nobody sized is 1280x900 at 10,10 on a 1920x1080 screen
+  and BiDi, unless a client asks for it with
+  `Emulation.setAutomationOverride`. A window nobody sized is 1280x900 at 10,10 on a 1920x1080 screen
   (`eval`, `render` and the other commands give their page its 1280x813 inside),
   and a size a client names (`--window-size`, window bounds, a window rect) is
   the outer one, with Chrome's 87-pixel toolbar inside it unless it is

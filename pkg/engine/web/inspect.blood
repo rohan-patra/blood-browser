@@ -129,8 +129,8 @@ pub linear struct Tools {
     pub frame_names: Map<u32, str> = Map.new()
     /// A phone or tablet.
     pub mobile: bool = false
-    /// What `navigator.webdriver` and `hardwareConcurrency` say.
-    pub automated: bool = true
+    /// What a client said `navigator.webdriver` reads, and what `hardwareConcurrency` says.
+    pub automated: Option<bool> = .None
     pub cores: u64 = 8
     /// `document.cookie` is empty and keeps nothing.
     pub no_cookies: bool = false

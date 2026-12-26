@@ -210,8 +210,9 @@ priv fn switched(move io: net.Handle, site: str) -> Vec<str> needs { std.tasks.T
         out.push(value_of(mut p, "navigator.language"))
         told(mut c, mut p, "Emulation.setLocaleOverride", "{}")?
         out.push(value_of(mut p, "navigator.language"))
-        // The zone a client set stays through a change.
+        // A client that asks for `webdriver` gets it, with a profile too, and its zone stays through a change.
         told(mut c, mut p, "Emulation.setTimezoneOverride", "{\"timezoneId\":\"Europe/Paris\"}")?
+        told(mut c, mut p, "Emulation.setAutomationOverride", "{\"enabled\":true}")?
         take_profile(mut c, mut p, net.Identity { profile: "chrome" })
         let _ = p.set_content("<p>", "about:blank")
         out.push(value_of(mut p, "navigator.webdriver + ' ' + new Date(0).getTimezoneOffset()"))
@@ -226,7 +227,7 @@ test "a page that changes profile reads as one that started with it" {
         assert seen[0] == "false -540 1280 813 1280 900 10 1920 true complete"
         assert seen[1] == "true 0 800 600 800 600 0 800 false complete"
         assert seen[2] == "de-DE" && seen[3] == "fr-FR"
-        assert seen[4] == "false -60"
+        assert seen[4] == "true -60"
     }
 }
 
