@@ -1,5 +1,5 @@
 /// `Content-Encoding`: gzip as the bytes arrive, everything else when the body is complete.
-/// A stream a script reads gets the others as they arrive too: see `Decoding.incremental`.
+/// A stream a script reads gets Brotli and Zstandard as they arrive too: see `Decoding.incremental`.
 namespace net
 
 @derive(Copy, Eq, Show)
@@ -14,9 +14,6 @@ pub struct Decoding {
     pub codings: Vec<Coding>
     priv gzip: Vec<std.compress.gzip.Decoder>
     priv zstd: Vec<std.compress.zstd.Decoder> = []
-    /// `deflate` as it arrives: the first bytes, held until they show whether zlib wraps them.
-    priv unwrap: bool = false
-    priv head: Vec<u8> = []
     priv zstd_fed: bool = false
     /// Brotli as it arrives: how much is decoded and passed on, and what that has cost.
     priv flushes: bool = false
@@ -56,28 +53,14 @@ pub fn Decoding.streams(d: Decoding) -> bool { !d.gzip.is_empty() || !d.zstd.is_
 pub fn Decoding.incremental(mut d: Decoding, open_ended: bool) {
     if d.codings.len() != 1 { return }
     match d.codings[0] {
-        .Gzip => {}
-        .Deflate => {
-            d.gzip.push(std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: d.limit }))
-            d.unwrap = true
-        }
+        // No server picks `deflate` over gzip: it is left for the end.
+        .Gzip | .Deflate => {}
         .Zstd => d.zstd.push(std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: d.limit }))
         .Brotli => d.flushes = open_ended
     }
 }
 
 pub fn Decoding.feed(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails { DecodeError } {
-    if d.unwrap {
-        d.head.push_bytes(bytes)
-        if d.head.len() < 2 { return }
-        d.unwrap = false
-        let head = std.mem.take(mut d.head)
-        let zlib = head[0] & 0x0f == 8 && head[1] & 0x20 == 0 && (head[0].to_u32() * 256 + head[1].to_u32()) % 31 == 0
-        // The gzip decoder reads bare DEFLATE behind a header of its own kind.
-        d.feed(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff", mut out)?
-        d.feed(head[if zlib { 2u64 } else { 0u64 }..head.len()], mut out)?
-        return
-    }
     if !d.zstd.is_empty() {
         d.feed_zstd(bytes, mut out)?
         return
@@ -143,11 +126,6 @@ priv fn Decoding.try_flush(mut d: Decoding, mut out: Vec<u8>) fails { DecodeErro
 
 /// The body is complete (or `cut`, when what can be decoded is wanted anyway).
 pub fn Decoding.finish(mut d: Decoding, mut out: Vec<u8>) fails { DecodeError } {
-    // A `deflate` body of one byte: left to the whole-stream decoder, to refuse.
-    if d.unwrap {
-        d.gzip.clear()
-        d.held = std.mem.take(mut d.head)
-    }
     if !d.zstd.is_empty() {
         let z = d.zstd.pop() ?? return
         if !d.zstd_fed { return }

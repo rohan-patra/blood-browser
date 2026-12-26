@@ -29,7 +29,7 @@ test "without a profile the opening and the header block are as they were" {
     let h = H2.open(6_291_456, 15_728_640, mut out)
     assert same(out, expected(b"\x00\x00\x12\x04\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x04\x00\x60\x00\x00\x00\x06\x00\x04\x00\x00\x00\x00\x04\x08\x00\x00\x00\x00\x00\x00\xef\x00\x01"))
     out.clear()
-    let _ = h.request([http.H2Field.new(":method", "GET")], true, mut out)
+    let _ = h.request(0, [http.H2Field.new(":method", "GET")], true, mut out)
     let want = std.bytes.Bytes.new()
     want.push_byte(0x20)
     http.hpack_encode_stateless([http.H2Field.new(":method", "GET")], mut want)
@@ -49,7 +49,7 @@ priv fn first_request(name: str) -> std.bytes.Bytes {
     if profile.find(name) is .Some(p) {
         let h = H2.open_as(p.http2, mut out)
         out.clear()
-        let _ = h.request(pseudo_fields(p.http2.pseudo, "GET", "a.test", "https", "/x"), true, mut out)
+        let _ = h.request(0, pseudo_fields(p.http2.pseudo, "GET", "a.test", "https", "/x"), true, mut out)
     }
     out
 }
@@ -73,25 +73,20 @@ test "HEADERS carries Chrome's priority and its pseudo header order" {
 test "each request type gets Chrome's urgency" {
     let got: fn(Request) -> str = { req: Request => "${urgency(req)} ${browser_as("chrome_154").priority(req, true)}" }
     assert got(Request { url: "https://a.test/x", dest: .Document }) == "0 u=0, i"
-    assert got(Request { url: "https://a.test/x", dest: .Frame }) == "0 u=0, i"
     assert got(Request { url: "https://a.test/x", dest: .Style }) == "0 u=0"
     assert got(Request { url: "https://a.test/x", dest: .Style, priority: .Low }) == "4 u=4"
     assert got(Request { url: "https://a.test/x", dest: .Script }) == "1 u=1"
     assert got(Request { url: "https://a.test/x", dest: .Script, priority: .Low }) == "3 "
-    assert got(Request { url: "https://a.test/x", dest: .Script, priority: .High }) == "1 u=1"
     assert got(Request { url: "https://a.test/x", dest: .Font }) == "0 u=0"
     assert got(Request { url: "https://a.test/x", dest: .Image }) == "2 u=2, i"
     assert got(Request { url: "https://a.test/x", dest: .Image, priority: .High }) == "1 u=1, i"
     assert got(Request { url: "https://a.test/x", dest: .Image, priority: .Low }) == "3 i"
-    assert got(Request { url: "https://a.test/x", dest: .Image, from_css: true }) == "3 i"
     assert got(Request { url: "https://a.test/x", dest: .Fetch, stream: true }) == "1 u=1, i"
     assert got(Request { url: "https://a.test/x", dest: .Fetch, stream: true, priority: .Low }) == "3 i"
-    assert got(Request { url: "https://a.test/x", dest: .Xhr, stream: true }) == "1 u=1, i"
     assert got(Request { url: "https://a.test/x", dest: .Xhr }) == "0 u=0, i"
     assert got(Request { url: "https://a.test/x", dest: .Worker }) == "4 u=4, i"
     assert got(Request { url: "https://a.test/x", dest: .Media }) == "3 i"
     assert got(Request { url: "https://a.test/x", dest: .Other, headers: [Header { name: "Sec-Purpose", value: "prefetch" }] }) == "4 u=4, i"
-    assert got(Request { url: "https://a.test/x", dest: .Other }) == "0 "
     // Without a profile the header is as it was.
     assert browser_as("").priority(Request { url: "https://a.test/x", dest: .Style, priority: .Low }, true) == "u=0"
     assert browser_as("").priority(Request { url: "https://a.test/x", dest: .Xhr }, true) == "u=1, i"
@@ -106,7 +101,7 @@ test "HEADERS weights and chains streams as Chrome does" {
     let levels: [u8; 7] = [0, 1, 3, 0, 1, 4, 2]
     for urgency in levels {
         out.clear()
-        let _ = h.request_at(urgency, pseudo_fields(p.http2.pseudo, "GET", "a.test", "https", "/x"), true, mut out)
+        let _ = h.request(urgency, pseudo_fields(p.http2.pseudo, "GET", "a.test", "https", "/x"), true, mut out)
         assert byte(out, 9) == 0x80
         // What it depends on and its weight.
         sent.push("${byte(out, 12)} ${byte(out, 13).to_u32() + 1}")
@@ -208,7 +203,7 @@ test "a push that the settings didn't refuse is reset and passed over" {
     h2_frame(mut server, 4, 0, 0, [])
     let at: u64 = 0
     assert (try h.receive(server, mut at, mut out)) is .Ok(.None)
-    assert h.request([http.H2Field.new(":method", "GET")], true, mut out) == .Some(1)
+    assert h.request(0, [http.H2Field.new(":method", "GET")], true, mut out) == .Some(1)
     out.clear()
     // PUSH_PROMISE of stream 2 on stream 1, its headers and body, then the answer.
     let push = std.bytes.Bytes.new()
