@@ -102,7 +102,7 @@ priv fn wd_caps(mut d: Driver, caps: std.json.Value) -> bool fails { DriverError
                             d.profile = base.own(arg[val[0].len()+1..])
                             if !d.profile.starts_with("/") || d.profile.contains("\0") { fail invalid_arg("user-data-dir must be an absolute path") }
                         }
-                        "--lang" | "lang" => d.config.language = val[1].clone()
+                        "--lang" | "lang" => d.config.language = lang_list(val[1])
                         "--proxy-server" | "proxy-server" => d.config.proxy = val[1].clone()
                         "--proxy-bypass-list" | "proxy-bypass-list" => d.config.no_proxy = val[1].clone()
                         "--host-resolver-rules" | "host-resolver-rules" => d.config.host_rules = val[1].clone()

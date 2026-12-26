@@ -195,7 +195,7 @@ priv fn told(mut c: Cdp, mut p: web.Page, method: str, params: str) fails { CdpE
 }
 
 priv fn switched(move io: net.Handle, site: str) -> Vec<str> needs { std.tasks.Tasks } {
-    let (c, p) = window_of_test(move io, CdpPageConfig { tz: "Asia/Tokyo" })
+    let (c, p) = window_of_test(move io, CdpPageConfig { language: "fr-FR", tz: "Asia/Tokyo" })
     p.host.tools.on = true
     let out: Vec<str> = []
     try {
@@ -205,6 +205,11 @@ priv fn switched(move io: net.Handle, site: str) -> Vec<str> needs { std.tasks.T
             go_to(mut c, mut p, "$site/a")?
             out.push(value_of(mut p, PROFILE_READS))
         }
+        // Cleared, the locale is `--lang`'s again.
+        told(mut c, mut p, "Emulation.setLocaleOverride", "{\"locale\":\"de_DE\"}")?
+        out.push(value_of(mut p, "navigator.language"))
+        told(mut c, mut p, "Emulation.setLocaleOverride", "{}")?
+        out.push(value_of(mut p, "navigator.language"))
         // The zone a client set stays through a change.
         told(mut c, mut p, "Emulation.setTimezoneOverride", "{\"timezoneId\":\"Europe/Paris\"}")?
         take_profile(mut c, mut p, net.Identity { profile: "chrome" })
@@ -220,6 +225,13 @@ test "a page that changes profile reads as one that started with it" {
         let seen = driven_as("", "switched")?
         assert seen[0] == "false -540 1280 813 1280 900 10 1920 true complete"
         assert seen[1] == "true 0 800 600 800 600 0 800 false complete"
-        assert seen[2] == "false -60"
+        assert seen[2] == "de-DE" && seen[3] == "fr-FR"
+        assert seen[4] == "false -60"
+    }
+}
+
+test "--lang keeps the tags it names, as Chrome writes them" {
+    for (given, taken) in [("fr-FR", "fr-FR"), ("FR-fr", "fr-FR"), (" fr_FR ", "fr-FR"), (",,", ""), ("zz!!", ""), ("de-DE,zz!!,fr;q=0.5", "de-DE,fr;q=0.5")] {
+        assert cdp_config(["--lang=$given"], "")?.page.language == taken
     }
 }

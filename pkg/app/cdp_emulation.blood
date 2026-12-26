@@ -77,7 +77,10 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
             // An offset alone is for BiDi, which sends it here as `GMT+05:30`.
             if id.starts_with("+") || id.starts_with("-") || id.starts_with("UTC+") || id.starts_with("UTC-") || !set_timezone(mut c, mut p, id) { fail cdp_fail("Invalid timezone id") }
         }
-        "Emulation.setLocaleOverride" => set_locale(mut p, j_str(v, "locale"))
+        "Emulation.setLocaleOverride" => {
+            let id = j_str(v, "locale")
+            set_locale(mut p, if id == "" { c.config.language.clone() } else { id })
+        }
         "Emulation.setTouchEmulationEnabled" => {
             let enabled = j_bool(v, "enabled", false)
             if p.host.tools.touch != enabled {

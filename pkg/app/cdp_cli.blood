@@ -14,6 +14,18 @@ priv fn number_in(name: str, text: str, max: u64) -> u64 fails { ApiError } {
     n
 }
 
+/// `--lang` may be a list: tags are written in their usual case and what is no tag is dropped, as
+/// Chrome does with `--accept-lang`. With none left it is as if not given.
+priv fn lang_list(value: str) -> str {
+    let out: Vec<str> = []
+    for part in value.split(",") {
+        let cut = part.find(";") ?? part.len()
+        let tag = js.canonical_locale(part[..cut].trim().replace("_", "-"))
+        if tag != "" { out.push("$tag${part[cut..]}") }
+    }
+    std.text.join(out, ",")
+}
+
 /// Chrome's flags that mean something here. The many others it takes are accepted and ignored: launchers
 /// pass dozens.
 priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
@@ -74,7 +86,7 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
             }
             "--user-agent" => c.page.user_agent = value
             "--profile" => c.page.profile = profile_named(value)?
-            "--lang" => c.page.language = value
+            "--lang" => c.page.language = lang_list(value)
             "--proxy-server" => c.page.proxy = value
             "--proxy-bypass-list" => c.page.no_proxy = value
             "--host-resolver-rules" => c.page.host_rules = value
