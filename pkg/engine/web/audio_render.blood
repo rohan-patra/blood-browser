@@ -23,6 +23,10 @@ pub const AUDIO_STATE_BAD_SINK: u32 = 7
 priv const AUDIO_SLICE_NS: u64 = 20000000
 /// How often a realtime context with something to report renders.
 priv const AUDIO_PUMP_MS: u32 = 10
+/// A device renders on a thread of its own. Here the script waits, so catching up gets this long, and
+/// a context that needs more is then left to fall behind for a while.
+priv const AUDIO_CATCH_UP_NS: u64 = 20000000
+priv const AUDIO_SHED_NS: u64 = 100000000
 
 /// Every Web Audio task comes here. `f` holds what the task was made with.
 pub fn audio_job(mut rt: js.Runtime, id: u32, f: js.Value) fails { js.Throw } {
@@ -93,9 +97,18 @@ pub fn audio_catch_up(mut rt: js.Runtime, c: u32, in_task: bool) {
         let jump = target - most
         rt.host.slots.base_audio_context.at[c].graph[0].frame = jump - jump % webaudio.QUANTUM
     }
+    let began = now()
+    let shedding = began < rt.host.slots.base_audio_context.at[c].shed_ns
+    let stop = if shedding { began } else { began + AUDIO_CATCH_UP_NS }
+    if rt.deadline_ns != 0 { stop = std.num.min(stop, rt.deadline_ns) }
     while rt.host.slots.base_audio_context.at[c].graph[0].frame < target
         && rt.host.slots.base_audio_context.at[c].state == AUDIO_RUNNING {
         audio_quantum(mut rt, c)
+        if rt.host.slots.base_audio_context.at[c].graph[0].frame + webaudio.QUANTUM < target && now() >= stop {
+            // Drop what did not fit. The last quantum is still rendered, so what ends by now is noticed.
+            rt.host.slots.base_audio_context.at[c].graph[0].frame = target - webaudio.QUANTUM
+            if !shedding { rt.host.slots.base_audio_context.at[c].shed_ns = now() + AUDIO_SHED_NS }
+        }
     }
 }
 

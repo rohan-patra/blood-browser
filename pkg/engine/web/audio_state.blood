@@ -53,6 +53,8 @@ pub struct BaseAudioContext {
     // Realtime rendering.
     /// When the clock last started, and the frame it started at.
     pub start_ns: u64 = 0
+    /// Until when this realtime context renders next to nothing, having fallen behind.
+    pub shed_ns: u64 = 0
     pub start_frame: u64 = 0
     pub ran: bool = false
     pub pumping: bool = false

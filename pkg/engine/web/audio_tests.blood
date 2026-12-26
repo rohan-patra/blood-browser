@@ -58,3 +58,23 @@ run(1, 48000).then(v => out.push(v)).then(() => run(6, 768000)).then(v => out.pu
     }
     assert grown == 1 && kept == 1
 }
+
+test "a realtime graph too slow to keep up does not hold up the script that asks the time" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.html_api.ever_active = true
+    audio_load(mut p, "var out = '';
+const c = new AudioContext({sampleRate: 768000});
+c.suspend().then(() => {
+    const o = c.createOscillator(); let n = o;
+    for (let i = 0; i < 2000; i++) { const g = c.createGain(); n.connect(g); n = g; }
+    n.connect(c.destination); o.start();
+    return c.resume();
+}).then(() => {
+    const end = performance.now() + 500; while (performance.now() < end) {}
+    const a = performance.now(), t = c.currentTime, ms = performance.now() - a, u = c.currentTime;
+    out = [ms < 400, t >= 0.5, u >= t, Math.round(t * 768000) % 128, c.state].join(' ');
+}); 1")?
+    p.wait(.Function("out !== ''"), 20000)?
+    assert p.evaluate("out")? == "\"true true true 0 running\""
+}
