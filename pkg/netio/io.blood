@@ -467,6 +467,7 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             io.config.insecure = ignore
         }
         .SetHeaders(h) => { io.config.headers = move h }
+        .SetProfile { profile, user_agent } => io.set_profile(profile, user_agent)
         .Quit => { io.quit = true }
     }
 }

@@ -1,0 +1,112 @@
+namespace net
+
+priv fn identity_head(conn: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Net.recv_upto(conn, mut got, 4096)? == 0 { return "" }
+        let text = std.text.from_utf8_lossy(got)
+        if text.contains("\r\n\r\n") { return text.lower() }
+    }
+}
+
+priv fn identity_answer(conn: std.os.Fd, body: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.send(conn, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\n\r\n$body"))?
+}
+
+/// Says in each answer whether its request came on the connection of the one before.
+priv fn two_identities(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let first = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move first) }
+    let _ = identity_head(first)?
+    identity_answer(first, "first")?
+    if !identity_head(first)?.is_empty() {
+        identity_answer(first, "old connection")?
+        return
+    }
+    let second = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move second) }
+    let head = identity_head(second)?
+    identity_answer(second, if head.contains("user-agent: second/1") { "new agent" } else { "old agent" })?
+    let _ = identity_head(second)?
+    identity_answer(second, "kept")?
+}
+
+priv fn fetch_text(mut h: Handle, url: str) -> str {
+    let _ = h.start(Request { url: url.clone() })
+    for _ in 0..4 {
+        if h.next(3000000000) is .Some(.Done { bytes, .. }) { return std.text.from_utf8_lossy(bytes) }
+    }
+    "no answer"
+}
+
+test "a changed identity takes a new connection with the new user agent" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { two_identities(listener) catch { std.sys.IoError { .. } => () } }
+            seen = with_io(Config {}, { move h =>
+                let out: Vec<str> = [fetch_text(mut h, url)]
+                h.send(.SetProfile { profile: "firefox_148", user_agent: "Second/1" })
+                out.push(fetch_text(mut h, url))
+                // The same again changes nothing, so the connection stays.
+                h.send(.SetProfile { profile: "firefox_148", user_agent: "Second/1" })
+                out.push(fetch_text(mut h, url))
+                h.close()
+                out
+            })
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == ["first", "new agent", "kept"]
+    }
+}
+
+/// The page before and the page after come on connections of their own.
+priv fn two_pages(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let first = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move first) }
+    let _ = identity_head(first)?
+    identity_answer(first, "first")?
+    if !identity_head(first)?.is_empty() {
+        identity_answer(first, "old connection")?
+        return
+    }
+    let second = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move second) }
+    let _ = identity_head(second)?
+    identity_answer(second, "new connection")?
+}
+
+test "the next page of a session takes nothing over from another profile" {
+    let a = Config { profile: "chrome_154" }
+    assert reusable_policy(a, a)
+    assert !reusable_policy(a, Config { profile: "firefox_148" })
+    assert !reusable_policy(a, Config {})
+    assert !reusable_policy(a, Config { profile: "chrome_154", user_agent: "Own/1" })
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+        let seen: Vec<str> = []
+        let reused: Option<bool> = .None
+        scope {
+            let server = fork { two_pages(listener) catch { std.sys.IoError { .. } => () } }
+            seen = with_io(Config {}, { move h =>
+                let _ = next_page(mut h, Config { profile: "chrome_154" }, 0)
+                let out: Vec<str> = [fetch_text(mut h, url)]
+                h.send(.ParkPage(81))
+                reused = next_page(mut h, Config { profile: "firefox_148" }, 81)
+                out.push(fetch_text(mut h, url))
+                h.close()
+                out
+            })
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert reused == .Some(false)
+        assert seen == ["first", "new connection"]
+    }
+}

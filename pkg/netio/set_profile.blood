@@ -1,0 +1,23 @@
+/// A change of identity while the client runs.
+namespace net
+
+/// `user_agent` is only what the user set; "" leaves the profile's own.
+pub fn Io.set_profile(mut io: Io, profile: str, user_agent: str) needs { std.sys.Net, std.sys.Poll } {
+    if io.config.profile == profile && io.config.user_agent == user_agent { return }
+    io.config.profile = net.own(profile)
+    io.config.user_agent = net.own(user_agent)
+    // TLS: the client is rebuilt here
+    for i in 0..io.conns.len_linear() {
+        if !io.conns[i].live { continue }
+        // The server has seen the old identity on this connection, so no new request goes there.
+        // What runs on it already finishes, and it closes when it has been idle for long enough.
+        let g = io.conns[i].group
+        if g != NONE {
+            io.groups[g.to_u64()].conns.retain({ x => x != i.to_u32() })
+            io.touch(g)
+        }
+        if io.conns[i].job == NONE && io.conns[i].streams.is_empty() && io.conns[i].ws == NONE { io.conn_shut(i.to_u32(), false) }
+    }
+    // An answer the old identity got must not be served to the new one.
+    io.cache = Cache.new(io.config.cache_bytes, io.config.cache_dir)
+}
