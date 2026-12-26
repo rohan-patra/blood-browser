@@ -105,6 +105,9 @@ pub struct Cdp {
     override_size: bool = false
     override_screen: bool = false
     actual_screen: Option<base.Size> = .None
+    /// The display the window is on, and the zone a client set, for a change of profile.
+    display: base.Size = base.Size { w: 800.0, h: 600.0 }
+    zone: str = ""
     transparent: bool = false
     /// The request a form or link makes, while `navigate` starts it.
     form: Option<net.Request> = .None
@@ -336,7 +339,8 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageC
     if config.profile != "" { page.host.tools.outer_size = .Some(outer) }
     page.host.adopt_screen()
     set_locale(mut page, config.language)
-    start_zone(mut page, std.sys.Env.var("TZ") ?? "")
+    config.tz = std.sys.Env.var("TZ") ?? ""
+    start_zone(mut page, config.tz)
     page.prepare_navigation(window)
     page.lend_sheet(mut window)
     page.host.tools.connect(out.share(), .Some(web.Relay.new(sinks.sink(), move events)))

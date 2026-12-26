@@ -23,6 +23,22 @@ priv fn first_window(t: u32, page: CdpPageConfig, profile: str) -> ClientWindow 
     win
 }
 
+/// A window still sized and placed as its profile opens one goes with a change of profile.
+priv fn reprofiled(held: ClientWindow, named: bool, was: str, now: str) -> ClientWindow {
+    let win = held.clone()
+    let old = first_window(win.t, CdpPageConfig {}, was)
+    let new = first_window(win.t, CdpPageConfig {}, now)
+    if !named && win.width == old.width && win.height == old.height {
+        win.width = new.width
+        win.height = new.height
+    }
+    if win.x == old.x && win.y == old.y {
+        win.x = new.x
+        win.y = new.y
+    }
+    win
+}
+
 priv fn client_window(f: Front, d: u64, t: u32) -> ClientWindow {
     for win in f.drivers[d].windows { if win.t == t { return win.clone() } }
     first_window(t, f.drivers[d].config, f.targets[t].profile)

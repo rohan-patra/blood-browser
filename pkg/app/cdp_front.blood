@@ -153,6 +153,8 @@ priv struct CdpPageConfig {
     height: u32 = 600
     /// `--window-size` named the window; else a profile's page has its own.
     window_named: bool = false
+    /// What `TZ` named for the page's process.
+    tz: str = ""
     user_agent: str = ""
     /// The browser the pages look like, "" for our own. A `user_agent` wins over its name.
     profile: str = ""

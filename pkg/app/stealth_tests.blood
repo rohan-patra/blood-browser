@@ -113,8 +113,8 @@ priv fn entries(move io: net.Handle, site: str) -> Vec<str> needs { std.tasks.Ta
     out
 }
 
-/// `driven`, or with `steps` the walk of `entries`, against a server of its own.
-priv fn driven_as(profile: str, steps: bool = false) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+/// `driven`, or the walk of `entries` or `switched`, against a server of its own.
+priv fn driven_as(profile: str, walk: str = "") -> Vec<str> needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
     defer { std.sys.Net.close_quiet(move listener) }
     let port = std.sys.Net.local_port(listener)?
@@ -123,7 +123,7 @@ priv fn driven_as(profile: str, steps: bool = false) -> Vec<str> needs { std.sys
         let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
         seen = net.with_io(net.Config { profile: base.own(profile) }, { move io =>
             let site = "http://127.0.0.1:$port"
-            if steps { entries(move io, site) } else { driven(move io, profile, site) }
+            if walk == "entries" { entries(move io, site) } else if walk == "switched" { switched(move io, site) } else { driven(move io, profile, site) }
         })
         if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
             let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
@@ -179,11 +179,47 @@ test "a controlled window of a Chrome profile reads as Chrome's own" {
 
 test "the navigation entry says how the document came, and a blank one has one too" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let seen = driven_as("", true)?
+        let seen = driven_as("", "entries")?
         let want = ["1 about:blank navigate 0 0 false false false true", "1 a navigate 0 0 false false false true", "1 a navigate 0 0 false false false true",
             "1 a reload 1 0 false false false true", "1 b navigate 0 0 false false false true", "1 a back_forward 2 0 false false false true",
             "1 b navigate 0 0 false false false true", "1 a navigate 0 1 true true false true", "1 a reload 1 0 false false false true",
             "1 a navigate 0 0 false true false true", "1 about:blank navigate 0 0 false false false true", "1 slow navigate 0 0 false false true true"]
         assert seen == want
+    }
+}
+
+priv const PROFILE_READS: str = "[navigator.webdriver, new Date(0).getTimezoneOffset(), innerWidth, innerHeight, outerWidth, outerHeight, screenX, screen.width, matchMedia('(device-width:1920px)').matches, document.readyState].join(' ')"
+
+priv fn told(mut c: Cdp, mut p: web.Page, method: str, params: str) fails { CdpError } {
+    let _ = emulation_command(mut c, mut p, 0, method, std.json.Value.parse(params) ?? .Null)?
+}
+
+priv fn switched(move io: net.Handle, site: str) -> Vec<str> needs { std.tasks.Tasks } {
+    let (c, p) = window_of_test(move io, CdpPageConfig { tz: "Asia/Tokyo" })
+    p.host.tools.on = true
+    let out: Vec<str> = []
+    try {
+        // Each navigation arrives, though the page reads `TZ`'s zone file while its response comes in.
+        for name in ["chrome", ""] {
+            switch_to(mut c, name)?
+            go_to(mut c, mut p, "$site/a")?
+            out.push(value_of(mut p, PROFILE_READS))
+        }
+        // The zone a client set stays through a change.
+        told(mut c, mut p, "Emulation.setTimezoneOverride", "{\"timezoneId\":\"Europe/Paris\"}")?
+        take_profile(mut c, mut p, net.Identity { profile: "chrome" })
+        let _ = p.set_content("<p>", "about:blank")
+        out.push(value_of(mut p, "navigator.webdriver + ' ' + new Date(0).getTimezoneOffset()"))
+    } catch { CdpError { message, .. } => out.push(base.own(message)) }
+    p.close()
+    out
+}
+
+test "a page that changes profile reads as one that started with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let seen = driven_as("", "switched")?
+        assert seen[0] == "false -540 1280 813 1280 900 10 1920 true complete"
+        assert seen[1] == "true 0 800 600 800 600 0 800 false complete"
+        assert seen[2] == "false -60"
     }
 }

@@ -234,7 +234,10 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
         "profile" => {
             let name = j_str(v, "name")
             // Only this window's: the others of its process keep theirs.
+            let win = reprofiled(f.targets[t].desktop_window.clone(), f.cfg.page.window_named, f.targets[t].profile, name)
+            f.targets[t].desktop_window = move win
             f.targets[t].profile = name.clone()
+            sync_window(mut f, t.to_u32())
             show_profile(mut f, ctx, name)
         }
         "cookies" => {

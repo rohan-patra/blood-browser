@@ -144,7 +144,8 @@ priv fn init_tab(mut f:Front,t:u32,home:str,win:ClientWindow,separate:bool,backg
     desk.t = f.tab_serial
     if !separate {
         for i in 0..f.targets.len() {
-            if i==t || !f.targets[i].live || !f.targets[i].active_tab || f.targets[i].ctx!=f.targets[t].ctx || f.targets[i].desktop_window.t==0 { continue }
+            // A window shows one profile: its size and screen are that profile's.
+            if i==t || !f.targets[i].live || !f.targets[i].active_tab || f.targets[i].ctx!=f.targets[t].ctx || f.targets[i].desktop_window.t==0 || f.targets[i].profile!=f.targets[t].profile { continue }
             desk = f.targets[i].desktop_window.clone()
             break
         }
@@ -228,8 +229,8 @@ priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
     p.host.tools.window_y = .Some(j_num(w,"top",0.0).to_i32())
     // A desktop Chrome's own screen and window (desktop.blood) hold until a client names others.
     let own = p.host.tools.browser
-    c.actual_screen = if own && !j_bool(v,"added",false) { .None }
-        else { .Some(base.Size { w:j_num(v,"screenWidth",800.0).to_f32(), h:j_num(v,"screenHeight",600.0).to_f32() }) }
+    c.display = base.Size { w:j_num(v,"screenWidth",800.0).to_f32(), h:j_num(v,"screenHeight",600.0).to_f32() }
+    c.actual_screen = if own && !j_bool(v,"added",false) { .None } else { .Some(c.display) }
     if !c.override_screen { let screen = c.actual_screen.clone(); set_desktop(mut c, mut p, screen) }
     let window = base.Size { w:j_num(w,"width",800.0).to_f32(), h:j_num(w,"height",600.0).to_f32() }
     let view = web.viewport_in(window,own,j_str(w,"windowState"))

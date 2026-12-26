@@ -36,7 +36,8 @@ string; `null` is the same as leaving it out, and anything else is an error.
   the new document is already made as the new profile. A navigation that keeps
   the old document (204, a download, a failure) keeps its profile, and the
   change waits. It applies to that page, and its history is dropped. Popups get
-  their opener's profile.
+  their opener's profile. The page then has the window and time zone of one that
+  started with that profile, apart from what a client sized or set.
 - An MCP or agent tool call can set the profile only while the browser has no
   tab, usually on the first call. One browser doesn't mix identities that a
   site could link.

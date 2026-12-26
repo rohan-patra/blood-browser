@@ -58,8 +58,12 @@ pub fn screen_holding(window: base.Size) -> base.Size {
 /// Make `device-width` in style sheets speak of the screen scripts see.
 pub fn Host.adopt_screen(mut h: Host) {
     h.adopt_features()
-    if !desktop_chrome(h) { return }
-    h.o.screen = screen_of(h)
+    // A mobile's is what its emulation said. Without a profile it is what a client named, else the
+    // viewport, which 0x0 says: a page that had one may still hold its screen.
+    if h.tools.browser && h.tools.mobile { return }
+    let screen = if h.tools.browser { screen_of(h) } else { h.tools.desktop ?? base.Size { w: 0.0, h: 0.0 } }
+    if !h.tools.browser && screen == h.o.screen { return }
+    h.o.screen = screen
     h.view.css.media = media_of(h.o, h.view.size)
 }
 
