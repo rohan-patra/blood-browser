@@ -59,11 +59,9 @@ priv fn gl_enable(mut rt: js.Runtime, r: Ref, name: str) {
     }
     else if call != "" { let _ = gl_run(mut rt,r,call,webgl.Args { text:name.clone() }) }
 }
-/// The data of a compressed upload: a view, of which an offset and a length in bytes may name a part, or in WebGL 2
-/// a size and an offset into the unpack buffer. False when the part is outside the view.
-/// The IDL counts in elements of the view, but Chrome 159 counts both in bytes whatever the view, and takes them
-/// modulo 2^32. So does this.
-priv fn gl_block_data(mut rt: js.Runtime, a: js.Args, name: str, two: bool, mut args: webgl.Args) -> bool fails { js.Throw } {
+/// The data of a compressed upload is a view, or in WebGL 2 a size and an offset into the unpack buffer. The IDL
+/// counts a view's offset and length in its elements, but Chrome 159 counts both in bytes, modulo 2^32.
+priv fn gl_block_data(mut rt: js.Runtime, a: js.Args, name: str, two: bool, mut args: webgl.Args) fails { js.Throw } {
     let sub = name.starts_with("compressedTexSub")
     let three = name.ends_with("3D")
     let at: u32 = if !sub { if three { 7 } else { 6 } } else if three { 9 } else { 7 }
@@ -71,14 +69,7 @@ priv fn gl_block_data(mut rt: js.Runtime, a: js.Args, name: str, two: bool, mut 
     if !v.is_object() || js.platform_span(rt,v) is .None {
         if !two || v.is_object() || v.is_nullish() { fail rt.type_error("Failed to execute '$name': parameter ${at+1} is not of type 'ArrayBufferView'.") }
         args.storage = true
-        return true
     }
-    let n = args.bytes.len()
-    let from = args.u[at+1].to_u64()
-    let len = args.u[at+2].to_u64()
-    if from > n || len > n-from { return false }
-    if from != 0 || len != 0 { args.bytes = args.bytes.slice(from,if len == 0 { n } else { from+len }) }
-    true
 }
 /// The method an extension's one is a name for.
 priv fn gl_method(name: str) -> u32 {
