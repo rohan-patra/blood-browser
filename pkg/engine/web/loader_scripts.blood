@@ -287,10 +287,10 @@ priv fn script_tasks(mut p: Page) -> bool {
             if p.host.view.scripts.next == p.host.view.scripts.deferred.len() {
                 p.host.view.scripts.dom_ready = true
                 p.host.view.ready_at = now()
-                p.host.platform.realm.timing.content_start = elapsed_ms(p.host)
+                p.host.platform.realm.timing.content_start = milestone(p.host, p.host.platform.realm.timing.content_start)
                 fire(mut p, "DOMContentLoaded", root)
                 if p.host.view.scripts.opens != opens { changed = true; continue }
-                p.host.platform.realm.timing.content_end = elapsed_ms(p.host)
+                p.host.platform.realm.timing.content_end = milestone(p.host, p.host.platform.realm.timing.content_end)
                 maybe_complete(mut p.host)
                 changed = true
             }
@@ -307,11 +307,11 @@ priv fn script_tasks(mut p: Page) -> bool {
             p.host.view.scripts.loaded = true
             let root = p.host.doc.root
             fire(mut p, "readystatechange", root)
-            p.host.platform.realm.timing.load_start = elapsed_ms(p.host)
+            p.host.platform.realm.timing.load_start = milestone(p.host, p.host.platform.realm.timing.load_start)
             fire(mut p, "load", base.NO_NODE)
             if p.host.view.scripts.opens == opens {
                 p.host.view.load_over = true
-                p.host.platform.realm.timing.load_end = elapsed_ms(p.host)
+                p.host.platform.realm.timing.load_end = milestone(p.host, p.host.platform.realm.timing.load_end)
                 if p.host.platform.realm.timing.largest_wanted { p.host.request_frame(0.0) }
                 if p.host.o.timings && p.host.at == 0 { p.host.scheduler.load_stamp = now() }
             }

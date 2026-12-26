@@ -44,9 +44,9 @@ pub fn Host.cancel_control_navigation(mut h:Host,id:u64) {
     let _ = h.services.fetches.remove(id)
 }
 
-pub fn Host.commit_control_navigation(mut h:Host,id:u64,since:u64 = 0) {
+pub fn Host.commit_control_navigation(mut h:Host,id:u64,since:u64 = 0,hop:u64 = 0,hops:u16 = 0) {
     h.view.client = id
-    h.time_navigation(id, since)
+    h.time_navigation(id, since, hop, hops)
     let reg = scope_match(h,h.doc.url,true,h.tools.profile)
     if reg != NO_SLOT && !h.view.opaque_origin && h.o.scripts { h.services.control.insert(h.at,reg) }
 }

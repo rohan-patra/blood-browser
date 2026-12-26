@@ -103,6 +103,7 @@ priv fn put_journal(mut h: Host, doc: u32, move j: Journal) {
 /// The document `doc` of a frame that has just been made, or of a new window.
 priv fn journal_begin(mut h: Host, doc: u32, url: str, text: Option<str>) {
     let context = context_of(h, doc)
+    let _ = h.came.remove(context)
     let j = take_journal(mut h, doc)
     j.first.retain { x => x.context != context }
     j.first.push(Showing { context, url: base.own(url), doc, text: text.clone() })

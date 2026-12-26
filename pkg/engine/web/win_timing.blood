@@ -11,7 +11,9 @@ priv struct ResourceClock {
     protocol: str = ""
     server: str = ""
     status: u16 = 0
-    redirected: bool = false
+    redirects: u16 = 0
+    redirect_start: f64 = 0.0
+    how: NavigationTimingType = .Navigate
     opaque: bool = true
     bytes: u64 = 0
     encoded: Option<u64> = .None
@@ -60,17 +62,31 @@ priv fn timing_request(h: Host, req: net.Request) -> ResourceClock {
     }
     ResourceClock { initiator: kind, url: strip_fragment(req.url), start: elapsed_ms(h) }
 }
+/// Why the current document was loaded, for its navigation entry.
+priv fn navigation_type(h: Host) -> NavigationTimingType {
+    let how: Arrival = if h.came.get_view(context_of(h, h.at)) is .Some(c) { c.how } else { .Push }
+    match how { .Reload => .Reload, .Traverse => .BackForward, _ => .Navigate }
+}
+/// Each load milestone is set once: `document.write` goes through them again.
+priv fn milestone(h: Host, old: f64) -> f64 { if old != 0.0 { old } else { elapsed_ms(h) } }
 priv fn timing_start(mut h: Host, id: u64, move clock: ResourceClock) {
     if clock.initiator.is_empty() { return }
-    if clock.initiator == "navigation" { h.platform.realm.timing.nav = clock.clone() }
+    if clock.initiator == "navigation" { clock.how = navigation_type(h); h.platform.realm.timing.nav = clock.clone() }
     h.platform.realm.timing.loading.insert(id, move clock)
 }
 /// A control navigation isn't a request of the loader: its clock starts with the new document, whose time
 /// origin then moves back to `since`, when the page was asked for, so the wait for the answer counts.
-pub fn Host.time_navigation(mut h: Host, id: u64, since: u64 = 0) {
+/// `hop` is when the last request after `hops` redirects went out; 0 redirects if one left the origin.
+/// A frame keeps the page's time origin, so it fetches from `since`.
+pub fn Host.time_navigation(mut h: Host, id: u64, since: u64 = 0, hop: u64 = 0, hops: u16 = 0) {
     if !h.platform.realm.timing.nav.url.is_empty() { return }
     let clock = timing_request(h, net.Request { url: h.doc.url.clone(), dest: .Document })
-    if since != 0 { h.scheduler.epoch = since }
+    if since != 0 && h.view.parent != NO_SLOT { clock.start = since.saturating_sub(performance_epoch(h)).to_f64() / 1000000.0 }
+    else if since != 0 { h.scheduler.epoch = since }
+    if hop != 0 {
+        if hops != 0 { clock.redirects = hops; clock.redirect_start = clock.start }
+        clock.start += (hop - since).to_f64() / 1000000.0
+    }
     timing_start(mut h, id, move clock)
 }
 priv fn timing_event(mut h: Host, id: u64, doc: u32, event: net.Event) {
@@ -93,7 +109,7 @@ priv fn timing_event(mut h: Host, id: u64, doc: u32, event: net.Event) {
             }
             clock.protocol = head.protocol.clone()
             clock.status = head.status
-            clock.redirected = head.redirected
+            if head.redirected { clock.redirects = 1 }
             // A cross-origin resource needs an explicit Timing-Allow-Origin.
             // Never expose headers to an opaque document or from an opaque response.
             if !h.view.opaque_origin {
@@ -129,6 +145,10 @@ priv fn sync_timing(mut rt: js.Runtime) {
     }
     paint_entries(mut rt)
     long_entries(mut rt)
+    // A blank or srcdoc document has an entry too, with nothing from a network.
+    if rt.host.platform.realm.timing.nav.url.is_empty() && rt.host.platform.realm.worker_cls == 0 && rt.host.doc.url.starts_with("about:") {
+        rt.host.platform.realm.timing.nav = ResourceClock { url: rt.host.doc.url.clone(), initiator: "navigation", how: navigation_type(rt.host), finish: rt.host.platform.realm.timing.interactive }
+    }
     let nav = rt.host.platform.realm.timing.nav_handle
     if !rt.host.platform.realm.timing.nav.url.is_empty() {
         let clock = rt.host.platform.realm.timing.nav.clone()
@@ -180,8 +200,11 @@ pub fn PerformanceResourceTiming_request_start(rt: js.Runtime, this: Handle) -> 
 // No service worker, redirect-hop timestamps or TLS handshake timing
 // are available to the page loader. Unavailable timestamps are zero.
 pub fn PerformanceResourceTiming_worker_start() -> f64 { 0.0 }
-pub fn PerformanceResourceTiming_redirect_start() -> f64 { 0.0 }
-pub fn PerformanceResourceTiming_redirect_end() -> f64 { 0.0 }
+pub fn PerformanceResourceTiming_redirect_start(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.performance_entry.at[this.ix].clock.redirect_start }
+pub fn PerformanceResourceTiming_redirect_end(rt: js.Runtime, this: Handle) -> f64 {
+    let c: view ResourceClock = rt.host.slots.performance_entry.at[this.ix].clock
+    if c.redirect_start == 0.0 { 0.0 } else { c.start }
+}
 pub fn PerformanceResourceTiming_encoded_body_size(rt: js.Runtime, this: Handle) -> u64 {
     let c: view ResourceClock = rt.host.slots.performance_entry.at[this.ix].clock
     if c.opaque || c.bytes == 0 { return 0 }
@@ -202,7 +225,7 @@ pub fn PerformanceResourceTiming_response_start(rt: js.Runtime, this: Handle) ->
 pub fn PerformanceResourceTiming_response_end(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.performance_entry.at[this.ix].clock.finish }
 pub fn PerformanceResourceTiming_response_status(rt: js.Runtime, this: Handle) -> u16 { rt.host.slots.performance_entry.at[this.ix].clock.status }
 pub fn PerformanceResourceTiming_decoded_body_size(rt: js.Runtime, this: Handle) -> u64 { rt.host.slots.performance_entry.at[this.ix].clock.bytes }
-pub fn PerformanceNavigationTiming_type() -> NavigationTimingType { .Navigate }
+pub fn PerformanceNavigationTiming_type(rt: js.Runtime) -> NavigationTimingType { rt.host.platform.realm.timing.nav.how }
 pub fn PerformanceNavigationTiming_dom_interactive(rt: js.Runtime) -> f64 { rt.host.platform.realm.timing.interactive }
 pub fn PerformanceNavigationTiming_dom_complete(rt: js.Runtime) -> f64 { rt.host.platform.realm.timing.complete }
 pub fn PerformanceNavigationTiming_dom_content_loaded_event_start(rt: js.Runtime) -> f64 { rt.host.platform.realm.timing.content_start }
@@ -210,7 +233,9 @@ pub fn PerformanceNavigationTiming_dom_content_loaded_event_end(rt: js.Runtime) 
 pub fn PerformanceNavigationTiming_load_event_start(rt: js.Runtime) -> f64 { rt.host.platform.realm.timing.load_start }
 pub fn PerformanceNavigationTiming_load_event_end(rt: js.Runtime) -> f64 { rt.host.platform.realm.timing.load_end }
 pub fn Performance_navigation(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_PERFORMANCE_NAVIGATION) }
-pub fn PerformanceNavigation_type() -> u16 { 0 }
+pub fn PerformanceNavigation_type(rt: js.Runtime) -> u16 {
+    match rt.host.platform.realm.timing.nav.how { .Navigate => 0, .Reload => 1, .BackForward => 2 }
+}
 pub fn Performance_timing(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_PERFORMANCE_TIMING) }
 pub fn PerformanceTiming_navigation_start(rt: js.Runtime) -> u64 { Performance_time_origin(rt).to_u64() }
 priv fn epoch_time(rt: js.Runtime, t: f64) -> u64 {
@@ -221,16 +246,12 @@ pub fn PerformanceTiming_dom_complete(rt: js.Runtime) -> u64 { epoch_time(rt, rt
 pub fn PerformanceTiming_response_start(rt: js.Runtime) -> u64 { epoch_time(rt, rt.host.platform.realm.timing.nav.response) }
 pub fn PerformanceTiming_response_end(rt: js.Runtime) -> u64 { epoch_time(rt, rt.host.platform.realm.timing.nav.finish) }
 
-/// The I/O protocol only reports whether a redirect occurred, not the
-/// complete chain. Suppress unreported network sub-phases rather than
-/// manufacturing precise DNS or TLS timestamps.
-pub fn PerformanceNavigation_redirect_count(rt: js.Runtime) -> u16 {
-    if rt.host.platform.realm.timing.nav.redirected { 1 } else { 0 }
-}
+/// Where the loader followed the redirects, the I/O protocol only says that there were some.
+pub fn PerformanceNavigation_redirect_count(rt: js.Runtime) -> u16 { rt.host.platform.realm.timing.nav.redirects }
 pub fn PerformanceNavigationTiming_redirect_count(rt: js.Runtime) -> u16 { PerformanceNavigation_redirect_count(rt) }
 pub fn PerformanceNavigation_to_json(mut rt: js.Runtime) -> js.Value {
     let o = rt.new_object()
-    win_put(mut rt, o, "type", js.Value.int(0))
+    win_put(mut rt, o, "type", js.Value.int(PerformanceNavigation_type(rt).to_i32()))
     win_put(mut rt, o, "redirectCount", js.Value.uint(PerformanceNavigation_redirect_count(rt).to_u64()))
     o
 }
@@ -239,8 +260,10 @@ pub fn PerformanceTiming_dom_loading(rt: js.Runtime) -> u64 { PerformanceTiming_
 pub fn PerformanceTiming_load_event_start(rt: js.Runtime) -> u64 { epoch_time(rt,rt.host.platform.realm.timing.load_start) }
 pub fn PerformanceTiming_unload_event_start(rt: js.Runtime) -> u64 { 0 }
 pub fn PerformanceTiming_unload_event_end(rt: js.Runtime) -> u64 { 0 }
-pub fn PerformanceTiming_redirect_start(rt: js.Runtime) -> u64 { 0 }
-pub fn PerformanceTiming_redirect_end(rt: js.Runtime) -> u64 { 0 }
+pub fn PerformanceTiming_redirect_start(rt: js.Runtime) -> u64 { epoch_time(rt, rt.host.platform.realm.timing.nav.redirect_start) }
+pub fn PerformanceTiming_redirect_end(rt: js.Runtime) -> u64 {
+    if rt.host.platform.realm.timing.nav.redirect_start == 0.0 { 0 } else { PerformanceTiming_fetch_start(rt) }
+}
 pub fn PerformanceTiming_domain_lookup_start(rt: js.Runtime) -> u64 { 0 }
 pub fn PerformanceTiming_domain_lookup_end(rt: js.Runtime) -> u64 { 0 }
 pub fn PerformanceTiming_connect_start(rt: js.Runtime) -> u64 { 0 }

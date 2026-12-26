@@ -49,6 +49,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         let id = p.host.start_control_navigation(move req)
         c.frames[frame].pending_request = id.raw
         c.frames[frame].pending_loader = loader.clone()
+        c.frames[frame].pending_at = std.perf.now_ns()
         return .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$loader\"}")
     }
     // Clients hear that it starts before the page may object to leaving.
@@ -201,7 +202,8 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
                 redirect_upload(mut req, previous.req, head.status)
             }
             let id = p.host.start_control_navigation(move req)
-            c.nav = .Some(Nav { req: id.raw, at: nav.at, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, who: nav.who.clone() })
+            let crossed = nav.crossed || !web.same_origin_url(nav.url, to)
+            c.nav = .Some(Nav { req: id.raw, at: nav.at, hop: std.perf.now_ns(), crossed, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, who: nav.who.clone() })
             return
         }
         nav_failed(mut c, mut p, "net::ERR_TOO_MANY_REDIRECTS")
@@ -235,7 +237,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     p.host.view.phase = .Requested
     p.host.view.referrer = nav.referrer.clone()
     p.host.doc.url = nav.url.clone()
-    p.host.commit_control_navigation(nav.req, nav.at)
+    p.host.commit_control_navigation(nav.req, nav.at, nav.hop, if nav.crossed { 0 } else { nav.hops.to_u16() })
     p.host.loads.insert(nav.req, web.Pending { doc: p.top, what: .Document })
     p.host.active += 1
     let waiting = backlog.any({ e => match e { .Head { id, .. } => id.raw == nav.req, _ => false } })
@@ -286,6 +288,9 @@ priv struct Nav {
     session: u32
     cmd: i64
     hops: u32 = 0
+    /// When the request after the last redirect went out, and whether a redirect left the origin.
+    hop: u64 = 0
+    crossed: bool = false
     /// The identity it is asked with, when that is about to change.
     who: Option<net.Identity> = .None
 }
@@ -562,7 +567,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
             c.frames[frame].loader = loader
             c.frames[frame].seen = Steps {}
             c.frames[frame].opens = 0
-            c.frames[frame].doc = p.commit_frame(c.frames[frame].doc, id, from, head.clone())
+            c.frames[frame].doc = p.commit_frame(c.frames[frame].doc, id, from, head.clone(), c.frames[frame].pending_at)
             p.host.enter(c.frames[frame].doc)
             p.host.commit_control_navigation(id.raw)
             p.host.enter(p.top)

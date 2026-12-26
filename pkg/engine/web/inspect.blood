@@ -289,7 +289,7 @@ pub fn Page.take_refresh(mut p: Page, doc: u32) -> Option<(f64, str)> {
 
 /// A child-frame navigation has committed. Keep the existing request id:
 /// an attachment or failed request must not destroy the previous document.
-pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, move head: net.Head) -> u32 {
+pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, move head: net.Head, since: u64) -> u32 {
     if doc == 0 || doc >= p.host.documents() { return doc }
     let back = p.host.at
     let gone: Vec<u64> = []
@@ -309,7 +309,7 @@ pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, mo
     p.host.loads.insert(id.raw, Pending { doc: made, what: .Document })
     p.host.active += 1
     head.wire = .None
-    p.host.time_navigation(id.raw)
+    p.host.time_navigation(id.raw, since)
     p.host.on_event(.Head { id, head: move head })
     p.host.enter(back)
     made

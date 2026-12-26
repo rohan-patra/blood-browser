@@ -396,7 +396,7 @@ priv fn load_ended(mut h: Host) {
 /// The tree is whole: `DOMContentLoaded` time.
 priv fn document_parsed(mut h: Host) {
     h.view.phase = .Interactive
-    h.platform.realm.timing.interactive = elapsed_ms(h)
+    h.platform.realm.timing.interactive = milestone(h, h.platform.realm.timing.interactive)
     h.view.scripts.dom_ready = !h.o.scripts
     maybe_complete(mut h)
 }

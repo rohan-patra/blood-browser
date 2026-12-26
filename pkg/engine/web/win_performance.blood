@@ -39,7 +39,7 @@ pub fn PerformanceEntry_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
         win_text(mut rt, o, "initiatorType", PerformanceResourceTiming_initiator_type(rt, this))
         win_text(mut rt, o, "nextHopProtocol", PerformanceResourceTiming_next_hop_protocol(rt, this))
         let times: Vec<(str, f64)> = [
-            ("workerStart", 0.0), ("redirectStart", 0.0), ("redirectEnd", 0.0), ("fetchStart", PerformanceResourceTiming_fetch_start(rt, this))
+            ("workerStart", 0.0), ("redirectStart", PerformanceResourceTiming_redirect_start(rt, this)), ("redirectEnd", PerformanceResourceTiming_redirect_end(rt, this)), ("fetchStart", PerformanceResourceTiming_fetch_start(rt, this))
             ("domainLookupStart", resource_start(rt, this)), ("domainLookupEnd", resource_start(rt, this)), ("connectStart", resource_start(rt, this)), ("connectEnd", resource_start(rt, this))
             ("secureConnectionStart", PerformanceResourceTiming_secure_connection_start(rt, this)), ("requestStart", resource_start(rt, this))
             ("firstInterimResponseStart", 0.0), ("finalResponseHeadersStart", PerformanceResourceTiming_final_response_headers_start(rt, this))
@@ -56,7 +56,7 @@ pub fn PerformanceEntry_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
         win_put(mut rt,o,"unloadEventStart",js.Value.num(PerformanceNavigationTiming_unload_event_start()))
         win_put(mut rt,o,"unloadEventEnd",js.Value.num(PerformanceNavigationTiming_unload_event_end()))
         win_put(mut rt,o,"redirectCount",js.Value.uint(PerformanceNavigationTiming_redirect_count(rt).to_u64()))
-        win_text(mut rt, o, "type", "navigate")
+        win_text(mut rt, o, "type", base.own(PerformanceNavigationTiming_type(rt).text()))
         win_put(mut rt, o, "domInteractive", js.Value.num(PerformanceNavigationTiming_dom_interactive(rt)))
         win_put(mut rt, o, "domContentLoadedEventStart", js.Value.num(PerformanceNavigationTiming_dom_content_loaded_event_start(rt)))
         win_put(mut rt, o, "domContentLoadedEventEnd", js.Value.num(PerformanceNavigationTiming_dom_content_loaded_event_end(rt)))
