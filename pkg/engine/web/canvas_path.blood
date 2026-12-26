@@ -191,6 +191,15 @@ priv fn cv_unit(angle: f32) -> (f32, f32) {
     (if c.abs() <= 1.0 / 4096.0 { 0.0 } else { c }, if s.abs() <= 1.0 / 4096.0 { 0.0 } else { s })
 }
 
+/// Whether Skia draws no curve between the ends of an arc, whatever its radius: they are all but the same
+/// point of the unit circle, the second the way round the sweep goes (`SkConic::BuildUnitArc`).
+priv fn cv_flat(from: f32, sweep: f32) -> bool {
+    let (a, b) = cv_unit(from)
+    let (c, d) = cv_unit(from + sweep)
+    let cross = a * d - b * c
+    a * c + b * d > 0.0 && cross.abs() <= 1.0 / 4096.0 && (if sweep > 0.0 { cross >= 0.0 } else { cross <= 0.0 })
+}
+
 /// Where an arc starts and how far it goes. Blink's `CanonicalizeAngle` and `AdjustEndAngle`, in f32 as
 /// there: the rounding decides what a whole number of turns or more draws.
 priv fn cv_sweep(start: f32, end: f32, ccw: bool) -> (f32, f32) {
@@ -219,9 +228,9 @@ priv fn cv_ellipse(mut rt: js.Runtime, this: Ref, x: f64, y: f64, rx: f64, ry: f
     if rx < 0.0 || ry < 0.0 { fail dom_error(mut rt, "IndexSizeError", if rx < 0.0 && ry == rx { "The radius provided ($rx) is negative." } else if rx < 0.0 { "The major-axis radius provided ($rx) is negative." } else { "The minor-axis radius provided ($ry) is negative." }) }
     let (from, sweep) = cv_sweep(start.to_f32(), end.to_f32(), ccw)
     // `arc()`, unlike `ellipse()`, takes angles that are equal as floats for an empty arc, whatever the sum
-    // above rounds to. Nor does Skia draw a curve between two angles it can't tell apart, whatever the
-    // radius: a stroke would make a miter spike of it.
-    if circle && start.to_f32() == end.to_f32() || sweep.abs() < 1.0 / 1024.0 && cv_unit(from) == cv_unit(from + sweep) { sweep = 0.0 }
+    // above rounds to. A curve Skia leaves out must not be a segment here either: a stroke would make a
+    // miter spike of it.
+    if circle && start.to_f32() == end.to_f32() || sweep.abs() < 1.0 / 1024.0 && cv_flat(from, sweep) { sweep = 0.0 }
     cv_path_edit(mut rt.host.slots, this) { mut p, m =>
         cv_arc(mut p,m,x,y,rx,ry,rotation,from.to_f64(),sweep.to_f64())
     }
