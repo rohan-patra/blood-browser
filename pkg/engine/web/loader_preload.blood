@@ -178,7 +178,7 @@ priv fn fetch_priority(d: dom.Document, n: base.NodeId, fallback: net.Priority) 
 /// Chrome asks for a page's icons once the top document has loaded, and nobody waits for the answer. One
 /// request is made here: the last icon the head names, or `/favicon.ico`. Only its server sees it, so the
 /// page hears nothing of it and no timing entry is made.
-fn ask_for_icon(mut h: Host) {
+priv fn ask_for_icon(mut h: Host) {
     if !h.tools.browser || h.view.parent != NO_SLOT || !h.doc.url.starts_with("http:") && !h.doc.url.starts_with("https:") { return }
     let href = base.own("/favicon.ico")
     let head = h.doc.find(h.doc.root, base.atom.HEAD)
@@ -195,22 +195,12 @@ fn ask_for_icon(mut h: Host) {
     }
     let .Some(url) = h.resolve(href) else { return }
     if !url.starts_with("http:") && !url.starts_with("https:") { return }
-    let req = net.Request { url: move url, dest: .Image, priority: .High, credentials: .Include, referrer: h.doc.url.clone(), referer_policy: h.view.referer_policy.clone() }
+    let req = net.Request { url: move url, yields: true, dest: .Image, priority: .High, credentials: .Include, referrer: h.doc.url.clone(), referer_policy: h.view.referer_policy.clone() }
     if !csp_request(mut h, req, .Preload(0)) { return }
     h.stamp_security(mut req)
     h.stamp_hints(mut req)
     // Not one of `h.loads`: the loader drops events it doesn't know.
-    let address = req.url.clone()
-    h.icon = .Some((h.io.start(move req).raw, address))
-}
-
-/// A slow icon mustn't hold back what the page asks of the same server next, as it would on a connection
-/// with no room for both. Chrome lets it.
-fn give_up_icon(mut h: Host, url: str) {
-    if h.icon is .Some(i) && same_origin_url(i.1, url) {
-        h.io.cancel(net.ReqId { raw: i.0 })
-        h.icon = .None
-    }
+    let _ = h.io.start(move req)
 }
 
 /// A resource hint starts network work but doesn't itself delay load.

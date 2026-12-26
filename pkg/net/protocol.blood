@@ -120,6 +120,8 @@ pub struct Request {
     pub upgrade_insecure: bool = false
     /// From `srcset` or `<picture>`, which is blocked as mixed content rather than upgraded.
     pub image_set: bool = false
+    /// Nobody waits for the answer: it gives up its stream or connection to a request that would.
+    pub yields: bool = false
 }
 
 @derive(Copy, Eq, Show)

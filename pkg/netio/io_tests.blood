@@ -24,3 +24,45 @@ test "closing with queued requests joins without waiting for a peer" {
         assert n == 10 && std.perf.now_ns() - start < 5000000000
     }
 }
+
+/// Never answers on the first connection, then answers on a second.
+priv fn silent_then_page(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let first = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move first) }
+    let got = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(first, mut got, 4096)?
+    let second = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move second) }
+    let _ = std.sys.Net.recv_upto(second, mut got, 4096)?
+    std.sys.Net.send(second, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npage"))?
+}
+
+test "a request nobody waits for gives its connection to one that would wait for it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+        let seen = ""
+        scope {
+            let server = fork { silent_then_page(listener) catch { std.sys.IoError { .. } => () } }
+            seen = with_io(net.Config { max_per_host: 1, timeout_ms: 3000 }, { move h =>
+                let icon = h.start(net.Request { url: url.clone(), yields: true })
+                // Long enough for it to be on its way.
+                let early = h.next(200000000)
+                let page = h.start(net.Request { url: url.clone() })
+                let out = if early.is_none() { "" } else { "early " }
+                for _ in 0..3 {
+                    match move h.next(5000000000) {
+                        .Some(.Failed { id, .. }) => out.push(if id == icon { "icon dropped, " } else { "failed " })
+                        .Some(.Done { id, bytes }) => out.push(if id == page { std.text.from_utf8_lossy(bytes) } else { "other" })
+                        _ => {}
+                    }
+                }
+                h.close()
+                out
+            })
+            std.tasks.Task.join_ok(move server)
+        }
+        assert seen == "icon dropped, page"
+    }
+}
