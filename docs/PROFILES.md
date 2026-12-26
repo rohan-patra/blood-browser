@@ -123,7 +123,9 @@ Headers, order and rules were measured on Chrome 159 on Linux.
 - **Values:** what the page's scripts read, from the same place:
   `userAgentData`, the viewport, `devicePixelRatio`, `deviceMemory`,
   `navigator.connection` and the `prefers-*` media features. `Width` is sent
-  for images with `sizes`.
+  for images with `sizes`. They are those of the profile the request is made
+  under, also for the navigation that brings the next profile and for its
+  `Critical-CH` repeat.
 - **Remembered for:** as long as the page's I/O thread lives, like its HTTP
   cache, and by each profile for itself. Service sessions carry it to their
   next job.

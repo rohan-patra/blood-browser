@@ -344,3 +344,63 @@ test "a cookie jar file keeps each profile's cookies and reads a plain list" {
     assert again.get_view("chrome_146") is .Some(l) && l.len() == 1 && l[0].value == "other"
     assert read_jar_file(std.bytes.of_str("{\"nothing\":1}")) is .None
 }
+
+test "the client hints of a navigation are those of the profile it goes under" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let failed: Vec<str> = []
+        let seen: Vec<str> = []
+        scope {
+            let server = fork { hints_server(listener, port) }
+            failed = net.with_io(net.Config { profile: "chrome_154" }, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome_154" })
+                p.host.tools.identify("chrome_154", "")
+                let out: Vec<str> = []
+                try {
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/first")?
+                    // What the origin asked of 154 is not asked of 146.
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/first")?
+                    // The page shown is 146's while 154's request goes out, and the other way round.
+                    switch_to(mut c, "chrome_154")?
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/second")?
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "http://localhost:$port/critical-versions")?
+                    // What that answer asked for is kept for 146 alone.
+                    switch_to(mut c, "chrome_154")?
+                    go_to(mut c, mut p, "http://localhost:$port/second")?
+                    switch_to(mut c, "none")?
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/second")?
+                    switch_to(mut c, "chrome_146")?
+                    go_to(mut c, mut p, "http://127.0.0.1:$port/second")?
+                } catch { e => out.push("failed: ${e.message}") }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /stop HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            seen = std.tasks.Task.join(move server) catch { _ => assert false }
+        }
+        assert failed.is_empty()
+        let first = hints_asked(seen, "127.0.0.1", "/first")
+        let second = hints_asked(seen, "127.0.0.1", "/second")
+        let critical = hints_asked(seen, "localhost", "/critical-versions")
+        assert first.len() == 2 && second.len() == 3 && critical.len() == 2
+        assert hints_field(first[1], "sec-ch-ua").contains("v=\"146\"") && hints_field(first[1], "sec-ch-ua-full-version-list") == "-"
+        let list = "sec-ch-ua-full-version-list"
+        assert hints_field(second[0], "sec-ch-ua").contains("v=\"154\"")
+        assert hints_field(second[0], list).contains("v=\"154.") && !hints_field(second[0], list).contains("v=\"146.")
+        assert hints_field(critical[0], list) == "-"
+        assert hints_field(critical[1], list).contains("v=\"146.") && !hints_field(critical[1], list).contains("v=\"154.")
+        assert hints_field(critical[0], "sec-ch-ua").contains("v=\"146\"") && hints_field(critical[1], "sec-ch-ua").contains("v=\"146\"")
+        let other = hints_asked(seen, "localhost", "/second")
+        assert other.len() == 1 && hints_field(other[0], list) == "-"
+        assert hints_field(second[1], "sec-ch-ua") == "-" && hints_field(second[1], list) == "-"
+        // Coming from no profile, the request still has what 146 was asked for.
+        assert hints_field(second[2], list).contains("v=\"146.")
+    }
+}
