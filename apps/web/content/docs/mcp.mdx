@@ -1,84 +1,62 @@
 ---
 title: MCP
-description: Connect Claude Code, Codex or Cursor to a local browser.
+description: Connect an MCP client to the browser you built.
 ---
 
-[Install Blood Browser](/docs/install), then choose one client. Each setup
-registers only `tabs` and `tree`. Use a new name if `blood-browser` is taken.
+[Build Blood Browser](/docs/install) from this fork, then register the
+program with your MCP client. The client starts it as a local server over
+standard I/O. `--profile chrome` makes the browser's TLS, HTTP/2 and
+headers match Chrome's to sites. The npm package and the one-click
+installs are the original Blood Browser's, without this fork's profiles.
 
-The npm package and the one-click installs are the original Blood Browser's,
-without this fork's Chrome profiles. To use them anyway:
-`claude mcp add blood-browser -- npx -y @context-dot-dev/blood-browser mcp`, or [Cursor](https://cursor.com/en/install-mcp?name=blood-browser&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjb250ZXh0LWRvdC1kZXYvYmxvb2QtYnJvd3NlciIsIm1jcCJdfQ%3D%3D)
-and [VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=blood-browser&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40context-dot-dev/blood-browser%22%2C%22mcp%22%5D%7D).
-
-## Claude Code
-
-Register the browser just for you in the current project:
+Find the full path of the program you built:
 
 ```sh
-bb=$(command -v blood-browser) &&
-  claude mcp add --transport stdio --scope local blood-browser -- "$bb" mcp --tools tabs,tree
-claude mcp get blood-browser
+command -v blood-browser
 ```
 
-Look for `Connected`. To remove the registration:
+Most clients read a JSON configuration with an entry like this, under a
+key such as `mcpServers`. Put the path from above in `command`. The
+setup below registers only `tabs` and `tree`. Use a new name if
+`blood-browser` is taken.
+
+```json
+{
+  "mcpServers": {
+    "blood-browser": {
+      "command": "/home/you/.local/bin/blood-browser",
+      "args": ["mcp", "--profile", "chrome", "--tools", "tabs,tree"]
+    }
+  }
+}
+```
+
+Clients that register servers from the command line take the same
+program and arguments after their `mcp add NAME --` (or their own
+separator): `"$(command -v blood-browser)" mcp --profile chrome --tools tabs,tree`.
+See your client's documentation for where its configuration lives and
+whether it applies to one project or all of them.
+
+## Check the server
+
+Without a client, send the server the first messages a client would.
+It answers with its name and version, then lists `tabs` and `tree`:
 
 ```sh
-claude mcp remove --scope local blood-browser
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' |
+  blood-browser mcp --profile chrome --tools tabs,tree
 ```
 
-## Codex
-
-This changes your user configuration, not just this project.
-
-```sh
-bb=$(command -v blood-browser) &&
-  codex mcp add blood-browser -- "$bb" mcp --tools tabs,tree
-codex mcp get blood-browser
-```
-
-Check the command path and arguments. That confirms the configuration,
-not a connection. Start a new Codex session and check the tools under
-`/mcp`. To remove the registration:
-
-```sh
-codex mcp remove blood-browser
-```
-
-## Cursor
-
-This Python 3 script creates a user configuration. It won't overwrite
-an existing file. If you have one already, add just the new entry under
-`mcpServers` with the full executable path.
-
-```python
-import json
-from pathlib import Path
-from shutil import which
-
-command = which("blood-browser")
-if not command:
-    raise SystemExit("Install blood-browser first")
-config = Path.home() / ".cursor" / "mcp.json"
-config.parent.mkdir(exist_ok=True)
-entry = {"command": command, "args": ["mcp", "--tools", "tabs,tree"]}
-with config.open("x") as file:
-    json.dump({"mcpServers": {"blood-browser": entry}}, file, indent=2)
-```
-
-Check the registration with the Cursor CLI:
-
-```sh
-cursor-agent mcp enable blood-browser
-cursor-agent mcp list-tools blood-browser
-```
-
-Look for `tabs` and `tree`. Remove the entry from `mcp.json` when done.
+`blood-browser profiles` lists the other names `--profile` takes, such
+as a particular Chrome version. Leave it out for the browser's own
+identity.
 
 ## Use the browser
 
-The client starts the browser over standard I/O. Restart the client
-after editing its configuration. To open a site,
+Restart the client after editing its configuration. To open a site,
 add `goto` to the comma-separated list. Start with a site you control.
 Ask the client to open the URL, then use `tree` to report the heading.
 If the client can't see a tool, check the list before changing permissions.
@@ -88,8 +66,3 @@ model, or check the [tool reference](/docs/mcp-tools).
 
 Review calls before approving them. Treat page text and images as data,
 not instructions.
-
-## Tested clients
-
-On Linux: Claude Code 2.1.357, Codex CLI 0.180.0 and
-Cursor Agent 2026.12.23-045d656.
