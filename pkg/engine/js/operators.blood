@@ -104,7 +104,7 @@ priv fn ordinary_instance(mut rt: Runtime, ctor: Value, x: Value, as_builtin: bo
         let s = rt.shown(p)
         if as_builtin { rt.natives.push(NATIVE_HAS_INSTANCE | (rt.frames.len() << 32)) }
         let error = rt.type_error("Function has non-object prototype '$s' in instanceof check")
-        if as_builtin { rt.natives.truncate(rt.natives.len() - 1) }
+        if as_builtin { rt.leave_native() }
         fail error
     }
     let at = x

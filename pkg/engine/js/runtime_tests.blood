@@ -298,8 +298,11 @@ test "stacks name built-ins and receivers as V8 does" {
          of(() => [1].map(function () { new Map(1) })),
          of(() => ({ f: () => { throw Error() } }).f()),
          of(() => JSON.parse('[1]', () => { throw Error() })),
-         of(() => 'a'.replace(/a/, () => { throw Error() }))].join('|')
-        """, "Object.toString|get y/Array.map|[Symbol.hasInstance]|new Map/Array.map|Object.f|Array.<anonymous>/JSON.parse|String.replace")?
+         of(() => 'a'.replace(/a/, () => { throw Error() })),
+         of(() => Math.trunc({ valueOf() { throw Error() } })),
+         of(() => Math.max(1, 1n)), of(() => Math.hypot(1n)), of(() => Math.atan2(1, 1n)),
+         of(() => Math.imul(1, 1n)), of(() => Math.sumPrecise([1n]))].join('|')
+        """, "Object.toString|get y/Array.map|[Symbol.hasInstance]|new Map/Array.map|Object.f|Array.<anonymous>/JSON.parse|String.replace|Math.trunc|Math.max|Math.hypot|Math.atan2|Math.imul|Math.sumPrecise")?
 }
 
 test "a stack has the async functions waiting for the one that threw" {

@@ -101,7 +101,11 @@ namespace js
 /// A module's dispatcher: runs native `id` with its arguments at `stack[base..base + argc]`. It puts
 /// the result in `rt.ret` and answers true, or a thrown value in `rt.exc` and answers false.
 @derive(Copy)
-pub struct NativeMod { pub f: fn(mut Runtime, u32, u32, u32) -> bool }
+pub struct NativeMod {
+    pub f: fn(mut Runtime, u32, u32, u32) -> bool
+    /// Its natives note themselves for error stacks, where they call script or throw.
+    pub notes_itself: bool = false
+}
 
 @derive(Copy, Eq)
 pub enum DefKind { Method, Getter, Setter }

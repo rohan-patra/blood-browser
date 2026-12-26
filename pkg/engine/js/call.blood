@@ -336,6 +336,15 @@ pub fn Runtime.apply_here(mut rt: Runtime, f: Value, this: Value, args: [Value],
     apply(mut rt, f, this, args, target)?
 }
 
+/// Note for error stacks that the built-in whose arguments start at `base` is running.
+@inline(always)
+pub fn Runtime.enter_native(mut rt: Runtime, base: u32) {
+    rt.natives.push(base.to_u64() | (rt.frames.len() << 32) | (if rt.new_target.is_object() { 1u64 << 63 } else { 0 }))
+}
+
+@inline(always)
+pub fn Runtime.leave_native(mut rt: Runtime) { rt.natives.truncate(rt.natives.len() - 1) }
+
 /// CALL already placed the receiver and arguments, but still needs to
 /// enter a native frame. apply() has already entered one (window=false).
 /// Keep the same GC/realm and result protocol for both entry paths.
@@ -365,14 +374,15 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
     let previous = rt.realm
     rt.realm = (raw >> 40).to_u32()
     defer { rt.realm = previous }
-    let dispatch = rt.mods[raw & 4095].f
+    let module = rt.mods[raw & 4095]
     let protect = raw & (2u64 << 36) == 0
     if protect { rt.no_gc += 1 }
     // Stacks name the language's natives only.
-    let core = (raw & 4095).to_u32() < rt.core_mods
-    if core { rt.natives.push(base.to_u64() | (rt.frames.len() << 32) | (if rt.new_target.is_object() { 1u64 << 63 } else { 0 })) }
+    let noted = !module.notes_itself && (raw & 4095).to_u32() < rt.core_mods
+    if noted { rt.enter_native(base) }
+    let dispatch = module.f
     let ok = dispatch(mut rt, (raw >> 12).to_u32() & 65535, base, argc)
-    if core { rt.natives.truncate(rt.natives.len() - 1) }
+    if noted { rt.leave_native() }
     if protect { rt.no_gc -= 1 }
     if rt.worlds && (raw & 4095).to_u32() >= rt.core_mods {
         // Page state may hold a value another world stored there.
