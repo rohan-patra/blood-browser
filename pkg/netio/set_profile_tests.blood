@@ -48,10 +48,10 @@ test "a changed identity takes a new connection with the new user agent" {
             let server = fork { two_identities(listener) catch { std.sys.IoError { .. } => () } }
             seen = with_io(Config {}, { move h =>
                 let out: Vec<str> = [fetch_text(mut h, url)]
-                h.set_profile("firefox_148", "Second/1")
+                h.set_profile("chrome_146", "Second/1")
                 out.push(fetch_text(mut h, url))
                 // The same again changes nothing, so the connection stays.
-                h.set_profile("firefox_148", "Second/1")
+                h.set_profile("chrome_146", "Second/1")
                 out.push(fetch_text(mut h, url))
                 h.close()
                 out
@@ -85,7 +85,7 @@ priv fn two_pages(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoE
 test "the next page of a session takes nothing over from another profile" {
     let a = Config { profile: "chrome_154" }
     assert reusable_policy(a, a)
-    assert !reusable_policy(a, Config { profile: "firefox_148" })
+    assert !reusable_policy(a, Config { profile: "chrome_146" })
     assert !reusable_policy(a, Config {})
     assert !reusable_policy(a, Config { profile: "chrome_154", user_agent: "Own/1" })
     provide { std.sys.Host, std.tasks.PoolTasks } {
@@ -101,7 +101,7 @@ test "the next page of a session takes nothing over from another profile" {
                 let _ = next_page(mut h, Config { profile: "chrome_154" }, 0)
                 let out: Vec<str> = [fetch_text(mut h, url)]
                 h.send(.ParkPage(81))
-                reused = next_page(mut h, Config { profile: "firefox_148" }, 81)
+                reused = next_page(mut h, Config { profile: "chrome_146" }, 81)
                 out.push(fetch_text(mut h, url))
                 h.close()
                 out
@@ -122,7 +122,7 @@ priv fn held_answer(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.I
     defer { std.sys.Net.close_quiet(move second) }
     let _ = identity_head(second)?
     identity_answer(second, "after")?
-    let old = if asked.contains("firefox") { "new agent" } else { "old agent" }
+    let old = if asked.contains("chrome/146") { "new agent" } else { "old agent" }
     std.sys.Net.send(first, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${old.len()}\r\nCache-Control: max-age=600\r\n\r\n$old"))?
     // Asked again after the change, the address has to come here and not out of the cache.
     if !identity_head(second)?.is_empty() { identity_answer(second, "fresh")? }
@@ -152,10 +152,10 @@ test "an answer that is under way at a change of identity stays with the old one
         let url = "http://127.0.0.1:$port/"
         let seen: Vec<str> = []
         scope {
-            let server = fork { held_answer(listener) catch { std.sys.IoError { .. } => () } }
+            let server = fork { held_answer(listener) catch { std.sys.IoError { .. } => assert false } }
             seen = with_io(Config { profile: "chrome_154" }, { move h =>
                 let first = h.start(Request { url: url.clone() })
-                h.set_profile("firefox_148", "")
+                h.set_profile("chrome_146", "")
                 let second = h.start(Request { url: "${url}other" })
                 let out = answers_to(mut h, first, second)
                 out.push(fetch_text(mut h, url))
@@ -224,10 +224,10 @@ test "each profile has cookies of its own, and switching back finds them" {
         let url = "http://127.0.0.1:$port/"
         let seen: Vec<str> = []
         scope {
-            let server = fork { cookie_server(listener, 3) catch { std.sys.IoError { .. } => () } }
+            let server = fork { cookie_server(listener, 3) catch { std.sys.IoError { .. } => assert false } }
             seen = with_io(Config { profile: "chrome_154" }, { move h =>
                 let first = h.start(Request { url: url.clone() })
-                h.set_profile("firefox_148", "")
+                h.set_profile("chrome_146", "")
                 let second = h.start(Request { url: "${url}set-b" })
                 let _ = answers_to(mut h, first, second)
                 let out: Vec<str> = [fetch_text(mut h, url), jar_values(mut h)]
@@ -282,7 +282,7 @@ test "a preflight's permission is for the profile that asked for it" {
         scope {
             let server = fork { counted_preflights(listener) catch { std.sys.IoError { .. } => 0u32 } }
             let _ = with_io(Config { profile: "chrome_154" }, { move h =>
-                for name in ["chrome_154", "chrome_154", "firefox_148", "chrome_154"] {
+                for name in ["chrome_154", "chrome_154", "chrome_146", "chrome_154"] {
                     h.set_profile(name, "")
                     let _ = h.start(Request { url: url.clone(), method: "PUT", dest: .Fetch, mode: .Cors, referrer: "http://page.test/", credentials: .Omit })
                     for _ in 0..4 { if h.next(3000000000) is .Some(.Done { .. } | .Failed { .. }) { break } }

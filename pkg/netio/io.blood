@@ -137,6 +137,12 @@ pub fn Io.jar_of(mut io: Io, profile: str) -> u64 {
 /// The jar of the profile now: where a client's commands and a page's scripts go.
 pub fn Io.current_jar(mut io: Io) -> u64 { io.jar_of(io.config.profile) }
 
+priv fn Io.replace_cookies(mut io: Io, profile: str, list: Vec<net.Cookie>) {
+    let k = io.jar_of(profile)
+    io.jars[k].jar.clear()
+    for i in 0..list.len() { io.jars[k].jar.put(list[i].clone(), io.unix) }
+}
+
 /// Random bytes from the system, taken in blocks.
 pub struct Entropy { pool: Vec<u8>, at: u64 }
 
@@ -447,6 +453,7 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             let k = io.current_jar()
             for i in 0..list.len() { io.jars[k].jar.put(list[i].clone(), io.unix) }
         }
+        .ReplaceCookies { profile, list } => io.replace_cookies(profile, list)
         .ClearHttp => io.cache = Cache.new(io.config.cache_bytes, io.config.cache_dir)
         .ClearCookies => { let k = io.current_jar(); io.jars[k].jar.clear() }
         .ReadFile { id, path } => {

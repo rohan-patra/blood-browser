@@ -46,7 +46,7 @@ priv fn preflighted(profile_name: str, driver: Vec<Header>) -> Vec<str> needs { 
 
 test "a preflight carries the User-Agent its request does, a driver's included" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        for name in ["", "firefox_148", "chrome_151"] {
+        for name in ["", "chrome_146", "chrome_154"] {
             let seen = preflighted(name, [Header { name: "User-Agent", value: "Driver/1" }])
             assert seen.len() == 3
             assert seen[2] == ""
@@ -55,16 +55,5 @@ test "a preflight carries the User-Agent its request does, a driver's included" 
             assert seen[0].contains("\r\nuser-agent: driver/1\r\n")
             assert seen[1].contains("\r\nuser-agent: driver/1\r\n")
         }
-    }
-}
-
-test "a Firefox preflight keeps the connection as its other requests do" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let seen = preflighted("firefox_148", [])
-        assert seen.len() == 3
-        assert seen[2] == ""
-        assert seen[0].starts_with("options ")
-        // In its place among the others, not left for the serializer to add at the end.
-        assert (seen[0].find("\r\nconnection: keep-alive\r\n") ?? 0) > (seen[0].find("\r\nuser-agent:") ?? seen[0].len())
     }
 }

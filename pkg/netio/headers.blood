@@ -55,12 +55,6 @@ priv fn client_agent(who: net.Identity, driver: Vec<net.Header>) -> str {
     agent
 }
 
-/// Firefox says one of these on every request, preflights included: it adds `Connection` to each
-/// HTTP/1.1 channel (`nsHttpChannel`) and `TE` to each HTTP/2 stream (its header compressor).
-priv fn firefox_connection(h2: bool) -> net.Header {
-    if h2 { net.Header { name: "te", value: "trailers" } } else { net.Header { name: "connection", value: "keep-alive" } }
-}
-
 pub fn accept_for(d: net.Dest) -> str {
     match d {
         .Document | .Frame => "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
@@ -179,8 +173,10 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     if !i.cookie.is_empty() { mine.push(net.Header { name: "cookie", value: net.own(i.cookie) }) }
     let p = who.priority(i.req.dest, i.h2)
     if !p.is_empty() { mine.push(net.Header { name: "priority", value: p }) }
-    // It says these itself, and not where Chrome does.
-    if who.firefox { mine.push(firefox_connection(i.h2)) }
+    if who.firefox {
+        // It says these itself, and not where Chrome does.
+        mine.push(if i.h2 { net.Header { name: "te", value: "trailers" } } else { net.Header { name: "connection", value: "keep-alive" } })
+    }
     for m in move mine {
         let over: Option<net.Header> = .None
         for k in 0..i.config.headers.len() {
