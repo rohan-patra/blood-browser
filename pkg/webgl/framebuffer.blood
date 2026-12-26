@@ -110,6 +110,9 @@ priv fn dimensions(g: Context, a: Attachment, plane: u32) -> (u32,u32) {
     (0,0)
 }
 priv fn color_of(f: Frame, i: u32) -> Attachment { if i == 0 { f.color } else { f.more[i-1] } }
+priv fn same_image(a: Attachment, b: Attachment) -> bool {
+    a.id != 0 && a.id == b.id && a.kind == b.kind && a.key == b.key && a.layer == b.layer
+}
 /// The frame as `readPixels` and copies see it: the attachment that is read is the only colour one.
 priv fn read_frame(f: Frame) -> Frame {
     let r = f
@@ -295,8 +298,25 @@ priv fn blit(mut g: Context, a: Args) -> Reply {
     if frame_samples(g,draw) > 0 { return error(mut g,1282) }
     let multi = frame_samples(g,read) > 0
     if multi && (a.u[0] != a.u[4] || a.u[1] != a.u[5] || a.u[2] != a.u[6] || a.u[3] != a.u[7]) { return error(mut g,1282) }
+    let mask = a.u[8]
+    let colors = (mask & 16384) != 0
+    if colors && g.frames.fb[read].read == NO_READ && read != 0 { return error(mut g,1282) }
     let from = read_frame(g.frames.fb[read])
     let into = g.frames.fb[draw]
+    // An image can't be read and written by one blit. Attachments hand their storage to the
+    // target they are in, so no image may be in both after this.
+    if colors {
+        for i in 0u32..DRAW_BUFFERS {
+            if (into.draws & (1 << i)) != 0 && same_image(from.color,color_of(into,i)) { return error(mut g,1282) }
+        }
+    }
+    if (mask & 256) != 0 && same_image(from.depth,into.depth) { return error(mut g,1282) }
+    if (mask & 1024) != 0 && same_image(from.stencil,into.stencil) { return error(mut g,1282) }
+    // What the blit leaves alone isn't taken.
+    if !colors { from.color = Attachment {}; into.draws = 0 }
+    if (into.draws & 1) == 0 { into.color = Attachment {} }
+    if (mask & 256) == 0 { from.depth = Attachment {}; into.depth = Attachment {} }
+    if (mask & 1024) == 0 { from.stencil = Attachment {}; into.stencil = Attachment {} }
     let readable = read != 0 || g.frames.back_read
     let original = Target {}
     let s = if read == 0 { std.mem.replace(mut g.target,Target {}) } else { target_in(mut g,from) }
@@ -306,7 +326,6 @@ priv fn blit(mut g: Context, a: Args) -> Reply {
     }
     let t = if draw == 0 { std.mem.replace(mut g.target,Target {}) } else { target_in(mut g,into) }
     let r = clip_rect(t,g.state)
-    let mask = a.u[8]
     let dx = a.u[6].to_i32().to_f32()-a.u[4].to_i32().to_f32()
     let dy = a.u[7].to_i32().to_f32()-a.u[5].to_i32().to_f32()
     let smooth = a.u[9] == 9729 && s.format.store != 4 && ((a.f[2]-a.f[0]).abs() != dx.abs() || (a.f[3]-a.f[1]).abs() != dy.abs())

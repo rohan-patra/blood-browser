@@ -372,3 +372,57 @@ tryIt(() => { tex(); g.texStorage2D(g.TEXTURE_2D, 1, 36196, 4, 4); }); tryIt(() 
 """)?
     assert canvas_gives(mut rt, "E.join()", "0,1282,0,1282,1281,1281,1282,1280,0,0,1281,1281,1281,0,1282,0,1282,1282,TypeError,TypeError,1282,1280,0,1281,0,0,0,1282")? == true
 }
+
+// One image under two framebuffers: a blit between them used to take its storage twice.
+priv const SHARED: str = """
+function shared() {
+    const g = document.createElement('canvas').getContext('webgl2'), out = [], A0 = g.COLOR_ATTACHMENT0;
+    const tex = (f) => { const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); g.texStorage2D(g.TEXTURE_2D, 2, f, 4, 4); t.isTex = 1; return t };
+    const rb = (f) => { const r = g.createRenderbuffer(); g.bindRenderbuffer(g.RENDERBUFFER, r); g.renderbufferStorage(g.RENDERBUFFER, f, 4, 4); return r };
+    const fb = (color, depth, level = 0) => {
+        const f = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, f);
+        if (color.isTex) g.framebufferTexture2D(g.FRAMEBUFFER, A0, g.TEXTURE_2D, color, level);
+        else g.framebufferRenderbuffer(g.FRAMEBUFFER, A0, g.RENDERBUFFER, color);
+        if (depth) g.framebufferRenderbuffer(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, g.RENDERBUFFER, depth);
+        return f;
+    };
+    const blit = (from, to, mask) => {
+        g.bindFramebuffer(g.READ_FRAMEBUFFER, from); g.bindFramebuffer(g.DRAW_FRAMEBUFFER, to);
+        g.blitFramebuffer(0, 0, 2, 2, 2, 2, 4, 4, mask, g.NEAREST); return g.getError();
+    };
+    const red = (f) => { g.bindFramebuffer(g.FRAMEBUFFER, f); const p = new Uint8Array(64); g.readPixels(0, 0, 4, 4, g.RGBA, g.UNSIGNED_BYTE, p); return p[0] + '.' + p[60] + '.' + g.getError() };
+    const fill = (f, v) => { g.bindFramebuffer(g.FRAMEBUFFER, f); g.clearColor(v / 255, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT) };
+    const t = tex(g.RGBA8), a = fb(t), b = fb(t);
+    out.push(blit(a, b, g.COLOR_BUFFER_BIT));
+    g.bindTexture(g.TEXTURE_2D, t); g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, 4, 4, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(64).fill(9));
+    out.push(g.getError(), red(a));
+    const r = rb(g.RGBA8), c = fb(r), d = fb(r);
+    fill(c, 5); out.push(blit(c, d, g.COLOR_BUFFER_BIT), red(c));
+    // Depth shared, colour not: only a depth blit is refused.
+    const z = rb(g.DEPTH_COMPONENT16), x = fb(rb(g.RGBA8), z), y = fb(rb(g.RGBA8), z);
+    fill(x, 7); out.push(blit(x, y, g.COLOR_BUFFER_BIT), red(y).split('.')[1], blit(x, y, g.DEPTH_BUFFER_BIT));
+    // Colour shared but not drawn: the depth blit goes ahead and the colour is kept.
+    g.bindFramebuffer(g.FRAMEBUFFER, b); g.drawBuffers([g.NONE]);
+    out.push(blit(a, b, g.COLOR_BUFFER_BIT), red(a));
+    // Another level of the texture is another image.
+    out.push(blit(a, fb(t, null, 1), g.COLOR_BUFFER_BIT), red(a));
+    // A copy into the texture that is the read framebuffer's depth attachment.
+    const s = g.createTexture(); g.bindTexture(g.TEXTURE_2D, s);
+    g.texImage2D(g.TEXTURE_2D, 0, g.DEPTH_COMPONENT32F, 4, 4, 0, g.DEPTH_COMPONENT, g.FLOAT, null);
+    const e = fb(rb(g.RGBA8));
+    g.framebufferTexture2D(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, g.TEXTURE_2D, s, 0);
+    g.copyTexImage2D(g.TEXTURE_2D, 0, g.RGBA, 0, 0, 1, 1, 0); out.push(g.getError()); g.deleteTexture(s); out.push(g.getError());
+    return out.join(' ');
+}
+"""
+
+test "one image under two framebuffers is kept, and a blit can't read and write it" {
+    for profile in ["", "chrome"] {
+        let rt = canvas_lab(profile)?
+        defer rt.close()
+        let _ = win_eval(mut rt, SHARED)?
+        // Without a profile drawBuffers does nothing, so the image stays drawn and the blit is refused.
+        let none = if profile == "chrome" { "0" } else { "1282" }
+        assert canvas_gives(mut rt, "shared()", "1282 0 9.9.0 1282 5.5.0 0 7 1282 ${none} 9.9.0 0 9.9.0 0 0")? == true
+    }
+}

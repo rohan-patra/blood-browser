@@ -359,6 +359,8 @@ pub fn execute(mut g: Context, name: str, a: Args) -> Reply {
         // Multisampled framebuffers can't be read; they are resolved with a blit first.
         if read && frame_samples(g,fb) > 0 { return error(mut g,1282) }
         let frame = if read { read_frame(g.frames.fb[fb]) } else { g.frames.fb[fb] }
+        // A copy may write into a texture that is the depth attachment, and only colour is read.
+        if read { frame.depth = Attachment {}; frame.stencil = Attachment {} }
         let target = target_in(mut g,frame)
         let old = std.mem.replace(mut g.target,move target)
         let reply = bound(mut g,name,a)
