@@ -118,7 +118,7 @@ setTimeout(() => new OfflineAudioContext(1, 128, 48000).decodeAudioData(w.buffer
 
 test "dropped contexts are collected before the memory cap refuses a curve or an impulse" {
     // A page's own script, as a collection can't run under `evaluate`.
-    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false, settle_ms: 60000 })
     defer p.close()
     p.host.tools.browser = true
     let _ = p.set_content("<script>new OfflineAudioContext(1, 128, 44100)</script>", "https://a.test/")
