@@ -150,6 +150,7 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
         return
     }
     csp_document(mut h, head)
+    hint_head(mut h, head)
     key_cluster(mut h, head)
     if h.at == 0 { h.clock.mark("first byte") }
     let (kind, charset) = document_mime(head)

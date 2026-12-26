@@ -26,13 +26,52 @@ priv fn scalar384(seed: [u8; 32]) -> [u8; 48] {
     k
 }
 
-priv fn hybrid_key(seed: [u8; 32]) -> mlkem.Key {
+/// Our secret scalar for P-521: 521 bits of the expanded seed. The order is within 2^-262 of 2^521, so one
+/// draw is in range.
+priv fn scalar521(seed: [u8; 32]) -> [u8; 66] {
+    let k: [u8; 66] = [0; 66]
+    tls.hkdf_expand(.Sha256, seed, "p521", mut k)
+    k[0] &= 1
+    k
+}
+
+/// Append the public point of a P-521 secret. A secret out of range adds nothing, which no server accepts.
+priv fn p521_public(secret: [u8], mut out: std.bytes.Bytes) {
+    let point: Vec<u8> = try { webcrypto.public_point("P-521", secret)? } catch { webcrypto.OperationError {} => [] }
+    out.push_bytes(point)
+}
+
+/// ECDH on P-521: the x coordinate of the shared point. False unless `peer` is an uncompressed point on the curve.
+priv fn p521_shared(secret: [u8], peer: [u8], mut out: [u8; 66]) -> bool {
+    if peer.len != 133 || peer[0] != 4 { return false }
+    let ours = webcrypto.Key { curve: "P-521", secret: std.slice.to_vec(secret) }
+    let theirs = webcrypto.Key { curve: "P-521", point: std.slice.to_vec(peer) }
+    let ok = try {
+        let s = webcrypto.agreement(ours, theirs)?
+        for i in 0u64..66u64 { out[i] = s[i] }
+        wipe(mut s.slice_mut(0, 66))
+        true
+    } catch { webcrypto.OperationError {} => false }
+    wipe(mut ours.secret.slice_mut(0, ours.secret.len()))
+    ok
+}
+
+/// The ML-KEM key pair of a hello. Linear, so that the compiler refuses any path that drops it without
+/// `wipe`, the failing ones included.
+priv linear struct Hybrid { priv key: mlkem.Key }
+
+priv fn Hybrid.wipe(move h: Hybrid) {
+    let Hybrid { key } = h
+    key.wipe()
+}
+
+priv fn hybrid_key(seed: [u8; 32]) -> Hybrid {
     let d = expand(seed, "mlkem d")
     let z = expand(seed, "mlkem z")
     let key = mlkem.generate(d, z)
     wipe(mut d)
     wipe(mut z)
-    key
+    Hybrid { key }
 }
 
 /// Append our public key for `group`.
@@ -43,7 +82,8 @@ priv fn push_share(seed: [u8; 32], group: u16, mut out: std.bytes.Bytes) {
         wipe(mut k)
     } else if group == G_HYBRID {
         let key = hybrid_key(seed)
-        out.push_bytes(key.public())
+        out.push_bytes(key.key.public())
+        key.wipe()
         let k = expand(seed, "hybrid x25519")
         out.push_bytes(std.crypto.x25519_public(k))
         wipe(mut k)
@@ -51,17 +91,21 @@ priv fn push_share(seed: [u8; 32], group: u16, mut out: std.bytes.Bytes) {
         let k = scalar256(seed)
         tls.p256_public(k, mut out)
         wipe(mut k)
-    } else {
+    } else if group == G_P384 {
         let k = scalar384(seed)
         tls.p384_public(k, mut out)
+        wipe(mut k)
+    } else if group == G_P521 {
+        let k = scalar521(seed)
+        p521_public(k, mut out)
         wipe(mut k)
     }
 }
 
 /// The (EC)DHE secret with the server's public key. Answers its length.
-priv fn agree(seed: [u8; 32], group: u16, peer: [u8], mut out: [u8; 64]) -> u64 fails { Error } {
+priv fn agree(seed: [u8; 32], group: u16, peer: [u8], mut out: [u8; 66]) -> u64 fails { Error } {
     if group == G_HYBRID { return agree_hybrid(seed, peer, mut out)? }
-    let want: u64 = if group == G_X25519 { 32 } else if group == G_P256 { 65 } else if group == G_P384 { 97 } else { 0 }
+    let want: u64 = if group == G_X25519 { 32 } else if group == G_P256 { 65 } else if group == G_P384 { 97 } else if group == G_P521 { 133 } else { 0 }
     let ok = if want == 0 || peer.len != want {
         false
     } else if group == G_X25519 {
@@ -86,6 +130,11 @@ priv fn agree(seed: [u8; 32], group: u16, peer: [u8], mut out: [u8; 64]) -> u64 
         } catch { tls.BadKeyShare { .. } => false }
         wipe(mut k)
         ok
+    } else if group == G_P521 {
+        let k = scalar521(seed)
+        let ok = p521_shared(k, peer, mut out)
+        wipe(mut k)
+        ok
     } else {
         let k = scalar384(seed)
         let ok = try {
@@ -100,17 +149,22 @@ priv fn agree(seed: [u8; 32], group: u16, peer: [u8], mut out: [u8; 64]) -> u64 
         ok
     }
     if !ok { fail broken(AL_ILLEGAL, "The server sent a key exchange value that isn't valid.") }
-    if group == G_P384 { 48 } else { 32 }
+    if group == G_P384 { 48 } else if group == G_P521 { 66 } else { 32 }
 }
 
 /// X25519MLKEM768: the ML-KEM secret, then the X25519 one (draft-ietf-tls-ecdhe-mlkem).
-priv fn agree_hybrid(seed: [u8; 32], peer: [u8], mut out: [u8; 64]) -> u64 fails { Error } {
+priv fn agree_hybrid(seed: [u8; 32], peer: [u8], mut out: [u8; 66]) -> u64 fails { Error } {
     let bad = "The server sent a key exchange value that isn't valid."
     if peer.len != 1120 { fail broken(AL_ILLEGAL, bad) }
     let key = hybrid_key(seed)
-    let first = key.open(peer[0..1088]) ?? fail broken(AL_ILLEGAL, bad)
-    for i in 0u64..32u64 { out[i] = first[i] }
-    wipe(mut first)
+    let opened = if key.key.open(peer[0..1088]) is .Some(first) {
+        let copy = first
+        for i in 0u64..32u64 { out[i] = copy[i] }
+        wipe(mut copy)
+        true
+    } else { false }
+    key.wipe()
+    if !opened { fail broken(AL_ILLEGAL, bad) }
     let k = expand(seed, "hybrid x25519")
     let ok = try {
         let s = std.crypto.x25519_shared(k, tls.array32(peer[1088..1120]))?
@@ -119,7 +173,11 @@ priv fn agree_hybrid(seed: [u8; 32], peer: [u8], mut out: [u8; 64]) -> u64 fails
         true
     } catch { std.crypto.X25519Error.LowOrderPoint => false }
     wipe(mut k)
-    if !ok { fail broken(AL_ILLEGAL, bad) }
+    if !ok {
+        // The ML-KEM half is already in `out`.
+        wipe(mut out)
+        fail broken(AL_ILLEGAL, bad)
+    }
     64
 }
 

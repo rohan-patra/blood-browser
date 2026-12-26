@@ -41,7 +41,10 @@ offers both versions, with an X25519 share. No retry on an unauthenticated versi
 alert, extra TCP connection or fallback to an older protocol. A TLS 1.3 HelloRetryRequest
 can change the share or supply a cookie once on the same connection.
 
-- ECDHE X25519, P-256 or P-384. TLS 1.2 ECDHE_RSA and ECDHE_ECDSA with AES-128-GCM,
+- ECDHE X25519, P-256 or P-384, and P-521 (from `pkg/webcrypto`) under a profile that offers it:
+  no P-521 certificates or signatures. A group, signature or suite a profile offers and this
+  client lacks fails with an error naming it; [docs/PROFILES.md](../../docs/PROFILES.md) lists them.
+  TLS 1.2 ECDHE_RSA and ECDHE_ECDSA with AES-128-GCM,
   AES-256-GCM and ChaCha20-Poly1305; TLS 1.3 has the corresponding three AEAD suites.
   RSA PKCS#1 handshake signatures are 1.2 only. RSA-PSS, P-256/P-384 ECDSA and Ed25519
   are supported. SNI for DNS names, ALPN and downgrade sentinels. No RSA key transport,
@@ -76,6 +79,7 @@ blood test pkg/tls12/fuzz_tests.blood --release --seeds 0:4096
 blood test pkg/netio
 blood build tls12.probe.main -o /tmp/bb-tls12-probe
 python3 pkg/tls12/tools/matrix.py /tmp/bb-tls12-probe
+python3 pkg/tls12/tools/loopback.py /tmp/bb-tls12-probe  # browser profiles against crypto/tls; needs Go 1.27
 python3 pkg/tls12/tools/bench.py /tmp/bb-tls12-probe
 python3 tools/profiles/compare.py /tmp/bb-tls12-probe  # profile hellos against tls-client; needs Go
 ```
@@ -95,6 +99,14 @@ exchange speaks nothing else): the secret we send is only as safe as the server'
 its encryption is not constant-time. An additional netprobe smoke run
 in a temporary workspace with the test root in `net.Config.ca_files` returned HTTP 200
 on both versions for a loopback IP SAN and Certificate errors for a mismatched SAN.
+
+`loopback.py` covers what a browser profile negotiates, against Go's `crypto/tls` on
+loopback (the OpenSSL used by `matrix.py` has no X25519MLKEM768): the hybrid handshake,
+hello retry, compressed certificates up to their limits, ALPS under both codes, delegated
+credentials, a corrupted ML-KEM ciphertext, resumption before and after a profile change,
+and wrong-host and untrusted certificates under each profile family. It builds the server
+itself, patching into a copy of `crypto/tls` what Go lacks. The first run fetches two Go
+modules.
 
 `tools/record.py /tmp/bb-tls12-probe` (run with Python 3) emits new replay fixtures
 for [recorded_tests.blood](recorded_tests.blood). They contain only test server

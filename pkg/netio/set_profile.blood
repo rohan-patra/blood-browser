@@ -6,5 +6,5 @@ namespace net
 pub fn Io.set_profile(mut io: Io, profile: str, user_agent: str) {
     io.config.profile = net.own(profile)
     io.config.user_agent = net.own(user_agent)
-    // TLS: the client is rebuilt here
+    io.imitate()
 }

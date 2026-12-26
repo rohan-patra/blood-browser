@@ -64,7 +64,7 @@ priv fn accept13(mut c: Conn, msg: [u8], suite: u64, x: HelloExts, last: bool) f
         c.not_after = t.not_after
     }
     c.offer = .None
-    let shared: [u8; 64] = [0; 64]
+    let shared: [u8; 66] = [0; 66]
     let len = agree(c.seed, group, of(msg, peer), mut shared)?
     wipe(mut c.seed)
     let zeros: [u8; 48] = [0; 48]
@@ -158,6 +158,10 @@ priv fn on_verify13(mut c: Conn, msg: [u8]) fails { Error } {
     let code = get16(mut r, msg)?
     let sig = get_vec(mut r, msg, 2)?
     done(r)?
+    // Profiles offer signatures their browsers can check and we can't, such as ECDSA on P-521.
+    if tls.SigScheme.from_code(code) is .None && signature12(code) is .None && offers_signature(c, code) {
+        fail unsupported(AL_HANDSHAKE, "The server signed with an algorithm this browser can't check.")
+    }
     let scheme = tls.SigScheme.from_code(code) ?? fail broken(AL_ILLEGAL, "The server signed with an algorithm nobody offered.")
     let .Some(key) = c.key else { fail broken(AL_BAD_CERT, "Missing server public key.") }
     let delegated = !c.delegate.is_empty()

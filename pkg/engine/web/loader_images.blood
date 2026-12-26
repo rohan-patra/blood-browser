@@ -107,6 +107,13 @@ priv fn slot_width(h:Host,source:base.NodeId,img:base.NodeId) -> f32 {
     sizes_width(h,sizes)
 }
 
+/// The `Width` hint of an `<img>`'s request.
+priv fn element_width(h: Host, img: base.NodeId) -> Option<net.Hints> {
+    let source = css.picture_source(h.doc,img,media_of(h.o,h.view.size)) ?? img
+    if !h.doc.has_attr(source,base.atom.SIZES) { return .None }
+    image_width_hints(h, slot_width(h,source,img))
+}
+
 /// What an `<img>` shows now: its URL as written and the density it was chosen for.
 priv fn source_of(h: Host, n: base.NodeId) -> Option<(str, f32)> {
     if css.picture_source(h.doc,n,media_of(h.o,h.view.size)) is .Some(source) {
@@ -246,9 +253,10 @@ priv fn show_image(mut h: Host, n: base.NodeId, url: str, density: f32, again: b
         let priority = fetch_priority(h.doc, n, .Auto)
         let shared = !h.doc.has_attr(n, base.atom.CROSSORIGIN) || u.starts_with("data:") || u.starts_with("blob:")
         let rule = referrer_rule(h.doc, n)
-        let ix = if shared { want_picture(mut h, u, priority, .NoCors, .Include, "", "", rule) } else {
+        let width = if h.doc.nodes[n.ix].name == base.atom.IMG { element_width(h, n) } else { Option<net.Hints>.None }
+        let ix = if shared { want_picture(mut h, u, priority, .NoCors, .Include, "", "", rule, move width) } else {
             let cookies = std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.CROSSORIGIN), "use-credentials")
-            readable_picture(mut h, u, priority, if cookies { .Include } else { .SameOrigin }, rule)
+            readable_picture(mut h, u, priority, if cookies { .Include } else { .SameOrigin }, rule, move width)
         }
         let old = h.view.images.lookup(n.ix)
         let same = old is .Some(o) && o.ix == ix
@@ -276,13 +284,13 @@ pub fn Host.want_image(mut h: Host, url: str) -> u32 {
 }
 
 /// An image with `crossorigin`: refused unless its server lets this page's origin read it.
-priv fn readable_picture(mut h: Host, url: str, priority: net.Priority, credentials: net.Credentials, rule: str = "") -> u32 {
+priv fn readable_picture(mut h: Host, url: str, priority: net.Priority, credentials: net.Credentials, rule: str = "", move hints: Option<net.Hints> = .None) -> u32 {
     let reader = frame_origin(h, h.at)
     let who = if credentials is .Include { "with" } else { "without" }
-    want_picture(mut h, url, priority, .Cors, credentials, reader, "$url $who $reader", rule)
+    want_picture(mut h, url, priority, .Cors, credentials, reader, "$url $who $reader", rule, move hints)
 }
 
-priv fn want_picture(mut h: Host, url: str, priority: net.Priority, mode: net.Mode = .NoCors, credentials: net.Credentials = .Include, reader: str = "", key: str = "", rule: str = "") -> u32 {
+priv fn want_picture(mut h: Host, url: str, priority: net.Priority, mode: net.Mode = .NoCors, credentials: net.Credentials = .Include, reader: str = "", key: str = "", rule: str = "", move hints: Option<net.Hints> = .None) -> u32 {
     let name = if key.is_empty() { url } else { key }
     if h.image_ix.get_view(name) is .Some(known) {
         let ix = known.to_owned()
@@ -300,7 +308,7 @@ priv fn want_picture(mut h: Host, url: str, priority: net.Priority, mode: net.Mo
     h.image_ix.insert(base.own(name), ix)
     h.view.pending += 1
     let referrer = h.doc.url.clone()
-    let _ = h.request(net.Request { url: base.own(url), dest: .Image, priority, mode, credentials, referrer: move referrer, referer_policy: base.own(rule) }, .Image(ix))
+    let _ = h.request(net.Request { url: base.own(url), dest: .Image, priority, mode, credentials, referrer: move referrer, referer_policy: base.own(rule), hints: move hints }, .Image(ix))
     ix
 }
 

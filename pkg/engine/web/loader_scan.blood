@@ -226,6 +226,7 @@ priv fn discover(mut h: Host, n: base.NodeId) {
     } else if tag == base.atom.META && h.doc.root_of(n) == h.doc.root {
         h.view.phone_dirty = true
         if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "content-security-policy") { csp_meta(mut h, n) }
+        if connected(h.doc, n) { hint_meta(mut h, n) }
         if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "refresh") && h.view.refresh is .None {
             if parse_refresh(attr_or_empty(h.doc, n, base.atom.CONTENT)) is .Some(r) {
                 if h.resolve(r.url) is .Some(u) { h.view.refresh = .Some((r.seconds, u.clone())); h.view.arrival = .Replace }

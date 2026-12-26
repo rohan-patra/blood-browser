@@ -1,0 +1,197 @@
+/// Client hints end to end: a page against a local server, and what the server was sent.
+namespace app
+
+priv const ASKED: str = "Sec-CH-UA-Arch, Sec-CH-UA-Full-Version-List, Sec-CH-DPR, DPR, Sec-CH-Viewport-Width, Device-Memory, RTT, Sec-CH-Prefers-Color-Scheme, Sec-CH-UA-Model, Sec-CH-Nonsense"
+
+priv fn hints_head(conn: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Net.recv_upto(conn, mut got, 4096)? == 0 { return "" }
+        let text = std.text.from_utf8_lossy(got)
+        if text.contains("\r\n\r\n") { return text }
+    }
+}
+
+priv fn hints_response(path: str, port: u16) -> str {
+    let other = "http://localhost:$port"
+    let fields = ""
+    let body = "<!doctype html><title>t</title>"
+    if path == "/first" {
+        fields = "Accept-CH: $ASKED\r\nPermissions-Policy: ch-ua-arch=(self \"$other\")\r\n"
+    } else if path == "/empty" {
+        fields = "Accept-CH: \r\n"
+    } else if path == "/critical" {
+        fields = "Accept-CH: Sec-CH-UA-Arch\r\nCritical-CH: Sec-CH-UA-Arch\r\n"
+    } else if path == "/clear" {
+        fields = "Clear-Site-Data: \"cookies\"\r\n"
+    } else if path == "/meta" {
+        body = "<!doctype html><meta http-equiv=accept-ch content='sec-ch-ua-bitness, width'><img src=/pic sizes=100px>"
+    }
+    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n$fields\r\n$body"
+}
+
+/// Answers one request a connection until it is asked to stop. What it was asked, in order.
+priv fn hints_server(listener: std.os.Fd, port: u16) -> Vec<str> needs { std.sys.Net } {
+    let seen: Vec<str> = []
+    loop {
+        let .Ok(conn) = try std.sys.Net.accept(listener) else { return seen }
+        defer { std.sys.Net.close_quiet(move conn) }
+        let .Ok(head) = try hints_head(conn) else { continue }
+        let words = head.split(" ")
+        if words.len() < 2 { continue }
+        let path = base.own(words[1])
+        if path == "/stop" { return seen }
+        seen.push(head.clone())
+        let _ = try std.sys.Net.send(conn, std.bytes.of_str(hints_response(path, port)))
+    }
+}
+
+/// The value of a request's header, "-" when it has none.
+priv fn hints_field(head: str, name: str) -> str {
+    for line in head.split("\r\n") {
+        let text = base.own(line)
+        let .Ok(pair) = try text.split_once(": ") else { continue }
+        if base.own(pair.before).lower() == name { return base.own(pair.after) }
+    }
+    "-"
+}
+
+/// The requests for `path`, by the host they named.
+priv fn hints_asked(seen: Vec<str>, host: str, path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for head in seen {
+        if head.starts_with("GET $path ") && hints_field(head, "host").starts_with(host) { out.push(head.clone()) }
+    }
+    out
+}
+
+/// Opens a page as `profile` and runs `steps` on it: a URL to go to, or `=` and an expression whose
+/// value is collected, or `~` and one to wait for. `{a}` and `{b}` stand for the two origins of the server.
+priv fn hints_run(profile: str, user_agent: str, steps: Vec<str>) -> (Vec<str>, Vec<str>)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks } {
+    let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+    let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 16 }) catch { std.sys.IoError { .. } => return ([], []) }
+    defer { std.sys.Net.close_quiet(move listener) }
+    let port = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => 0u16 }
+    let said: Vec<str> = []
+    let seen: Vec<str> = []
+    scope {
+        let server = fork { hints_server(listener, port) }
+        said = net.with_io(net.Config { profile: base.own(profile), user_agent: base.own(user_agent) }, { move io =>
+            let out: Vec<str> = []
+            let p = web.Page.open(move io, web.PageOptions { scripts: true, visuals: true, width: 700.0, height: 500.0 })
+            p.host.tools.identify(profile, user_agent)
+            for step in steps {
+                let text = step.replace("{a}", "http://127.0.0.1:$port").replace("{b}", "http://localhost:$port")
+                if text.starts_with("~") {
+                    if (try p.wait(.Function(base.own(text[1..])), 5000)) is .Err(_) { out.push("never: $text") }
+                } else if text.starts_with("=") {
+                    if (try p.evaluate(base.own(text[1..]))) is .Ok(value) { out.push(value) } else { out.push("threw") }
+                } else {
+                    if (try p.goto(text)) is .Err(_) { out.push("no page: $text") }
+                    if (try p.wait(.NetworkIdle, 5000)) is .Err(_) { out.push("never idle: $text") }
+                }
+            }
+            p.close()
+            out
+        })
+        if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+            let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /stop HTTP/1.1\r\n\r\n"))
+            std.sys.Net.close_quiet(move spare)
+        }
+        seen = std.tasks.Task.join(move server) catch { _ => [] }
+    }
+    (said, seen)
+}
+
+priv const FETCHES: str = "=window.done = Promise.all([fetch('/sub'), fetch('{b}/cross', {mode: 'no-cors'})]).then(() => window.ok = 1); 1"
+
+test "client hints: what a Chromium profile is asked for comes with later requests, as script says it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (said, seen) = hints_run("chrome_154", "", [
+            "{a}/first"
+            FETCHES
+            "~window.ok"
+            "=navigator.userAgentData.getHighEntropyValues(['architecture','fullVersionList','model']).then(v => window.v = v); 1"
+            "{a}/second"
+            FETCHES
+            "~window.ok"
+            "=navigator.userAgentData.getHighEntropyValues(['architecture','fullVersionList']).then(v => window.v = v); 1"
+            "=[v.architecture, devicePixelRatio, innerWidth, navigator.deviceMemory, navigator.connection.rtt, v.fullVersionList.map(b => '\"' + b.brand + '\";v=\"' + b.version + '\"').join(', ')].join('|')"
+        ])
+        let first = hints_asked(seen, "127.0.0.1", "/first")
+        assert first.len() == 1
+        // Nobody has asked yet.
+        assert hints_field(first[0], "sec-ch-ua") != "-" && hints_field(first[0], "sec-ch-ua-platform") == "\"Linux\""
+        assert hints_field(first[0], "sec-ch-ua-arch") == "-" && hints_field(first[0], "dpr") == "-"
+        let subs = hints_asked(seen, "127.0.0.1", "/sub")
+        assert subs.len() == 2 && hints_field(subs[0], "sec-ch-ua-arch") == "\"x86\""
+        let second = hints_asked(seen, "127.0.0.1", "/second")
+        assert second.len() == 1
+        let got = said[said.len() - 1]
+        let wanted = "\"x86|${hints_field(second[0], "sec-ch-dpr")}|${hints_field(second[0], "sec-ch-viewport-width")}|${hints_field(second[0], "device-memory")}|${hints_field(second[0], "rtt")}|"
+        assert got.starts_with(wanted)
+        assert got.contains(hints_field(second[0], "sec-ch-ua-full-version-list").replace("\"", "\\\""))
+        assert hints_field(second[0], "sec-ch-ua-arch") == "\"x86\"" && hints_field(second[0], "sec-ch-ua-model") == "\"\""
+        assert hints_field(second[0], "dpr") == "1" && hints_field(second[0], "sec-ch-prefers-color-scheme") == "light"
+        assert hints_field(second[0], "sec-ch-ua-platform-version") == "-" && hints_field(second[0], "sec-ch-nonsense") == "-"
+        // Another origin gets what is delegated to it, and the three everybody gets.
+        let cross = hints_asked(seen, "localhost", "/cross")
+        assert cross.len() == 2
+        assert hints_field(cross[0], "sec-ch-ua") != "-" && hints_field(cross[0], "sec-ch-ua-arch") == "\"x86\""
+        assert hints_field(cross[0], "sec-ch-ua-model") == "-" && hints_field(cross[0], "sec-ch-dpr") == "-"
+    }
+}
+
+test "client hints: Critical-CH asks once more and no oftener" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (said, seen) = hints_run("chrome_154", "", ["{a}/critical", "{a}/critical"])
+        assert said.is_empty()
+        let asked = hints_asked(seen, "127.0.0.1", "/critical")
+        assert asked.len() == 3
+        assert hints_field(asked[0], "sec-ch-ua-arch") == "-"
+        assert hints_field(asked[1], "sec-ch-ua-arch") == "\"x86\"" && hints_field(asked[2], "sec-ch-ua-arch") == "\"x86\""
+    }
+}
+
+test "client hints: an empty Accept-CH and Clear-Site-Data forget" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (_, seen) = hints_run("chrome_154", "", ["{a}/first", "{a}/second", "{a}/clear", "{a}/second", "{a}/first", "{a}/empty", "{a}/second"])
+        let got: Vec<str> = []
+        for head in hints_asked(seen, "127.0.0.1", "/second") { got.push(hints_field(head, "sec-ch-ua-arch")) }
+        assert got == ["\"x86\"", "-", "-"]
+    }
+}
+
+test "client hints: a meta element asks for the document's own requests" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (_, seen) = hints_run("chrome_154", "", ["{a}/meta", "{a}/second"])
+        let pic = hints_asked(seen, "127.0.0.1", "/pic")
+        assert pic.len() == 1 && hints_field(pic[0], "sec-ch-ua-bitness") == "\"64\""
+        assert hints_field(pic[0], "width") == "100"
+        // Nothing is remembered.
+        assert hints_field(hints_asked(seen, "127.0.0.1", "/second")[0], "sec-ch-ua-bitness") == "-"
+    }
+}
+
+test "client hints: an explicit User-Agent still wins" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (said, seen) = hints_run("chrome_154", "Mine/1", ["{a}/first", "{a}/second", "=navigator.userAgent"])
+        let second = hints_asked(seen, "127.0.0.1", "/second")
+        assert second.len() == 1 && hints_field(second[0], "user-agent") == "Mine/1" && said == ["\"Mine/1\""]
+    }
+}
+
+test "client hints: Firefox, Safari and no profile send none" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for profile in ["firefox_148", "safari_27_2", ""] {
+            let (_, seen) = hints_run(profile, "", ["{a}/first", "{a}/critical", "{a}/meta", "{a}/second"])
+            assert seen.len() >= 4
+            assert hints_asked(seen, "127.0.0.1", "/critical").len() == 1
+            for head in seen {
+                let low = head.lower()
+                assert !low.contains("\r\nsec-ch-") && !low.contains("\r\ndpr:") && !low.contains("\r\nrtt:") && !low.contains("\r\ndevice-memory:")
+            }
+        }
+    }
+}
