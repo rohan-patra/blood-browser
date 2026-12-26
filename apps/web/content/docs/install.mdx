@@ -21,8 +21,9 @@ Browser's, without this fork's Chrome profiles.
 ## Linux and macOS, once there are releases
 
 When the fork has releases, one line will fetch the finished program,
-check its SHA-256 and put it in `~/.local/bin`. No compiler, no
-administrator. There will be programs for:
+check its SHA-256 and put it in `~/.local/bin`, with the licences and
+notices of the code in it in `~/.local/share/doc/blood-browser/NOTICES.txt`.
+No compiler, no administrator. There will be programs for:
 
 - Linux on x86-64 with AVX2, and on Arm64 (Armv8.2 with dot product, such as
   Graviton 2 or newer), with glibc 2.28 or later: Ubuntu 20.04, Debian 10,
@@ -136,4 +137,4 @@ again. It stops before changing anything if the branch has commits of its
 own or the submodule has local changes, and says so when the submodule
 goes back to an older commit. Once there are releases, run the install line again to update, or
 `./install.sh update` in a clone. `./install.sh uninstall`, with the same prefix, removes
-just the program.
+just the program and its notices.

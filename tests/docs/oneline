@@ -37,7 +37,7 @@ if [[ $what = all || $what = install ]]; then
   refuse ubuntu:24.04 "Can't download SHA256SUMS\|$none" 'sh /w/install.sh --version v0.0.0'
   refuse centos:7 'needs glibc 2.28 or later' 'sh /w/install.sh'
   refuse alpine:latest 'needs glibc' 'sh /w/install.sh'
-  mkdir "$work/bad"; echo no | gzip >"$work/bad/blood-browser-linux-x64.gz"; echo "$(printf '0%.0s' {1..64})  blood-browser-linux-x64.gz" >"$work/bad/SHA256SUMS"; chmod -R a+rX "$work"
+  mkdir "$work/bad"; echo no | gzip >"$work/bad/blood-browser-linux-x64.gz"; echo notices >"$work/bad/NOTICES.txt"; echo "$(printf '0%.0s' {1..64})  blood-browser-linux-x64.gz" >"$work/bad/SHA256SUMS"; chmod -R a+rX "$work"
   refuse ubuntu:24.04 "doesn't match its SHA-256" 'sh /w/install.sh --from /w/bad'
 fi
 

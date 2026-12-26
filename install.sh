@@ -28,6 +28,8 @@ test -n "$prefix" || usage
 case "$prefix" in /*) ;; *) prefix=$PWD/$prefix ;; esac
 case "$from" in ''|/*) ;; *) from=$PWD/$from ;; esac
 dest=$prefix/bin/blood-browser
+# The licences and notices of the code in the finished program, as install.ps1 and the npm package carry them.
+notices=$prefix/share/doc/blood-browser/NOTICES.txt
 work=
 stage=
 trap 'test -z "$work" || rm -rf "$work"; test -z "$stage" || rm -f "$stage"' EXIT
@@ -87,20 +89,29 @@ finished() {
     fi
     work=$(mktemp -d "${TMPDIR:-/tmp}/blood-browser.XXXXXXXX")
     if test -n "$from"; then
-        cp "$from/$asset" "$from/SHA256SUMS" "$work/"
+        cp "$from/$asset" "$from/SHA256SUMS" "$from/NOTICES.txt" "$work/"
     else
         command -v curl >/dev/null || { echo 'Missing curl.' >&2; exit 1; }
         case $release in latest) at=latest/download ;; *) at=download/$release ;; esac
-        for name in SHA256SUMS "$asset"; do
+        for name in SHA256SUMS "$asset" NOTICES.txt; do
             curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 -o "$work/$name" \
                 "https://github.com/$repo/releases/$at/$name" || { test "$name" != SHA256SUMS || unreleased; echo "Can't download $name." >&2; exit 1; }
         done
     fi
     if command -v sha256sum >/dev/null; then sum=sha256sum; else sum='shasum -a 256'; fi
-    (cd "$work" && grep " $asset\$" SHA256SUMS >sum && $sum -c sum >/dev/null 2>&1) ||
-        { echo "$asset doesn't match its SHA-256. Nothing was installed." >&2; exit 1; }
+    for name in "$asset" NOTICES.txt; do
+        (cd "$work" && grep " $name\$" SHA256SUMS >sum && $sum -c sum >/dev/null 2>&1) ||
+            { echo "$name doesn't match its SHA-256. Nothing was installed." >&2; exit 1; }
+    done
     gunzip -c "$work/$asset" >"$work/blood-browser"
     place "$work/blood-browser"
+    mkdir -p "$(dirname "$notices")"
+    stage=$(mktemp "$notices.XXXXXXXX")
+    cat "$work/NOTICES.txt" >"$stage"
+    chmod 644 "$stage"
+    mv -f "$stage" "$notices"
+    stage=
+    echo "Licences and notices: $notices"
     on_path
     if test "$(uname -s)" = Linux && test -z "$(find /usr/share/fonts /usr/local/share/fonts "${HOME:-/nonexistent}/.fonts" "${HOME:-/nonexistent}/.local/share/fonts" \
         -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) -print 2>/dev/null | head -1)"; then
@@ -110,8 +121,9 @@ finished() {
 
 case $action in
     uninstall)
-        rm -f "$dest"
-        echo "Removed $dest; Blood and user data were not touched."
+        rm -f "$dest" "$notices"
+        rmdir "$(dirname "$notices")" 2>/dev/null || :
+        echo "Removed $dest and its notices; Blood and user data were not touched."
         exit ;;
     install) finished; exit ;;
 esac

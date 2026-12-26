@@ -77,7 +77,7 @@ blood-browser doctor
 blood-browser --help
 blood-browser serve --help
 ./install.sh build update          # git pull --ff-only on this branch, then build again
-./install.sh uninstall             # removes only the executable
+./install.sh uninstall             # removes only the executable and its NOTICES.txt
 ```
 
 All take the same optional `--prefix DIR` (or `PREFIX`); the file is
