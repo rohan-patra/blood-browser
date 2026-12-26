@@ -93,6 +93,9 @@ priv fn store(mut rt: js.Runtime, ix: u32) {
         _ => {}
     }
 }
+pub fn style_refresh(mut h: Host, ix: u32) { fresh(mut h, ix) }
+pub fn style_save(mut rt: js.Runtime, ix: u32) { store(mut rt, ix) }
+pub fn style_check_writable(mut rt: js.Runtime, ix: u32) fails { js.Throw } { writable(mut rt, ix)? }
 priv fn writable(mut rt: js.Runtime, ix: u32) fails { js.Throw } {
     if rt.host.slots.css_style_declaration.at[ix].of is .Computed { .. } | .Nothing {
         fail dom_error(mut rt, "NoModificationAllowedError", "These styles are computed, and therefore the property is read-only.")
@@ -177,6 +180,7 @@ pub fn CSSStyleDeclaration_get_property_value(mut rt: js.Runtime, this: Handle, 
         fresh(mut rt.host, this.ix)
         return rt.host.slots.css_style_declaration.at[this.ix].decls.get(property)
     }
+    if face_style(rt, this.ix) || chrome_descriptor(rt, property) is .Some(d) && d == property { return descriptor_get(mut rt, this.ix, property) }
     style_get(mut rt.host, this.ix, css.prop_find(property))
 }
 pub fn CSSStyleDeclaration_get_property_priority(mut rt: js.Runtime, this: Handle, property: str) -> str {
@@ -186,6 +190,7 @@ pub fn CSSStyleDeclaration_get_property_priority(mut rt: js.Runtime, this: Handl
 }
 pub fn CSSStyleDeclaration_set_property(mut rt: js.Runtime, this: Handle, property: str, value: str, priority: str) fails { js.Throw } {
     writable(mut rt, this.ix)?
+    if (face_style(rt, this.ix) || chrome_descriptor(rt, property) is .Some(d) && d == property) && priority.is_empty() { return descriptor_set(mut rt, this.ix, property, value)? }
     if !property.starts_with("--") && css.prop_find(property) == 0 { return }
     let important = same_ascii(priority, "important")
     if !priority.is_empty() && !important { return }
@@ -194,6 +199,7 @@ pub fn CSSStyleDeclaration_set_property(mut rt: js.Runtime, this: Handle, proper
 pub fn CSSStyleDeclaration_remove_property(mut rt: js.Runtime, this: Handle, property: str) -> str fails { js.Throw } {
     writable(mut rt, this.ix)?
     let old = CSSStyleDeclaration_get_property_value(mut rt, this, property)
+    if face_style(rt, this.ix) || chrome_descriptor(rt, property) is .Some(d) && d == property { descriptor_set(mut rt, this.ix, property, "")? }
     fresh(mut rt.host, this.ix)
     if rt.host.slots.css_style_declaration.at[this.ix].decls.remove(property) { store(mut rt, this.ix) }
     old
@@ -245,14 +251,21 @@ pub fn script_name(name: str) -> str {
 
 pub fn CSSStyleProperties_named_get(mut rt: js.Runtime, this: Handle, name: str) -> Option<str> {
     let p = style_name(name)
-    if p == 0 { return .None }
+    if p == 0 {
+        if chrome_descriptor(rt, name) is .Some(d) { return .Some(descriptor_get(mut rt, this.ix, d)) }
+        return .None
+    }
+    if face_style(rt, this.ix) { return .Some(descriptor_get(mut rt, this.ix, css.prop_name(p))) }
     .Some(style_get(mut rt.host, this.ix, p))
 }
 pub fn CSSStyleProperties_named_set(mut rt: js.Runtime, this: Handle, name: str, value: str) fails { js.Throw } {
     let p = style_name(name)
-    if p != 0 { style_set(mut rt, this.ix, css.prop_name(p), value, false)? }
+    if p != 0 && face_style(rt, this.ix) { descriptor_set(mut rt, this.ix, css.prop_name(p), value)? }
+    else if p != 0 { style_set(mut rt, this.ix, css.prop_name(p), value, false)? }
+    else if chrome_descriptor(rt, name) is .Some(d) { descriptor_set(mut rt, this.ix, d, value)? }
 }
-pub fn CSSStyleProperties_named_keys(this: Handle) -> Vec<str> {
+pub fn CSSStyleProperties_named_keys(rt: js.Runtime, this: Handle) -> Vec<str> {
+    if rt.host.tools.browser { return chrome_style_names() }
     let out: Vec<str> = []
     for i in 1..css.PROP_NAMES.len() { out.push(script_name(css.PROP_NAMES[i])) }
     out
@@ -274,7 +287,8 @@ priv fn style_key(mut rt: js.Runtime, key: js.Key) -> u16 {
 pub fn style_exotic(mut rt: js.Runtime, op: u32, ix: u32, key: js.Key, v: js.Value) -> bool fails { js.Throw } {
     if op != js.EXOTIC_GET && op != js.EXOTIC_DEFINE || !key.is_string() { return false }
     let p = style_key(mut rt, key)
-    if p == 0 { return false }
+    // The properties of `@font-face` are its descriptors: the named properties below read those.
+    if p == 0 || face_style(rt, ix) { return false }
     if op == js.EXOTIC_GET {
         let t = style_get(mut rt.host, ix, p)
         let s = rt.str(t)

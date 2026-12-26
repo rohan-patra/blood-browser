@@ -128,8 +128,10 @@ priv fn style_for(mut rt: js.Runtime, this: Handle, cls: u16) -> Handle {
 pub fn CSSStyleRule_style(mut rt: js.Runtime, this: Handle) -> Handle { style_for(mut rt, this, CLS_CSS_STYLE_PROPERTIES) }
 pub fn CSSNestedDeclarations_style(mut rt: js.Runtime, this: Handle) -> Handle { style_for(mut rt, this, CLS_CSS_STYLE_PROPERTIES) }
 pub fn CSSKeyframeRule_style(mut rt: js.Runtime, this: Handle) -> Handle { style_for(mut rt, this, CLS_CSS_STYLE_PROPERTIES) }
-pub fn CSSFontFaceRule_style(mut rt: js.Runtime, this: Handle) -> Handle { style_for(mut rt, this, CLS_CSS_STYLE_DECLARATION) }
-pub fn CSSMarginRule_style(mut rt: js.Runtime, this: Handle) -> Handle { style_for(mut rt, this, CLS_CSS_STYLE_DECLARATION) }
+pub fn CSSFontFaceRule_style(mut rt: js.Runtime, this: Handle) -> Handle { let cls = descriptor_class(rt); style_for(mut rt, this, cls) }
+pub fn CSSMarginRule_style(mut rt: js.Runtime, this: Handle) -> Handle { let cls = descriptor_class(rt); style_for(mut rt, this, cls) }
+/// Chrome's style objects all name the properties, under an at-rule too.
+priv fn descriptor_class(rt: js.Runtime) -> u16 { if rt.host.tools.browser { CLS_CSS_STYLE_PROPERTIES } else { CLS_CSS_STYLE_DECLARATION } }
 pub fn CSSMarginRule_name(rt: js.Runtime, this: Handle) -> str { rt.host.cssom.rules[rule_id(rt, this)].name.clone() }
 priv fn prelude_of(rt: js.Runtime, this: Handle) -> str { rt.host.cssom.rules[rule_id(rt, this)].prelude.clone() }
 priv fn set_prelude(mut h: Host, id: u32, move text: str) {
