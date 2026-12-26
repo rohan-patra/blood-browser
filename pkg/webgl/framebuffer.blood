@@ -52,23 +52,26 @@ priv fn rb_storage(mut g: Context, a: Args, multi: bool) -> Reply {
     let w = a.u[at+1]
     let h = a.u[at+2]
     let samples: u32 = if multi { a.u[1] } else { 0 }
-    if w > 8192 || h > 8192 { return error(mut g,1281) }
+    let chrome = g.settings.chrome
+    if w > 8192 || h > 8192 || (!chrome && samples > 4) { return error(mut g,1281) }
     if samples > 4 { return error(mut g,1282) }
-    let multi: u32 = if samples > 0 { 4 } else { 1 }
+    // Without a Chrome profile the count is only remembered.
+    let per: u32 = if chrome && samples > 0 { 4 } else { 1 }
     let used = g.bytes-rb_size(g.frames.rb[i])
     let n = w.to_u64()*h.to_u64()
     // Sized formats only: SRGB8 isn't drawn on, and SRGB8_ALPHA8 in WebGL 1 is EXT_sRGB's.
-    if format is 6402 | 6403 | 6406 | 6407 | 6408 | 6409 | 6410 | 32993 | 33319 | 35904 | 35905 | 35906 ||
-        (format == 35907 && !g.settings.two && (g.extra & SRGB_UNSIZED) == 0) { return error(mut g,1280) }
+    let unfit = format is 6402 | 6403 | 6406 | 6407 | 6408 | 6409 | 6410 | 32993 | 33319 | 35904 | 35905 | 35906 ||
+        (format == 35907 && !g.settings.two && (g.extra & SRGB_UNSIZED) == 0)
+    if chrome && unfit { return error(mut g,1280) }
     let kept = if format == 36168 { Format { store:3,channels:0,stencil:true } } else {
         format_of(if format == 34041 { 35056 } else { format },0) ?? return error(mut g,1280)
     }
     let color = kept.store != 3
-    if multi > 1 && color && kept.store == 4 { return error(mut g,1282) }
+    if per > 1 && color && kept.store == 4 { return error(mut g,1282) }
     if color && (kept.store == 1 || kept.store == 2) && !g.float_color { return error(mut g,1280) }
-    if used+n*multi.to_u64()*(if kept.store == 0 || kept.store == 3 { 5u64 } else { 16u64 }) > BUDGET { return error(mut g,1285) }
-    let t = Target { w,h,multi,format:if color { kept } else { Format {} } }
-    let n = n*multi.to_u64()
+    if used+n*per.to_u64()*(if kept.store == 0 || kept.store == 3 { 5u64 } else { 16u64 }) > budget(chrome) { return error(mut g,1285) }
+    let t = Target { w,h,multi:per,format:if color { kept } else { Format {} } }
+    let n = n*per.to_u64()
     if kept.depth != 0 { t.depth = Vec.filled(n,1.0); t.depth_bits = kept.depth }
     if kept.stencil { t.stencil = Vec.filled(n,0) }
     if color && kept.store == 0 {
@@ -78,7 +81,7 @@ priv fn rb_storage(mut g: Context, a: Args, multi: bool) -> Reply {
         t.fp = Vec.filled(n*4,0.0)
         if kept.channels < 4 { for j in 0..n { t.fp[j*4+3] = if kept.store == 4 { as_bits(1) } else { 1.0 } } }
     }
-    g.frames.rb[i] = Renderbuffer { format,samples:if multi > 1 { multi } else { 0 },target:move t }
+    g.frames.rb[i] = Renderbuffer { format,samples:if !chrome { samples } else if per > 1 { per } else { 0 },target:move t }
     g.bytes = used+rb_size(g.frames.rb[i])
     .Void
 }
@@ -89,7 +92,7 @@ priv fn dimensions(g: Context, a: Attachment, plane: u32) -> (u32,u32) {
         if a.key >= t.levels.len() { return (0,0) }
         let l: view Level = t.levels[a.key]
         let store = l.format.store
-        if l.format.compressed != 0 || (l.format.srgb && l.format.channels == 3) { return (0,0) }
+        if l.format.compressed != 0 || (g.settings.chrome && l.format.srgb && l.format.channels == 3) { return (0,0) }
         let fits = match plane {
             0 => store == 0 || store == 4 || ((store == 1 || store == 2) && l.format.channels != 3 && g.float_color)
             1 => store == 3
@@ -116,7 +119,9 @@ priv fn read_frame(f: Frame) -> Frame {
     r
 }
 priv fn samples_of(g: Context, a: Attachment) -> u32 {
-    if a.kind == RENDERBUFFER && a.id < g.frames.rb.len() { g.frames.rb[a.id].samples } else { 0 }
+    if a.kind != RENDERBUFFER || a.id >= g.frames.rb.len() { return 0 }
+    let multi = g.frames.rb[a.id].target.multi
+    if multi > 1 { multi } else { 0 }
 }
 /// Samples per pixel of a framebuffer: 0 when it has one.
 priv fn frame_samples(g: Context, id: u32) -> u32 {
@@ -441,8 +446,10 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
         return .Int(n.to_i32())
     }
     if name.starts_with("renderbufferStorage") { return rb_storage(mut g,a,name.ends_with("Multisample")) }
-    if name == "drawBuffers" { return draw_buffers(mut g,a.values) }
-    if name == "readBuffer" { return read_buffer(mut g,target) }
+    let chrome = g.settings.chrome
+    // Without a Chrome profile these two do nothing.
+    if name == "drawBuffers" { return if chrome { draw_buffers(mut g,a.values) } else { .Void } }
+    if name == "readBuffer" { return if chrome { read_buffer(mut g,target) } else { .Void } }
     if target != 36160 && !(g.settings.two && (target == 36008 || target == 36009)) { return error(mut g,1280) }
     if name == "bindFramebuffer" {
         if i >= g.frames.fb.len() { return error(mut g,1282) }
@@ -454,23 +461,24 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     if name == "checkFramebufferStatus" { return .Int(status(g,id).to_i32()) }
     let which = a.u[1]
     if id == 0 {
-        if name == "getFramebufferAttachmentParameter" && g.settings.two { return drawing_parameter(mut g,which,a.u[2]) }
+        if name == "getFramebufferAttachmentParameter" && g.settings.two && chrome { return drawing_parameter(mut g,which,a.u[2]) }
         return error(mut g,1282)
     }
     let index: u32 = if which >= 36064 && which < 36080 { which-36064 } else { 0xffffffff }
     let many = g.settings.two || g.draw_buffers
-    if index != 0xffffffff && index > 0 && !many { return error(mut g,1280) }
-    if index != 0xffffffff && index >= DRAW_BUFFERS { return error(mut g,1282) }
+    if chrome && index != 0xffffffff && index > 0 && !many { return error(mut g,1280) }
+    if chrome && index != 0xffffffff && index >= DRAW_BUFFERS { return error(mut g,1282) }
     if name == "getFramebufferAttachmentParameter" {
         let f = g.frames.fb[id]
-        let b = if index != 0xffffffff { color_of(f,index) } else if which == 36128 { f.stencil } else { f.depth }
+        let b = if which == 36064 { f.color } else if chrome && index != 0xffffffff { color_of(f,index) }
+            else if which == 36128 { f.stencil } else { f.depth }
         return match a.u[2] {
             36048 => .Int(if b.id == 0 { 0 } else if b.kind == TEXTURE { 5890 } else { 36161 })
             36049 => .Bound(b.kind,b.id)
             36050 => .Int(b.level.to_i32())
             36051 => .Int(if b.target == 3553 { 0 } else { b.target.to_i32() })
             36052 => .Int(b.layer.to_i32())
-            33296 | 33297 | 33298 | 33299 | 33300 | 33301 | 33302 | 33303 => attached_parameter(mut g,b,a.u[2])
+            33296 | 33297 | 33298 | 33299 | 33300 | 33301 | 33302 | 33303 if chrome => attached_parameter(mut g,b,a.u[2])
             _ => error(mut g,1280)
         }
     }
@@ -481,6 +489,7 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     let b = Attachment { kind:if tex { TEXTURE } else { RENDERBUFFER },id:if layer { a.id[2] } else { a.attachment },
         key:if layer { level } else if tex { level_key(a.u[2],level) } else { 0 },target:if layer { 0 } else { a.u[2] },level,layer:if layer { a.u[4] } else { 0 } }
     if index == 0 { g.frames.fb[id].color = b }
+    else if index != 0xffffffff && !chrome { return error(mut g,1282) }
     else if index != 0xffffffff { g.frames.fb[id].more[index-1] = b }
     else if which == 36096 { g.frames.fb[id].depth = b }
     else if which == 36128 { g.frames.fb[id].stencil = b }

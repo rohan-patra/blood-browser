@@ -117,9 +117,10 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     }
     if name == "getContextAttributes" {
         let antialiased = gl_of(rt,r).state.antialiased()
-        return gl_report(mut rt,settings,antialiased)
+        return if settings.chrome { gl_report(mut rt,settings,antialiased) } else { plain_report(mut rt,settings) }
     }
     if name == "getSupportedExtensions" {
+        if !settings.chrome { return plain_names(mut rt,settings.two) }
         let exts: Vec<js.Value> = []
         for j in 0..GL_EXTS.len() {
             if !gl_has(j,settings.two) { continue }
@@ -129,7 +130,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     }
     if name == "getExtension" {
         let text = rt.to_text(rt.arg(a,0))?
-        return gl_extension(mut rt,r,ctx,text)
+        return if settings.chrome { gl_extension(mut rt,r,ctx,text) } else { plain_extension(mut rt,r,ctx,text) }
     }
     if name == "getShaderPrecisionFormat" {
         let stage = rt.to_uint32(rt.arg(a,0))?
@@ -140,7 +141,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
         }
         // Low and medium precision are 16 bits to Chrome's software renderer, though both engines work them out in 32.
         let fp = precision <= 36338
-        let high = precision == 36338 || precision == 36341
+        let high = precision == 36338 || precision == 36341 || !settings.chrome
         return gl_info(mut rt,12,[
             js.Value.int(if high { if fp { 127 } else { 31 } } else { 15 })
             js.Value.int(if high { if fp { 127 } else { 30 } } else if fp { 15 } else { 14 })
@@ -153,7 +154,8 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     let clears = name.starts_with("clearBuffer") && name.ends_with("v")
     let list = (name.starts_with("uniform") && name != "uniformBlockBinding") || (name.starts_with("vertexAttrib") && name.ends_with("v")) || clears
     let scalar = list || (name.starts_with("vertexAttrib") && (name.ends_with("f") || name.ends_with("4i") || name.ends_with("4ui")))
-    let buffers = name == "drawBuffers"
+    // Without a profile there is one draw buffer, and the list is never read.
+    let buffers = name == "drawBuffers" && settings.chrome
     if buffers && !rt.arg(a,0).is_object() { fail rt.type_error("Failed to execute 'drawBuffers': The provided value cannot be converted to a sequence.") }
     let data: u32 = if buffers { 0 } else if name.starts_with("uniformMatrix") || clears { 2 } else { 1 }
     for i in 0u32..std.num.min(a.argc,12) {
@@ -239,7 +241,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             if i == 1 && name == "bufferData" { args.storage = true }
         }
     }
-    if name.starts_with("compressedTex") && !gl_block_data(mut rt,a,name,settings.two,mut args)? {
+    if name.starts_with("compressedTex") && settings.chrome && !gl_block_data(mut rt,a,name,settings.two,mut args)? {
         let _ = gl_run(mut rt,r,"invalidValue",webgl.Args {})
         return js.UNDEFINED
     }
@@ -295,7 +297,7 @@ priv fn gl_loss_event(mut rt: js.Runtime, ctx: js.Value, restore: bool) {
     let owner = unwrap(rt,rt.hidden(ctx,1))
     if r.is_none() || owner.is_none() || cv(rt,r).gl.is_empty() || !gl_of(rt,r).state.lost { return }
     if !restore {
-        let canceled = !gl_fire(mut rt,owner,"webglcontextlost")
+        let canceled = !gl_fire(mut rt,owner,false)
         rt.set_hidden(ctx,3,js.Value.bool(canceled))
         return
     }
@@ -318,9 +320,12 @@ priv fn gl_loss_event(mut rt: js.Runtime, ctx: js.Value, restore: bool) {
             c.surface.fill_rect(base.Rect { x:0.0,y:0.0,w:w.to_f32(),h:h.to_f32() },base.BLACK)
         }
     }
-    let _ = gl_fire(mut rt,owner,"webglcontextrestored")
+    let _ = gl_fire(mut rt,owner,true)
 }
-priv fn gl_fire(mut rt: js.Runtime, target: Ref, name: str) -> bool {
+/// False when a listener cancelled it. Without a profile it is a plain `Event`.
+priv fn gl_fire(mut rt: js.Runtime, target: Ref, restored: bool) -> bool {
+    let name = if restored { "webglcontextrestored" } else { "webglcontextlost" }
+    if !rt.host.tools.browser { return fire_event(mut rt,target,name,false,!restored,false) }
     let h = WebGLContextEvent_new(mut rt,name,WebGLContextEventInit { base:EventInit { cancelable:true } })
     dispatch_event(mut rt,target,h,true)
 }

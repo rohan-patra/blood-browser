@@ -183,7 +183,7 @@ priv fn pp_expr(t: [str], mut i: u64, min: u32, depth: u32) -> i32 fails { Bad }
 
 /// `line` stays at the line of an error.
 /// `draw_buffers`: the context has WEBGL_draw_buffers on.
-priv fn preprocess(src: str, mut line: u32, draw_buffers: bool) -> Tokens fails { Bad } {
+priv fn preprocess(src: str, mut line: u32, draw_buffers: bool, chrome: bool) -> Tokens fails { Bad } {
     if src.len() > 1048576 { fail Bad { why:"source limit" } }
     let p = PP {}
     let budget = p.budget
@@ -265,7 +265,7 @@ priv fn preprocess(src: str, mut line: u32, draw_buffers: bool) -> Tokens fails 
                 p.defs.insert("__VERSION__",Macro { body:[base.own(k)] })
                 program.es3 = k == "300"
             }
-            if cmd == "extension" && k == "GL_EXT_draw_buffers" {
+            if chrome && cmd == "extension" && k == "GL_EXT_draw_buffers" {
                 let how: view str = tok(t,4)
                 if !draw_buffers && how == "require" { fail Bad { why:"extension is not supported",at:base.own(k) } }
                 program.draw_buffers = draw_buffers && (how == "require" || how == "enable" || how == "warn")

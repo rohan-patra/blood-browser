@@ -75,7 +75,7 @@ priv fn block_call(mut g: Context, name: str, a: Args) -> Reply {
         if tf && i >= 4 { return error(mut g,1281) }
         if tf && g.streams[g.feedback].active { return error(mut g,1282) }
         let id = a.id[2]
-        if i >= MAX_BLOCK_BINDINGS || id >= g.buffers.len() { return error(mut g,1281) }
+        if i >= binding_count(g.settings.chrome) || id >= g.buffers.len() { return error(mut g,1281) }
         let range = Range { buffer:id }
         if name == "bindBufferRange" {
             if a.u[3]%(if tf { 4u32 } else { 256u32 }) != 0 || a.u[4] == 0 { return error(mut g,1281) }
@@ -129,7 +129,7 @@ priv fn block_call(mut g: Context, name: str, a: Args) -> Reply {
     }
     if i >= g.programs[id].blocks.len() { return error(mut g,1281) }
     if name == "uniformBlockBinding" {
-        if a.u[2] >= MAX_BLOCK_BINDINGS { return error(mut g,1281) }
+        if a.u[2] >= binding_count(g.settings.chrome) { return error(mut g,1281) }
         g.programs[id].blocks[i].binding = a.u[2]
         return .Void
     }

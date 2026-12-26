@@ -3,9 +3,10 @@ namespace web
 
 priv fn canvas_lab(profile: str) -> js.Runtime fails { std.sys.IoError } {
     let rt = js.Runtime.new()?
+    // What is bound depends on the profile.
+    rt.host.tools.identify(profile, "")
     install_bindings(mut rt, false)
     rt.host.doc.url = "https://a.test/"
-    rt.host.tools.identify(profile, "")
     rt
 }
 

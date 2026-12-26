@@ -19,6 +19,13 @@ priv const MAX_BLOCK_BINDINGS: u32 = 72
 priv const MAX_BLOCKS: u64 = 14
 priv const MAX_BLOCK_WORDS: u32 = 16384
 
+// Without a Chrome profile the figures are the ones this browser had before it took Chrome's.
+priv fn budget(chrome: bool) -> u64 { if chrome { BUDGET } else { 134217728 } }
+priv fn unit_count(chrome: bool) -> u32 { if chrome { MAX_UNITS } else { 32 } }
+priv fn binding_count(chrome: bool) -> u32 { if chrome { MAX_BLOCK_BINDINGS } else { 24 } }
+priv fn block_count(chrome: bool) -> u64 { if chrome { MAX_BLOCKS } else { 12 } }
+priv fn block_words(chrome: bool) -> u32 { if chrome { MAX_BLOCK_WORDS } else { 4096 } }
+
 /// Parameters WebGL 1 doesn't have.
 priv fn version_2(k: u32) -> bool {
     match k {

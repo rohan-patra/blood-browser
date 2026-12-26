@@ -19,8 +19,38 @@ priv fn cap(mut g: Context, k: u32, on: bool) -> Reply {
 }
 priv fn ints(v: [i32;4]) -> Reply { .Ints([v[0],v[1],v[2],v[3]]) }
 priv fn floats(v: [f32;4]) -> Reply { .Floats([v[0],v[1],v[2],v[3]]) }
+/// What `getParameter` gives without a Chrome profile where that differs, or None.
+priv fn plain_parameter(mut g: Context, k: u32) -> Option<Reply> {
+    Option.Some(match k {
+        0x0d33 | 0x84e8 => .Int(4096)
+        0x851c => .Int(2048)
+        0x0d3a => .Ints([16384,16384])
+        0x8073 | 0x88ff | 0x8dfb | 0x8dfd => .Int(256)
+        0x8869 | 0x8872 | 0x8b4c | 0x8dfc => .Int(16)
+        0x8b4d => .Int(32)
+        0x8b49 | 0x8b4a => .Int(1024)
+        0x8b4b | 0x9122 | 0x9125 | 0x8c8a => .Int(64)
+        0x8a2f | 0x8a2e => .Int(24)
+        0x8a2b | 0x8a2d => .Int(12)
+        0x8a30 => .Int(16384)
+        0x8cdf | 0x8824 => .Int(4)
+        0x8d57 => .Int(1)
+        0x80a8 | 0x80a9 => .Int(0)
+        0x0d50 => .Int(8)
+        0x80e8 | 0x80e9 => .Int(1048576)
+        0x8d6b => .UInt(0xffffffff)
+        0x84fd => .Float(2.0)
+        0x8a31 | 0x8a33 => .Int(50176)
+        0x0c02 | 0x8825 => .Int(if g.frames.draw == 0 { 1029 } else { 36064 })
+        0x846d => .Floats([1.0,64.0])
+        0x8826 | 0x8827 | 0x8828 | 0x8829 | 0x882a | 0x9111 | 0x9247 => { let _ = error(mut g,1280); .Null }
+        _ => return Option.None
+    })
+}
 priv fn parameter(mut g: Context, k: u32) -> Reply {
-    if !g.settings.two && version_2(k) || (k == 0x9245 || k == 0x9246) && !g.debug_info { let _ = error(mut g,1280); return .Null }
+    let chrome = g.settings.chrome
+    if !chrome { if plain_parameter(mut g,k) is .Some(reply) { return reply } }
+    if chrome && (!g.settings.two && version_2(k) || (k == 0x9245 || k == 0x9246) && !g.debug_info) { let _ = error(mut g,1280); return .Null }
     if extra_key(k) { return extra_parameter(mut g,k) }
     let s = g.state
     match k {
@@ -237,7 +267,8 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
     let w = u[2].to_u64()
     let h = u[3].to_u64()
     if u[2].to_i32() < 0 || u[3].to_i32() < 0 { return error(mut g,1281) }
-    if w > 16384 || h > 16384 || w*h > 67108864 { return error(mut g,1281) }
+    let most: u64 = if g.settings.chrome { 67108864 } else { 16777216 }
+    if w > 16384 || h > 16384 || w*h > most { return error(mut g,1281) }
     let n = channels(u[4]).to_u64()
     let size = component_size(u[5]).to_u64()
     if n == 0 || size == 0 { return error(mut g,1280) }
@@ -286,6 +317,7 @@ priv fn clear_buffer(mut g: Context, name: str, a: Args) -> Reply {
     }
     if k == 6144 {
         let i = a.u[1]
+        if i != 0 && !g.settings.chrome { return .Void }
         if i >= DRAW_BUFFERS { return error(mut g,1281) }
         if a.values.len() < 4 { return error(mut g,1281) }
         let int = name != "clearBufferfv"
@@ -367,6 +399,7 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             "getSamplerParameter" => return sampler_call(mut g,name,a)
         "getInternalformatParameter" => {
             if k != 36161 || u[2] != 32937 { return error(mut g,1280) }
+            if !g.settings.chrome { return .Ints([1]) }
             return match u[1] {
                 32854 | 32855 | 36194 | 32849 | 32856 | 32857 | 35907 | 33321 | 33323 | 33189 | 33190 | 36012 | 35056 |
                     36013 | 36168 => .Ints([4])
@@ -412,12 +445,12 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         "viewport" | "scissor" => {
             if u[2].to_i32() < 0 || u[3].to_i32() < 0 { return error(mut g,1281) }
             let r = [k.to_i32(),u[1].to_i32(),u[2].to_i32(),u[3].to_i32()]
-            if name == "viewport" {
+            if name == "viewport" && g.settings.chrome {
                 // Chrome holds the viewport to MAX_VIEWPORT_DIMS.
                 r[2] = std.num.min(r[2],MAX_SIZE.to_i32())
                 r[3] = std.num.min(r[3],MAX_SIZE.to_i32())
                 g.state.viewport = r
-            } else { g.state.scissor = r }
+            } else if name == "viewport" { g.state.viewport = r } else { g.state.scissor = r }
         }
         "stencilMask" | "stencilFunc" | "stencilOp" | "stencilMaskSeparate" | "stencilFuncSeparate" | "stencilOpSeparate" => {
             let separate = name.ends_with("Separate")
@@ -427,12 +460,14 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             for front in [true,false] {
                 if face != 1032 && front != (face == 1028) { continue }
                 let st = if front { g.state.front } else { g.state.back }
-                if name.starts_with("stencilMask") { st.write = u[at] }
+                // Without a Chrome profile a mask keeps the bits the buffer has.
+                let held: u32 = if g.settings.chrome { 0xffffffff } else { 255 }
+                if name.starts_with("stencilMask") { st.write = u[at] & held }
                 else if name.starts_with("stencilFunc") {
                     if u[at] < 512 || u[at] > 519 { return error(mut g,1280) }
                     st.func = u[at]
                     st.value = std.num.max(0i32,std.num.min(u[at+1].to_i32(),255)).to_u32()
-                    st.read = u[at+2]
+                    st.read = u[at+2] & held
                 } else {
                     for j in 0u32..3 {
                         let op = u[at+j]
@@ -526,7 +561,7 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
             if name.starts_with("uniform") && a.id[0] != 0 {
                 if a.parent != g.program { return error(mut g,1282) }
                 if name.starts_with("uniformMatrix") && u[1] != 0 && !g.settings.two { return error(mut g,1281) }
-                let e = uniform(mut g.programs[g.program],a.id[0],a.values,uniform_family(name),uniform_size(name))
+                let e = uniform(mut g.programs[g.program],a.id[0],a.values,uniform_family(name),uniform_size(name),unit_count(g.settings.chrome))
                 if e != 0 { return error(mut g,e) }
             }
         }

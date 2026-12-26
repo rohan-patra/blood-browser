@@ -132,6 +132,8 @@ priv struct State {
     offset_limit: f32 = 0.0
     zero_depth: bool = false
     upper_left: bool = false
+    /// The context has no Chrome profile.
+    plain: bool = false
 }
 priv struct Target {
     w: u32 = 0
@@ -166,6 +168,14 @@ priv struct Plane {
 
 pub fn Context.new(settings: Attributes, w: u32, h: u32) -> Context {
     let g = Context { settings }
+    if !g.settings.chrome {
+        g.state.plain = true
+        g.state.front.read = 255
+        g.state.front.write = 255
+        g.state.back.read = 255
+        g.state.back.write = 255
+        g.tex.plain = true
+    }
     g.resize(w,h)
     g.state.viewport = [0,0,g.target.w.to_i32(),g.target.h.to_i32()]
     g.state.scissor = g.state.viewport
@@ -174,6 +184,7 @@ pub fn Context.new(settings: Attributes, w: u32, h: u32) -> Context {
 pub fn Context.width(g: Context) -> u32 { g.target.w }
 pub fn Context.height(g: Context) -> u32 { g.target.h }
 pub fn Context.memory(g: Context) -> u64 {
+    if !g.settings.chrome { return g.bytes + g.target.w.to_u64()*g.target.h.to_u64()*9 }
     g.bytes + g.target.color.len() + g.target.resolved.len() + 4*g.target.depth.len() + g.target.stencil.len()
 }
 pub fn Context.antialiased(g: Context) -> bool { g.target.multi > 1 }

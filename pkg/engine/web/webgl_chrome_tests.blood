@@ -23,6 +23,22 @@ test "without a profile WebGL names itself" {
     assert canvas_gives(mut rt, "ask(gl('webgl'), 'VENDOR RENDERER')", "Blood Browser|Blood software rasterizer")? == true
 }
 
+priv const PLAIN_EXTENSIONS: str = "WEBGL_debug_renderer_info,WEBGL_lose_context,OES_element_index_uint,OES_standard_derivatives,OES_vertex_array_object,ANGLE_instanced_arrays,OES_texture_float,OES_texture_half_float,OES_texture_half_float_linear,WEBGL_color_buffer_float,WEBGL_depth_texture,EXT_blend_minmax,EXT_frag_depth,OES_texture_float_linear,EXT_color_buffer_half_float,EXT_float_blend"
+
+test "without a profile WebGL limits, extensions and attributes are this browser's own" {
+    let rt = canvas_lab("")?
+    defer rt.close()
+    let _ = win_eval(mut rt, SETUP)?
+    assert canvas_gives(mut rt, "ask(gl('webgl'), 'MAX_TEXTURE_SIZE MAX_RENDERBUFFER_SIZE MAX_CUBE_MAP_TEXTURE_SIZE MAX_VERTEX_UNIFORM_VECTORS MAX_VARYING_VECTORS MAX_COMBINED_TEXTURE_IMAGE_UNITS MAX_TEXTURE_IMAGE_UNITS ALIASED_POINT_SIZE_RANGE SAMPLES RED_BITS STENCIL_VALUE_MASK STENCIL_WRITEMASK') + '|' + gl('webgl').getError()",
+        "4096|4096|2048|256|16|32|16|1,64|0|8|255|255|0")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl'), f = g.getShaderPrecisionFormat(g.FRAGMENT_SHADER, g.MEDIUM_FLOAT); [f.rangeMin, f.rangeMax, f.precision].join()", "127,127,23")? == true
+    assert canvas_gives(mut rt, "gl('webgl').getSupportedExtensions().join()", PLAIN_EXTENSIONS)? == true
+    assert canvas_gives(mut rt, "Object.keys(gl('webgl', { powerPreference: 'x' }).getContextAttributes()).join()",
+        "alpha,depth,stencil,premultipliedAlpha,preserveDrawingBuffer,antialias,desynchronized,failIfMajorPerformanceCaveat,xrCompatible,powerPreference")? == true
+    assert canvas_gives(mut rt, "var g = gl('webgl2'); g.drawingBufferColorSpace = 'display-p3'; g.drawingBufferColorSpace + ' ' + g.getParameter(g.MAX_SAMPLES) + ' ' + g.getInternalformatParameter(g.RENDERBUFFER, g.RGBA8, g.SAMPLES) + ' ' + typeof WebGLContextEvent + ' ' + typeof WebGLBuffer",
+        "display-p3 1 1 undefined undefined")? == true
+}
+
 test "unmasked names and WebGL 2 limits are invalid where Chrome says so" {
     let rt = canvas_lab("chrome")?
     defer rt.close()

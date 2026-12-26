@@ -144,7 +144,7 @@ priv fn triangle(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex,
     let bc = inclusive(b,c)
     let ca = inclusive(c,a)
     // Chrome's renderer only offsets the depth that is tested, which also shows in `gl_FragCoord`.
-    let slope = if s.offset && s.depth {
+    let slope = if s.offset && (s.depth || s.plain) {
         let dx = ((b.z-a.z)*(c.y-a.y)-(c.z-a.z)*(b.y-a.y)).abs()
         let dy = ((c.z-a.z)*(b.x-a.x)-(b.z-a.z)*(c.x-a.x)).abs()
         let o = s.factor*std.num.max(dx,dy)/det.abs()+s.units/16777215.0
@@ -312,7 +312,11 @@ priv fn clipped(mut t: Target, s: State, p: Program, mut m: Machine, a: Vertex, 
 }
 priv fn draw(mut t: Target, s: State, p: Program, src: Source, buffers: [Buffer], tex: Textures, mut output: Stream, mut fuel: i64) -> u32 {
     if !p.linked || p.vertex.seed.len() < 21 || p.fragment.seed.len() < 21 { return 1282 }
-    if !s.discard && !outputs_fit(t,s,p) { return 1282 }
+    if s.plain {
+        // Integers for an integer target, floats for others.
+        if (!t.color.is_empty() || !t.fp.is_empty()) && !s.discard &&
+            (if t.format.store == 4 { t.format.kind } else { FLOAT }) != p.fragment.output_kind { return 1282 }
+    } else if !s.discard && !outputs_fit(t,s,p) { return 1282 }
     if src.mode > 6 { return 1280 }
     if src.count == 0 || src.instances == 0 { return 0 }
     if src.count.to_u64()*src.instances.to_u64() > 4000000 { return 1285 }
@@ -415,7 +419,7 @@ priv fn segment(mut t: Target, state: State, p: Program, mut m: Machine, first: 
     let c = b
     let d = a
     if point {
-        let size = std.num.max(1.0,std.num.min(a.size,MAX_POINT))
+        let size = std.num.max(1.0,std.num.min(a.size,if s.plain { 64.0 } else { MAX_POINT }))
         let half = size*0.5
         a.x -= half
         a.y -= half

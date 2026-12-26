@@ -35,6 +35,7 @@ priv fn gl_option(mut rt: js.Runtime, o: js.Value, key: str, def: bool) -> bool 
 }
 priv fn gl_attributes(mut rt: js.Runtime, gl: bool, two: bool, o: js.Value) -> webgl.Attributes fails { js.Throw } {
     if !gl { return webgl.Attributes {} }
+    if !rt.host.tools.browser { return plain_attributes(mut rt,two,o)? }
     // Members are read in the dictionary's order, which getters can see. `failIfMajorPerformanceCaveat` and
     // `xrCompatible` change nothing here.
     let alpha = gl_option(mut rt,o,"alpha",true)?
@@ -47,8 +48,7 @@ priv fn gl_attributes(mut rt: js.Runtime, gl: bool, two: bool, o: js.Value) -> w
     let preserve = gl_option(mut rt,o,"preserveDrawingBuffer",false)?
     let stencil = gl_option(mut rt,o,"stencil",false)?
     let _ = gl_option(mut rt,o,"xrCompatible",false)?
-    webgl.Attributes { two,alpha,depth,stencil,premultiplied,preserve,desynchronized,power,chrome:rt.host.tools.browser,
-        antialias:antialias && rt.host.tools.browser }
+    webgl.Attributes { two,alpha,depth,stencil,premultiplied,preserve,desynchronized,power,chrome:true,antialias }
 }
 priv fn gl_power(mut rt: js.Runtime, o: js.Value) -> u8 fails { js.Throw } {
     if !o.is_object() { return 0 }
@@ -86,6 +86,7 @@ priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes, antialiased: b
 priv fn gl_names(mut rt: js.Runtime) {
     let m = rt.add_mod(js.NativeMod { f:gl_dispatch })
     rt.host.bindings.singletons.insert(64999,js.Value.int(m.to_i32()))
+    if !rt.host.tools.browser { plain_globals(mut rt,m); return }
     for id in 0u32..GL_TYPES.len().to_u32() {
         let key = rt.key(GL_TYPES[id])
         let get = rt.new_native(m,1100+id,"",0)
@@ -95,7 +96,7 @@ priv fn gl_names(mut rt: js.Runtime) {
 }
 /// Whether a native's module and id are those of a lazy global made above.
 priv fn gl_lazy(rt: js.Runtime, module: u64, id: u64) -> bool {
-    if id < 1100 || id >= 1200 { return false }
+    if !rt.host.tools.browser || id < 1100 || id >= 1200 { return false }
     if rt.host.bindings.singletons.lookup(64999) is .Some(m) { return m.ix().to_u64() == module }
     false
 }
@@ -112,6 +113,7 @@ priv fn gl_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
 }
 priv fn gl_prototype(mut rt: js.Runtime, id: u32) -> js.Value {
     sync_world(mut rt)
+    if !rt.host.tools.browser { return plain_prototype(mut rt,id) }
     let key: u16 = 65000+id.to_u16()
     if rt.host.bindings.singletons.lookup(key) is .Some(proto) { return proto }
     let name = GL_TYPES[id]
@@ -141,6 +143,7 @@ priv fn gl_prototype(mut rt: js.Runtime, id: u32) -> js.Value {
     p
 }
 priv fn gl_info(mut rt: js.Runtime, kind: u32, values: [js.Value;3]) -> js.Value {
+    if !rt.host.tools.browser { return plain_info(mut rt,kind,values) }
     let proto = gl_prototype(mut rt,kind)
     let obj = rt.new_object_with(proto,GL_INFO,4)
     for i in 0u32..3 { rt.set_hidden(obj,i,values[i]) }
