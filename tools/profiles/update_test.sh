@@ -202,3 +202,17 @@ echo 'ok   generate --keep-edits: writes unedited files'
 if sh tools/profiles/generate.sh --keep >"$base/log" 2>&1; then wrong 'generate: an unknown option was taken'; fi
 grep -q -- '--keep-edits' "$base/log" || wrong 'generate: an unknown option gave no usage'
 echo 'ok   generate: an unknown option is refused'
+
+# A file the submodule ignores where the new commit tracks one: refused before anything changes, and kept.
+cd "$base/upstream"
+echo 'notes' >notes.txt
+git add notes.txt && git commit -qm notes
+notes=$(git rev-parse HEAD)
+fresh
+echo mine >third_party/tls-client/notes.txt
+echo notes.txt >>"$(git -C third_party/tls-client rev-parse --absolute-git-dir)/info/exclude"
+if run "$notes"; then wrong 'an ignored file in the way: the update went on'; fi
+grep -q 'ignores where tls-client .* notes.txt' "$base/log" || wrong 'an ignored file in the way: no message'
+test "$(cat third_party/tls-client/notes.txt)" = mine && test "$(git -C third_party/tls-client rev-parse HEAD)" = "$old" &&
+    test -z "$(git status --porcelain --untracked-files=all)" || wrong 'an ignored file in the way: the checkout changed'
+echo 'ok   an ignored file in the submodule, in the way: refused'

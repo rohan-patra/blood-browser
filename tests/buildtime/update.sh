@@ -137,4 +137,23 @@ test "$(git -C "$dir/third" rev-parse HEAD)" = "$here" || { echo 'the branch mov
 test "$(git -C "$dir/third/third_party/tls-client" rev-parse HEAD)" = "$there"
 test -z "$(git -C "$dir/third" status --porcelain)"
 test ! -e "$HOME/generated"
+
+# A file the submodule ignores where the recorded commit tracks one: refused before anything changes, and kept.
+q -C "$dir/lib" checkout -q main
+echo notes >"$dir/lib/notes.txt"
+q -C "$dir/lib" add notes.txt && q -C "$dir/lib" commit -m notes
+notes=$(git -C "$dir/lib" rev-parse HEAD)
+q -C "$up" update-index --cacheinfo "160000,$new,third_party/tls-client"
+q -C "$up" commit -qm 'the new commit again'
+q clone -q --recurse-submodules "$up" "$dir/fourth"
+q -C "$up" update-index --cacheinfo "160000,$notes,third_party/tls-client"
+q -C "$up" commit -qm 'notes'
+echo mine >"$dir/fourth/third_party/tls-client/notes.txt"
+echo notes.txt >>"$(git -C "$dir/fourth/third_party/tls-client" rev-parse --absolute-git-dir)/info/exclude"
+here=$(git -C "$dir/fourth" rev-parse HEAD)
+if update "$dir/fourth"; then echo 'built over an ignored file in the submodule'; exit 1; fi
+grep -q 'ignores where .* notes.txt' "$dir/out" || { cat "$dir/out"; exit 1; }
+test "$(cat "$dir/fourth/third_party/tls-client/notes.txt")" = mine
+test "$(git -C "$dir/fourth" rev-parse HEAD)" = "$here"
+test "$(git -C "$dir/fourth/third_party/tls-client" rev-parse HEAD)" = "$new"
 echo 'installer update ok'

@@ -44,6 +44,14 @@ clean() {
         exit 1
     fi
 }
+# in_way LIB COMMIT: files Git ignores in LIB that checking out COMMIT would write over (Git replaces them silently).
+in_way() {
+    { git -C "$1" ls-tree -r --name-only "$2" | sed 's/^/T /'; git -C "$1" ls-files --others --ignored --exclude-standard | sed 's/^/I /'; } |
+        awk '$1 == "T" { p = substr($0, 3); t[p] = 1; while ((i = match(p, /\/[^\/]*$/)) > 0) { p = substr(p, 1, i - 1); d[p] = 1 }; next }
+            { p = substr($0, 3); hit = (p in t) || (p in d); q = p
+              while (!hit && (i = match(q, /\/[^\/]*$/)) > 0) { q = substr(q, 1, i - 1); hit = q in t }
+              if (hit) print p }'
+}
 clean
 test -e $lib/go.mod || git submodule update --init $lib
 
@@ -60,6 +68,11 @@ if ! git -C $lib merge-base --is-ancestor HEAD "$to"; then
         exit 1
     fi
     echo "tls-client goes back from $from to $short (--allow-older)."
+fi
+way=$(in_way $lib "$to")
+if test -n "$way"; then
+    echo "$lib has files that Git ignores where tls-client $short has files of its own, so they would be written over: $(echo $way). Nothing was changed. Fix: move them away first." >&2
+    exit 1
 fi
 echo "tls-client: $from -> $short"
 
@@ -110,7 +123,7 @@ python3 tools/profiles/compare.py "$work/probe"
 cd "$root"
 clean
 was=$(git -C $lib symbolic-ref --quiet --short HEAD || git -C $lib rev-parse HEAD)
-git -C $lib checkout --quiet --detach "$to"
+git -C $lib checkout --quiet --no-overwrite-ignore --detach "$to"
 changed=
 for f in $files; do
     cmp -s "$stage/$f" "$f" || changed="$changed $f"

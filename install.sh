@@ -131,6 +131,14 @@ esac
 cd "$(dirname "$0")"
 test -f workspace.blood || { echo 'Building needs a checkout of the repository.' >&2; exit 1; }
 if test "$action" = update-build; then
+    # in_way LIB COMMIT: files Git ignores in LIB that checking out COMMIT would write over (Git replaces them silently).
+    in_way() {
+        { git -C "$1" ls-tree -r --name-only "$2" | sed 's/^/T /'; git -C "$1" ls-files --others --ignored --exclude-standard | sed 's/^/I /'; } |
+            awk '$1 == "T" { p = substr($0, 3); t[p] = 1; while ((i = match(p, /\/[^\/]*$/)) > 0) { p = substr(p, 1, i - 1); d[p] = 1 }; next }
+                { p = substr($0, 3); hit = (p in t) || (p in d); q = p
+                  while (!hit && (i = match(q, /\/[^\/]*$/)) > 0) { q = substr(q, 1, i - 1); hit = q in t }
+                  if (hit) print p }'
+    }
     # Re-read the installer and pins after advancing the checked-out branch. The profile table is made from the
     # tls-client submodule, so it has to move to the commit the pulled tree records, but never over local work.
     # Both checkouts are checked before either changes, and a submodule that goes back says so.
@@ -168,6 +176,11 @@ if test "$action" = update-build; then
             fi
             from=$(git -C "$lib" rev-parse --short "$cur")
             to=$(git -C "$lib" rev-parse --short "$next" 2>/dev/null || echo "$next")
+            way=$(in_way "$lib" "$next")
+            if test -n "$way"; then
+                echo "$lib has files that Git ignores where $to, the commit the pulled tree records, has files of its own, so they would be written over: $(echo $way). Nothing was changed. Fix: move them away, then run this again." >&2
+                exit 1
+            fi
             if git -C "$lib" merge-base --is-ancestor "$cur" "$next" 2>/dev/null; then :
             elif git -C "$lib" merge-base --is-ancestor "$next" "$cur" 2>/dev/null; then
                 move="$lib goes back from $from to $to, the commit the pulled tree records and was tested with."
