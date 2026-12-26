@@ -44,6 +44,11 @@ priv struct Textures {
     row_length: u32 = 0
     skip_rows: u32 = 0
     skip_pixels: u32 = 0
+    skip_images: u32 = 0
+    image_height: u32 = 0
+    pack_row_length: u32 = 0
+    pack_skip_rows: u32 = 0
+    pack_skip_pixels: u32 = 0
     /// Compressed formats an extension has turned on, in that order, which is how they are listed.
     formats: Vec<u32> = []
     /// The context has no Chrome profile.
@@ -175,10 +180,17 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
     if n == 0 || stride == 0 { return 1280 }
     let alignment: u64 = if a.source { 1 } else { st.unpack.to_u64() }
     let row = if !a.source && st.row_length != 0 { st.row_length } else { w }
-    if row > 65536 || st.skip_rows > 65536 || st.skip_pixels > 65536 { return 1281 }
+    let high = if !a.source && three && st.image_height != 0 { st.image_height } else { h }
+    let images = if !a.source && three { st.skip_images } else { 0 }
+    if row > 65536 || high > 65536 || images > 65536 || st.skip_rows > 65536 || st.skip_pixels > 65536 { return 1281 }
     let pitch = (row.to_u64()*stride.to_u64()+alignment-1)/alignment*alignment
-    let start: u64 = if a.source { 0 } else { st.skip_rows.to_u64()*pitch+st.skip_pixels.to_u64()*stride.to_u64() }
-    if !a.storage && w != 0 && h != 0 && d != 0 && start+pitch*(h*d-1).to_u64()+(w*stride).to_u64() > a.bytes.len() { return 1282 }
+    let start: u64 = if a.source { 0 } else {
+        (images.to_u64()*high.to_u64()+st.skip_rows.to_u64())*pitch+st.skip_pixels.to_u64()*stride.to_u64()
+    }
+    if !a.storage && w != 0 && h != 0 && d != 0 {
+        if !a.source && (st.skip_pixels+w > row || (three && st.skip_rows+h > high)) { return 1282 }
+        if start+pitch*(high.to_u64()*(d-1).to_u64()+(h-1).to_u64())+(w*stride).to_u64() > a.bytes.len() { return 1282 }
+    }
     if sub {
         if key >= st.textures[i].levels.len() { return 1282 }
         let l: view Level = st.textures[i].levels[key]
@@ -205,7 +217,7 @@ priv fn image(mut st: Textures, i: u32, name: str, a: Args, mut bytes: u64) -> u
         for j in 0u32..h {
             if late(st.until) { return 0 }
             let fy = if st.flip && !a.bitmap { h-1-j } else { j }
-            let at = start+(layer*h+fy).to_u64()*pitch
+            let at = start+(layer*high+fy).to_u64()*pitch
             if plain_bytes {
                 let to = (((z+layer)*height+y+j)*width+x).to_u64()*4
                 let n = w.to_u64()*4
@@ -279,6 +291,10 @@ priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32, plain: b
 
 priv fn pixel_store(mut g: Context, key: u32, x: u32) -> Reply {
     if (key == 3317 || key == 3333) && x != 1 && x != 2 && x != 4 && x != 8 { return error(mut g,1281) }
+    if key is 3314 | 3315 | 3316 | 3330 | 3331 | 3332 | 32877 | 32878 {
+        if !g.settings.two { return error(mut g,1280) }
+        if x > 0x7fffffff { return error(mut g,1281) }
+    }
     match key {
         3317 => g.tex.unpack = x
         3333 => g.tex.pack = x
@@ -287,7 +303,12 @@ priv fn pixel_store(mut g: Context, key: u32, x: u32) -> Reply {
         3316 => g.tex.skip_pixels = x
         37440 => g.tex.flip = x != 0
         37441 => g.tex.premul = x != 0
-        37443 | 32877 | 32878 => {}
+        3330 => g.tex.pack_row_length = x
+        3331 => g.tex.pack_skip_rows = x
+        3332 => g.tex.pack_skip_pixels = x
+        32877 => g.tex.skip_images = x
+        32878 => g.tex.image_height = x
+        37443 => {}
         _ => return error(mut g,1280)
     }
     .Void

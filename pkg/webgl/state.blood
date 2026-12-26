@@ -100,7 +100,11 @@ priv fn parameter(mut g: Context, k: u32) -> Reply {
         0x0cf2 => .Int(g.tex.row_length.to_i32())
         0x0cf3 => .Int(g.tex.skip_rows.to_i32())
         0x0cf4 => .Int(g.tex.skip_pixels.to_i32())
-        0x0d02 | 0x0d03 | 0x0d04 | 0x806d | 0x806e => .Int(0)
+        0x0d02 => .Int(g.tex.pack_row_length.to_i32())
+        0x0d03 => .Int(g.tex.pack_skip_rows.to_i32())
+        0x0d04 => .Int(g.tex.pack_skip_pixels.to_i32())
+        0x806d => .Int(g.tex.skip_images.to_i32())
+        0x806e => .Int(g.tex.image_height.to_i32())
         0x8919 => .Bound(SAMPLER,g.tex.sampler[g.tex.active])
         0x8c89 => .Bool(s.discard)
         0x8e25 => .Bound(FEEDBACK,g.feedback)
@@ -294,8 +298,9 @@ priv fn draw_call(mut g: Context, name: str, a: Args) -> Reply {
     .Void
 }
 /// What a target can be read as besides RGBA in its own kind.
-/// `u[7]` is where in the client's view the data starts, in bytes, and `count` what the view holds from there.
-priv fn read_pixels(mut g: Context, a: Args) -> Reply {
+/// `tight` ignores the pack state. `u[7]` is where in the client's view the data starts, in bytes, and `count`
+/// what the view holds from there.
+priv fn read_pixels(mut g: Context, a: Args, tight: bool) -> Reply {
     let u = a.u
     let w = u[2].to_u64()
     let h = u[3].to_u64()
@@ -318,21 +323,35 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
         else if store == 4 { int && u[5] == g.target.format.kind }
         else { !int && (u[5] == 5126 || u[5] == 5131) }
     if !fits { return error(mut g,1282) }
-    let row = w*n*size
-    let align = g.tex.pack.to_u64()
-    let pitch = (row+align-1)/align*align
-    if w*h == 0 { return .Bytes([],0) }
-    if pitch*(h-1)+row > a.count.to_u64() { return error(mut g,1282) }
-    let out: Vec<u8> = Vec.filled(pitch*(h-1)+row,0)
-    for y in 0..h {
+    let bpp = n*size
+    let row = w*bpp
+    let wide = if !tight && g.tex.pack_row_length != 0 { g.tex.pack_row_length.to_u64() } else { w }
+    let left: u64 = if tight { 0 } else { g.tex.pack_skip_pixels.to_u64() }
+    let top: u64 = if tight { 0 } else { g.tex.pack_skip_rows.to_u64() }
+    let align: u64 = if tight { 1 } else { g.tex.pack.to_u64() }
+    if left+w > wide { return error(mut g,1282) }
+    let pitch = (wide*bpp+align-1)/align*align
+    if pitch > 0xffffffff || top*pitch > 0xffffffff { return error(mut g,1281) }
+    let start = top*pitch+left*bpp
+    if w*h == 0 { return .Bytes([],0,0,0) }
+    if start+pitch*(h-1)+row > a.count.to_u64() { return error(mut g,1282) }
+    // What is outside the framebuffer is left as it was.
+    let ox = u[0].to_i32().to_i64()
+    let oy = u[1].to_i32().to_i64()
+    let x0 = std.num.max(0i64,-ox)
+    let y0 = std.num.max(0i64,-oy)
+    let x1 = std.num.min(w.to_i64(),g.target.w.to_i64()-ox)
+    let y1 = std.num.min(h.to_i64(),g.target.h.to_i64()-oy)
+    if x0 >= x1 || y0 >= y1 { return .Bytes([],0,0,0) }
+    let line = (x1-x0).to_u64()*bpp
+    let out: Vec<u8> = Vec.filled(line*(y1-y0).to_u64(),0)
+    for y in y0..y1 {
         if late(g.deadline_ns) { break }
-        let sy = u[1].to_i32().to_i64()+y.to_i64()
-        if sy < 0 || sy >= g.target.h.to_i64() { continue }
-        for x in 0..w {
-            let sx = u[0].to_i32().to_i64()+x.to_i64()
-            if sx < 0 || sx >= g.target.w.to_i64() { continue }
+        let sy = oy+y
+        for x in x0..x1 {
+            let sx = ox+x
             let at = (sy.to_u64()*g.target.w.to_u64()+sx.to_u64())*4
-            let to = y*pitch+x*n*size
+            let to = (y-y0).to_u64()*line+(x-x0).to_u64()*bpp
             if packed {
                 let raw = g.target.fp[at].to_bits() | (g.target.fp[at+1].to_bits()<<10) | (g.target.fp[at+2].to_bits()<<20) |
                     (g.target.fp[at+3].to_bits()<<30)
@@ -347,7 +366,7 @@ priv fn read_pixels(mut g: Context, a: Args) -> Reply {
             }
         }
     }
-    .Bytes(move out,u[7].to_u64())
+    .Bytes(move out,u[7].to_u64()+start+y0.to_u64()*pitch+x0.to_u64()*bpp,pitch,line)
 }
 /// `clearBuffer*`: one buffer with values of its own.
 priv fn clear_buffer(mut g: Context, name: str, a: Args) -> Reply {
@@ -631,7 +650,7 @@ priv fn bound(mut g: Context, name: str, a: Args) -> Reply {
         "copyTexSubImage2D" => return copy_image(mut g,a,true,false)
         "copyTexSubImage3D" => return copy_image(mut g,a,true,true)
         "copyBufferSubData" | "getBufferSubData" => return copy_buffer(mut g,a,name == "getBufferSubData")
-        "readPixels" => return read_pixels(mut g,a)
+        "readPixels" => return read_pixels(mut g,a,false)
         _ => {
             if name.starts_with("vertexAttrib") { return attrib_call(mut g,name,a) }
             if name.starts_with("uniform") && a.id[0] != 0 {

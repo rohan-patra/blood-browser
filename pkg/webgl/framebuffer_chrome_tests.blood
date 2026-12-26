@@ -19,7 +19,7 @@ priv fn fx_last_error(mut g: Context) -> i64 { fx_number(fx_run_call(mut g,"getE
 priv fn fx_read(mut g: Context, format: u32, kind: u32, size: u64) -> Vec<u8> {
     let a = Args { count:size.to_u32() }
     a.u = [1,1,1,1,format,kind,0,0,0,0,0,0]
-    if execute(mut g,"readPixels",a) is .Bytes(v,_) { return move v }
+    if execute(mut g,"readPixels",a) is .Bytes(v,_,_,_) { return move v }
     []
 }
 /// A 4x4 renderbuffer of its own in a framebuffer, both bound.
