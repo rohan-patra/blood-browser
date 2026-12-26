@@ -239,12 +239,19 @@ pub fn Host.is_worker(h: Host, doc: u32) -> bool { h.platform.workers.any({ w =>
 pub fn Host.worker_url(h: Host, ix: u32) -> str { h.platform.workers[ix].url.clone() }
 pub fn Host.worker_name(h: Host, ix: u32) -> str { h.platform.workers[ix].name.clone() }
 
-/// Dedicated workers go with the document that made them, and take theirs along.
+/// Dedicated workers go with the document that made them, and take theirs along. It only started a service worker,
+/// which passes to another page it controls, if there is one.
 priv fn stop_workers_of(mut h: Host, doc: u32) {
     for i in 0..h.platform.workers.len() {
         if h.platform.workers[i].stopped || h.platform.workers[i].shared || h.platform.workers[i].owner != doc { continue }
+        if other_client(h, h.platform.workers[i].service, doc) is .Some(c) { h.platform.workers[i].owner = c; continue }
         retire_worker(mut h, i.to_u32())
     }
+}
+priv fn other_client(h: Host, reg: u32, doc: u32) -> Option<u32> {
+    if reg == NO_SLOT { return .None }
+    for d in 0..h.documents() { if d != doc && !frame_view(h, d).retired && h.services.control.lookup(d) == .Some(reg) { return .Some(d) } }
+    .None
 }
 
 priv fn install_worker(mut rt: js.Runtime) {

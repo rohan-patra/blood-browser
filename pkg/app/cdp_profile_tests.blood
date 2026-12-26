@@ -848,7 +848,7 @@ priv fn keep_server(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.I
         let kind = if head.starts_with("get /sw") || head.starts_with("get /shared") { "text/javascript" }
             else if head.starts_with("get /echo") { "text/plain" }
             else { "text/html" }
-        let body = if head.starts_with("get /sw") { "oninstall = () => skipWaiting(); onactivate = e => e.waitUntil(clients.claim()); onfetch = e => { if (e.request.url.includes('/echo')) e.respondWith(fetch(e.request).then(r => r.text()).then(t => new Response('through ' + t))) }" }
+        let body = if head.starts_with("get /sw") { "oninstall = () => skipWaiting(); onactivate = e => e.waitUntil(clients.claim()); onfetch = e => { if (e.request.url.includes('/echo')) e.respondWith(fetch(e.request).then(r => r.text()).then(t => new Response('through ' + t))); if (e.request.url.includes('/held')) e.respondWith(new Promise(f => self.release = f)) }; onmessage = () => release(new Response('answered'))" }
             else if head.starts_with("get /shared") { "onconnect = e => { const p = e.ports[0]; p.onmessage = m => p.postMessage(m.data) }" }
             else if head.starts_with("get /echo") { "heard" }
             else { "<!doctype html><body>page</body>" }
@@ -882,6 +882,16 @@ test "workers that outlive a window stay when it goes to other documents" {
                     drive_page(mut tabs[1], mut p)
                     out.push(value_of(mut p, "said + '|' + !!navigator.serviceWorker.controller"))
 
+                    // The page that started the service worker leaves while the worker still holds a request.
+                    let _ = value_of(mut p, "window.held = ''; fetch('/held').then(r => r.text()).then(t => { held = t }); 0")
+                    drive_page(mut tabs[1], mut p)
+                    use_tab(mut tabs[0], mut p)
+                    go_to(mut tabs[0], mut p, "$site/next")?
+                    use_tab(mut tabs[1], mut p)
+                    let _ = value_of(mut p, "navigator.serviceWorker.controller.postMessage(1); 0")
+                    drive_page(mut tabs[1], mut p)
+                    out.push(value_of(mut p, "held"))
+
                     // Enough documents for the ones left behind to be given up.
                     for i in 0..24 {
                         use_tab(mut tabs[0], mut p)
@@ -902,6 +912,6 @@ test "workers that outlive a window stay when it goes to other documents" {
             }
             let _ = std.tasks.Task.join(move server)
         }
-        assert seen == ["here|true", "still|through heard"]
+        assert seen == ["here|true", "answered", "still|through heard"]
     }
 }
