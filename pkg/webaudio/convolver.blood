@@ -1,0 +1,291 @@
+namespace webaudio
+
+// Chromium's Reverb: an impulse response split into stages of doubling FFT sizes, the first one
+// convolved directly, all adding into one accumulation buffer.
+
+const REVERB_MIN_FFT: u64 = 128
+const REVERB_MAX_FFT: u64 = 8192
+/// The longest impulse response a convolver takes; Chrome's own limit is running out of memory.
+pub const MAX_IMPULSE_FRAMES: u64 = 2097152
+
+/// Chrome's `FFTConvolver`: overlap-add convolution of a stream, half an FFT late.
+struct FftConvolver {
+    size: u64
+    input: Vec<f32>
+    output: Vec<f32>
+    overlap: Vec<f32>
+    re: Vec<f32>
+    im: Vec<f32>
+    at: u64
+}
+
+/// The FFT plan is the caller's: convolvers of one size share it.
+fn FftConvolver.new(size: u64) -> FftConvolver {
+    FftConvolver {
+        size: size
+        input: zeros(size)
+        output: zeros(size)
+        overlap: zeros(size / 2)
+        re: zeros(size / 2)
+        im: zeros(size / 2)
+        at: 0
+    }
+}
+
+fn FftConvolver.process(mut c: FftConvolver, mut fft: RealFft, kernel_re: [f32], kernel_im: [f32], source: [f32], mut out: [f32]) {
+    let half = c.size / 2
+    let done: u64 = 0
+    while done < source.len() {
+        let count = std.num.min(source.len() - done, half - c.at)
+        for i in 0..count {
+            c.input[c.at + i] = source[done + i]
+            out[done + i] = c.output[c.at + i]
+        }
+        done += count
+        c.at += count
+        if c.at == half {
+            fft.forward(c.input[0..], mut c.re[0..], mut c.im[0..])
+            spectrum_multiply(mut c.re[0..], mut c.im[0..], kernel_re, kernel_im)
+            fft.inverse(c.re[0..], c.im[0..], mut c.output[0..])
+            for i in 0..half {
+                c.output[i] += c.overlap[i]
+                c.overlap[i] = c.output[half + i]
+            }
+            c.at = 0
+        }
+    }
+}
+
+priv struct ReverbStage {
+    /// Index of the shared FFT plan; unused by the direct stage.
+    plan: u64
+    convolver: Vec<FftConvolver>
+    direct: Vec<DirectConvolver>
+    kernel_re: Vec<f32>
+    kernel_im: Vec<f32>
+    pre_delay: Vec<f32>
+    post_delay: u64
+    pre_index: u64
+    processed: u64
+    read_index: u64
+}
+
+priv fn ReverbStage.process(
+    mut s: ReverbStage,
+    mut plans: Vec<RealFft>,
+    source: [f32],
+    mut temp: Vec<f32>,
+    mut accumulation: Vec<f32>,
+) {
+    let length = accumulation.len()
+    if s.processed < s.pre_delay.len() {
+        s.read_index = (s.read_index + QUANTUM) % length
+    } else {
+        // The delayed samples are read before the newest ones replace them.
+        let delayed: [f32; 128] = [0.0; 128]
+        if s.pre_delay.len() > 0 {
+            for i in 0..QUANTUM { delayed[i] = s.pre_delay[s.pre_index + i] }
+        } else {
+            for i in 0..QUANTUM { delayed[i] = source[i] }
+        }
+        if s.direct.len() > 0 {
+            s.direct[0].process(delayed[0..], mut temp[0..])
+        } else {
+            s.convolver[0].process(mut plans[s.plan], s.kernel_re[0..], s.kernel_im[0..], delayed[0..], mut temp[0..])
+        }
+        let write = (s.read_index + s.post_delay) % length
+        s.read_index = (s.read_index + QUANTUM) % length
+        let first = std.num.min(QUANTUM, length - write)
+        for i in 0..first { accumulation[write + i] += temp[i] }
+        for i in first..QUANTUM { accumulation[i - first] += temp[i] }
+    }
+    if s.pre_delay.len() > 0 {
+        for i in 0..QUANTUM { s.pre_delay[s.pre_index + i] = source[i] }
+        s.pre_index += QUANTUM
+        if s.pre_index >= s.pre_delay.len() { s.pre_index = 0 }
+    }
+    s.processed += QUANTUM
+}
+
+/// The stages of one impulse response channel.
+priv struct ReverbChain {
+    stages: Vec<ReverbStage>
+    accumulation: Vec<f32>
+    read_index: u64
+}
+
+priv fn ReverbChain.new(response: [f32], scale: f32, phase: u64, mut plans: Vec<RealFft>, mut sizes: Vec<u64>) -> ReverbChain {
+    let total = response.len()
+    let stages: Vec<ReverbStage> = []
+    let offset: u64 = 0
+    let size = REVERB_MIN_FFT
+    let index: u64 = 0
+    while offset < total {
+        let length = std.num.min(size / 2, total - offset)
+        let direct = offset == 0
+        let stage = ReverbStage {
+            plan: 0
+            convolver: []
+            direct: []
+            kernel_re: []
+            kernel_im: []
+            pre_delay: []
+            post_delay: 0
+            pre_index: 0
+            processed: 0
+            read_index: 0
+        }
+        if direct {
+            let kernel = zeros(size / 2)
+            for i in 0..length { kernel[i] = if scale != 1.0 { response[offset + i] * scale } else { response[offset + i] } }
+            stage.direct.push(DirectConvolver.new(QUANTUM, kernel[0..]))
+        } else {
+            let plan: u64 = 0
+            while plan < sizes.len() && sizes[plan] != size { plan += 1 }
+            if plan == sizes.len() {
+                sizes.push(size)
+                plans.push(RealFft.new(size))
+            }
+            let padded = zeros(size)
+            for i in 0..length { padded[i] = response[offset + i] }
+            let re = zeros(size / 2)
+            let im = zeros(size / 2)
+            plans[plan].forward(padded[0..], mut re[0..], mut im[0..])
+            if scale != 1.0 {
+                for i in 0..size / 2 {
+                    re[i] = re[i] * scale
+                    im[i] = im[i] * scale
+                }
+            }
+            stage.plan = plan
+            stage.kernel_re = move re
+            stage.kernel_im = move im
+            stage.convolver.push(FftConvolver.new(size))
+        }
+        let delay = offset
+        let half = size / 2
+        if !direct && delay >= half { delay -= half }
+        let most = std.num.min(half, delay)
+        let render_phase = phase + index * QUANTUM
+        let pre = if delay > 0 { render_phase % most } else { 0 }
+        pre = (pre / QUANTUM) * QUANTUM
+        if pre > delay { pre = 0 }
+        stage.post_delay = delay - pre
+        stage.pre_delay = zeros(pre)
+        stages.push(move stage)
+        offset += length
+        index += 1
+        if !direct { size *= 2 }
+        if size > REVERB_MAX_FFT { size = REVERB_MAX_FFT }
+    }
+    ReverbChain { stages: stages, accumulation: zeros(total + QUANTUM), read_index: 0 }
+}
+
+priv fn ReverbChain.process(mut c: ReverbChain, mut plans: Vec<RealFft>, source: [f32], mut temp: Vec<f32>, mut out: [f32]) {
+    for i in 0..c.stages.len() { c.stages[i].process(mut plans, source, mut temp, mut c.accumulation) }
+    let length = c.accumulation.len()
+    let at = c.read_index
+    for i in 0..QUANTUM {
+        out[i] = c.accumulation[at]
+        c.accumulation[at] = 0.0
+        at += 1
+        if at == length { at = 0 }
+    }
+    c.read_index = (c.read_index + QUANTUM) % length
+}
+
+/// `vector_math::Vsvesq` as AVX sums it: eight lanes, then four, then one by one.
+priv fn sum_of_squares(x: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    let lanes: [f32; 8] = [0.0; 8]
+    let wide = x.len() / 8 * 8
+    for i in 0..wide { lanes[i % 8] += x[i] * x[i] }
+    let part: f32 = 0.0
+    for k in 0..8 { part += lanes[k] }
+    sum += part
+    let narrow = x.len() / 4 * 4
+    if narrow > wide {
+        let tail: f32 = 0.0
+        for i in wide..narrow { tail += x[i] * x[i] }
+        sum += tail
+    }
+    let rest: f32 = 0.0
+    for i in narrow..x.len() { rest += x[i] * x[i] }
+    sum + rest
+}
+
+/// `ConvolverNode.normalize`: the gain that keeps the perceived volume.
+priv fn normalization_scale(response: [f32], channels: u64, length: u64, rate: f64) -> f32 {
+    let power: f32 = 0.0
+    for c in 0..channels { power += sum_of_squares(response[c * length..(c + 1) * length]) }
+    power = std.f32.sqrt(power / (channels * length).to_f32())
+    if !(power - power == 0.0) || power < 0.000125 { power = 0.000125 }
+    let scale: f32 = 1.0 / power
+    scale = scale * std.f32.pow(10.0, -58.0 * 0.05)
+    scale = scale * (44100.0 / rate.to_f32())
+    if channels == 4 { scale = scale * 0.5 }
+    scale
+}
+
+pub struct Reverb {
+    pub response_channels: u64
+    pub length: u64
+    chains: Vec<ReverbChain>
+    plans: Vec<RealFft>
+    temp: Vec<f32>
+    out: Vec<f32>
+}
+
+/// `response` holds `channels` (1, 2 or 4) planes of `length` frames.
+pub fn Reverb.new(response: [f32], channels: u64, length: u64, rate: f64, normalize: bool) -> Reverb
+    requires channels >= 1 && response.len() == channels * length
+{
+    let scale = if normalize && length > 0 { normalization_scale(response, channels, length, rate) } else { 1.0 }
+    let plans: Vec<RealFft> = []
+    let sizes: Vec<u64> = []
+    let chains: Vec<ReverbChain> = []
+    let count = std.num.max(channels, 2)
+    for i in 0..count {
+        let c = std.num.min(i, channels - 1)
+        chains.push(ReverbChain.new(response[c * length..(c + 1) * length], scale, i * QUANTUM, mut plans, mut sizes))
+    }
+    Reverb {
+        response_channels: channels
+        length: length
+        chains: chains
+        plans: plans
+        temp: zeros(QUANTUM)
+        out: zeros(4 * QUANTUM)
+    }
+}
+
+/// One quantum. `input` is mono or stereo, `out` has one or two channels.
+pub fn Reverb.process(mut r: Reverb, input: Bus, mut out: Bus) {
+    let ins = input.channels
+    let outs = out.channels
+    let responses = r.response_channels
+    let right: u64 = if ins > 1 { QUANTUM } else { 0 }
+    let runs: u64 = if responses == 4 && outs == 2 { 4 } else if outs == 2 { 2 } else { 1 }
+    let allowed = (ins == 2 && responses <= 2 && outs == 2)
+        || (ins == 1 && outs == 2 && responses == 2)
+        || (ins == 1 && responses == 1 && outs == 1)
+        || (ins <= 2 && responses == 4 && outs == 2)
+    if outs > 2 || !allowed {
+        out.zero()
+        return
+    }
+    for i in 0..runs {
+        // With a stereo input the second convolver takes the right channel, as do the last two
+        // of a true stereo response.
+        let from: u64 = if ins == 2 && ((runs == 2 && i == 1) || (runs == 4 && i >= 2)) { right } else { 0 }
+        let at = i * QUANTUM
+        r.chains[i].process(mut r.plans, input.data[from..from + QUANTUM], mut r.temp, mut r.out[at..at + QUANTUM])
+    }
+    for c in 0..outs {
+        for i in 0..QUANTUM {
+            let value = r.out[c * QUANTUM + i]
+            out.data[c * QUANTUM + i] = if runs == 4 { value + r.out[(c + 2) * QUANTUM + i] } else { value }
+        }
+    }
+    out.silent = false
+}

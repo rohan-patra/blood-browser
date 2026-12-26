@@ -1,0 +1,113 @@
+namespace webaudio
+
+// Chromium's RealtimeAnalyser: the input mixed to mono into a ring, and a Blackman windowed
+// spectrum smoothed over time.
+
+pub const MIN_FFT_SIZE: u64 = 32
+pub const MAX_FFT_SIZE: u64 = 32768
+const ANALYSER_RING: u64 = 65536
+
+pub struct Analyser {
+    pub fft_size: u64
+    pub min_decibels: f64
+    pub max_decibels: f64
+    pub smoothing: f64
+    ring: Vec<f32>
+    write_index: u64
+    magnitude: Vec<f32>
+    /// Empty until the first analysis at this size.
+    plan: Vec<RealFft>
+    last_analysis: f64
+}
+
+pub fn Analyser.new() -> Analyser {
+    Analyser {
+        fft_size: 2048
+        min_decibels: -100.0
+        max_decibels: -30.0
+        smoothing: 0.8
+        ring: []
+        write_index: 0
+        magnitude: []
+        plan: []
+        last_analysis: -1.0
+    }
+}
+
+/// `size` is a power of two between the limits.
+pub fn Analyser.set_fft_size(mut a: Analyser, size: u64) {
+    if size == a.fft_size { return }
+    a.fft_size = size
+    a.magnitude.clear()
+    a.plan.clear()
+}
+
+/// One quantum of input, mixed down as speakers.
+pub fn Analyser.write(mut a: Analyser, input: Bus, mut mono: Bus) {
+    if a.ring.len() == 0 { a.ring = zeros(ANALYSER_RING) }
+    mono.zero()
+    mono.sum_from(input, false)
+    for i in 0..QUANTUM { a.ring[(a.write_index + i) % ANALYSER_RING] = mono.data[i] }
+    a.write_index = (a.write_index + QUANTUM) % ANALYSER_RING
+}
+
+/// Sample `i` of the last `fft_size` written.
+priv fn Analyser.recent(a: Analyser, i: u64) -> f32 {
+    if a.ring.len() == 0 { return 0.0 }
+    a.ring[(i + a.write_index + ANALYSER_RING - a.fft_size) % ANALYSER_RING]
+}
+
+priv fn Analyser.analyse(mut a: Analyser) {
+    let n = a.fft_size
+    let half = n / 2
+    if a.magnitude.len() != half { a.magnitude = zeros(half) }
+    if a.plan.len() == 0 { a.plan.push(RealFft.new(n)) }
+    let frame = zeros(n)
+    for i in 0..n {
+        let x = i.to_f64() / n.to_f64()
+        let window = 0.42 - 0.5 * std.f64.cos(2.0 * std.f64.PI * x)
+            + 0.08 * std.f64.cos(2.0 * std.f64.PI * 2.0 * x)
+        frame[i] = a.recent(i) * window.to_f32()
+    }
+    let re = zeros(half)
+    let im = zeros(half)
+    a.plan[0].forward(frame[0..], mut re[0..], mut im[0..])
+    im[0] = 0.0
+    let scale = 1.0 / n.to_f64()
+    let k = clamp64(a.smoothing, 0.0, 1.0)
+    for i in 0..half {
+        let magnitude = std.f64.hypot(re[i].to_f64(), im[i].to_f64()) * scale
+        let next = (k * a.magnitude[i].to_f64() + (1.0 - k) * magnitude).to_f32()
+        a.magnitude[i] = if next - next == 0.0 { next } else { 0.0 }
+    }
+}
+
+/// Runs the analysis once per value of the context's `currentTime`.
+pub fn Analyser.update(mut a: Analyser, current_time: f64) {
+    if current_time > a.last_analysis {
+        a.last_analysis = current_time
+        a.analyse()
+    }
+}
+
+/// How many bins `update` leaves.
+pub fn Analyser.bins(a: Analyser) -> u64 { a.magnitude.len() }
+
+pub fn Analyser.decibels(a: Analyser, i: u64) -> f32 { 20.0 * std.f32.log10(a.magnitude[i]) }
+
+priv fn to_byte(x: f64) -> u8 {
+    if x >= 255.0 { 255 } else if x > 0.0 { x.to_u8() } else { 0 }
+}
+
+pub fn Analyser.byte_frequency(a: Analyser, i: u64) -> u8 {
+    let db = a.decibels(i).to_f64()
+    let range = if a.max_decibels == a.min_decibels { 1.0 } else { 1.0 / (a.max_decibels - a.min_decibels) }
+    to_byte(255.0 * (db - a.min_decibels) * range)
+}
+
+pub fn Analyser.time(a: Analyser, i: u64) -> f32 { a.recent(i) }
+
+pub fn Analyser.byte_time(a: Analyser, i: u64) -> u8 {
+    let value: f32 = a.recent(i) + 1.0
+    to_byte((128.0 * value).to_f64())
+}

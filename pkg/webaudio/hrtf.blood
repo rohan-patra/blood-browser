@@ -297,55 +297,6 @@ priv fn elevation_slot(degrees: f64) -> u64 {
     std.num.min(((e + 45.0) / 15.0).to_u64(), RAW_ELEVATIONS - 1)
 }
 
-/// Overlap-add convolution of a stream with a kernel given per block, half an FFT late.
-priv struct FftConvolver {
-    fft: RealFft
-    size: u64
-    input: Vec<f32>
-    output: Vec<f32>
-    overlap: Vec<f32>
-    re: Vec<f32>
-    im: Vec<f32>
-    at: u64
-}
-
-priv fn FftConvolver.new(size: u64) -> FftConvolver {
-    FftConvolver {
-        fft: RealFft.new(size)
-        size: size
-        input: zeros(size)
-        output: zeros(size)
-        overlap: zeros(size / 2)
-        re: zeros(size / 2)
-        im: zeros(size / 2)
-        at: 0
-    }
-}
-
-priv fn FftConvolver.process(mut c: FftConvolver, kernel_re: [f32], kernel_im: [f32], source: [f32], mut out: [f32]) {
-    let half = c.size / 2
-    let done: u64 = 0
-    while done < source.len() {
-        let count = std.num.min(source.len() - done, half - c.at)
-        for i in 0..count {
-            c.input[c.at + i] = source[done + i]
-            out[done + i] = c.output[c.at + i]
-        }
-        done += count
-        c.at += count
-        if c.at == half {
-            c.fft.forward(c.input[0..], mut c.re[0..], mut c.im[0..])
-            spectrum_multiply(mut c.re[0..], mut c.im[0..], kernel_re, kernel_im)
-            c.fft.inverse(c.re[0..], c.im[0..], mut c.output[0..])
-            for i in 0..half {
-                c.output[i] += c.overlap[i]
-                c.overlap[i] = c.output[half + i]
-            }
-            c.at = 0
-        }
-    }
-}
-
 /// One HRTF panner: two pairs of convolvers, crossfading when the direction moves.
 struct HrtfPanner {
     fade: f64
@@ -359,6 +310,7 @@ struct HrtfPanner {
     step: f32
     delay_left: DelayLine
     delay_right: DelayLine
+    plan: RealFft
     convolvers: Vec<FftConvolver>
     delayed_left: Vec<f32>
     delayed_right: Vec<f32>
@@ -381,6 +333,7 @@ fn HrtfPanner.new(rate: f64) -> HrtfPanner {
         step: 0.0
         delay_left: DelayLine.new(HRTF_MAX_DELAY, rate)
         delay_right: DelayLine.new(HRTF_MAX_DELAY, rate)
+        plan: RealFft.new(size)
         convolvers: convolvers
         delayed_left: zeros(QUANTUM)
         delayed_right: zeros(QUANTUM)
@@ -400,8 +353,8 @@ priv fn delays(e: Elevation, azimuth: u64, blend: f64) -> [f64; 2] {
 /// Convolves both ears with one direction's kernels into `scratch` from `into`.
 priv fn HrtfPanner.convolve(mut p: HrtfPanner, pair: u64, e: Elevation, azimuth: u64, half: u64, into: u64) {
     let k = azimuth * half
-    p.convolvers[2 * pair].process(e.re_left[k..k + half], e.im_left[k..k + half], p.delayed_left[0..], mut p.scratch[into..into + QUANTUM])
-    p.convolvers[2 * pair + 1].process(e.re_right[k..k + half], e.im_right[k..k + half], p.delayed_right[0..], mut p.scratch[into + QUANTUM..into + 2 * QUANTUM])
+    p.convolvers[2 * pair].process(mut p.plan, e.re_left[k..k + half], e.im_left[k..k + half], p.delayed_left[0..], mut p.scratch[into..into + QUANTUM])
+    p.convolvers[2 * pair + 1].process(mut p.plan, e.re_right[k..k + half], e.im_right[k..k + half], p.delayed_right[0..], mut p.scratch[into + QUANTUM..into + 2 * QUANTUM])
 }
 
 fn HrtfPanner.pan(mut p: HrtfPanner, desired_azimuth: f64, elevation: f64, mut db: HrtfDatabase, input: Bus, mut out: Bus) {
