@@ -23,6 +23,12 @@ pub fn paged_value(name: str, value: str) -> Option<str> {
     }
 }
 
+/// The priority of one of the two, which `Decls.important` doesn't find by name.
+pub fn Decls.paged_important(d: Decls, name: str) -> bool {
+    for x in d.items { if x.id == 0 && x.name == name { return x.important } }
+    false
+}
+
 pub fn is_paged(name: str) -> bool { name == "size" || name == "page-orientation" }
 
 /// `size` as Chrome takes it: `auto`, one or two lengths, or a paper and which way up, in lower case.

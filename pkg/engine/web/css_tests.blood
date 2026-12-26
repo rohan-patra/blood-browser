@@ -441,3 +441,24 @@ test "CSSOM: without a profile page rules have no style and counter styles only 
     assert run(mut rt, "r = document.styleSheets[0].cssRules; ['style' in r[0], 'system' in r[1], 'symbols' in r[1], r[1].name, CSS.supports('font-width', '50%')].join()") == "false,false,false,foo,true"
     assert run(mut rt, "r[0].cssText") == "@page { size: a4; margin: 1px; }"
 }
+
+test "CSSOM: with a Chrome profile element styles keep size and page-orientation" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.tools.identify("chrome", "")
+    lab(mut rt, "<!doctype html><div id=a></div><div id=b style='size: a4; color: red'></div>")
+    assert run(mut rt, "s = a.style; s.size = 'Letter'; [s.cssText, s.length, a.getAttribute('style')].join()") == "size: letter;,1,size: letter;"
+    assert run(mut rt, "s.cssText = 'color: red; width: 1px; size: A4 Portrait !important'; [s.cssText, s.size, s.getPropertyPriority('size')].join()") == "color: red; width: 1px; size: a4 !important;,a4,important"
+    assert run(mut rt, "s.setProperty('size', 'bad'); s.setProperty('SIZE', 'a3', 'bogus'); s.size") == "a4"
+    assert run(mut rt, "s.setProperty('size', 'a5'); s.cssText") == "color: red; width: 1px; size: a5;"
+    assert run(mut rt, "s.pageOrientation = 'upright'; [s.removeProperty('size'), s.cssText].join()") == "a5,color: red; width: 1px; page-orientation: upright;"
+    assert run(mut rt, "b.style.color = 'blue'; b.getAttribute('style')") == "size: a4; color: blue;"
+    assert run(mut rt, "[CSS.supports('size', 'a4'), CSS.supports('size: a4'), CSS.supports('(size: a4)'), CSS.supports('size', 'bad'), CSS.supports('page-orientation', 'upright')].join()") == "true,true,true,false,true"
+}
+
+test "CSSOM: without a profile element styles have no size" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=a></div>")
+    assert run(mut rt, "a.style.size = 'letter'; a.style.cssText = 'size: a4; color: red'; [a.style.cssText, CSS.supports('size', 'a4')].join()") == "color: red;,false"
+}

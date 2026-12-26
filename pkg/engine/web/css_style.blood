@@ -70,7 +70,7 @@ priv fn fresh(mut h: Host, ix: u32) {
             let same = if h.doc.attr(n, base.atom.STYLE) is .Some(t) { t == old } else { old.is_empty() }
             if same { return }
             let text = match h.doc.attr(n, base.atom.STYLE) { .Some(t) => base.own(t), .None => "" }
-            h.slots.css_style_declaration.at[ix].decls = css.Decls.parse(text)
+            h.slots.css_style_declaration.at[ix].decls = if h.tools.browser { css.Decls.parse_paged(text) } else { css.Decls.parse(text) }
             h.slots.css_style_declaration.at[ix].text = move text
         }
         .Rule(r) => rule_decls(mut h, ix, r)
@@ -132,7 +132,7 @@ pub fn CSSStyleDeclaration_css_text(mut rt: js.Runtime, this: Handle) -> str {
 }
 pub fn CSSStyleDeclaration_set_css_text(mut rt: js.Runtime, this: Handle, text: str) fails { js.Throw } {
     writable(mut rt, this.ix)?
-    let paged = rt.host.tools.browser && rt.host.slots.css_style_declaration.at[this.ix].of is .Rule(_) && !face_style(rt, this.ix)
+    let paged = rt.host.tools.browser && !face_style(rt, this.ix)
     rt.host.slots.css_style_declaration.at[this.ix].decls = if paged { css.Decls.parse_paged(text) } else { css.Decls.parse(text) }
     store(mut rt, this.ix)
 }
@@ -195,7 +195,10 @@ pub fn CSSStyleDeclaration_get_property_value(mut rt: js.Runtime, this: Handle, 
 pub fn CSSStyleDeclaration_get_property_priority(mut rt: js.Runtime, this: Handle, property: str) -> str {
     if rt.host.slots.css_style_declaration.at[this.ix].of is .Computed { .. } | .Nothing { return "" }
     fresh(mut rt.host, this.ix)
-    if rt.host.slots.css_style_declaration.at[this.ix].decls.important(property) { "important" } else { "" }
+    let paged = paged_name(rt, this.ix, property)
+    let d = rt.host.slots.css_style_declaration.at[this.ix].decls
+    let important = if paged is .Some(name) { d.paged_important(name) } else { d.important(property) }
+    if important { "important" } else { "" }
 }
 pub fn CSSStyleDeclaration_set_property(mut rt: js.Runtime, this: Handle, property: str, value: str, priority: str) fails { js.Throw } {
     writable(mut rt, this.ix)?
@@ -322,17 +325,20 @@ pub fn style_exotic(mut rt: js.Runtime, op: u32, ix: u32, key: js.Key, v: js.Val
 // -- `CSS` ------------------------------------------------------------------------------------------
 
 pub fn CSS_escape(ident: str) -> str { css.escape(ident) }
-/// The property a condition of one declaration asks about, as in `(color: red)`; "" for other conditions.
-priv fn one_property(condition: str) -> str {
+/// Property and value of a condition of one declaration, as in `(color: red)`; "" for other conditions.
+priv fn one_declaration(condition: str) -> (str, str) {
     let text: view str = condition.trim()
     if text.starts_with("(") && text.ends_with(")") { text = text[1..text.len() - 1] }
-    let colon = text.find(":") ?? return ""
-    base.own(text[0..colon].trim())
+    let colon = text.find(":") ?? return ("", "")
+    (base.own(text[0..colon].trim()), base.own(text[colon + 1..].trim()))
 }
 pub fn CSS_supports(rt: js.Runtime, property: str, value: str) -> bool {
+    if rt.host.tools.browser && css.is_paged(lower(property)) { return css.paged_value(lower(property), value).is_some() }
     !chrome_unknown(rt, property) && css.supports_value(property, value)
 }
 pub fn CSS_supports_2(rt: js.Runtime, condition_text: str) -> bool {
-    if chrome_unknown(rt, one_property(condition_text)) { return false }
+    let (property, value) = one_declaration(condition_text)
+    if chrome_unknown(rt, property) { return false }
+    if rt.host.tools.browser && css.is_paged(lower(property)) { return css.paged_value(lower(property), value).is_some() }
     css.supports(condition_text) || css.supports("($condition_text)")
 }

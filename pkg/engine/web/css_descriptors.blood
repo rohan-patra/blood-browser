@@ -53,11 +53,13 @@ pub fn face_style(rt: js.Runtime, ix: u32) -> bool {
     false
 }
 
-/// Whether the rule of style object `ix` has `name`. An `@font-face` rule has its own descriptors and the
+/// Whether style object `ix` can hold `name`: an element's has `size` and `page-orientation`. An `@font-face` rule has its own descriptors and the
 /// properties; of the other descriptors Chrome takes only `size` and `page-orientation`, which it has as
 /// properties of any other rule.
 priv fn rule_has(rt: js.Runtime, ix: u32, name: str) -> bool {
-    if !(rt.host.slots.css_style_declaration.at[ix].of is .Rule(_)) { return false }
+    let of = rt.host.slots.css_style_declaration.at[ix].of
+    if of is .Inline(_) { return css.is_paged(name) }
+    if !(of is .Rule(_)) { return false }
     if chrome_descriptor(rt, name) is .None { return true }
     if !face_style(rt, ix) { return css.is_paged(name) }
     match name {
@@ -76,7 +78,7 @@ pub fn descriptor_get(mut rt: js.Runtime, ix: u32, name: str) -> str {
     ""
 }
 
-/// Write one into an `@font-face` rule; anywhere else there is nothing to write.
+/// Write one where it can be held; anywhere else there is nothing to write.
 pub fn descriptor_set(mut rt: js.Runtime, ix: u32, name: str, value: str) fails { js.Throw } {
     descriptor_put(mut rt, ix, name, value, false)?
 }
