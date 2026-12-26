@@ -774,7 +774,10 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                         pc = frame.pc
                         continue
                     }
-                    push_frame(mut rt, args, c, target, dst)?
+                    // Two call sites, so that the frame builder isn't compiled into this loop:
+                    // with one, loops that call nothing ran about a tenth slower.
+                    if op == NEW { push_frame(mut rt, args, c, f, dst)? }
+                    else { push_frame(mut rt, args, c, UNDEFINED, dst)? }
                     fi += 1
                     frame = rt.frames[fi]
                     base = frame.base
