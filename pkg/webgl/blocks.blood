@@ -78,7 +78,7 @@ priv fn block_call(mut g: Context, name: str, a: Args) -> Reply {
         if i >= binding_count(g.settings.chrome) || id >= g.buffers.len() { return error(mut g,1281) }
         let range = Range { buffer:id }
         if name == "bindBufferRange" {
-            if a.u[3]%(if tf { 4u32 } else { 256u32 }) != 0 || a.u[4] == 0 { return error(mut g,1281) }
+            if a.u[3]%(if tf { 4u32 } else { 256u32 }) != 0 || a.u[4] == 0 || a.u[4] > 0x7fffffff { return error(mut g,1281) }
             range.offset = a.u[3]
             range.size = a.u[4]
         }

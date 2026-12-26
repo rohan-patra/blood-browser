@@ -30,7 +30,11 @@ priv fn query_call(mut g: Context, name: str, a: Args) -> Reply {
         return .New(SYNC,g.counters.fences)
     }
     if name == "clientWaitSync" {
-        if a.u[1] > 1 { let _ = error(mut g,1281); return .Int(0x911d) }
+        // MAX_CLIENT_WAIT_TIMEOUT_WEBGL is 0.
+        if a.u[1] > 1 || a.u[2] != 0 {
+            let _ = error(mut g,if a.u[1] > 1 { 1281 } else { 1282 })
+            return .Int(0x911d)
+        }
         return .Int(0x911a)
     }
     if name == "waitSync" {
