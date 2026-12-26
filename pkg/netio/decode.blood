@@ -1,5 +1,5 @@
 /// `Content-Encoding`: gzip as the bytes arrive, everything else when the body is complete.
-/// A stream a script reads gets Brotli and Zstandard as they arrive too: see `Decoding.incremental`.
+/// A stream a script reads gets the others as they arrive too: see `Decoding.incremental`.
 namespace net
 
 @derive(Copy, Eq, Show)
@@ -15,7 +15,7 @@ pub struct Decoding {
     priv gzip: Vec<std.compress.gzip.Decoder>
     priv zstd: Vec<std.compress.zstd.Decoder> = []
     priv zstd_fed: bool = false
-    /// Brotli as it arrives: how much is decoded and passed on, and what that has cost.
+    /// Brotli or deflate as it arrives: how much is decoded and passed on, and what that has cost.
     priv flushes: bool = false
     priv given: u64 = 0
     priv spent: u64 = 0
@@ -48,15 +48,14 @@ pub fn Decoding.from_header(value: str, limit: u64) -> Option<Decoding> {
 pub fn Decoding.streams(d: Decoding) -> bool { !d.gzip.is_empty() || !d.zstd.is_empty() || d.flushes }
 
 /// Give out decoded bytes as they arrive, for a body in one coding that a script reads as it
-/// comes. Brotli takes whole streams only, so it is tried only on an `open_ended` answer (one
-/// that names no length), which is where a server flushes.
+/// comes. Brotli and deflate take whole streams only, so they are tried only on an `open_ended`
+/// answer (one that names no length), which is where a server flushes.
 pub fn Decoding.incremental(mut d: Decoding, open_ended: bool) {
     if d.codings.len() != 1 { return }
     match d.codings[0] {
-        // No server picks `deflate` over gzip: it is left for the end.
-        .Gzip | .Deflate => {}
+        .Gzip => {}
         .Zstd => d.zstd.push(std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: d.limit }))
-        .Brotli => d.flushes = open_ended
+        .Brotli | .Deflate => d.flushes = open_ended
     }
 }
 
@@ -102,23 +101,31 @@ priv fn Decoding.feed_zstd(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails
 /// What probing for flushes may cost, over 256 times what has arrived.
 const FLUSH_BUDGET: u64 = 67_108_864
 
-/// A Brotli stream that was flushed stands on a byte boundary, and ending it there decodes all
-/// that was sent. Two different endings must agree, or the cut was in the middle of something.
+/// A Brotli or deflate stream that was flushed stands on a byte boundary, and ending it there
+/// decodes all that was sent. Two different endings must agree, or the cut was in the middle of
+/// something.
 priv fn Decoding.try_flush(mut d: Decoding, mut out: Vec<u8>) fails { DecodeError } {
     if d.spent > FLUSH_BUDGET + 256 * d.held.len() { return }
     d.spent += d.held.len() + std.num.max(d.given, 4 * d.held.len())
-    let a = d.held.clone()
-    a.push(0x03)
-    let first = match try brotli.decompress(a, d.limit) {
+    let coding = d.codings[0]
+    // An empty last block; for the second ending, an empty block of another kind before it.
+    // zlib's wrapper is left out, since its checksum has not arrived.
+    let (skip, one, two): (u64, [u8], [u8]) = if coding == .Brotli { (0, b"\x03", b"\x06\x03") } else {
+        let zlib = d.held.len() >= 2 && d.held[0] & 0x0f == 8 && (d.held[0].to_u64() * 256 + d.held[1].to_u64()) % 31 == 0
+        (if zlib { 2 } else { 0 }, b"\x03\x00", b"\x00\x00\x00\xff\xff\x03\x00")
+    }
+    let a: Vec<u8> = []
+    a.push_bytes(d.held[skip..d.held.len()])
+    a.push_bytes(one)
+    let first = match try decode_whole(coding, a, d.limit) {
         .Ok(v) => v
-        .Err(brotli.Error.OutputTooLarge) => fail DecodeError.TooLarge
-        .Err(_) => return
+        .Err(e) => { if e == .TooLarge { fail e }; return }
     }
     if first.len() <= d.given { return }
-    let b = d.held.clone()
-    b.push(0x06)
-    b.push(0x03)
-    let .Ok(second) = try brotli.decompress(b, d.limit) else { return }
+    let b: Vec<u8> = []
+    b.push_bytes(d.held[skip..d.held.len()])
+    b.push_bytes(two)
+    let .Ok(second) = try decode_whole(coding, b, d.limit) else { return }
     if first != second { return }
     out.push_bytes(first[d.given..first.len()])
     d.given = first.len()

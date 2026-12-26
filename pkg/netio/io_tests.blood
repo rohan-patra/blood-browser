@@ -66,3 +66,41 @@ test "a request nobody waits for gives its connection to one that would wait for
         assert seen == "icon dropped, page"
     }
 }
+
+test "an HTTP/2 connection with no stream to spare gives the one an icon holds to the page" {
+    // No test server here speaks HTTP/2, so the queue is handed a connection that allows one stream.
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+        let events: std.sync.Channel<net.Event> = std.sync.Channel.unbounded()
+        let sink = events.sink()
+        let boot: std.sync.Channel<net.Boot> = std.sync.Channel.unbounded()
+        match move (try io_open(net.Config {}, sink, boot)) {
+            .Err(_) => { assert false }
+            .Ok(io) => {
+                io.job_start(net.ReqId { raw: 1 }, net.Request { url: url.clone(), yields: true })
+                // The loop dispatches after each command. This opens the one connection.
+                io.dispatch(0)
+                let out = std.bytes.Bytes.new()
+                let h = H2.open(65_535, 65_535, mut out)
+                // SETTINGS with MAX_CONCURRENT_STREAMS 1.
+                let at: u64 = 0
+                let _ = try h.receive(b"\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x01", mut at, mut out)
+                io.conns[0].h2.push(move h)
+                io.conns[0].stage = .Ready
+                io.groups[0].proto = .H2
+                io.dispatch(0)
+                assert io.ids.get_cloned(1) is .Some(icon) && io.jobs[icon].phase == .Sent
+                io.job_start(net.ReqId { raw: 2 }, net.Request { url: url.clone() })
+                io.dispatch(0)
+                assert io.ids.get_cloned(1) is .None
+                assert io.ids.get_cloned(2) is .Some(page) && io.jobs[page].phase == .Sent
+                io.close()
+            }
+        }
+        sink.release()
+        events.release()
+        std.sync.Channel.close_drain(move boot, { move b => b.release() })
+    }
+}

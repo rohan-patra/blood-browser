@@ -109,9 +109,20 @@ test "a stream a script reads is decoded as it is flushed, in Brotli and Zstanda
     }
 }
 
+test "deflate comes out as it is flushed, with zlib's wrapper or without" {
+    // Node's zlib stream, flushed after "c0;" and after "c1;".
+    let parts: [[u8]] = [b"\x78\x9c\x4a\x36\xb0\x06\x00\x00\x00\xff\xff", b"\x4a\x36\xb4\x06\x00\x00\x00\xff\xff", b"\x03\x00\x05\xfa\x01\x9e"]
+    let want = "c0;|c0;c1;|c0;c1;|c0;c1;"
+    assert std.text.join(run_live("deflate", parts, 1000, true)?, "|") == want
+    let bare: [[u8]] = [parts[0][2..parts[0].len()].clone(), parts[1].clone(), b"\x03\x00"]
+    assert std.text.join(run_live("deflate", bare, 1000, true)?, "|") == want
+}
+
 test "a flushed stream keeps to the size limit" {
     let big: Vec<u8> = []
     for _ in 0..100_000 { big.push(0) }
     let z = std.compress.zstd.compress(big)
     assert (try run_live("zstd", [z], 1000, true)) is .Err(.TooLarge)
+    let d = std.compress.deflate.deflate(big)
+    assert (try run_live("deflate", [d], 1000, true)) is .Err(.TooLarge)
 }
