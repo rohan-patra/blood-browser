@@ -38,8 +38,57 @@ pub fn face_style(rt: js.Runtime, ix: u32) -> bool {
     false
 }
 
+/// Whether the rule of style object `ix` has `name`. An `@font-face` rule has its own descriptors and the
+/// properties; of the other descriptors Chrome takes only `size`, which it has as a property of any rule.
+priv fn rule_has(rt: js.Runtime, ix: u32, name: str) -> bool {
+    if !(rt.host.slots.css_style_declaration.at[ix].of is .Rule(_)) { return false }
+    if chrome_descriptor(rt, name) is .None { return true }
+    if !face_style(rt, ix) { return name == "size" }
+    match name {
+        "ascent-override" | "descent-override" | "font-display" | "line-gap-override" | "size-adjust" | "src" |
+        "unicode-range" => true
+        _ => false
+    }
+}
+
+/// `size` as Chrome takes it: `auto`, one or two lengths, or a paper and which way up, in lower case.
+priv fn page_size(text: str) -> Option<str> {
+    let parts: Vec<str> = []
+    for word in text.split(" ") { if !word.is_empty() { parts.push(lower(word)) } }
+    if parts.len() == 1 && parts[0] == "0" { return .Some("0px") }
+    if text.starts_with("calc(") && text.ends_with(")") { return .Some(base.own(text)) }
+    if parts.len() == 1 {
+        let p: str = parts[0].clone()
+        return if p == "auto" || paper(p) || orientation_word(p) || length(p) { .Some(p) } else { .None }
+    }
+    if parts.len() != 2 { return .None }
+    let a: str = parts[0].clone()
+    let b: str = parts[1].clone()
+    if length(a) && length(b) { return .Some("$a $b") }
+    let (sheet, way) = if paper(a) { (a, b) } else { (b, a) }
+    if !paper(sheet) || !orientation_word(way) { return .None }
+    // Upright is what a paper is unless told otherwise.
+    .Some(if way == "portrait" { sheet } else { "$sheet $way" })
+}
+
+priv fn paper(word: str) -> bool {
+    match word {
+        "a5" | "a4" | "a3" | "b5" | "b4" | "jis-b5" | "jis-b4" | "letter" | "legal" | "ledger" => true
+        _ => false
+    }
+}
+
+priv fn orientation_word(word: str) -> bool { word == "portrait" || word == "landscape" }
+
+priv fn length(word: str) -> bool {
+    for unit in ["px", "cm", "mm", "in", "pt", "pc", "rem", "em", "ex", "ch", "vw", "vh", "q"] {
+        if word.ends_with(unit) { return (std.num.parse_f64(word[0..word.len() - unit.len()]) ?? -1.0) >= 0.0 }
+    }
+    false
+}
+
 pub fn descriptor_get(mut rt: js.Runtime, ix: u32, name: str) -> str {
-    if !(rt.host.slots.css_style_declaration.at[ix].of is .Rule(_)) { return "" }
+    if !rule_has(rt, ix, name) { return "" }
     style_refresh(mut rt.host, ix)
     for d in rt.host.slots.css_style_declaration.at[ix].decls.items {
         if d.id == 0 && d.name == name { return css.val_text(d.v) }
@@ -50,8 +99,12 @@ pub fn descriptor_get(mut rt: js.Runtime, ix: u32, name: str) -> str {
 /// Write one into an `@font-face` rule; anywhere else there is nothing to write.
 pub fn descriptor_set(mut rt: js.Runtime, ix: u32, name: str, value: str) fails { js.Throw } {
     style_check_writable(mut rt, ix)?
-    if !(rt.host.slots.css_style_declaration.at[ix].of is .Rule(_)) { return }
-    let text = value.trim()
+    if !rule_has(rt, ix, name) { return }
+    let text = base.own(value.trim())
+    if name == "size" && !text.is_empty() {
+        let .Some(size) = page_size(text) else { return }
+        text = size
+    }
     // Only `font-display` has its values checked; what would end the declaration is refused for all.
     if name == "font-display" && !text.is_empty() && !same_ascii(text, "auto") && !same_ascii(text, "block") &&
         !same_ascii(text, "swap") && !same_ascii(text, "fallback") && !same_ascii(text, "optional") { return }

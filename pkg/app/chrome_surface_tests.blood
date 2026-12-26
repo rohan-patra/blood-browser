@@ -130,6 +130,35 @@ test "with a Chrome profile style objects name the descriptors of at-rules" {
     }
 }
 
+priv const RULE_DESCRIPTOR_PROBE: str = r##"(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('@page { @top-left { content: "a" } } a { color: red; font-display: swap; src: url(x) } @font-face { font-family: x }')
+    const style = sheet.cssRules[1].style, face = sheet.cssRules[2].style, margin = sheet.cssRules[0].cssRules[0].style
+    const out = [style.cssText, style.fontDisplay, style.getPropertyValue('src')]
+    for (const s of [style, margin]) {
+        s.fontDisplay = 'swap'; s.setProperty('font-display', 'swap'); s['unicode-range'] = 'U+0-7F'; s.src = 'url(a)'; s.syntax = 'x'
+        out.push(s.cssText, s.fontDisplay, s.getPropertyValue('unicode-range'))
+    }
+    face.syntax = 'x'; face.range = '1 2'; face.size = 'A4'; face.setProperty('system', 'cyclic')
+    out.push(face.cssText, face.syntax, face.size)
+    for (const v of ['x', 'A4', 'A4 landscape', '10px 20px', 'auto', 'letter a4', '1 2', '-1px', 'portrait A5', '0']) {
+        style.removeProperty('size'); style.size = v; out.push(v + '=' + style.size)
+    }
+    return out
+})()"##
+
+/// `'fontDisplay' in` any style object, but only an `@font-face` rule keeps one.
+test "with a Chrome profile a rule takes only the descriptors it has" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:RULE_DESCRIPTOR_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        // As retail Chrome 159 answers the same probe.
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"["color: red;","","","color: red;","","","content: \"a\";","","","font-family: x;","","","x=","A4=a4","A4 landscape=a4 landscape","10px 20px=10px 20px","auto=auto","letter a4=","1 2=","-1px=","portrait A5=a5","0=0px"]"##
+    }
+}
+
 /// Where a page is told its window and screen are.
 priv const SCREEN_PROBE: str = r##"[innerWidth, innerHeight, outerWidth, outerHeight, screen.width, screen.height,
     screen.availWidth, screen.availHeight, navigator.devicePosture?.type ?? '',
