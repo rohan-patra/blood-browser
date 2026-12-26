@@ -1,0 +1,104 @@
+/// A connection profile: everything a server can tell a browser by before it has sent a page.
+///
+/// TLS, HTTP/2, the request headers and `navigator` all read the same `Profile`, so that they can't
+/// contradict each other. `table.blood` is generated (`tools/profiles`); nothing here is.
+namespace profile
+
+@derive(Copy, Eq, Show)
+pub enum Family { Chrome, Brave, Firefox, Safari, SafariIos }
+
+/// Where the TLS lists say "a GREASE value here" (RFC 8701). The hello replaces it per connection.
+pub const GREASE: u16 = 0x0a0a
+
+/// One extension of the ClientHello, in its place.
+///
+/// `body` is what goes on the wire, except for the extensions whose content belongs to the
+/// connection: server_name (0), session_ticket (35), key_share (51), pre_shared_key (41), padding
+/// (21), encrypted_client_hello (0xfe0d) and ALPN (16) have an empty one, and lists that hold
+/// GREASE (10, 43, 13) keep the placeholder.
+pub struct Ext {
+    pub code: u16
+    pub body: Vec<u8> = []
+}
+
+pub struct Hello {
+    /// Cipher suites in order, with `GREASE` where one goes.
+    pub suites: Vec<u16>
+    pub exts: Vec<Ext>
+    pub groups: Vec<u16>
+    /// The groups that get a key share right away, with `GREASE` where one goes.
+    pub shares: Vec<u16>
+    pub signatures: Vec<u16>
+    /// Certificate compression: 1 zlib, 2 brotli, 3 zstd.
+    pub compression: Vec<u16> = []
+    /// Chromium puts its extensions in a new order for each connection.
+    pub shuffle: bool = false
+    /// What a GREASE encrypted_client_hello picks from: AEAD ids (the KDF is HKDF-SHA256) and
+    /// payload lengths before the 16-byte tag. Empty when the extension isn't sent.
+    pub ech_aeads: Vec<u16> = []
+    pub ech_lens: Vec<u16> = []
+}
+
+/// The priority fields of a HEADERS frame, or a PRIORITY frame for `stream`.
+@derive(Copy)
+pub struct Priority {
+    pub stream: u32 = 0
+    pub parent: u32
+    pub exclusive: bool
+    /// As on the wire: one less than the weight.
+    pub weight: u8
+}
+
+pub struct Http2 {
+    /// SETTINGS in order.
+    pub settings: Vec<(u16, u32)>
+    /// The WINDOW_UPDATE for the connection that follows them.
+    pub window_update: u32
+    /// The order of the pseudo headers, by initial: "masp" is method, authority, scheme, path.
+    pub pseudo: str
+    pub headers: Priority
+    /// PRIORITY frames sent after the settings.
+    pub priorities: Vec<Priority> = []
+    pub first_stream: u32 = 1
+}
+
+pub struct Profile {
+    /// As tls-client calls it: "chrome_154".
+    pub name: str
+    pub family: Family
+    pub major: u32
+    pub minor: u32 = 0
+    pub hello: Hello
+    pub http2: Http2
+}
+
+/// The profile of that name. A family alone ("chrome") is its newest one.
+pub fn find(name: str) -> Option<Profile> {
+    let want = name.replace("-", "_")
+    if newest(want) is .Some(full) { return table(full) }
+    table(want)
+}
+
+/// The full name of a family's newest profile.
+priv fn newest(name: str) -> Option<str> {
+    let family: Family = match name {
+        "chrome" => .Chrome, "brave" => .Brave, "firefox" => .Firefox, "safari" => .Safari, "safari_ios" => .SafariIos
+        _ => return .None
+    }
+    let best: Option<str> = .None
+    // `names` lists each family from old to new.
+    for n in names() { if family_of(n) is .Some(f) && f == family { best = .Some(n.clone()) } }
+    best
+}
+
+pub fn family_of(name: str) -> Option<Family> {
+    if name.starts_with("safari_ios") { return .Some(.SafariIos) }
+    if name.starts_with("safari") { return .Some(.Safari) }
+    if name.starts_with("chrome") { return .Some(.Chrome) }
+    if name.starts_with("brave") { return .Some(.Brave) }
+    if name.starts_with("firefox") { return .Some(.Firefox) }
+    .None
+}
+
+/// Whether `find` knows it; "" is "no profile" and fine.
+pub fn known(name: str) -> bool { name.is_empty() || find(name).is_some() }

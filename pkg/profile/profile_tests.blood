@@ -1,0 +1,33 @@
+namespace profile
+
+test "every name has a profile that can be written" {
+    for name in names() {
+        let .Some(p) = find(name) else { assert false; return }
+        assert p.name == name
+        assert family_of(name) == .Some(p.family)
+        assert p.hello.suites.len() > 0 && p.hello.exts.len() > 0
+        assert p.http2.pseudo.len() == 4 && p.http2.settings.len() > 0
+        assert p.http2.window_update > 0 && p.http2.first_stream % 2 == 1
+    }
+}
+
+test "a family is its newest profile" {
+    assert (find("chrome") ?? return).name == "chrome_154"
+    assert (find("safari-ios") ?? return).name == "safari_ios_26_0"
+    assert find("netscape") is .None
+    assert known("") && known("firefox") && !known("chrome_1")
+}
+
+test "brands are the ones Chrome sends" {
+    let a = find("chrome_120") ?? return
+    assert a.sec_ch_ua() == "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"Google Chrome\";v=\"120\""
+    let b = find("chrome_131") ?? return
+    assert b.sec_ch_ua() == "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\""
+    assert (find("firefox") ?? return).sec_ch_ua() == ""
+}
+
+test "hints are JSON" {
+    let p = find("chrome") ?? return
+    let v = std.json.Value.parse(p.client_hints()) ?? { assert false; return }
+    assert v.get_view("brands").is_some()
+}

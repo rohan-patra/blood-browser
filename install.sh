@@ -223,6 +223,11 @@ if test "$os" = Linux && test -r /proc/meminfo && test -z "${BUILD_ANYWAY:-}"; t
         exit 1
     fi
 fi
+# Browser profiles come from the tls-client submodule. The table in the repository was made the same way, so a
+# checkout without the submodule, or a machine without Go, builds the same program.
+if command -v go >/dev/null && test -f third_party/tls-client/go.mod; then bounded 300 tools/profiles/generate.sh
+else echo 'Using the browser profiles in the repository (no Go, or no third_party/tls-client).'
+fi
 bounded 1800 blood build app.main -o "$work/blood-browser"
 place "$work/blood-browser"
 on_path

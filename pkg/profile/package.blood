@@ -1,0 +1,3 @@
+/// What a named browser sends: its TLS hello, its HTTP/2 opening and the names it gives itself.
+/// The tables come from `third_party/tls-client` at build time; see `tools/profiles`.
+Package { name: "profile", caps: [] }

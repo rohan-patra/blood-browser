@@ -287,6 +287,9 @@ pub struct Config {
     /// Prefer a Markdown representation for document navigations only.
     pub prefer_markdown: bool = false
     pub user_agent: str = ""
+    /// The browser whose connections to imitate, by its name in `pkg/profile`; "" for our own. It decides the TLS
+    /// hello, the HTTP/2 opening and the headers. `user_agent` still wins over its `User-Agent`.
+    pub profile: str = ""
     pub accept_language: str = "en-US,en;q=0.9"
     pub headers: Vec<Header> = []
     pub proxy: Option<Proxy> = .None

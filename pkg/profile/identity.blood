@@ -1,0 +1,105 @@
+/// The names a profile's browser gives itself: `User-Agent`, `Sec-CH-UA` and what `navigator` says.
+namespace profile
+
+priv const MAC: bool = std.os.target() is .MacOs
+
+/// One entry of `Sec-CH-UA`.
+pub struct Brand { pub name: str, pub version: str }
+
+pub fn Profile.is_chromium(p: Profile) -> bool { p.family is .Chrome | .Brave }
+
+pub fn Profile.user_agent(p: Profile) -> str {
+    let v = p.major
+    match p.family {
+        .Chrome | .Brave => {
+            let os = if MAC { "Macintosh; Intel Mac OS X 10_15_7" } else { "X11; Linux x86_64" }
+            "Mozilla/5.0 ($os) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$v.0.0.0 Safari/537.36"
+        }
+        .Firefox => {
+            let os = if MAC { "Macintosh; Intel Mac OS X 10.15" } else { "X11; Linux x86_64" }
+            "Mozilla/5.0 ($os; rv:$v.0) Gecko/20100101 Firefox/$v.0"
+        }
+        .Safari => "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/$v.${p.minor} Safari/605.1.15"
+        .SafariIos => {
+            // From version 26 on Safari no longer tells the system's version.
+            let os = if v >= 26 { "18_6" } else { "${v}_${p.minor}" }
+            "Mozilla/5.0 (iPhone; CPU iPhone OS $os like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/$v.${p.minor} Mobile/15E148 Safari/604.1"
+        }
+    }
+}
+
+/// `navigator.platform`.
+pub fn Profile.platform(p: Profile) -> str {
+    match p.family {
+        .Safari => "MacIntel"
+        .SafariIos => "iPhone"
+        _ => if MAC { "MacIntel" } else { "Linux x86_64" }
+    }
+}
+
+/// `navigator.vendor`.
+pub fn Profile.vendor(p: Profile) -> str {
+    match p.family { .Chrome | .Brave => "Google Inc.", .Firefox => "", _ => "Apple Computer, Inc." }
+}
+
+/// `Sec-CH-UA-Platform` without its quotes.
+pub fn Profile.hint_platform(p: Profile) -> str {
+    if MAC || !p.is_chromium() { "macOS" } else { "Linux" }
+}
+
+/// The brands in the order Chromium gives them, which follows from the version alone
+/// (components/embedder_support/user_agent_utils.cc). `version` is the major one, or the full one
+/// for the full version list. Empty outside Chromium.
+pub fn Profile.brands(p: Profile, full: bool) -> Vec<Brand> {
+    if !p.is_chromium() { return [] }
+    let marks: [str; 11] = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"]
+    let odd: [str; 3] = ["8", "99", "24"]
+    let orders: [[u64; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+    let n = p.major.to_u64()
+    let own = if full { p.full_version() } else { "${p.major}" }
+    let fake = odd[n % 3].clone()
+    if full { fake.push(".0.0.0") }
+    let all: [(str, str); 3] = [
+        ("Not${marks[n % 11]}A${marks[(n + 1) % 11]}Brand", fake)
+        ("Chromium", own.clone())
+        (if p.family is .Brave { "Brave" } else { "Google Chrome" }, own.clone())
+    ]
+    let order = orders[n % 6]
+    let out: Vec<Brand> = []
+    for place in 0u64..3u64 {
+        for i in 0u64..3u64 { if order[i] == place { out.push(Brand { name: all[i].0.clone(), version: all[i].1.clone() }) } }
+    }
+    out
+}
+
+/// `Sec-CH-UA`, or "" outside Chromium.
+pub fn Profile.sec_ch_ua(p: Profile) -> str {
+    let out = ""
+    for b in p.brands(false) {
+        if !out.is_empty() { out.push(", ") }
+        out.push("\"${b.name}\";v=\"${b.version}\"")
+    }
+    out
+}
+
+/// What `navigator.userAgentData` is made of, as JSON in the shape of CDP's `UserAgentMetadata`.
+/// "" outside Chromium, where the object doesn't exist.
+pub fn Profile.client_hints(p: Profile) -> str {
+    if !p.is_chromium() { return "" }
+    let list = brands_json(p.brands(false))
+    let long = brands_json(p.brands(true))
+    let arch = if MAC { "arm" } else { "x86" }
+    let system = if MAC { "15.5.0" } else { "" }
+    "{\"brands\":$list,\"fullVersionList\":$long,\"mobile\":false,\"platform\":\"${p.hint_platform()}\",\"platformVersion\":\"$system\",\"architecture\":\"$arch\",\"bitness\":\"64\",\"model\":\"\",\"wow64\":false,\"formFactors\":[\"Desktop\"],\"uaFullVersion\":\"${p.full_version()}\"}"
+}
+
+priv fn brands_json(list: Vec<Brand>) -> str {
+    let out = "["
+    for b in list {
+        if out.len() > 1 { out.push(",") }
+        // No brand or version holds a character JSON escapes.
+        out.push("{\"brand\":\"${b.name}\",\"version\":\"${b.version}\"}")
+    }
+    out.push("]")
+    out
+}
