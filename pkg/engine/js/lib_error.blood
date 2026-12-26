@@ -399,9 +399,8 @@ priv fn native_name(mut rt: Runtime, entry: u64, f: Value) -> str {
     if entry & NATIVE_HAS_INSTANCE != 0 { return "[Symbol.hasInstance]" }
     if rt.class_of(f) != CLASS_NATIVE { return "" }
     let raw = rt.heap[f.ix() + 2]
-    let module = (raw & 4095).to_u32()
-    // The second test is a class constructor that its class didn't write.
-    if module >= rt.core_mods || (module == rt.class_mod && (raw >> 12) & 65535 == 0) { return "" }
+    // A class constructor that its class didn't write.
+    if (raw & 4095).to_u32() == rt.class_mod && (raw >> 12) & 65535 == 0 { return "" }
     let label = rt.hidden(f, 1)
     if !label.is_string() || rt.str_len(label) == 0 { return "" }
     let name = rt.to_utf8(label)
@@ -568,7 +567,8 @@ priv fn stack_text(mut rt: Runtime, e: Value, skip: Value) -> Value {
         let arrow = rt.funcs[frame.func].kind is .Arrow && frame.flags & FRAME_RESUMED == 0
         let this = rt.stack[if arrow { frame.args - 1 } else { frame.base + 2 }]
         let line = script_frame(mut rt, frame.func.to_u64(), frame.pc, func, this, frame.flags & FRAME_CONSTRUCT != 0)
-        text.push("\n    at $line")
+        text.push("\n    at ")
+        text.push(line)
         left -= 1
     }
     if !skipping { async_frames(mut rt, mut text, left) }
