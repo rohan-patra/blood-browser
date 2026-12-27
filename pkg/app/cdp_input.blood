@@ -105,15 +105,18 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
         c.input.moved_at = .Some(base.Point { x, y })
         q.real = true
     }
-    // Without a profile the first document counts as the one the pointer came from.
-    let from = if !browser && c.input.over == web.NO_SLOT { 0u32 } else { c.input.over }
-    if browser && q.buttons == 0 {
-        if from != a.doc { cross_frames(mut p, from, a.doc, base.Point { x, y }, q) }
-    } else if from != a.doc && from < p.host.documents() {
-        // The pointer leaves one document for another.
-        if p.open_heap(from) is .Some(h) { web.user_move(mut p.runtimes[h.ix], base.NO_NODE, q); p.close_heap(h) }
+    // With a profile only a move tells other documents where the pointer went, as in Chrome.
+    if !browser || kind == "mouseMoved" {
+        // Without a profile the first document counts as the one the pointer came from.
+        let from = if !browser && c.input.over == web.NO_SLOT { 0u32 } else { c.input.over }
+        if browser && q.buttons == 0 {
+            if from != a.doc { cross_frames(mut p, from, a.doc, base.Point { x, y }, q) }
+        } else if from != a.doc && from < p.host.documents() {
+            // The pointer leaves one document for another.
+            if p.open_heap(from) is .Some(h) { web.user_move(mut p.runtimes[h.ix], base.NO_NODE, q); p.close_heap(h) }
+        }
+        c.input.over = a.doc
     }
-    c.input.over = a.doc
     let h = p.open_heap(a.doc) ?? return
     let wheeled = true
     // Outside the window the pointer is over nothing, unless it's dragging from inside.

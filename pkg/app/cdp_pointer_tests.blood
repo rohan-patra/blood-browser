@@ -13,3 +13,44 @@ test "a headless page has a mouse, or touch when that is emulated" {
     let mouse = web.media_of(web.PageOptions {},size)
     assert css.media_matches(mouse,"(hover:hover) and (pointer:fine)")
 }
+
+/// Run `steps` of the mouse over `html` in a new window of `profile`, and after each group say what the page logged.
+priv fn mouse_heard(profile: str, html: str, steps: [[str]]) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks, std.sys.Process } {
+    net.with_io(net.Config { profile: base.own(profile) }, { move io =>
+        let (c, p) = window_of_test(move io, CdpPageConfig { profile: base.own(profile) })
+        let out: Vec<str> = []
+        let _ = value_of(mut p, "document.body.innerHTML = \"$html\"; 0")
+        drive_page(mut c, mut p)
+        let _ = value_of(mut p, "globalThis.L = []; for (const t of ['pointermove','mousemove','pointerdown','pointerup','mouseover','mouseout','mousedown','mouseup','click']) addEventListener(t, e => L.push(t + e.button), true); 0")
+        for group in steps {
+            for step in group {
+                let _ = try mouse_command(mut c, mut p, std.json.Value.parse("{\"clickCount\":1,$step}") ?? .Null)
+            }
+            out.push(value_of(mut p, "L.splice(0).join() + ' ' + (document.querySelector('p:hover')?.id ?? '')"))
+        }
+        p.close()
+        out
+    })
+}
+
+test "with a profile a press or release fires no move of its own, and a second button is a pointermove" {
+    let html = "<p id=a style='height:50px;margin:0'></p><p id=b style='height:50px;margin:0'></p><iframe srcdoc='x' style='position:absolute;left:100px;top:0;border:0;width:80px;height:40px'></iframe>"
+    let left = "\"button\":\"left\",\"x\":20,\"y\":70"
+    let middle = "\"button\":\"middle\",\"x\":20,\"y\":70"
+    let steps: [[str]] = [
+        ["\"type\":\"mouseMoved\",\"x\":20,\"y\":20"],
+        ["\"type\":\"mousePressed\",\"buttons\":1,$left", "\"type\":\"mouseReleased\",\"buttons\":0,$left"],
+        ["\"type\":\"mousePressed\",\"buttons\":1,$left", "\"type\":\"mousePressed\",\"buttons\":5,$middle", "\"type\":\"mouseReleased\",\"buttons\":4,$left", "\"type\":\"mouseReleased\",\"buttons\":0,$middle"],
+        ["\"type\":\"mousePressed\",\"buttons\":1,\"button\":\"left\",\"x\":120,\"y\":20", "\"type\":\"mouseReleased\",\"buttons\":0,\"button\":\"left\",\"x\":120,\"y\":20"],
+    ]
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let chrome = mouse_heard("chrome", html, steps)
+        assert chrome[1] == "mouseout0,mouseover0,pointerdown0,mousedown0,pointerup0,mouseup0,click0 b"
+        assert chrome[2] == "pointerdown0,mousedown0,pointermove1,mousedown1,pointermove0,mouseup0,click0,pointerup1,mouseup1 b"
+        // The top document hears nothing of a press in its frame.
+        assert chrome[3] == " b"
+        let plain = mouse_heard("", html, steps)
+        assert plain[1].contains("pointermove-1,mousemove0,pointerdown0")
+    }
+}

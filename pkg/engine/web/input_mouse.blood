@@ -33,7 +33,10 @@ priv fn mouse_init(mut rt: js.Runtime, name: str, detail: i32, other: base.NodeI
     let cancelable = !enter && !capture && !raw && !(name is "dragend" | "dragleave" | "pointercancel")
     let flags = EventInit { bubbles: !enter, cancelable, composed: !enter }
     let ui = UIEventInit { base: move flags, detail, r#view: WINDOW }
-    let button: i16 = if name.starts_with("pointer") && name != "pointerup" && name != "pointerdown" { -1 } else if name is "mousemove" | "click" | "dblclick" || enter { 0 } else { rt.host.events.input.button }
+    // With a profile the events of a press or release that arrives name its button, but the mouse's over and out.
+    let browser = rt.host.tools.browser
+    let own = !browser || raw || rt.host.events.input.real || rt.host.events.input.came is .None
+    let button: i16 = if own && name.starts_with("pointer") && name != "pointerup" && name != "pointerdown" { -1 } else if name is "mousemove" | "click" | "dblclick" || enter || browser && name is "mouseover" | "mouseout" { 0 } else { rt.host.events.input.button }
     let m = rt.host.events.input.mods
     let held = rt.host.events.input.mask
     MouseEventInit { base: EventModifierInit { base: move ui, shift_key: m & 1 != 0, ctrl_key: m & 2 != 0, alt_key: m & 4 != 0, meta_key: m & 8 != 0 }, screen_x, screen_y, client_x: x, client_y: y,
@@ -191,7 +194,12 @@ priv fn pointer_target(mut rt: js.Runtime, node: base.NodeId, pt: base.Point, mo
 priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, bool) {
     rt.host.events.input.down = true
     html_flag(mut rt.host.doc, node, dom.F_ACTIVE, true)
-    let compat = mouse_notify(mut rt, node, "pointerdown", 0, base.NO_NODE)
+    // With a profile a button pressed or released while another is down is a `pointermove`, as in Chrome.
+    let held = rt.host.events.input.mask
+    let more = rt.host.tools.browser && held != 0 && held & (held - 1) != 0
+    if more { rt.host.events.input.step = base.Point { x: 0.0, y: 0.0 } }
+    let heard = mouse_notify(mut rt, node, if more { "pointermove" } else { "pointerdown" }, 0, base.NO_NODE)
+    let compat = if more { rt.host.events.input.compat } else { heard }
     let go = compat && mouse_notify(mut rt, node, "mousedown", count, base.NO_NODE)
     if go {
         focus_mouse(mut rt, node)
@@ -203,12 +211,15 @@ priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, 
 }
 
 priv fn input_up(mut rt: js.Runtime, pressed: base.NodeId, node: base.NodeId, count: i32, compat: bool) {
-    rt.host.events.input.down = false
+    let more = rt.host.tools.browser && rt.host.events.input.mask != 0
+    rt.host.events.input.down = more
+    if more { rt.host.events.input.step = base.Point { x: 0.0, y: 0.0 } }
     if pressed.is_some() { html_flag(mut rt.host.doc, pressed, dom.F_ACTIVE, false) }
     let cap = rt.host.events.input.captured
     let n = if cap.is_some() { cap } else { node }
-    let _ = mouse_notify(mut rt, n, "pointerup", 0, base.NO_NODE)
+    let _ = mouse_notify(mut rt, n, if more { "pointermove" } else { "pointerup" }, 0, base.NO_NODE)
     if compat { let _ = mouse_notify(mut rt, n, "mouseup", count, base.NO_NODE) }
+    if more { return }
     rt.host.events.input.captured = base.NO_NODE
     if cap.is_some() { let _ = mouse_notify(mut rt, cap, "lostpointercapture", 0, base.NO_NODE) }
 }
