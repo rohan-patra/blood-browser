@@ -92,10 +92,28 @@ test "a stream a script reads is decoded as it is flushed, in gzip" {
     let .Some(d) = Decoding.from_header("gzip", 1000) else { return }
     d.incremental(true)
     let out: Vec<u8> = []
-    let _ = try d.feed(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x00\x08\x00\xf7\xffAA\x00\x00\xff\xff", mut out)
+    // Here one real flush comes first.
+    let _ = try d.feed(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x00\x02\x00\xfd\xffxy\x00\x00\x00\xff\xff", mut out)
+    let _ = try d.feed(b"\x00\x08\x00\xf7\xffAA\x00\x00\xff\xff", mut out)
     let _ = try d.feed(b"BB", mut out)
     let _ = try d.finish(mut out)
-    assert out.len() == 8 && out[6] == 'B' && out[7] == 'B'
+    assert out.len() == 10 && out[8] == 'B' && out[9] == 'B'
+}
+
+test "a flush is read from the one before it" {
+    // Node's gzip stream, each piece reaching back into those before, then a second member and junk.
+    let parts: [[u8]] = [b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xca\xcf\x4b\x55\x28\x29\xcf\xd7\x51\x00\x00\x00\x00\xff\xff",
+        b"\xca\x87\x31\x4a\x32\x8a\x52\x53\xad\x15\x00\x00\x00\x00\xff\xff", b"\x82\x52\x70\x61\x00\x00\x00\x00\xff\xff",
+        b"\x03\x00\x1f\x3c\x01\x20\x29\x00\x00\x00",
+        b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x03\x4b\xcb\x2f\x2d\x02\x00\x7d\x66\xc1\x90\x04\x00\x00\x00", b"junk\x00\x00\xff\xff"]
+    let seen = run_live("gzip", parts, 1000, true) catch { _ => [] }
+    let text = "one two, one two, three; three; one two, "
+    assert seen.len() == 7 && seen[0] == "one two, " && seen[1] == "one two, one two, three; " && seen[2] == text
+    assert seen[6] == "${text}four"
+    // As a bare deflate stream, with 100 more bytes, whose size limit counts what is before the flush.
+    let bare: [[u8]] = [parts[0][10..parts[0].len()].clone(), parts[1].clone(), parts[2].clone(), b"\x4a\xa4\x03\x00\x00\x00\x00\xff\xff", b"\x03\x00"]
+    assert (try run_live("deflate", bare, 141, true)) is .Ok(_)
+    assert (try run_live("deflate", bare, 140, true)) is .Err(.TooLarge)
 }
 
 test "a stream a script reads is decoded as it is flushed, in Brotli and Zstandard" {
