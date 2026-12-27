@@ -516,10 +516,16 @@ test "a frame's object comes by value in the parent's context" {
             let _ = p.set_content("<iframe></iframe>", "about:blank")
             let how = std.json.Value.parse("{\"expression\":\"new frames[0].Function('return { a: [1, {b: 2}] }')()\",\"returnByValue\":true}") ?? .Null
             let answer = page_command(mut c, mut p, 0, 1, "Runtime.evaluate", how) ?? .None
+            // A getter that throws refuses the whole value, and the frame is left all the same.
+            let how = std.json.Value.parse("{\"expression\":\"new frames[0].Function('return { get a() { throw 1 }, b: 2 }')()\",\"returnByValue\":true}") ?? .Null
+            let thrown = try page_command(mut c, mut p, 0, 2, "Runtime.evaluate", how)
+            let refused = match thrown { .Ok(t) => t ?? "", .Err(e) => base.own(e.message) }
+            let how = std.json.Value.parse("{\"expression\":\"frames.length\"}") ?? .Null
+            let after = page_command(mut c, mut p, 0, 3, "Runtime.evaluate", how) ?? .None
             p.close()
-            answer ?? "refused"
+            "${answer ?? "refused"} $refused ${after ?? ""}"
         })
-        assert said.contains("{\"a\":[1,{\"b\":2}]}")
+        assert said.contains("{\"a\":[1,{\"b\":2}]}") && said.contains("Internal error") && !said.contains("\"value\":{\"b\":2}") && said.contains("\"value\":1,")
     }
 }
 

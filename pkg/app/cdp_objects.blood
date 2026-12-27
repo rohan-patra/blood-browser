@@ -224,6 +224,9 @@ priv fn preview_value(mut rt: js.Runtime, v: js.Value) -> str {
     "\"type\":\"$kind\",\"value\":${q(text)}"
 }
 
+/// Chrome's answer when reading what it is to send back throws.
+priv fn unread() -> CdpError { CdpError { code: -32603, message: base.own("Internal error") } }
+
 /// A value as JSON for `returnByValue`. Unlike `JSON.stringify` it calls no `toJSON`.
 priv fn by_value(mut rt: js.Runtime, v: js.Value, mut out: std.bytes.Bytes, depth: u32, mut most: u32) fails { CdpError } {
     most = std.num.max(most, depth)
@@ -246,21 +249,21 @@ priv fn by_value(mut rt: js.Runtime, v: js.Value, mut out: std.bytes.Bytes, dept
         out.push_byte('[')
         for i in 0..n {
             if i > 0 { out.push_byte(',') }
-            let x = rt.get(v, js.Key.index(i)) catch { js.Throw { .. } => js.NULL }
+            let x = rt.get(v, js.Key.index(i)) catch { js.Throw { .. } => fail unread() }
             by_value(mut rt, x, mut out, depth + 1, mut most)?
         }
         out.push_byte(']')
         return
     }
-    let keys = rt.own_keys(v.ix()) catch { js.Throw { .. } => [] }
+    let keys = rt.own_keys(v.ix()) catch { js.Throw { .. } => fail unread() }
     out.push_byte('{')
     let any = false
     for k in keys {
         if k.is_symbol() { continue }
-        let d = rt.get_own(v.ix(), k) catch { js.Throw { .. } => .None }
+        let d = rt.get_own(v.ix(), k) catch { js.Throw { .. } => fail unread() }
         let .Some(x) = d else { continue }
         if x.flags & js.ENUMERABLE == 0 { continue }
-        let y = rt.get(v, k) catch { js.Throw { .. } => js.UNDEFINED }
+        let y = rt.get(v, k) catch { js.Throw { .. } => fail unread() }
         if y.is_undefined() { continue }
         if any { out.push_byte(',') }
         any = true
