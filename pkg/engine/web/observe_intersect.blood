@@ -225,7 +225,7 @@ priv fn shared_rect(h: Host, o: IntersectionObserver, target: base.NodeId, bound
 /// From a box's own coordinates to those of its origin, before scrolling.
 priv fn box_matrix_step(h: Host, b: u32) -> base.Affine {
     let place = moved(h.view.tree.boxes[b].x, h.view.tree.boxes[b].y)
-    if own_transform(h, b, .None) is .Some(t) { place.mul(t) } else { place }
+    if own_transform(h, b) is .Some(t) { place.mul(t) } else { place }
 }
 
 priv fn intersection_step(mut rt: js.Runtime, stamp: f64) {

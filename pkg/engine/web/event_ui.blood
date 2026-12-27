@@ -76,7 +76,7 @@ priv fn layer_corner(mut rt: js.Runtime, h: Handle) -> base.Point {
     while b != layout.NONE && !is_layer(rt.host, b) { b = rt.host.view.tree.boxes[b].parent }
     if b != layout.NONE && rt.host.view.tree.boxes[b].kind is .Inline { b = line_owner(rt.host, b) }
     if b == layout.NONE { return base.Point { x: -rt.host.view.scroll.x, y: -rt.host.view.scroll.y } }
-    box_corner(rt.host, b)
+    box_matrix(rt.host, b, AT_CORNER).apply(0.0, 0.0)
 }
 pub fn MouseEvent_layer_x(mut rt: js.Runtime, this: Handle) -> f64 {
     let corner = layer_corner(mut rt, this).x.to_f64()
