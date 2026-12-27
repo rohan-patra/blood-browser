@@ -154,6 +154,20 @@ test "deflate comes out as it is flushed, with zlib's wrapper or without" {
     assert std.text.join(run_live("deflate", bare, 1000, true)?, "|") == want
 }
 
+test "a bare deflate stream that passes for zlib's wrapper is not guessed at" {
+    // A stored block with set padding bits, so it starts with zlib's 78 01.
+    let wire: [u8] = b"\x78\x01\x00\xfe\xff\x01\x00\x03\x00\xfc\xff\x41\x42\x43\x00\x00\x00\xff\xff\x03\x00"
+    for at in 1u64..wire.len() {
+        assert std.text.join(run_live("deflate", [wire[0..at].clone(), wire[at..wire.len()].clone()], 100_000, true)?, "|") == "||\x01ABC"
+    }
+    // zlib's own stream is still read as it comes, however little of it comes first.
+    let real: [u8] = b"\x78\x9c\x4a\x36\xb0\x06\x00\x00\x00\xff\xff"
+    for at in 1u64..real.len() {
+        let seen = run_live("deflate", [real[0..at].clone(), real[at..real.len()].clone(), b"\x03\x00"], 1000, true)?
+        assert seen[1] == "c0;"
+    }
+}
+
 /// The stream of "a flush is read from the one before it": flushes end at 25, 41 and 51, the member at 61.
 priv fn node_member() -> Vec<u8> {
     let m: Vec<u8> = []
