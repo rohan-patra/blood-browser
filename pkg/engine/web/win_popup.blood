@@ -368,6 +368,8 @@ priv fn retire_window(mut h: Host, context: u32) {
         if h.active > 0 { h.active -= 1 }
     }
     for d in docs { end_document(mut h, d) }
+    // Another window goes on, so nothing is reset: give the documents back before its next scripts.
+    h.sweep_at = 0
 }
 
 /// Take the documents of closed windows down. True when there were any.
@@ -469,7 +471,7 @@ pub fn Window_resize_by(mut rt: js.Runtime, dx: i32, dy: i32) {
 
 // Documents that were left behind. Their numbers are never used again: much is remembered by them.
 
-/// How many retired documents keep everything, for scripts that still hold something of theirs.
+/// How many retired documents keep everything because a script may still hold something of theirs.
 priv const KEEP_RETIRED: u64 = 8
 
 /// Whether there are too many documents for another.
@@ -481,16 +483,37 @@ pub fn Host.crowded(h: Host) -> bool {
     live > MAX_FRAMES
 }
 
-/// A page can go through any number of frames. Give back the trees and heaps of those it left longest
-/// ago. Only between tasks: no script is running.
+/// The documents that scripts of one in use can get at: those still there, and whatever they were handed
+/// something of, directly or through others. What was handed over stays rooted.
+priv fn within_reach(h: Host) -> Vec<bool> {
+    let seen: Vec<bool> = []
+    for d in 0..h.documents() { seen.push(!frame_view(h, d).retired) }
+    let more = true
+    while more {
+        more = false
+        h.html_api.bridge.imports.for_each { key, _v =>
+            let (by, what) = key
+            let (doc, ix) = ((what >> 32).to_u32(), (what & 0xFFFF_FFFF).to_u32())
+            // A window or its `location` goes on to whatever it shows now.
+            if ix == 0 || ix == FAR_LOCATION { if doc < h.documents() { doc = frame_current(h, doc) } }
+            if by < h.documents() && doc < h.documents() && seen[by] && !seen[doc] { seen[doc] = true; more = true }
+        }
+    }
+    seen
+}
+
+/// A page can go through any number of documents. Give back the trees and heaps of those nothing reaches,
+/// and of all but the latest of the others. Only between tasks: no script is running.
 priv fn sweep_documents(mut p: Page) {
-    let old: Vec<u32> = []
-    for d in 1..p.host.documents() {
+    let reached = within_reach(p.host)
+    let held: Vec<u32> = []
+    for d in 0..p.host.documents() {
         if d == p.host.at || d == p.top || frame_view(p.host, d).gone { continue }
         let ended = p.host.platform.workers.any({ w => w.doc == d && w.stopped })
-        if frame_view(p.host, d).retired || ended { old.push(d) }
+        if !ended && !frame_view(p.host, d).retired { continue }
+        if ended || reached[d] { held.push(d) } else { hollow(mut p, d) }
     }
-    if old.len() > KEEP_RETIRED { for i in 0..old.len() - KEEP_RETIRED { hollow(mut p, old[i]) } }
+    if held.len() > KEEP_RETIRED { for i in 0..held.len() - KEEP_RETIRED { hollow(mut p, held[i]) } }
     p.host.sweep_at = p.host.documents() + 12
 }
 

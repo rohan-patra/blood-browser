@@ -126,7 +126,8 @@ test "HTML: a page can go through hundreds of frames, and what they held is give
     p.wait(.Function("loads === 400"), 20000)?
     assert p.evaluate("f.contentWindow.n")? == "399"
     assert p.host.documents() > 400 && p.runtimes.len_linear() < 120
-    assert p.evaluate("try { first.title } catch (e) { e.name }")? == "\"TypeError\""
+    // Chrome still has the one that a script holds.
+    assert p.evaluate("first.title")? == "\"\""
 }
 
 // Known gap: a reference from before the move isn't `===` to the node found in its new place (`appendChild` too).
@@ -205,6 +206,18 @@ test "a clean defineProperty, freeze and seal from a frame work on the page's ob
     assert p.evaluate("Object.defineProperty(w,'q',{value:1}); w.Object.defineProperty(w,'r',{value:1}); d(w,'q')===d(w,'r') && !Object.getOwnPropertyDescriptor(w,'q').configurable")? == "true"
     assert p.evaluate("var b=new w.Array(1,2); [Object.isFrozen(b),Object.isFrozen(Object.freeze(b)),w.Object.isFrozen(b),''+b,Object.isSealed(w.Object.seal(a)),Object.isExtensible(a),Object.isExtensible(w)]")? == "[false,true,true,\"1,2\",true,false,true]"
     assert p.evaluate("var c=new w.Object, pr={z:5}; Object.setPrototypeOf(c,pr); [c.z,Object.getPrototypeOf(c)===pr,Reflect.preventExtensions(w),Array.isArray(b),Object.getOwnPropertyDescriptor(b,'length').configurable]")? == "[5,true,false,true,false]"
+}
+
+test "a document nothing reaches is emptied at once, and one a script holds stays" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    let _ = p.evaluate("var loads = 0, kept, f = document.querySelector('iframe'); f.onload = () => { if (++loads === 2) kept = f.contentDocument.body; if (loads < 5) f.srcdoc = 'x' + loads }; f.srcdoc = 'x'; 1")?
+    p.wait(.Function("loads === 5"), 5000)?
+    p.host.sweep_at = 0
+    let _ = p.evaluate("var ran = false; setTimeout(() => ran = true, 10); 1")?
+    p.wait(.Function("ran"), 500)?
+    assert p.host.parked[1].view.gone && p.host.parked[2].view.gone && !p.host.parked[3].view.gone && p.host.parked[4].view.gone
+    assert p.evaluate("kept.textContent")? == "\"x1\""
 }
 
 test "HTML: an answer for a frame that is long gone doesn't find its lists empty" {
