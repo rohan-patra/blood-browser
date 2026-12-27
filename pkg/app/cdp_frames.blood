@@ -20,6 +20,9 @@ priv struct FrameRec {
     pending_request: u64 = 0
     pending_loader: str = ""
     pending_at: u64 = 0
+    /// Who gets the answer to its `Page.navigate`, as in `Nav`.
+    pending_session: u32 = 0
+    pending_cmd: i64 = 0
     /// `document.open` calls clients know of.
     opens: u32 = 0
     moves: u32 = 0

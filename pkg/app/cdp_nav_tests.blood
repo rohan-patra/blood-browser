@@ -53,6 +53,25 @@ test "a frame whose next page can't be fetched shows the error page" {
                         drive_page(mut c, mut p)
                         out = "$out ${value_of(mut p, "f.contentDocument === null")}"
                     }
+                    // The client hears how its own went, once. A second one ends the first, and so does the frame's end.
+                    let _ = fetch_command(mut c, mut p, 1, 0, "Fetch.disable", .Null)?
+                    c.tx = std.bytes.Bytes.new()
+                    for (id, url) in [(1i64, "$site/b"), (2, "$site/none"), (3, "$site/file"), (4, "http://127.0.0.1:1/refused"), (5, "$site/slow"), (6, "$site/b"), (7, "$site/slow")] {
+                        let early = navigate(mut c, mut p, 1, url, "", 1, id)?
+                        if early.is_some() { out = "$out early" }
+                        if id == 7 { let _ = value_of(mut p, "f.remove(); 0") }
+                        if id != 5 { drive_page(mut c, mut p) }
+                    }
+                    let sent = std.text.from_utf8_lossy(c.tx)
+                    for id in 1..8 {
+                        let parts: Vec<str> = []
+                        for part in sent.split("{\"id\":$id,\"result\":") { parts.push(base.own(part)) }
+                        let body = if parts.len() == 2 { parts[1] } else { "" }
+                        let answer = body[..body.find("}") ?? 0]
+                        let error = answer.find("net::") ?? answer.len()
+                        let why = base.own(answer[error..]).replace("\"", "")
+                        out = "$out $id:${parts.len() - 1}$why"
+                    }
                 } catch { e => out = "failed: ${e.message}" }
                 p.close()
                 out
@@ -63,7 +82,7 @@ test "a frame whose next page can't be fetched shows the error page" {
             }
             let _ = std.tasks.Task.join(move server)
         }
-        assert seen == " false true false true"
+        assert seen == " false true false true 1:1 2:1net::ERR_ABORTED 3:1net::ERR_ABORTED,isDownload:true 4:1net::ERR_UNSAFE_PORT 5:1net::ERR_ABORTED 6:1 7:1net::ERR_ABORTED"
     }
 }
 

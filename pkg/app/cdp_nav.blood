@@ -50,7 +50,9 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         c.frames[frame].pending_request = id.raw
         c.frames[frame].pending_loader = loader.clone()
         c.frames[frame].pending_at = std.perf.now_ns()
-        return .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$loader\"}")
+        c.frames[frame].pending_session = session
+        c.frames[frame].pending_cmd = cmd
+        return if session != 0 { .None } else { .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$loader\"}") }
     }
     // Clients hear that it starts before the page may object to leaving.
     let loader = c.fresh_id()
@@ -555,25 +557,37 @@ priv fn abort_control(mut c: Cdp, mut p: web.Page, raw: u64) {
     p.host.io.send(.Cancel(id))
 }
 
+/// Tell the client that sent the frame there how it went. `rest` follows the loader in the answer.
+priv fn answer_frame(mut c: Cdp, frame: u32, loader: str, rest: str) {
+    let session = std.mem.replace(mut c.frames[frame].pending_session, 0)
+    if session != 0 { c.answer(session, c.frames[frame].pending_cmd, .Ok("{\"frameId\":\"${c.frames[frame].id}\",\"loaderId\":\"$loader\"$rest}")) }
+}
+
 priv fn cancel_frame_request(mut c: Cdp, mut p: web.Page, frame: u32) {
     let raw = c.frames[frame].pending_request
     if raw == 0 { return }
     c.frames[frame].pending_request = 0
     abort_control(mut c, mut p, raw)
     request_failed(mut c, raw, "net::ERR_ABORTED", true)
+    let loader = std.mem.take(mut c.frames[frame].pending_loader)
+    answer_frame(mut c, frame, loader, ",\"errorText\":\"net::ERR_ABORTED\"")
 }
 
-priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, response: Option<net.Head>) {
+/// `error` is why there is only an error page to show.
+priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, response: Option<net.Head>, error: str = "") {
     let ix = c.frames.find_index({ f => f.live && f.pending_request == id.raw }) ?? return
     let frame = ix.to_u32()
     c.frames[frame].pending_request = 0
     let loader = std.mem.take(mut c.frames[frame].pending_loader)
+    let file = ""
     if response is .Some(head) && head.status != 204 && head.status != 205 {
         let field = web.header(head, "content-disposition")
         let mime = web.essence(web.header(head, "content-type"))
         if std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment") || (mime != "" && web.shape_of(mime).is_none()) {
             nav_download(mut c, mut p, id.raw, head, head.url)
+            file = ",\"isDownload\":true"
         } else {
+            answer_frame(mut c, frame, loader, if error == "" { "" } else { ",\"errorText\":${q(error)}" })
             let from = if c.net.reqs.get_view(id.raw) is .Some(rec) { rec.req.referrer.clone() } else { "" }
             c.drop_worlds(mut p, frame)
             let i = c.frames.len()
@@ -591,6 +605,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
             return
         }
     }
+    answer_frame(mut c, frame, loader, ",\"errorText\":\"net::ERR_ABORTED\"$file")
     // The page stays, and what it does next goes by the sandbox set then.
     p.host.view_at(c.frames[frame].doc) { v => v.sent_sandbox = .None }
     c.frames[frame].loading = false
