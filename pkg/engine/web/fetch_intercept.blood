@@ -70,7 +70,7 @@ priv fn service_begin(mut h:Host,reg:u32,move req:net.Request,external:bool) -> 
     let id = h.io.fresh_id()
     let client = h.at
     let doc = h.services.registrations[reg].doc
-    h.services.fetches.insert(id.raw,ServiceFetch {req:move req,reg,external})
+    h.services.fetches.insert(id.raw,ServiceFetch {req:move req,reg,client,external})
     service_post(mut h,doc,ServiceJob {reg,op:6,request:id.raw,client})
     id
 }
@@ -217,35 +217,42 @@ priv fn service_redirect(req:net.Request, r:SavedResponse) -> Option<net.Request
     if from != fetch_origin(next.url) { next.chain.tainted = req.chain.tainted || crossed }
     .Some(move next)
 }
-/// The same worker sees the next address when that is its own too.
-priv fn service_follow(mut h:Host, raw:u64, f:ServiceFetch, move req:net.Request) {
-    let profile = if req.who is .Some(w) { w.profile.clone() } else { h.tools.profile.clone() }
-    if scope_match(h,req.url,true,profile) == f.reg {
-        let doc = h.services.registrations[f.reg].doc
-        h.services.fetches.insert(raw,ServiceFetch {req:move req,reg:f.reg,external:f.external})
-        service_post(mut h,doc,ServiceJob {reg:f.reg,op:6,request:raw})
-        return
+/// A worker sees the next address when that is in its scope, or else the network answers.
+priv fn service_follow(mut h:Host, id:net.ReqId, f:ServiceFetch, move head:net.Head, move req:net.Request) {
+    if !(h.io.tap.mode is .Off) { h.io.tap.notes.push(.Hop {id,head:move head}) }
+    let here = h.at
+    let client = f.client
+    h.enter(client)
+    let reg = service_route(mut h,req)
+    if !f.external {
+        if reg == NO_SLOT { let _ = h.services.control.remove(client) } else { h.services.control.insert(client,reg) }
     }
-    if h.loads.get_view(raw) is .Some(load) { let _ = h.services.control.remove(load.doc) }
-    h.io.resume_request(net.ReqId {raw},move req)
+    h.enter(here)
+    if reg == NO_SLOT { h.io.resume_request(id,move req); return }
+    let doc = h.services.registrations[reg].doc
+    h.services.fetches.insert(id.raw,ServiceFetch {req:move req,reg,client,external:f.external})
+    service_post(mut h,doc,ServiceJob {reg,op:6,request:id.raw,client})
 }
 priv fn service_answer(mut rt:js.Runtime, raw:u64, move answer:Option<SavedResponse>) {
     let .Some(f) = rt.host.services.fetches.remove(raw) else { return }
     if !f.external && !rt.host.loads.contains(raw) { return }
     let id = net.ReqId {raw}
-    if answer is .Some(r) && f.req.dest is .Document | .Frame && !(f.req.redirect is .Manual) && r.status is 301 | 302 | 303 | 307 | 308 && r.fields.any({ h => h.name == "location" }) {
-        if service_redirect(f.req,r) is .Some(next) { service_follow(mut rt.host,raw,f,move next); return }
-        answer = .None
-    }
-    let url = strip_fragment(f.req.url)
+    let nav = f.req.dest is .Document | .Frame
+    let url = if nav { f.req.url.clone() } else { strip_fragment(f.req.url) }
     if !(rt.host.io.tap.mode is .Off) {
         let at = rt.host.io.now_ms()
         rt.host.io.tap.notes.push(.Start {id,req:f.req.clone(),held:false,at})
+    }
+    let next:Option<net.Request> = .None
+    if answer is .Some(r) && nav && !(f.req.redirect is .Manual) && r.status is 301 | 302 | 303 | 307 | 308 && r.fields.any({ h => h.name == "location" }) {
+        next = service_redirect(f.req,r)
+        if next.is_none() { answer = .None }
     }
     match move answer {
         .Some(r) => {
             let SavedResponse {status,text,fields,bytes,..} = move r
             let head = net.Head {status,status_text:move text,url:move url,headers:move fields,redirected:false,protocol:"serviceworker"}
+            if move next is .Some(req) { service_follow(mut rt.host,id,f,move head,move req); return }
             rt.host.service_emit(.Head {id,head:move head})
             if f.req.method == "HEAD" { rt.host.service_emit(.Done {id,bytes:[]}) }
             else if f.req.stream {

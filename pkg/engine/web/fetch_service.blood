@@ -43,6 +43,8 @@ priv struct ServiceJob {
 priv struct ServiceFetch {
     req:net.Request
     reg:u32
+    /// The document that asked.
+    client:u32
     external:bool = false
     canceled:bool = false
     stream:Option<js.Root> = .None

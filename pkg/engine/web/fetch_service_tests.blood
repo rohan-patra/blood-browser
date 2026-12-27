@@ -84,6 +84,7 @@ test "a page and a frame go where the service worker redirects them, and a loop 
         self.onfetch=e=>{
           const at=new URL(e.request.url).pathname;
           if(at==='/old') e.respondWith(Response.redirect('/new',302));
+          else if(at==='/older') e.respondWith(Response.redirect('/new#there',302));
           else if(at==='/loop') e.respondWith(Response.redirect('/loop',302));
           else e.respondWith(new Response('<p>'+at+'</p><iframe></iframe>',{headers:{'Content-Type':'text/html'}}));
         };
@@ -92,8 +93,9 @@ test "a page and a frame go where the service worker redirects them, and a loop 
     let _ = p.goto_timed("https://a.test/old#part",1500)?
     p.wait(.Load,1000)?
     assert p.evaluate("location.href+document.querySelector('p').textContent")? == "\"https://a.test/new#part/new\""
-    let _ = p.evaluate("var f=document.querySelector('iframe'); f.src='/old'; void 0")?
+    let _ = p.evaluate("var f=document.querySelector('iframe'); f.src='/older'; void 0")?
     assert worker_wait(mut p,"f.contentDocument?.querySelector('p')?.textContent==='/new'")
+    assert p.evaluate("f.contentWindow.location.hash")? == "\"#there\""
     let _ = p.evaluate("var ended=false; f.onload=()=>ended=true; f.src='/loop'; void 0")?
     assert worker_wait(mut p,"ended")
     assert p.host.services.fetches.is_empty()

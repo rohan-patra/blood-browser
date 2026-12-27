@@ -133,18 +133,27 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
 /// Go to another fragment of the document that is there. Gives the answer to `Page.navigate`.
 priv fn go_within(mut c: Cdp, mut p: web.Page, frame: u32, target: str) -> str {
     let fid = c.frames[frame].id.clone()
+    // What was on its way has been given up, and the page there is loaded.
+    if c.frames[frame].loading && c.frames[frame].seen.load {
+        c.frames[frame].loading = false
+        c.emit_in(frame, .Page, "Page.frameStoppedLoading", "{\"frameId\":\"$fid\"}")
+    }
     p.host.enter(c.frames[frame].doc)
+    let moves = p.host.view.scripts.moves
+    let moved = false
     if p.open_heap(c.frames[frame].doc) is .Some(h) {
         let location = web.Window_location(mut p.runtimes[h.ix])
         let handle = web.Handle { ix: web.unwrap(p.runtimes[h.ix], location).ix }
         let _ = try web.Location_assign(mut p.runtimes[h.ix], handle, target)
         p.close_heap(h)
-    } else { p.host.doc.url = target.clone() }
+    } else { p.host.doc.url = target.clone(); moved = true }
     p.host.enter(c.frames[frame].doc)
-    c.frames[frame].url = target.clone()
+    // The page's `navigate` handler may keep it from moving.
+    moved = moved || p.host.view.scripts.moves != moves
+    c.frames[frame].url = p.host.doc.url.clone()
     c.frames[frame].moves = p.host.view.scripts.moves
     p.host.enter(p.top)
-    c.emit_in(frame, .Page, "Page.navigatedWithinDocument", "{\"frameId\":\"$fid\",\"url\":${q(target)},\"navigationType\":\"fragment\"}")
+    if moved { c.emit_in(frame, .Page, "Page.navigatedWithinDocument", "{\"frameId\":\"$fid\",\"url\":${q(target)},\"navigationType\":\"fragment\"}") }
     "{\"frameId\":\"$fid\"}"
 }
 
