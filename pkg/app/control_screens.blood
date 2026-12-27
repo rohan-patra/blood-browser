@@ -119,7 +119,22 @@ priv fn sync_window(mut f:Front,t:u32) needs { std.sys.Poll, Sys } {
     let w = placed(target.desktop_window,d)
     let hidden = !target.active_tab || w.state=="minimized"
     let text = "{\"op\":\"desktop\",\"added\":${d.id != "0"},\"bounds\":${browser_bounds(w)},\"hidden\":$hidden,\"screenWidth\":${d.width},\"screenHeight\":${d.height},\"panel\":${d.t+d.b}}"
+    let main = !target.desktop_window.popup
     control(mut f,t.to_u64(),text)
+    if !main { return }
+    // A popup with a process of its own opens tabs at the main window's size.
+    for i in 0..f.targets.len() {
+        if !f.targets[i].live || !f.targets[i].desktop_window.popup { continue }
+        let c = find_context(f,f.targets[i].display_owner) ?? continue
+        if home_of(f,c,i.to_u32()) is .Some(r) { control(mut f,i,"{\"op\":\"desktop\",\"home\":$r}") }
+    }
+}
+
+/// Where the tabs that target `t` opens go, as `[x,y,width,height]`.
+priv fn home_of(f:Front,c:u64,t:u32) -> Option<str> {
+    let w = tab_window(f,t) ?? return .None
+    let r = placed(w,display_at(f,c,w))
+    .Some("[${r.x},${r.y},${r.width},${r.height}]")
 }
 
 priv fn activate_tab(mut f:Front,t:u32) needs { std.sys.Poll, Sys } {
@@ -224,6 +239,11 @@ priv fn desktop_command(mut f:Front,s:u32,method:str,v:std.json.Value) -> str ne
     "{}"
 }
 
+priv fn take_home(mut p: web.Page, v: std.json.Value) {
+    let r = j_at(v, "home")
+    if r.len() == 4 { p.host.tools.home = .Some(base.Rect { x: int_at(r, 0).to_f32(), y: int_at(r, 1).to_f32(), w: int_at(r, 2).to_f32(), h: int_at(r, 3).to_f32() }) }
+}
+
 /// Whether the target's window is a popup, which is then where this says.
 priv fn seat_popup(c: Cdp, mut p: web.Page, x: i32, y: i32, size: base.Size) -> bool {
     if c.window != 0 || p.host.tools.popup_at.is_none() { return false }
@@ -262,6 +282,7 @@ priv fn seat_window(mut c:Cdp,mut p:web.Page,win:ClientWindow,added:bool) {
 }
 
 priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
+    if j_has(v,"home") { take_home(mut p,v); return }
     let w = j_at(v,"bounds")
     let hidden = j_bool(v,"hidden",false)
     let changed = p.host.set_minimized(hidden)

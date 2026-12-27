@@ -345,8 +345,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageC
         page.host.tools.window_x = .Some(x)
         page.host.tools.window_y = .Some(y)
         page.host.tools.popup_at = .Some(base.Rect { x: x.to_f32(), y: y.to_f32(), w: outer.w, h: outer.h })
-        let home = j_at(open, "home")
-        if home.len() == 4 { page.host.tools.home = .Some(base.Rect { x: int_at(home, 0).to_f32(), y: int_at(home, 1).to_f32(), w: int_at(home, 2).to_f32(), h: int_at(home, 3).to_f32() }) }
+        take_home(mut page, open)
     }
     page.host.adopt_screen()
     set_locale(mut page, config.language)

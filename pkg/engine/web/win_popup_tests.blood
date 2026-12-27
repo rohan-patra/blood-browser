@@ -16,8 +16,8 @@ test "popups: a popup's own process gives a tab the main window's size from the 
     p.host.o.width = 320.0
     p.host.o.height = 239.0
     p.host.view.size = base.Size { w: 320.0, h: 239.0 }
+    p.host.tools.home = .Some(base.Rect { x: 10.0, y: 10.0, w: 1280.0, h: 900.0 })
     for script in ["var w = open('')", "l.click(); var w = open('', 'side')"] {
-        p.host.tools.home = .Some(base.Rect { x: 10.0, y: 10.0, w: 1280.0, h: 900.0 })
         assert p.evaluate("$script; [w.innerWidth, w.innerHeight, w.outerWidth, w.outerHeight, w.screenX, innerWidth, outerWidth, screenX].join()")? == "\"1280,813,1280,900,10,320,320,40\""
     }
 }
