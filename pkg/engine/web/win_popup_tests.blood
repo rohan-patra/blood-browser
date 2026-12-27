@@ -11,9 +11,10 @@ test "popups: a window at once, with its opener, name, origin and size" {
 test "popups: close, and what is left" {
     let p = input_page("")?
     defer p.close()
-    assert p.evaluate("var w = open(); var hit = 0; w.setTimeout(() => hit++, 0); w.close(); w.closed")? == "true"
+    assert p.evaluate("var w = open('', 'nm'); var hit = 0; w.setTimeout(() => hit++, 0); w.close(); w.closed")? == "true"
     p.wait(.Function("new Promise(r => setTimeout(r, 30)) && true"), 500)?
     assert p.evaluate("[w.closed, hit, w === open('', '_self'), closed].join()")? == "\"true,0,false,false\""
+    assert p.evaluate("new Promise(r => setTimeout(() => r(w.name), 30))")? == "\"\""
     assert p.evaluate("var v = open(); v.eval('close()'); v.closed")? == "true"
 }
 

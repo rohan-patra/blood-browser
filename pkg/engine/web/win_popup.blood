@@ -370,6 +370,7 @@ pub fn same_origin_url(a: str, b: str) -> bool {
 priv fn window_name(h: Host, doc: u32) -> str { h.window_names.get_cloned(context_of(h, doc)) ?? "" }
 
 pub fn Window_name(rt: js.Runtime) -> str {
+    if rt.host.view.retired { return "" }
     if own_top(rt) is .Some(i) { return rt.host.tops[i].name.clone() }
     window_name(rt.host, rt.host.at)
 }
