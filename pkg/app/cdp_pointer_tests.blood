@@ -54,3 +54,23 @@ test "with a profile a press or release fires no move of its own, and a second b
         assert plain[1].contains("pointermove-1,mousemove0,pointerdown0")
     }
 }
+
+test "with a profile a frame that navigates while it holds the button hands the hold to its new document" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let heard = net.with_io(net.Config { profile: "chrome" }, { move io =>
+            let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome" })
+            let _ = value_of(mut p, "globalThis.L = []; document.body.innerHTML = '<iframe srcdoc=a style=\"border:0;width:80px;height:80px\"></iframe>'; 0")
+            drive_page(mut c, mut p)
+            let at = "\"button\":\"left\",\"clickCount\":1,\"x\":20,\"y\":20"
+            let _ = try mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mousePressed\",\"buttons\":1,$at}") ?? .Null)
+            let _ = value_of(mut p, "document.querySelector('iframe').srcdoc = '<script>for (const t of [`mouseup`, `click`]) addEventListener(t, () => top.L.push(t))</script>'; 0")
+            drive_page(mut c, mut p)
+            // Outside the frame: nothing but the hold takes it to the new document.
+            let _ = try mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseReleased\",\"button\":\"left\",\"buttons\":0,\"clickCount\":1,\"x\":200,\"y\":20}") ?? .Null)
+            let heard = value_of(mut p, "L.join()")
+            p.close()
+            heard
+        })
+        assert heard == "mouseup"
+    }
+}

@@ -66,9 +66,15 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
     // Chrome keeps the pointer with a frame a button went down in while moves name a button, over its own process.
     // The top document keeps it for one move only, and no release.
     if kind == "mouseMoved" && button < 0 || kind == "mouseReleased" && c.input.held_by == .Some(p.top) { c.input.held_by = .None }
-    if kind is "mouseMoved" | "mouseReleased" && c.input.held_by is .Some(doc) && process_root(mut p, doc) == process_root(mut p, a.doc) && hit_held(mut p, doc, x, y) is .Some(held) {
-        a = held.0
-        at = held.1
+    if kind is "mouseMoved" | "mouseReleased" && c.input.held_by is .Some(doc) {
+        let next: Option<u32> = if p.host.tools.browser { successor(mut p, doc) } else { Option.None }
+        let holder = next ?? doc
+        // Outside a frame's new document Chrome tells nobody of a move.
+        if next.is_some() && kind == "mouseMoved" && a.doc != holder { return }
+        if process_root(mut p, holder) == process_root(mut p, a.doc) && hit_held(mut p, holder, x, y) is .Some(held) {
+            a = held.0
+            at = held.1
+        }
     }
     if kind == "mouseMoved" && a.doc == p.top && c.input.held_by == .Some(p.top) { c.input.held_by = .None }
     if c.input.touch_mouse && kind is "mousePressed" | "mouseMoved" | "mouseReleased" {
@@ -143,6 +149,21 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
     }
     p.close_heap(h)
     if !wheeled { p.wheel_outer(a.doc, j_num(v, "deltaX", 0.0).to_f32(), j_num(v, "deltaY", 0.0).to_f32()) }
+}
+
+/// A frame navigated while it holds a button: Chrome keeps the hold for its new document only in the same
+/// process, which here is one of the same site.
+priv fn successor(mut p: web.Page, held: u32) -> Option<u32> {
+    if held >= p.host.documents() { return .None }
+    defer { p.host.enter(p.top) }
+    p.host.enter(held)
+    let (up, owner, was) = (p.host.view.parent, p.host.view.owner, site_name(p.host.doc.url))
+    if !p.host.view.retired || up >= p.host.documents() { return .None }
+    p.host.enter(up)
+    let next = p.host.view.frames.lookup(owner.ix) ?? return .None
+    p.host.enter(next)
+    if was != "" && was != site_name(p.host.doc.url) || process_root(mut p, next) == next { return .None }
+    .Some(next)
 }
 
 /// The pointer at `x`, `y` as the frame `doc` that holds it has it: outside itself, over its root.
