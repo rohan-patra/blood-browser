@@ -410,7 +410,7 @@ priv const FAR_LOCATION: u32 = 0xFFFF_FFFE
 /// Functions of a window that any origin may call, one of each per caller.
 priv fn window_native(mut rt: js.Runtime, context: u32, name: str) -> js.Value {
     let id: u32 = match name { "close" => 32, "focus" => 33, "blur" => 34, "assign" => 35, _ => 36 }
-    let key = (rt.host.at | (id << 16), context)
+    let key = (rt.host.at | (id << 26), context)
     if rt.host.html_api.bridge.senders.lookup(key) is .Some(f) { return f }
     let m = peer_module(mut rt)
     let f = rt.new_native_with(m, id, name, if id >= 35 { 1 } else { 0 }, [js.Value.raw(context.to_u64())])
