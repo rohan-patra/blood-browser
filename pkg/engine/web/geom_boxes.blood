@@ -21,14 +21,21 @@ priv fn geometry_box(mut h:Host,n:base.NodeId,reason:str) -> u32 {
 priv fn moved(x: f32, y: f32) -> base.Affine { base.Affine { e: x, f: y, ..base.IDENTITY } }
 
 /// A box's own transform about its origin, in coordinates that start at its border box.
-priv fn own_transform(h: Host, b: u32) -> Option<base.Affine> {
+priv fn own_transform(h: Host, b: u32, at: Option<base.Point>) -> Option<base.Affine> {
     let x: view layout.LBox = h.view.tree.boxes[b]
     if x.style >= h.view.styles.pool.len() { return .None }
     let s: view css.ComputedStyle = h.view.styles.pool[x.style]
     if s.transform.is_empty() || x.kind is .Inline || x.kind is .Text || x.node.is_none() { return .None }
     let ox = h.view.styles.resolve(s.transform_origin.0, x.w)
     let oy = h.view.styles.resolve(s.transform_origin.1, x.h)
-    .Some(moved(ox, oy).mul(ops_matrix(h.view.styles, s, x.w, x.h)).mul(moved(0.0 - ox, 0.0 - oy)))
+    let m = ops_matrix(h.view.styles, s, x.w, x.h)
+    if at is .Some(p) && css.spatial(s.transform) {
+        // The affine projection drops the perspective divide, so take it where `p` lands.
+        let k = css.spatial_matrix(h.view.styles, s.transform, x.w, x.h)
+        k[15] += k[3] * (p.x - ox) + k[7] * (p.y - oy)
+        m = css.flat_matrix(k)
+    }
+    .Some(moved(ox, oy).mul(m).mul(moved(0.0 - ox, 0.0 - oy)))
 }
 priv fn is_fixed(h: Host, b: u32) -> bool {
     let s = h.view.tree.boxes[b].style
@@ -37,11 +44,14 @@ priv fn is_fixed(h: Host, b: u32) -> bool {
 
 /// From coordinates that start at the border box of `b` to those of the box `top` (which must be an
 /// origin of it), or with `NONE` to the viewport.
-pub fn box_matrix(h: Host, b: u32, top: u32) -> base.Affine {
+pub fn box_matrix(h: Host, b: u32, top: u32) -> base.Affine { box_chain(h, b, top, false) }
+/// Where the border box corner of `b` is in the viewport, in perspective.
+pub fn box_corner(h: Host, b: u32) -> base.Point { box_chain(h, b, layout.NONE, true).apply(0.0, 0.0) }
+priv fn box_chain(h: Host, b: u32, top: u32, corner: bool) -> base.Affine {
     let m = base.IDENTITY
     let at = b
     while at != top {
-        if own_transform(h, at) is .Some(t) { m = t.mul(m) }
+        if own_transform(h, at, if corner { .Some(m.apply(0.0, 0.0)) } else { .None }) is .Some(t) { m = t.mul(m) }
         m = moved(h.view.tree.boxes[at].x, h.view.tree.boxes[at].y).mul(m)
         let o = h.view.tree.boxes[at].origin
         if o == layout.NONE { break }

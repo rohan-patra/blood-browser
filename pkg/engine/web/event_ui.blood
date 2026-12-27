@@ -56,6 +56,8 @@ priv fn pointer_offset(mut rt: js.Runtime, h: Handle) -> (f64, f64) {
         let owner = if inline { line_owner(rt.host, b) } else { b }
         if owner != layout.NONE {
             let m = if inline { fragment_matrix(rt.host, owner) } else { box_matrix(rt.host, b, layout.NONE) }
+            // Chrome takes a singular step to the containing box, offset and all, for none.
+            if !inline && turned_back(m) is .None { m = box_matrix(rt.host, rt.host.view.tree.boxes[b].origin, layout.NONE) }
             if turned_back(m) is .Some(back) {
                 let p = back.apply(x.to_f32(), y.to_f32())
                 let edge = rt.host.view.tree.boxes[b].border
@@ -74,7 +76,7 @@ priv fn layer_corner(mut rt: js.Runtime, h: Handle) -> base.Point {
     while b != layout.NONE && !is_layer(rt.host, b) { b = rt.host.view.tree.boxes[b].parent }
     if b != layout.NONE && rt.host.view.tree.boxes[b].kind is .Inline { b = line_owner(rt.host, b) }
     if b == layout.NONE { return base.Point { x: -rt.host.view.scroll.x, y: -rt.host.view.scroll.y } }
-    box_matrix(rt.host, b, layout.NONE).apply(0.0, 0.0)
+    box_corner(rt.host, b)
 }
 pub fn MouseEvent_layer_x(mut rt: js.Runtime, this: Handle) -> f64 {
     let corner = layer_corner(mut rt, this).x.to_f64()

@@ -165,4 +165,6 @@ test "DOM: offsetX and layerX go by the box of the target, transforms undone" {
     verify_page(m, "let o = []; for (const s of ['div', 'span', 'rect']) { let t = doc.querySelector(s); t.onmousedown = e => o.push(e.offsetX, e.offsetY, e.layerX, e.layerY); t.dispatchEvent(new MouseEvent('mousedown', {clientX: 330, clientY: 70})) } o.join()", "155,25,320,60,127,30,130,30,30,60,30,60")?
     let f = "<div style='position:absolute;left:10px;top:20px;width:50px;height:40px;transform:translate(.75px,.25px)'></div>"
     verify_page(f, "let o, t = doc.querySelector('div'); t.onmousedown = e => o = [e.layerX, e.layerY].join(); t.dispatchEvent(new MouseEvent('mousedown', {clientX: 20.75, clientY: 30.75})); o", "10,10")?
+    let d = "<div style='position:absolute;left:100px;top:20px;width:100px;height:100px;transform:perspective(100px) rotateY(45deg)'></div><div style='position:absolute;left:300px;top:40px;width:50px;height:50px'><p style='margin:5px 0 0 7px;height:20px;border:2px solid;transform:scaleX(0)'></p></div>"
+    verify_page(d, "let o = [], a = doc.querySelector('div'), t = doc.querySelector('p'); a.onmousedown = e => o.push(e.layerX, e.layerY); t.onmousedown = e => o.push(e.offsetX, e.offsetY); for (const x of [a, t]) x.dispatchEvent(new MouseEvent('mousedown', {clientX: 330, clientY: 70})); o.join()", "234,77,28,28")?
 }
