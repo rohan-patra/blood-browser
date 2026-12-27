@@ -266,7 +266,7 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     if f.apart { open_apart(mut rt.host, if to.is_empty() { "about:blank" } else { to }, f.quiet, name, false, at); return js.NULL }
     if rt.host.windows_full() { rt.host.note("window.open blocked: too many windows"); return js.NULL }
     let page = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
-    let size = base.Size { w: if f.w > 0.0 { std.f32.clamp(f.w, 100.0, 16384.0) } else { page.w }, h: if f.h > 0.0 { std.f32.clamp(f.h, 100.0, 16384.0) } else { page.h } }
+    let size = base.Size { w: if popup && f.w > 0.0 { std.f32.clamp(f.w, 100.0, 16384.0) } else { page.w }, h: if popup && f.h > 0.0 { std.f32.clamp(f.h, 100.0, 16384.0) } else { page.h } }
     if at is .Some(r) { size = popup_view(r) }
     let context = open_top(mut rt.host, true, name, size)
     if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].popup = popup; rt.host.tops[i].at = at }

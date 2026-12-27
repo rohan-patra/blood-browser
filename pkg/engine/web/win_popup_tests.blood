@@ -17,6 +17,12 @@ test "popups: close, and what is left" {
     assert p.evaluate("var v = open(); v.eval('close()'); v.closed")? == "true"
 }
 
+test "popups: a size without a popup is nothing" {
+    let p = input_page("")?
+    defer p.close()
+    assert p.evaluate("[open('', 'a', 'popup=0,width=320,height=240').innerWidth === innerWidth, open('', 'b', 'width=320,height=240').innerWidth].join()")? == "\"true,320\""
+}
+
 test "popups: only open ones count, and a closed one reads as Chrome's" {
     let p = input_page("<title>main</title>")?
     defer p.close()
