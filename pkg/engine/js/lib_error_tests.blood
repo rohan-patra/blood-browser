@@ -20,3 +20,10 @@ test "Error stack getter brands, assignment shadows, deletion reveals saved trac
     assert rt.eval_script("new Proxy(e,{}).stack", "proxy.js")? == UNDEFINED
     assert (try rt.eval_script("e.stack = 42", "bad.js")).is_err()
 }
+
+test "V8 frames for default constructors, field initializers and extends null" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let v = rt.eval_script("function at(f){try{f()}catch(e){return e.stack.split('\\n').filter(l=>/new |<|Error/.test(l)).join('')}}\nclass A{x=a}class B extends A{}class C extends B{}class D extends Object{y=a;constructor(){super()}}\nat(()=>new C())+at(()=>new D())+at(()=>{class S{static s=a}})+at(()=>{class N extends null{}class M extends N{};new M()})", "c.js")?
+    assert rt.to_utf8(v) == "ReferenceError: a is not defined    at <instance_members_initializer> (c.js:2:11)    at new A (c.js:2:1)    at new C (c.js:2:32)ReferenceError: a is not defined    at <instance_members_initializer> (c.js:2:76)    at new D (c.js:2:92)ReferenceError: a is not defined    at <static_initializer> (c.js:3:58)TypeError: Super constructor null of M is not a constructor    at new M (c.js:3:93)"
+}

@@ -196,10 +196,6 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
     rt.stack[base + 2] = this
     rt.stack[base + 3] = f
     rt.stack[base + 4] = target
-    if kind is .ClassConstructor {
-        let fields = rt.hidden(f, 3)
-        init_fields(mut rt, this, fields)?
-    }
     let copied = std.num.min(info.prefix.to_u32(), argc)
     for i in 0u32..copied { rt.stack[base + 5 + i] = rt.stack[args + 2 + i] }
     let async = info.async_fn && !info.generator
@@ -209,6 +205,11 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
         flags: if async { FRAME_RESUMED } else if target.is_object() { FRAME_CONSTRUCT } else { 0 }, realm: rt.realm, new_target: owner
     })
     if target.is_object() { rt.frames[rt.frames.len() - 1].caller_realm = caller_realm }
+    // Under the constructor's frame, which a stack taken in a field initializer shows.
+    if kind is .ClassConstructor {
+        let fields = rt.hidden(f, 3)
+        init_fields(mut rt, this, fields)?
+    }
 }
 
 priv fn execute(mut rt: Runtime, args: u32, argc: u32, target: Value) -> Value fails { Throw } {

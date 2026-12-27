@@ -388,8 +388,12 @@ priv fn native_name(mut rt: Runtime, entry: u64, f: Value) -> str {
     if entry & NATIVE_HAS_INSTANCE != 0 { return "[Symbol.hasInstance]" }
     if rt.class_of(f) != CLASS_NATIVE { return "" }
     let raw = rt.heap[f.ix() + 2]
-    // A class constructor that its class didn't write.
-    if (raw & 4095).to_u32() == rt.class_mod && (raw >> 12) & 65535 == 0 { return "" }
+    // A class constructor that its class didn't write. A base class without fields has no frame.
+    if default_class(rt, f) is .Some {
+        if entry >> 63 == 0 || (rt.hidden(f, 2).is_undefined() && !has_fields(rt, f)) { return "" }
+        let own = own_name(mut rt, f)
+        return if own == "" { "new <anonymous>" } else { "new $own" }
+    }
     let label = rt.hidden(f, 1)
     if !label.is_string() || rt.str_len(label) == 0 { return "" }
     let name = rt.to_utf8(label)
@@ -425,6 +429,11 @@ priv fn script_frame(mut rt: Runtime, number: u64, pc: u32, func: Value, this: V
     let info = rt.funcs[number]
     let pos = stack_position(rt, pc, info)
     let loc = stack_location(mut rt.units[info.unit], pos)
+    if info.kind is .FieldInit | .StaticBlock {
+        // The home of a static one is what it runs on.
+        let side = if rt.hidden(func, 2) == this { "static" } else { "instance_members" }
+        return "<${side}_initializer> ($loc)"
+    }
     let label = if rt.class_of(func) == CLASS_FUNCTION { rt.hidden(func, 4) } else { UNDEFINED }
     let name = if label.is_string() { rt.to_utf8(label) } else { "" }
     // The code of an `eval` itself.
@@ -543,7 +552,9 @@ priv fn stack_text(mut rt: Runtime, e: Value, skip: Value) -> Value {
             }
             let name = native_name(mut rt, entry, f)
             if name == "" || inside_string_method(mut rt, name, native, at) { continue }
-            text.push("\n    at $name (<anonymous>)")
+            let place = if default_class(rt, f) is .Some(at) { stack_location(mut rt.units[at.0], rt.units[at.0].tree.classes[at.1].from) }
+                else { "<anonymous>" }
+            text.push("\n    at $name ($place)")
             left -= 1
             continue
         }

@@ -200,15 +200,30 @@ priv fn private_access(mut rt: Runtime, obj: Value, k: Key, write: bool, value: 
     value
 }
 
-/// What `super()` calls is the prototype of the constructor, which a program can change.
+/// What `super()` calls is the prototype of the constructor, which a program can change. Like V8 it
+/// goes straight past classes that add nothing, so no stack or message names them.
 priv fn super_constructor(mut rt: Runtime, f: Value) -> Value fails { Throw } {
     let parent = rt.proto_of(f.ix())?
+    while default_class(rt, parent) is .Some && !rt.hidden(parent, 2).is_undefined() && !has_fields(rt, parent) {
+        parent = rt.proto_of(parent.ix())?
+    }
     if rt.is_constructor(parent) { return parent }
-    let p = if parent.is_null() || parent == rt.proto(P_FUNCTION) { "null" } else { rt.shown(parent) }
-    let n = stack_data(mut rt, f, js.sym.NAME)
-    let name = if n.is_string() && rt.str_len(n) != 0 { rt.to_utf8(n) } else { "anonymous class" }
+    let p = if rt.class_of(parent) == CLASS_FUNCTION || rt.class_of(parent) == CLASS_NATIVE { own_name(mut rt, parent) }
+        else if parent.is_null() { "" } else { rt.shown(parent) }
+    if p == "" { p = "null" }
+    let name = own_name(mut rt, f)
+    if name == "" { name = "anonymous class" }
     fail rt.type_error("Super constructor $p of $name is not a constructor")
 }
+
+/// The `name` of a function, reading data only.
+priv fn own_name(mut rt: Runtime, f: Value) -> str {
+    let n = stack_data(mut rt, f, js.sym.NAME)
+    if n.is_string() { rt.to_utf8(n) } else { "" }
+}
+
+/// Of a default constructor: fields or private methods to set up.
+priv fn has_fields(rt: Runtime, f: Value) -> bool { rt.array_len(rt.hidden(f, 3).ix()) != 0 }
 
 priv fn default_ctor(mut rt: Runtime, a: Args) -> Value fails { Throw } {
     let f = rt.callee(a)

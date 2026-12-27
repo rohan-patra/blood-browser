@@ -1035,8 +1035,10 @@ priv fn expr(mut b: Builder, u: Unit, id: u32, dst: u32) {
             b.emit(ARRAY, args, 0, 0)
             array_items(mut b, u, n.a, args, ITER_ARGUMENT)
             b.emit(SUPER_CALL, dst, f, args)
+            b.call_positions.push((b.here(), n.pos))
             write_ref(mut b, u, sup.a, dst, true)
             b.emit(INIT_INSTANCE, dst, f, 0)
+            b.call_positions.push((b.here(), n.pos))
         }
         .PrivateIn => {
             let key = b.reg()
