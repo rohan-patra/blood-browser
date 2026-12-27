@@ -21,9 +21,13 @@ test "popups: close, and what is left" {
 test "popups: a size without a popup is nothing" {
     let p = input_page("")?
     defer p.close()
-    assert p.evaluate("[open('', 'a', 'popup=0,width=320,height=240').innerWidth === innerWidth, open('', 'b', 'width=320,height=240').innerWidth].join()")? == "\"true,320\""
+    // Without a profile it is taken all the same.
+    assert p.evaluate("[open('', 'a', 'popup=0,width=320,height=240').innerWidth, open('', 'b', 'width=320,height=240').innerWidth].join()")? == "\"320,320\""
     assert p.host.popup_field(2) == ",\"popup\":[0,0,320,240]"
-    assert p.evaluate("open('', 'c', 'popup,width=300,height=200').eval(\"open('', 'd').innerWidth\") === innerWidth")? == "true"
+    assert p.evaluate("open('', 'c', 'popup,width=300').eval(\"open('', 'd').innerWidth\")")? == "300"
+    p.host.tools.browser = true
+    assert p.evaluate("open('', 'e', 'popup=0,width=320,height=240').innerWidth === innerWidth")? == "true"
+    assert p.evaluate("open('', 'f', 'popup,width=300,height=200').eval(\"open('', 'g').innerWidth\") === innerWidth")? == "true"
 }
 
 test "popups: only open ones count, and a closed one reads as Chrome's" {

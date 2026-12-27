@@ -646,7 +646,7 @@ priv fn window_came(mut f: Front, at: u64, win: u32, body: [u8]) needs { std.sys
         f.targets[n].desktop_window = move desk
         f.targets[n].display_owner = f.targets[by].display_owner.clone()
     }
-    // Its process is a popup's: it's told the window it really is in.
-    if moved { sync_window(mut f, n.to_u32()) }
+    // Its process is a popup's: with a profile, it's told the window it really is in.
+    if moved && f.targets[n].profile != "" { sync_window(mut f, n.to_u32()) }
     announce(mut f, n)
 }
