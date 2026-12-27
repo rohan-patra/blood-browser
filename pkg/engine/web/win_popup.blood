@@ -305,6 +305,8 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     let size = base.Size { w: if popup && wide > 0.0 { std.f32.clamp(wide, 100.0, 16384.0) } else { page.w }, h: if popup && high > 0.0 { std.f32.clamp(high, 100.0, 16384.0) } else { page.h } }
     if at is .Some(r) { size = popup_view(r) }
     let context = open_top(mut rt.host, true, name, size)
+    // Without a profile the page hears of no place, but a client is told the popup's own.
+    if popup && at.is_none() { at = .Some(base.Rect { x: f.x ?? 0.0, y: f.y ?? 0.0, w: size.w, h: size.h }) }
     if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].popup = popup; rt.host.tops[i].at = at }
     if is_script_url(to) {
         if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].scripted = true }
