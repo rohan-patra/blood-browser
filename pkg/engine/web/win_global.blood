@@ -195,16 +195,17 @@ pub const CHROME_HEIGHT: f32 = 900.0
 /// Chrome opens a window that nothing has placed at 10,10.
 pub const CHROME_AT: i32 = 10
 
-pub fn desktop_chrome(h: Host) -> bool { h.tools.browser && !h.tools.mobile }
+priv fn desktop_chrome(h: Host) -> bool { h.tools.browser && !h.tools.mobile }
 
 /// A popup has a title and an address line, no tabs.
 pub const POPUP_BARS: f32 = 35.0
 
 /// Where Chrome 159 puts a popup. With a width and a height: where asked, at 0 for what wasn't said.
 /// Else it is the browser window again, 10 further on and a tab strip short. Both stay on the screen.
-pub fn popup_rect(h: Host, x: f32, y: f32, w: f32, height: f32) -> base.Rect {
+priv fn popup_rect(h: Host, x: f32, y: f32, w: f32, height: f32) -> base.Rect {
     let main = main_window(h)
-    let sized = w >= 1.0 && height >= 1.0
+    // Chrome counts a width below zero, and makes it the least a popup has.
+    let sized = w.to_i32() != 0 && height.to_i32() != 0
     let from = base.Point { x: (h.tools.window_x ?? CHROME_AT).to_f32(), y: (h.tools.window_y ?? CHROME_AT).to_f32() }
     let want = if sized { base.Rect { x: x.to_i32().to_f32(), y: y.to_i32().to_f32(), w: std.num.max(w.to_i32().to_f32(), 168.0), h: std.num.max(height.to_i32().to_f32(), 100.0) + 34.0 } }
         else { base.Rect { x: from.x + 10.0, y: from.y + 10.0, w: main.w, h: main.h + 34.0 } }
@@ -213,17 +214,20 @@ pub fn popup_rect(h: Host, x: f32, y: f32, w: f32, height: f32) -> base.Rect {
     base.Rect { x: std.f32.clamp(want.x, 0.0, screen.w - wide), y: std.f32.clamp(want.y, 0.0, screen.h - high), w: wide, h: high }
 }
 
-/// The popup this document's window is, in a profile's Chrome.
+/// The popup this document's window is, in a profile's Chrome. One opened in a process of its own has
+/// it from the embedder, which outlasts its documents.
 priv fn popup_at(h: Host) -> Option<base.Rect> {
+    if !desktop_chrome(h) { return .None }
     let window = h.window_of(h.at)
-    for t in h.tops { if t.context == window { return if desktop_chrome(h) { t.at } else { .None } } }
+    if window == 0 { return if h.tools.fullscreen { .None } else { h.tools.popup_at } }
+    for t in h.tops { if t.context == window { return t.at } }
     .None
 }
 
 /// The viewport of a window this big: a profile's Chrome has its toolbar in it unless it fills the screen.
-pub fn viewport_in(window: base.Size, chrome: bool, state: str = "") -> base.Size {
+pub fn viewport_in(window: base.Size, chrome: bool, state: str = "", popup: bool = false) -> base.Size {
     if !chrome || state == "fullscreen" { return window }
-    base.Size { w: window.w, h: std.num.max(window.h - CHROME_BARS, 1.0) }
+    base.Size { w: window.w, h: std.num.max(window.h - if popup { POPUP_BARS } else { CHROME_BARS }, 1.0) }
 }
 
 /// The window around the viewport: what a driver set, else Chrome's. A profile's window is never
@@ -278,7 +282,7 @@ priv fn as_float(v: f64) -> f64 { v.to_f32().to_f64() }
 
 /// The screen less its bottom panel. Cinnamon's default is 40 high: `panels-height` ['1:40'] in
 /// linuxmint/cinnamon, data/org.cinnamon.gschema.xml.
-pub fn work_area(h: Host) -> base.Size {
+priv fn work_area(h: Host) -> base.Size {
     let s = screen_of(h)
     base.Size { w: s.w, h: s.h - if desktop_chrome(h) { h.tools.panel ?? PANEL } else { 0.0 } }
 }

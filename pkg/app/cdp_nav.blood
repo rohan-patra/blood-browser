@@ -469,7 +469,8 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
     while i < p.host.tools.popups.len() {
         if p.host.tools.popups[i].window != c.window { i += 1; continue }
         let u = p.host.tools.popups.remove(i) catch { NotFound {} => break }
-        c.tell_front("{\"op\":\"popup\",\"url\":${q(u.url)},\"referrer\":${q(u.referrer)},\"alone\":${u.alone}}")
+        let at = if u.at is .Some(r) { ",\"at\":[${r.x.to_i32()},${r.y.to_i32()},${r.w.to_u32()},${r.h.to_u32()}]" } else { "" }
+        c.tell_front("{\"op\":\"popup\",\"url\":${q(u.url)},\"referrer\":${q(u.referrer)},\"alone\":${u.alone}$at}")
     }
     if p.host.tools.closing == .Some(c.window) {
         p.host.tools.closing = .None

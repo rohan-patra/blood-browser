@@ -30,6 +30,11 @@ priv fn j_at(v: std.json.Value, key: str) -> std.json.Value {
     if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null }
 }
 
+/// A whole number in an array, 0 when there's none.
+priv fn int_at(v: std.json.Value, i: u64) -> i32 {
+    if v.at_view(i) is .Some(x) { (x.as_i64() ?? 0).to_i32() } else { 0 }
+}
+
 /// The names of an object's members.
 priv fn j_keys(v: std.json.Value) -> Vec<str> {
     let out: Vec<str> = []

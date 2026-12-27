@@ -6,6 +6,8 @@ priv struct InputState {
     y: f32 = 0.0
     /// A release with no changed button can still end a pending gesture.
     pressed_doc: Option<u32> = .None
+    /// The frame that keeps the pointer while the button it got is held.
+    held_by: Option<u32> = .None
     /// The document the pointer was over last.
     over: u32 = web.NO_SLOT
     /// Where the last move was, for a raw update.
@@ -61,6 +63,12 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
         return
     }
     let (a, at) = hit_at(mut p, x, y)
+    // Chrome keeps the pointer with a frame a button went down in, as long as moves name a button.
+    if kind == "mouseMoved" && button < 0 { c.input.held_by = .None }
+    if kind is "mouseMoved" | "mouseReleased" && c.input.held_by is .Some(doc) && hit_held(mut p, doc, x, y) is .Some(held) {
+        a = held.0
+        at = held.1
+    }
     if c.input.touch_mouse && kind is "mousePressed" | "mouseMoved" | "mouseReleased" {
         if kind != "mousePressed" && !c.driver.input.contacts.any({ f => f.active && f.source == MOUSE_CONTACT }) { return }
         let text = "{\"type\":\"${match kind { "mousePressed" => "touchStart", "mouseMoved" => "touchMove", _ => "touchEnd" }}\",\"touchPoints\":[${if kind == "mouseReleased" { "" } else { "{\"x\":${num(x.to_f64())},\"y\":${num(y.to_f64())}}" }}]}"
@@ -117,10 +125,12 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
         "mousePressed" => {
             c.touched = true
             c.input.pressed_doc = .Some(a.doc)
+            if a.doc != p.top { c.input.held_by = .Some(a.doc) }
             web.user_down(mut p.runtimes[h.ix], a.node, q)
         }
         "mouseReleased" => {
             c.input.pressed_doc = .None
+            c.input.held_by = .None
             web.user_up(mut p.runtimes[h.ix], a.node, q)
         }
         "mouseWheel" => wheeled = web.user_wheel(mut p.runtimes[h.ix], a.node, q, j_num(v, "deltaX", 0.0).to_f32(), j_num(v, "deltaY", 0.0).to_f32())
@@ -128,6 +138,17 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
     }
     p.close_heap(h)
     if !wheeled { p.wheel_outer(a.doc, j_num(v, "deltaX", 0.0).to_f32(), j_num(v, "deltaY", 0.0).to_f32()) }
+}
+
+/// The pointer at `x`, `y` as the frame `doc` that holds it has it: outside itself, over its root.
+priv fn hit_held(mut p: web.Page, doc: u32, x: f32, y: f32) -> Option<(NodeAt, base.Point)> {
+    if doc >= p.host.documents() { return .None }
+    let at = p.host.from_page(doc, base.Point { x, y }) ?? return .None
+    p.host.enter(doc)
+    defer { p.host.enter(p.top) }
+    let size = p.host.inner_size()
+    let n = if at.x < 0.0 || at.y < 0.0 || at.x >= size.w || at.y >= size.h { base.NO_NODE } else { web.pointer_hit(mut p.host, at.x, at.y) }
+    .Some((NodeAt { doc, node: if n.is_none() { web.root_element(p.host.doc) } else { n } }, at))
 }
 
 /// `doc` and the documents it is a frame in, innermost first.

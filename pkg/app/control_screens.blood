@@ -93,7 +93,7 @@ priv fn placed(win:ClientWindow, d:Display) -> ClientWindow {
 priv fn parse_bounds(v:std.json.Value, old:ClientWindow) -> ClientWindow fails { CdpError } {
     let state = if j_has(v,"windowState") { j_str(v,"windowState") } else { "normal" }
     if !(state is "normal" | "fullscreen" | "maximized" | "minimized") { fail cdp_params("Invalid window state") }
-    ClientWindow { t:old.t,state,x:coord(v,"left",old.x)?,y:coord(v,"top",old.y)?,
+    ClientWindow { t:old.t,popup:old.popup,state,x:coord(v,"left",old.x)?,y:coord(v,"top",old.y)?,
                    width:extent(v,"width",old.width)?,height:extent(v,"height",old.height)? }
 }
 
@@ -146,7 +146,7 @@ priv fn init_tab(mut f:Front,t:u32,home:str,win:ClientWindow,separate:bool,backg
     if !separate {
         for i in 0..f.targets.len() {
             // A window shows one profile: its size and screen are that profile's.
-            if i==t || !f.targets[i].live || !f.targets[i].active_tab || f.targets[i].ctx!=f.targets[t].ctx || f.targets[i].desktop_window.t==0 || f.targets[i].profile!=f.targets[t].profile { continue }
+            if i==t || !f.targets[i].live || !f.targets[i].active_tab || f.targets[i].ctx!=f.targets[t].ctx || f.targets[i].desktop_window.t==0 || f.targets[i].desktop_window.popup || f.targets[i].profile!=f.targets[t].profile { continue }
             desk = f.targets[i].desktop_window.clone()
             break
         }
@@ -211,7 +211,7 @@ priv fn desktop_command(mut f:Front,s:u32,method:str,v:std.json.Value) -> str ne
     let bounds = if method=="Browser.setContentsSize" { v.clone() } else { j_at(v,"bounds") }
     let win = parse_bounds(bounds,w)?
     // Contents are what is under the toolbar: the window is that much taller.
-    if method=="Browser.setContentsSize" && f.targets[t].profile != "" && j_has(v,"height") { win.height += web.CHROME_BARS.to_u32() }
+    if method=="Browser.setContentsSize" && f.targets[t].profile != "" && j_has(v,"height") { win.height += (if win.popup { web.POPUP_BARS } else { web.CHROME_BARS }).to_u32() }
     for i in 0..f.targets.len() {
         if f.targets[i].live && f.targets[i].desktop_window.t==win.t && sees(f,peer,f.targets[i].ctx) {
             f.targets[i].desktop_window = win.clone()
@@ -219,6 +219,13 @@ priv fn desktop_command(mut f:Front,s:u32,method:str,v:std.json.Value) -> str ne
         }
     }
     "{}"
+}
+
+/// Whether the target's window is a popup, which is then where this says.
+priv fn seat_popup(c: Cdp, mut p: web.Page, x: i32, y: i32, size: base.Size) -> bool {
+    if c.window != 0 || p.host.tools.popup_at.is_none() { return false }
+    p.host.tools.popup_at = .Some(base.Rect { x: x.to_f32(), y: y.to_f32(), w: size.w, h: size.h })
+    true
 }
 
 /// The page is in window `win`: that window's screen, and the viewport in it.
@@ -232,7 +239,8 @@ priv fn seat_window(mut c:Cdp,mut p:web.Page,win:ClientWindow,added:bool) {
     if !c.override_screen { let screen = c.actual_screen.clone(); set_desktop(mut c, mut p, screen) }
     if !c.override_screen && !c.override_size { p.host.tools.panel = c.actual_panel }
     let window = base.Size { w:win.width.to_f32(), h:win.height.to_f32() }
-    let view = web.viewport_in(window,own,win.state)
+    let popup = seat_popup(c,mut p,win.x,win.y,window)
+    let view = web.viewport_in(window,own,win.state,popup)
     c.config.width = view.w.to_u32()
     c.config.height = view.h.to_u32()
     p.host.tools.outer_size = .Some(window)

@@ -334,11 +334,18 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageC
     let events = io.rx.sink()
     // The front names the window; the page has what a profile's toolbar leaves of it.
     let outer = base.Size { w: config.width.to_f32(), h: config.height.to_f32() }
-    config.height = web.viewport_in(outer, config.profile != "").h.to_u32()
+    let popup = j_at(open, "popup")
+    config.height = web.viewport_in(outer, config.profile != "", "", popup.len() == 2).h.to_u32()
     let page = web.Page.open(move io, page_options_of(config))
     // Before the first realm: what `navigator` and `window` have depends on the browser.
     page.host.tools.identify(config.profile, config.user_agent)
     if config.profile != "" { page.host.tools.outer_size = .Some(outer) }
+    if popup.len() == 2 {
+        let (x, y) = (int_at(popup, 0), int_at(popup, 1))
+        page.host.tools.window_x = .Some(x)
+        page.host.tools.window_y = .Some(y)
+        page.host.tools.popup_at = .Some(base.Rect { x: x.to_f32(), y: y.to_f32(), w: outer.w, h: outer.h })
+    }
     page.host.adopt_screen()
     set_locale(mut page, config.language)
     config.tz = std.sys.Env.var("TZ") ?? ""

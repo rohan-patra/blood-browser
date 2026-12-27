@@ -6,9 +6,14 @@ priv const PI_OVER_TWO: f64 = 1.5707963267948966
 /// dictionary. Click-family PointerEvents have the legacy mouse convention.
 priv fn pointing_coordinate(mut rt: js.Runtime, h: Handle, name: str) -> js.Value {
     let v = field_or(mut rt, h, name, js.Value.int(0))
-    let typ: view str = rt.host.slots.event.at[h.ix].name
-    if rt.host.slots.event.cls[h.ix] == CLS_POINTER_EVENT && !(typ is "click" | "auxclick" | "contextmenu") { return v }
+    if keeps_fractions(rt, h) { return v }
     js.Value.num(std.f64.floor(v.as_num()))
+}
+
+/// A pointer's own events say where it is to the fraction; mouse events and clicks don't.
+priv fn keeps_fractions(rt: js.Runtime, h: Handle) -> bool {
+    let typ: view str = rt.host.slots.event.at[h.ix].name
+    rt.host.slots.event.cls[h.ix] == CLS_POINTER_EVENT && !(typ is "click" | "auxclick" | "contextmenu")
 }
 
 priv fn tilt_component(projection: f64, altitude: f64) -> i32 {

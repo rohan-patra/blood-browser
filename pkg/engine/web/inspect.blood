@@ -60,6 +60,8 @@ pub linear struct Tools {
     pub panel: Option<f32> = .None // the height a client's screen or emulation keeps for panels
     pub window_x: Option<i32> = .None
     pub window_y: Option<i32> = .None
+    /// The page is a popup of a profile's Chrome: where it is on the screen, and how big.
+    pub popup_at: Option<base.Rect> = .None
     /// The window fills the screen: a desktop Chrome's then has no toolbar in it.
     pub fullscreen: bool = false
     pub minimized: bool = false

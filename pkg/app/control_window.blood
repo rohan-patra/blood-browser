@@ -7,6 +7,8 @@ priv struct ClientWindow {
     state: str = "normal"
     x: i32 = 0, y: i32 = 0
     width: u32, height: u32
+    /// A profile's popup: it has no tab strip, and takes no tabs.
+    popup: bool = false
 }
 
 /// The window a page opens in: what `--window-size` names, else with a profile its own, where Chrome puts it.
@@ -48,7 +50,7 @@ priv fn cascaded(f: Front, win: ClientWindow, profile: str) -> ClientWindow {
     let at = win.clone()
     let newest: u32 = 0
     for x in f.targets {
-        if profile == "" || !x.live || x.desktop_window.t <= newest { continue }
+        if profile == "" || !x.live || x.desktop_window.popup || x.desktop_window.t <= newest { continue }
         newest = x.desktop_window.t
         at.x = x.desktop_window.x + 10
         at.y = x.desktop_window.y + 10
@@ -112,7 +114,8 @@ priv fn driver_resize(mut c: Cdp, mut p: web.Page, v: std.json.Value) {
     p.host.tools.window_y = .Some(j_num(v,"y",0.0).to_i32())
     let scale = p.host.o.scale
     let window = base.Size { w: j_num(v,"width",800.0).to_f32(), h: j_num(v,"height",600.0).to_f32() }
-    let view = web.viewport_in(window,p.host.tools.browser,j_str(v,"state"))
+    let popup = seat_popup(c,mut p,j_num(v,"x",0.0).to_i32(),j_num(v,"y",0.0).to_i32(),window)
+    let view = web.viewport_in(window,p.host.tools.browser,j_str(v,"state"),popup)
     // A profile's page sees this window, and a cleared viewport override returns to its viewport.
     if p.host.tools.browser {
         p.host.tools.outer_size = .Some(window)
