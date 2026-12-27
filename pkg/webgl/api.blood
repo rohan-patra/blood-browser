@@ -298,10 +298,12 @@ priv fn attrib_call(mut g: Context, name: str, a: Args) -> Reply {
             }
         }
         _ => {
+            let least: u64 = if name.ends_with("1fv") { 1 } else if name.ends_with("2fv") { 2 } else if name.ends_with("3fv") { 3 } else { 4 }
+            if name.ends_with("v") && a.values.len() < least { return error(mut g,1281) }
             let int = name.starts_with("vertexAttribI")
             g.whole[i] = int
             g.generic[i] = [0.0,0.0,0.0,if int { as_bits(1) } else { 1.0 }]
-            for j in 0..std.num.min(a.values.len(),4) { g.generic[i][j] = if int { as_bits(wrapped(a.values[j])) } else { a.values[j].to_f32() } }
+            for j in 0..std.num.min(a.values.len(),least) { g.generic[i][j] = if int { as_bits(wrapped(a.values[j])) } else { a.values[j].to_f32() } }
         }
     }
     g.vaos[g.vao].attrs[i] = v

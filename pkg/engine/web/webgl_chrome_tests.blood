@@ -924,3 +924,17 @@ for (const [image, ...a] of [[0, 0, 0, -1, -1, 2, 2], [0, 0, 0, 9, 9, 2, 2], [0,
 out.join()
 """, "0,9,9,9,255,0,9,9,9,9,1281,9,9,9,9,1281,9,9,9,9,0,0,0,0,255")? == true
 }
+
+test "with a Chrome profile, a list that shrinks while it is converted gives what is left" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    assert canvas_gives(mut rt, """
+const g = document.createElement('canvas').getContext('webgl2'), out = [];
+const shrinking = (to, a = [1, 2, 3, 4]) => { a[0] = { valueOf() { a.length = to; return 1 } }; return a };
+const some = a => ({ [Symbol.iterator]: () => a[Symbol.iterator]() });
+for (const [n, list] of [[4, shrinking(2)], [4, some(shrinking(2))], [2, shrinking(3)], [2, [5]]]) {
+    g.vertexAttrib4f(1, 0, 0, 0, 1); g['vertexAttrib' + n + 'fv'](1, list); out.push(g.getError(), ...g.getVertexAttrib(1, 34342));
+}
+out.join()
+""", "1281,0,0,0,1,1281,0,0,0,1,0,1,2,0,1,1281,0,0,0,1")? == true
+}

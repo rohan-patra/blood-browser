@@ -55,13 +55,14 @@ priv fn gl_kind(name: str, i: u32) -> u32 {
     0
 }
 /// What WebIDL makes of a `sequence` argument: whatever `v` iterates, and a TypeError for what can't be.
-priv fn gl_sequence(mut rt: js.Runtime, v: js.Value) -> Vec<js.Value> fails { js.Throw } {
+priv fn gl_sequence(mut rt: js.Runtime, v: js.Value, numbers: bool) -> Vec<js.Value> fails { js.Throw } {
     let _ = web.bind.to_object(mut rt,v)?
     let it = rt.iterate(v)?
     let out: Vec<js.Value> = []
     while rt.step(it)? is .Some(x) {
         if out.len() >= 16384 { let _ = try rt.close_iter(it); fail rt.range_error("WebGL uniform array too large") }
-        out.push(x)
+        // Numbers are converted as they come, so that a conversion can change what comes after.
+        out.push(if numbers { js.Value.num(rt.to_number(x)?) } else { x })
     }
     out
 }
@@ -80,12 +81,17 @@ priv fn gl_values(mut rt: js.Runtime, v: js.Value, chrome: bool, sequence: bool,
     // A typed array's part is read in place too. A list is converted whole, before its offset and length.
     let typed = class == js.CLASS_TYPED_ARRAY && !sequence
     if chrome && class != js.CLASS_ARRAY && !typed {
-        for x in gl_sequence(mut rt,v)? { values.push(rt.to_number(x)?) }
+        for x in gl_sequence(mut rt,v,true)? { values.push(rt.to_number(x)?) }
     } else if !typed {
-        let len = rt.get_str(v,"length")?
-        let n = rt.to_length(len)?
-        if n > 4194304 { fail rt.range_error("WebGL uniform array too large") }
-        gl_read(mut rt,v,0,n,mut values)?
+        // The length is asked again after each element, as Chrome does.
+        let i: u64 = 0
+        let n = rt.length_of(v)?
+        while i < n {
+            if n > 4194304 { fail rt.range_error("WebGL uniform array too large") }
+            gl_read(mut rt,v,i,i+1,mut values)?
+            i += 1
+            n = rt.length_of(v)?
+        }
     }
     let off = if at == 0 { 0 } else { rt.to_uint32(rt.arg(a,at))? }
     let count = if at == 0 || !counted { 0 } else { rt.to_uint32(rt.arg(a,at+1))? }
@@ -266,7 +272,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             ((name == "getFragDataLocation" || name == "getAttribLocation" || name == "getUniformLocation" || name == "getUniformBlockIndex") && i == 1) {
             args.text = rt.to_text(v)?
         } else if (name == "getUniformIndices" || name == "transformFeedbackVaryings") && i == 1 && settings.chrome {
-            let names = gl_sequence(mut rt,v)?
+            let names = gl_sequence(mut rt,v,false)?
             if names.len() > 1024 { fail rt.range_error("WebGL uniform list too large") }
             for x in names { args.names.push(rt.to_text(x)?) }
         } else if (name == "getUniformIndices" || name == "transformFeedbackVaryings") && i == 1 && v.is_object() {
