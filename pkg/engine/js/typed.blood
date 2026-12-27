@@ -331,11 +331,10 @@ priv fn view_from_buffer(mut rt: Runtime, proto: Value, buffer: Value, a: Args, 
     }
     let n = rt.arg(a, 2)
     let .Some(count) = rt.index_of(n)? else { fail bad_length(mut rt, n, data) }
-    let explicit = if n.is_undefined() { UNDEFINED } else { Value.uint(count * width) }
+    let bytes = if n.is_undefined() { UNDEFINED } else { Value.uint(count * width) }
     if detached(rt, buffer) { fail buffer_gone(mut rt, if data { "DataView constructor" } else { "Construct" }) }
     let size = buffer_size(rt, buffer)
     if off > size { fail outside_buffer(mut rt, start) }
-    let bytes = explicit
     if n.is_undefined() && rt.hidden(buffer, 1).is_undefined() {
         if (size - off) % width != 0 { fail rt.range_error("byte length of ${TYPED_NAMES[kind]} should be a multiple of $width") }
         bytes = Value.uint(size - off)
