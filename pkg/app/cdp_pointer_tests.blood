@@ -112,3 +112,25 @@ test "with a profile a drag step onto something new only enters it, and its even
         assert plain[0].starts_with("enter d1,over d1,enter s1,over s1,drop s1,end 1 ")
     }
 }
+
+/// A draggable `s` over a `d`, which take a drop and say what is dragged, gone over and dropped, and where.
+priv fn drag_page() -> str {
+    "<div ondragstart='L.length=0' ondrag='L.push(`drag`)' ondragover='event.preventDefault(); L.push(`over `+event.target.id+event.clientY)' ondrop='event.preventDefault(); L.push(`drop `+event.target.id+event.clientY)'><p id=s draggable=true style='height:50px;margin:0'></p><p id=d style='height:50px;margin:0'></p></div>"
+}
+
+test "with a profile a release drops on what the drag is over, with no step of its own" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // Let go over `s`, where no step of the drag was: Chrome drops on `d`, where the last one was.
+        let heard = mouse_heard("chrome", drag_page(), [["\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":20", "\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":70"],
+            ["\"type\":\"mouseReleased\",\"button\":\"left\",\"buttons\":0,\"x\":20,\"y\":20"]])
+        assert heard[1].starts_with("drop d70 ")
+    }
+}
+
+test "with a profile every drag step over something fires drag but the first after entering it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let heard = mouse_heard("chrome", drag_page(), [["\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":20", "\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":70"],
+            ["\"type\":\"dragOver\",\"x\":20,\"y\":20"], ["\"type\":\"dragOver\",\"x\":20,\"y\":20"], ["\"type\":\"dragOver\",\"x\":30,\"y\":20"]])
+        assert heard[1].starts_with("drag ") && heard[2].starts_with("over s20 ") && heard[3].starts_with("drag,over s20 ")
+    }
+}

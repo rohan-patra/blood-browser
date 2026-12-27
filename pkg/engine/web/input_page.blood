@@ -41,6 +41,8 @@ priv struct InputState {
     accepts: bool = false
     /// A client carries on with it: see `Tools.hold_drags`.
     caught: bool = false
+    /// The drag's last step entered something: with a profile the next one over it has no `drag`.
+    entered: bool = false
     point: base.Point = base.Point { x: 0.0, y: 0.0 }
     /// A client's point as its document and as the page's viewport have it, for this step and for the press.
     page: Option<(base.Point, base.Point)> = .None
