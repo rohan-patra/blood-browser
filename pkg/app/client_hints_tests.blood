@@ -290,9 +290,8 @@ test "a frame's allow holds from its navigation to the next one" {
             "=l.allow = 'ch-ua-arch'; nl.allow = 'ch-ua-arch'; t.allow = no.allow = \"ch-ua-arch 'none'\"; for (const f of [l, t, no, nl]) f.contentWindow.postMessage(1, '*'); 1"
             "~window.n == 4"
             // The next navigation reads it again.
-            "=l.src = '{b}/kid?again'; t.src = '{b}/kid?again-tight'; 1"
-            // The requests go out once the script is done.
-            "~(window.at ??= Date.now()) + 500 < Date.now()"
+            "=window.again = 0; l.onload = t.onload = () => window.again++; l.src = '{b}/kid?again'; t.src = '{b}/kid?again-tight'; 1"
+            "~window.again == 2"
         ])
         assert said == ["1", "1"]
         let got: Vec<str> = []
