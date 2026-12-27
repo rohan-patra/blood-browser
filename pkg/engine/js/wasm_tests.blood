@@ -107,3 +107,21 @@ test "nearest quiets signaling NaNs" {
     assert floating(144,0x7fa00000,0) == 0x7fe00000
     assert floating(158,0xfff4000000000000,0) == 0xfffc000000000000
 }
+
+test "vector operations on whole halves agree with the ones that go lane by lane" {
+    let v: [Slot;4] = [Slot { lo: 0x80000000ffffffff, hi: 0x7fffffff00000001 }, Slot { lo: 0xffffffff80000000, hi: 0x123456789abcdef0 },
+                       Slot { lo: 0x1f1e1d1c03020100, hi: 0xff10070620000b0a }, Slot { lo: 33, hi: 5 }]
+    for a in v { for b in v {
+        for op in [171u32,173,174,177,181,203,205,206,209,213] {
+            let w = vector_width(op)
+            let want = Slot {}
+            for i in 0..128u32/w { put_lane(mut want,i,w,lane_int(op,w,lane(a,i,w),lane(b,i,w),b.lo)) }
+            let got = vector_math(op,a,b,a)
+            assert got.lo == want.lo && got.hi == want.hi
+        }
+        let got = vector_math(82,a,b,v[2])
+        assert got.lo == a.lo & v[2].lo | b.lo & ~v[2].lo && got.hi == a.hi & v[2].hi | b.hi & ~v[2].hi
+        let mixed = vector_math(13,a,b,Slot { lo: 0x1f1e1d1c03020100, hi: 0x13120d0c100f0b0a })
+        for i in 0u32..4 { assert lane(mixed,i,8) == lane(a,i,8) && lane(mixed,i+4,8) == lane(b,12+i,8) }
+    } }
+}

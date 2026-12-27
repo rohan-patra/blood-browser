@@ -179,8 +179,47 @@ priv fn wide_lane(v: Slot, j: u32, width: u32, signed: bool) -> u64 {
     if signed { signed_lane(x,width).to_u64() } else { x }
 }
 
+/// One half of the operations that hashes and ciphers are made of, without taking the lanes apart. `k` is the shift.
+@overflow(wrap)
+priv fn half_math(op: u32, x: u64, y: u64, c: u64, k: u64) -> Option<u64> {
+    let top: u64 = 0x8000000080000000
+    let low = std.u32.MAX.to_u64()
+    let n = k & 31
+    .Some(match op {
+        77 => ~x
+        78 => x & y
+        79 => x & ~y
+        80 => x | y
+        81 => x ^ y
+        82 => x & c | y & ~c
+        171 => (x << n) & (((low << n) & low) * 0x100000001)
+        173 => (x >> n) & ((low >> n) * 0x100000001)
+        174 => ((x & ~top) + (y & ~top)) ^ ((x ^ y) & top)
+        177 => ((x | top) - (y & ~top)) ^ ((x ^ ~y) & top)
+        181 => ((x & low) * (y & low)) & low | ((x >> 32) * (y >> 32)) << 32
+        203 => x << (k & 63)
+        205 => x >> (k & 63)
+        206 => x+y
+        209 => x-y
+        213 => x*y
+        _ => return .None
+    })
+}
+
 @overflow(wrap)
 priv fn vector_math(op: u32, a: Slot, b: Slot, c: Slot) -> Slot {
+    if half_math(op,a.lo,b.lo,c.lo,b.lo) is .Some(lo) { return Slot { lo, hi: half_math(op,a.hi,b.hi,c.hi,b.lo) ?? 0 } }
+    if op == 13 {
+        let from: [u64;4] = [a.lo,a.hi,b.lo,b.hi]
+        let out = Slot {}
+        for i in 0u32..8 {
+            let l = (c.lo >> (i*8)) & 31
+            let h = (c.hi >> (i*8)) & 31
+            out.lo |= ((from[l>>3] >> ((l&7)*8)) & 255) << (i*8)
+            out.hi |= ((from[h>>3] >> ((h&7)*8)) & 255) << (i*8)
+        }
+        return out
+    }
     let w = vector_width(op)
     let n = 128u32/w
     let out = Slot {}
@@ -192,16 +231,6 @@ priv fn vector_math(op: u32, a: Slot, b: Slot, c: Slot) -> Slot {
         let z: u64 = 0
         if op >= 35 && op <= 76 || op >= 214 && op <= 219 {
             if lane_compare(op,w,x,y) { z = mask(w) }
-        } else if op >= 77 && op <= 82 {
-            let v = lane(c,i,w)
-            z = match op {
-                77 => ~x
-                78 => x & y
-                79 => x & ~y
-                80 => x | y
-                81 => x ^ y
-                _ => x & v | y & ~v
-            }
         } else if op is 99 | 131 | 163 | 195 {
             if x == 0 { out.lo = 0 }
             continue
@@ -231,9 +260,7 @@ priv fn vector_math(op: u32, a: Slot, b: Slot, c: Slot) -> Slot {
         } else if op >= 224 || op is 103 | 104 | 105 | 106 | 116 | 117 | 122 | 148 {
             z = lane_float(op,w,x,y)
         } else if op < 35 {
-            let j = if op == 13 { lane(c,i,8) } else { y }
-            if j < 16 { z = lane(a,j.to_u32(),8) }
-            else if op == 13 { z = lane(b,j.to_u32()-16,8) }
+            if y < 16 { z = lane(a,y.to_u32(),8) }
         } else { z = lane_int(op,w,x,y,b.lo) }
         put_lane(mut out,i,w,z)
     }
