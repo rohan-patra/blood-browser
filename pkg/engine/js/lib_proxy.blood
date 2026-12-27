@@ -140,7 +140,6 @@ priv fn proxy_enter(mut rt: Runtime) fails { Throw } {
     if rt.depth >= rt.max_depth { fail rt.range_error("Proxy recursion limit") }
     rt.depth += 1
     rt.no_gc += 1
-    rt.said_no = ""
 }
 
 priv fn proxy_trap(mut rt: Runtime, o: u32, k: Key) -> ProxyTrap fails { Throw } {
@@ -195,7 +194,7 @@ priv fn proxy_access(mut rt: Runtime, o: u32, key: Key, receiver: Value, value: 
     }
     let k = rt.key_value(key)
     let v = if get { rt.call(p.f, p.h, [p.t, k, receiver])? } else { rt.call(p.f, p.h, [p.t, k, value, receiver])? }
-    if !get && !rt.truthy(v) { rt.said_no = "set"; return FALSE }
+    if !get && !rt.truthy(v) { return FALSE }
     if p.far { return if get { v } else { TRUE } }
     if rt.get_own(p.t.ix(), key)? is .Some(d) && d.flags & CONFIGURABLE == 0 {
         if d.is_accessor() {
@@ -221,7 +220,6 @@ priv fn proxy_has_delete(mut rt: Runtime, o: u32, k: Key, delete: bool) -> bool 
     if p.f.is_undefined() { return if delete { rt.delete(p.t, k)? } else { rt.has(p.t, k)? } }
     let v = rt.call(p.f, p.h, [p.t, rt.key_value(k)])?
     let answer = rt.truthy(v)
-    if delete && !answer { rt.said_no = "deleteProperty" }
     if p.far { return answer }
     if answer == delete && rt.get_own(p.t.ix(), k)? is .Some(d) {
         let fixed = d.flags & CONFIGURABLE == 0
@@ -310,7 +308,7 @@ priv fn proxy_define(mut rt: Runtime, o: u32, k: Key, d: Desc) -> bool fails { T
     let p = proxy_trap(mut rt, o, js.sym.DEFINE_PROPERTY)?
     if p.f.is_undefined() { return rt.define_own(p.t.ix(), k, d)? }
     let v = rt.call(p.f, p.h, [p.t, rt.key_value(k), rt.from_descriptor(d)])?
-    if !rt.truthy(v) { rt.said_no = "defineProperty"; return false }
+    if !rt.truthy(v) { return false }
     if p.far { return true }
     let current = rt.get_own(p.t.ix(), k)?
     let extend = rt.is_extensible(p.t.ix())?
