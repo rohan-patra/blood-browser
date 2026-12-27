@@ -907,3 +907,20 @@ test "with a profile only a canvas whose frame is shown is emptied" {
         o.canvas.transferToImageBitmap(); const b = new Uint8Array(4); o.readPixels(0, 0, 1, 1, o.RGBA, o.UNSIGNED_BYTE, b); b.join()
         """)? == "\"0,0,0,0\""
 }
+
+test "with a Chrome profile, a sub-image copy leaves what is outside the framebuffer" {
+    let rt = canvas_lab("chrome")?
+    defer rt.close()
+    assert canvas_gives(mut rt, """
+const g = document.createElement('canvas').getContext('webgl2'), out = [], p = new Uint8Array(16);
+g.canvas.width = g.canvas.height = 2; g.clearColor(1, 0, 0, 1); g.clear(16384);
+const t = g.createTexture(); g.bindTexture(3553, t);
+for (const [image, ...a] of [[0, 0, 0, -1, -1, 2, 2], [0, 0, 0, 9, 9, 2, 2], [0, 1, 0, 9, 9, 2, 2], [0, 0, 0, 2147483646, 0, 2, 2], [1, -1, -1, 2, 2, 0]]) {
+    g.texImage2D(3553, 0, 6408, 2, 2, 0, 6408, 5121, new Uint8Array(16).fill(9));
+    if (image) g.copyTexImage2D(3553, 0, 6408, ...a); else g.copyTexSubImage2D(3553, 0, ...a);
+    const e = g.getError(); g.bindFramebuffer(36160, g.createFramebuffer()); g.framebufferTexture2D(36160, 36064, 3553, t, 0);
+    g.readPixels(0, 0, 2, 2, 6408, 5121, p); g.bindFramebuffer(36160, null); out.push(e, p[0], p[4], p[8], p[12]);
+}
+out.join()
+""", "0,9,9,9,255,0,9,9,9,9,1281,9,9,9,9,1281,9,9,9,9,0,0,0,0,255")? == true
+}

@@ -17,6 +17,7 @@ priv fn copy_image(mut g: Context, a: Args, sub: bool, three: bool) -> Reply {
     let h = a.u[pos+3]
     let most: u32 = if g.settings.chrome { MAX_SIZE } else { 4096 }
     if w > most || h > most { return error(mut g,1281) }
+    if std.num.max(a.u[pos].to_i32().to_i64()+w.to_i64(),a.u[pos+1].to_i32().to_i64()+h.to_i64()) > 2147483647 { return error(mut g,1281) }
     let slot = tex_slot(a.u[0])
     if slot == 4 { return error(mut g,1280) }
     if !sub && g.settings.chrome && g.settings.two && (a.u[2] == 6402 || a.u[2] == 34041) { return error(mut g,1280) }
@@ -29,14 +30,7 @@ priv fn copy_image(mut g: Context, a: Args, sub: bool, three: bool) -> Reply {
     let read = Args { count:w*h*4 }
     read.u = [a.u[pos],a.u[pos+1],w,h,6408,5121,0,0,0,0,0,0]
     let .Bytes(rows,at,pitch,line) = read_pixels(mut g,read,true) else { return .Void }
-    // Rows of the whole rectangle are already laid out as the upload takes them.
-    let n = w.to_u64()*h.to_u64()*4
-    let data = move rows
-    if data.len() != n {
-        let part = std.mem.replace(mut data,Vec.filled(n,0))
-        place(mut data,at,pitch,line,part)
-    }
-    let upload = Args { bytes:move data,source:true,bitmap:true }
+    let upload = Args { source:true,bitmap:true }
     if three {
         upload.u = [a.u[0],a.u[1],a.u[2],a.u[3],a.u[4],w,h,1,6408,5121,0,0]
     } else if sub {
@@ -45,6 +39,29 @@ priv fn copy_image(mut g: Context, a: Args, sub: bool, three: bool) -> Reply {
         let fmt: u32 = if a.u[2] == 32856 { 6408 } else if a.u[2] == 32849 { 6407 } else { a.u[2] }
         upload.u = [a.u[0],a.u[1],a.u[2],w,h,a.u[7],fmt,5121,0,0,0,0]
     }
+    // Rows of the whole rectangle are already laid out as the upload takes them.
+    let n = w.to_u64()*h.to_u64()*4
+    let data = move rows
+    if data.len() != n && sub {
+        // What is outside the framebuffer stays as it was, though the whole rectangle still has to fit.
+        upload.storage = true
+        let code = image(mut g.tex,tex,if three { "texSubImage3D" } else { "texSubImage2D" },upload,mut g.bytes)
+        if code != 0 { return error(mut g,code) }
+        upload.storage = false
+        // Upload only the part that was read, from where `at` has it in the whole.
+        let size: u32 = if three { 5 } else { 4 }
+        upload.u[size] = (line/4).to_u32()
+        upload.u[size+1] = 0
+        if line != 0 {
+            upload.u[size+1] = (data.len()/line).to_u32()
+            upload.u[2] += ((at%pitch)/4).to_u32()
+            upload.u[3] += (at/pitch).to_u32()
+        }
+    } else if data.len() != n {
+        let part = std.mem.replace(mut data,Vec.filled(n,0))
+        place(mut data,at,pitch,line,part)
+    }
+    upload.bytes = move data
     tex_call(mut g,if three { "texSubImage3D" } else if sub { "texSubImage2D" } else { "texImage2D" },upload)
 }
 pub fn bound_buffer(g: Context, target: u32) -> u32 {
