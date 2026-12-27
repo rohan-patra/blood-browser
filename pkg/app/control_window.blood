@@ -43,6 +43,19 @@ priv fn client_window(f: Front, d: u64, t: u32) -> ClientWindow {
     first_window(t, f.drivers[d].config, f.targets[t].profile)
 }
 
+/// Chrome puts a profile's new window 10,10 on from the newest one still open.
+priv fn cascaded(f: Front, win: ClientWindow, profile: str) -> ClientWindow {
+    let at = win.clone()
+    let newest: u32 = 0
+    for x in f.targets {
+        if profile == "" || !x.live || x.desktop_window.t <= newest { continue }
+        newest = x.desktop_window.t
+        at.x = x.desktop_window.x + 10
+        at.y = x.desktop_window.y + 10
+    }
+    at
+}
+
 priv fn window_rect(win: ClientWindow, extra: str) -> str {
     if win.state is "maximized" | "fullscreen" { return "{\"width\":1920,\"height\":1080,\"x\":0,\"y\":0$extra}" }
     "{\"width\":${win.width},\"height\":${win.height},\"x\":${win.x},\"y\":${win.y}$extra}"

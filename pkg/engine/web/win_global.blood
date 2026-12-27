@@ -204,7 +204,8 @@ pub fn viewport_in(window: base.Size, chrome: bool, state: str = "") -> base.Siz
 }
 
 /// The window around the viewport: what a driver set, else Chrome's. A profile's window is never
-/// smaller than what is in it.
+/// smaller than what is in it: an emulated viewport larger than the window grows the outer size. That
+/// is deliberate, as an outer size smaller than the inner one shows the emulation.
 pub fn outer_window(h: Host) -> base.Size {
     let own = desktop_chrome(h)
     if !h.tools.mobile && h.tools.outer_size is .Some(size) && (!own || h.o.width <= size.w && h.o.height <= size.h) { return size }

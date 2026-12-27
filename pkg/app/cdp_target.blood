@@ -526,7 +526,8 @@ priv fn front_command(mut f: Front, s: u32, method: str, params: std.json.Value)
         "Target.createTarget" => {
             let c = need_context(f, s, params)?
             let id = f.contexts[c].id.clone()
-            let initial = first_window(0,f.cfg.page,f.contexts[c].profile ?? f.cfg.page.profile)
+            let profile = f.contexts[c].profile ?? f.cfg.page.profile
+            let initial = cascaded(f, first_window(0,f.cfg.page,profile), profile)
             let win = parse_bounds(params,initial)?
             let home = f.peers[f.sessions[s].peer].home.clone()
             let separate = j_bool(params,"newWindow",false) || j_has(params,"width") || j_has(params,"height") || j_has(params,"windowState") || j_has(params,"left") || j_has(params,"top")

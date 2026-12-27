@@ -55,6 +55,14 @@ t('thirty clients at once', async () => { const s = await start(); const all = a
 // exit can precede the last stderr chunk. Check the same diagnostic once the pipe has closed.
 t('a port in use is said plainly', async () => { const s = await start(); const c = spawn(exe, ['serve', '--cdp', '--port', String(s.port)], { stdio: ['ignore', 'ignore', 'pipe'] }); let text = ''; c.stderr.on('data', d => text += d); eq(await new Promise(r => c.on('close', r)), 3); ok(/use/i.test(text), text); s.stop(); });
 
+// As Chrome 159 places them: a context's tabs share a window, and a new one is 10,10 on from the newest.
+for (const [name, args, want] of [['with a profile new windows cascade as in Chrome', ['--profile', 'chrome'], ['20,20', '20,20', '30,30', '200,120', '210,130', '10,10']],
+  ['without a profile windows stay where they were', ['--profile', 'none'], ['0,0', '0,0', '0,0', '200,120', '0,0', '0,0']]])
+  t(name, async () => { const s = await start(args); const c = await Cdp.open(s.ws); const context = async () => (await c.send('Target.createBrowserContext')).browserContextId;
+    const at = async params => { const { targetId } = await c.send('Target.createTarget', { url: 'about:blank', ...params }); const { bounds } = await c.send('Browser.getWindowForTarget', { targetId }); return `${bounds.left},${bounds.top}`; };
+    const a = await context(), b = await context();
+    eq([await at({ browserContextId: a }), await at({ browserContextId: a }), await at({ browserContextId: b }), await at({ browserContextId: b, newWindow: true, left: 200, top: 120 }), await at({ browserContextId: a, newWindow: true }), await at({})], want); c.ws.close(); s.stop(); });
+
 let bad = 0;
 const queue = cases.filter(c => !process.argv[3] || c[0].includes(process.argv[3]));
 const total = queue.length;
