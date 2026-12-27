@@ -74,3 +74,22 @@ test "with a profile a frame that navigates while it holds the button hands the 
         assert heard == "mouseup"
     }
 }
+
+test "with a profile no script takes a window to a data: URL, and a client still can" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let seen = net.with_io(net.Config { profile: "chrome" }, { move io =>
+            let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome" })
+            let out: Vec<str> = []
+            for script in ["location.href = 'data:text/html,a'", "document.head.innerHTML = '<meta http-equiv=refresh content=\"0;url=data:text/html,b\">'"] {
+                let _ = value_of(mut p, "$script; 0")
+                drive_page(mut c, mut p)
+                out.push(value_of(mut p, "location.href"))
+            }
+            let _ = try go_to(mut c, mut p, "data:text/html,c")
+            out.push(value_of(mut p, "location.href"))
+            p.close()
+            out
+        })
+        assert seen[0] == "about:blank" && seen[1] == "about:blank" && seen[2] == "data:text/html,c"
+    }
+}

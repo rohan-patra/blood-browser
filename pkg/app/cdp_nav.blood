@@ -470,7 +470,8 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
         if p.host.tools.popups[i].window != c.window { i += 1; continue }
         let u = p.host.tools.popups.remove(i) catch { NotFound {} => break }
         let at = if u.at is .Some(r) { ",\"at\":[${r.x.to_i32()},${r.y.to_i32()},${r.w.to_u32()},${r.h.to_u32()}]" } else { "" }
-        c.tell_front("{\"op\":\"popup\",\"url\":${q(u.url)},\"referrer\":${q(u.referrer)},\"alone\":${u.alone}$at}")
+        let url: str = if web.data_refused(mut p, p.top, u.url) { "about:blank" } else { u.url.clone() }
+        c.tell_front("{\"op\":\"popup\",\"url\":${q(url)},\"referrer\":${q(u.referrer)},\"alone\":${u.alone}$at}")
     }
     if p.host.tools.closing == .Some(c.window) {
         p.host.tools.closing = .None
@@ -495,7 +496,10 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
             c.form = .None
             continue
         }
-        if p.take_refresh(c.frames[i].doc) is .Some(r) { c.frames[i].go = .Some((web.deadline_in((r.0 * 1000.0).to_u64()), r.1.clone())) }
+        if p.take_refresh(c.frames[i].doc) is .Some(r) {
+            // Going back to one is allowed.
+            if i != 0 || p.host.view.arrival is .Traverse || !web.data_refused(mut p, c.frames[0].doc, r.1) { c.frames[i].go = .Some((web.deadline_in((r.0 * 1000.0).to_u64()), r.1.clone())) }
+        }
         if c.frames[i].go is .Some(g) && std.perf.now_ns() >= g.0 {
             let url = g.1.clone()
             c.frames[i].go = .None
