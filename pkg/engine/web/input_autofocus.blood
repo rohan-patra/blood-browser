@@ -54,7 +54,7 @@ priv fn focus_fixup(mut rt: js.Runtime) {
 }
 
 pub fn Document_has_focus(rt: js.Runtime, this: base.NodeId) -> bool {
-    this == rt.host.doc.root && (!rt.host.tools.minimized || rt.host.tools.force_focus) && (rt.host.view.parent == NO_SLOT || input_focused(rt.host).is_some())
+    this == rt.host.doc.root && (!rt.host.minimized() || rt.host.tools.force_focus) && (rt.host.view.parent == NO_SLOT || input_focused(rt.host).is_some())
 }
 
 priv fn input_disabled(d: dom.Document, n: base.NodeId) -> bool {

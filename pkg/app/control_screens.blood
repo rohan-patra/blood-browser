@@ -137,20 +137,23 @@ priv fn activate_tab(mut f:Front,t:u32) needs { std.sys.Poll, Sys } {
     changed(mut f,t,.Tab)
 }
 
+/// The window that takes tabs like target `t`.
+priv fn tab_window(f:Front,t:u32) -> Option<ClientWindow> {
+    for i in 0..f.targets.len() {
+        // A window shows one profile: its size and screen are that profile's.
+        if i==t || !f.targets[i].live || !f.targets[i].active_tab || f.targets[i].ctx!=f.targets[t].ctx || f.targets[i].desktop_window.t==0 || f.targets[i].desktop_window.popup || f.targets[i].profile!=f.targets[t].profile { continue }
+        return .Some(f.targets[i].desktop_window.clone())
+    }
+    .None
+}
+
 priv fn init_tab(mut f:Front,t:u32,home:str,win:ClientWindow,separate:bool,background:bool) needs { std.sys.Poll, Sys } {
     f.tab_serial = f.tab_serial.wrapping_add(1)
     f.targets[t].tab_order = f.tab_serial
     f.targets[t].display_owner = base.own(home)
     let desk = win.clone()
     desk.t = f.tab_serial
-    if !separate {
-        for i in 0..f.targets.len() {
-            // A window shows one profile: its size and screen are that profile's.
-            if i==t || !f.targets[i].live || !f.targets[i].active_tab || f.targets[i].ctx!=f.targets[t].ctx || f.targets[i].desktop_window.t==0 || f.targets[i].desktop_window.popup || f.targets[i].profile!=f.targets[t].profile { continue }
-            desk = f.targets[i].desktop_window.clone()
-            break
-        }
-    }
+    if !separate && tab_window(f,t) is .Some(found) { desk = move found }
     f.targets[t].desktop_window = move desk
     f.targets[t].active_tab = !background
     if background { sync_window(mut f,t) } else { activate_tab(mut f,t) }
@@ -232,7 +235,7 @@ priv fn seat_popup(c: Cdp, mut p: web.Page, x: i32, y: i32, size: base.Size) -> 
 priv fn seat_window(mut c:Cdp,mut p:web.Page,win:ClientWindow,added:bool) {
     let window = base.Size { w:win.width.to_f32(), h:win.height.to_f32() }
     // A popup opened in this process: the rest is about the main window.
-    if c.window != 0 && p.host.move_popup(base.Rect { x: win.x.to_f32(), y: win.y.to_f32(), w: window.w, h: window.h }) {
+    if c.window != 0 && p.host.move_popup(base.Rect { x: win.x.to_f32(), y: win.y.to_f32(), w: window.w, h: window.h }, win.state == "fullscreen") {
         let view = web.viewport_in(window,p.host.tools.browser,win.state,true)
         c.config.width = view.w.to_u32()
         c.config.height = view.h.to_u32()
@@ -261,8 +264,7 @@ priv fn seat_window(mut c:Cdp,mut p:web.Page,win:ClientWindow,added:bool) {
 priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
     let w = j_at(v,"bounds")
     let hidden = j_bool(v,"hidden",false)
-    let changed = p.host.tools.minimized != hidden
-    p.host.tools.minimized = hidden
+    let changed = p.host.set_minimized(hidden)
     c.display = base.Size { w:j_num(v,"screenWidth",800.0).to_f32(), h:j_num(v,"screenHeight",600.0).to_f32() }
     let win = ClientWindow { t:0, state:j_str(w,"windowState"), x:j_num(w,"left",0.0).to_i32(), y:j_num(w,"top",0.0).to_i32(),
                              width:j_num(w,"width",800.0).to_u32(), height:j_num(w,"height",600.0).to_u32() }

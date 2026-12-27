@@ -538,9 +538,10 @@ test "a popup with an opener has a browser window of its own, and a tab its open
         f.tab_serial = 7
         window_came(mut f, 0, 2, std.bytes.of_str("{\"op\":\"window\",\"id\":\"two\",\"opener\":\"one\",\"pending\":false,\"profile\":\"\",\"popup\":[40,50,300,234]}"))
         window_came(mut f, 0, 3, std.bytes.of_str("{\"op\":\"window\",\"id\":\"three\",\"opener\":\"one\",\"pending\":false,\"profile\":\"\"}"))
+        window_came(mut f, 0, 4, std.bytes.of_str("{\"op\":\"window\",\"id\":\"four\",\"opener\":\"two\",\"pending\":false,\"profile\":\"\"}"))
         let popup = f.targets[1].desktop_window.clone()
         assert popup.t != 7 && popup.popup && popup.x == 40 && popup.y == 50 && popup.width == 300 && popup.height == 234
-        assert f.targets[2].desktop_window.t == 7
+        assert f.targets[2].desktop_window.t == 7 && f.targets[3].desktop_window.t == 7
     }
 }
 

@@ -637,6 +637,9 @@ priv fn window_came(mut f: Front, at: u64, win: u32, body: [u8]) needs { std.sys
             desk.state = "normal"
             let r = j_at(v, "popup")
             if r.len() == 4 { desk.x = int_at(r, 0); desk.y = int_at(r, 1); desk.width = int_at(r, 2).to_u32(); desk.height = int_at(r, 3).to_u32() }
+        } else if desk.popup && tab_window(f, n.to_u32()) is .Some(found) {
+            // A popup takes no tabs: its links open in a window that does.
+            desk = move found
         }
         f.targets[n].desktop_window = move desk
         f.targets[n].display_owner = f.targets[by].display_owner.clone()

@@ -143,8 +143,7 @@ priv fn activate_driver_tab(mut f: Front, d: u64, t: u32) needs { std.sys.Poll, 
 
 priv fn driver_visibility(c: Cdp, mut p: web.Page) {
     let hidden = c.driver.minimized || c.driver.background
-    let changed = p.host.tools.minimized != hidden
-    p.host.tools.minimized = hidden
+    let changed = p.host.set_minimized(hidden)
     if changed && p.open_heap(p.top) is .Some(h) {
         let doc = p.runtimes[h.ix].host.doc.root
         let target = web.node_target(p.runtimes[h.ix].host.doc, doc)

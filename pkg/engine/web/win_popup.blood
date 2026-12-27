@@ -22,6 +22,9 @@ pub struct Top {
     pub popup: bool = false
     /// Where a profile's Chrome puts a popup on the screen, and how big.
     pub at: Option<base.Rect> = .None
+    /// A client has this popup minimized, or filling the screen.
+    pub minimized: bool = false
+    pub full: bool = false
     /// Opened with a `javascript:` address: it stays without one, as nothing is ever committed.
     pub scripted: bool = false
     /// Clients have heard that its blank document is committed.
@@ -43,13 +46,29 @@ pub fn Host.window_of(h: Host, doc: u32) -> u32 {
     if c == NO_SLOT { 0 } else { c }
 }
 
-/// Move the popup that this document's window is, if it was opened in this process.
-pub fn Host.move_popup(mut h: Host, to: base.Rect) -> bool {
-    let .Some(i) = top_index(h, h.window_of(h.at)) else { return false }
-    if !h.tops[i].popup { return false }
+/// The popup that this document's window is, if it was opened in this process.
+pub fn Host.own_popup(h: Host) -> Option<u64> { top_index(h, h.window_of(h.at)).filter({ i => h.tops[i].popup }) }
+
+/// Move it. False when this document isn't in one.
+pub fn Host.move_popup(mut h: Host, to: base.Rect, full: bool) -> bool {
+    let .Some(i) = h.own_popup() else { return false }
     h.tops[i].at = .Some(to)
+    h.tops[i].full = full
     true
 }
+
+/// Whether a client has this document's window minimized. A popup here is minimized alone.
+pub fn Host.minimized(h: Host) -> bool { if h.own_popup() is .Some(i) { h.tops[i].minimized } else { h.tools.minimized } }
+
+/// Says whether that's news.
+pub fn Host.set_minimized(mut h: Host, on: bool) -> bool {
+    let news = h.minimized() != on
+    if h.own_popup() is .Some(i) { h.tops[i].minimized = on } else { h.tools.minimized = on }
+    news
+}
+
+/// A popup that fills the screen has no bar.
+priv fn popup_bars(h: Host) -> f32 { if h.own_popup() is .Some(i) && h.tops[i].full { 0.0 } else { POPUP_BARS } }
 
 /// Whether there's no room for another window. Closed ones don't count.
 pub fn Host.windows_full(h: Host) -> bool {
