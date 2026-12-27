@@ -486,8 +486,8 @@ const TOOL_REQUEST_DEVICE: u32 = 202
 
 /// A heap was just set up: dialogs, bindings, then the preload scripts.
 priv fn tools_fresh(mut rt: js.Runtime) {
-    if !rt.host.tools.on { return }
     if rt.host.tools.zone is .Some(z) { rt.date_zone = z.clone() }
+    if !rt.host.tools.on { return }
     tools_world(mut rt)
     let window = rt.host.window_of(rt.host.at)
     for i in 0..rt.host.tools.preload.len() {
