@@ -12,8 +12,6 @@ struct Browser {
     platform: str = ""
 }
 
-fn browser_of(config: net.Config) -> Browser { browser_as(config.profile) }
-
 fn browser_as(name: str) -> Browser {
     let .Some(p) = profile.find(name) else { return Browser {} }
     Browser { named: true, major: p.major, agent: p.user_agent(), hints: p.sec_ch_ua(), platform: "\"${p.hint_platform()}\"" }

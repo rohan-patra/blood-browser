@@ -21,7 +21,6 @@ pub const NODE_SPLITTER: u32 = 14
 pub const NODE_MERGER: u32 = 15
 pub const NODE_SCRIPT: u32 = 16
 pub const NODE_WORKLET: u32 = 17
-pub const NODE_STREAM_DESTINATION: u32 = 18
 pub const NODE_STREAM_SOURCE: u32 = 19
 pub const NODE_ELEMENT_SOURCE: u32 = 20
 

@@ -42,10 +42,6 @@ fn discrete_time_constant(time_constant: f64, sample_rate: f64) -> f64 {
     1.0 - std.f64.exp(-1.0 / (sample_rate * time_constant))
 }
 
-fn fill_zero(mut x: [f32]) {
-    for i in 0..x.len() { x[i] = 0.0 }
-}
-
 fn zeros(n: u64) -> Vec<f32> {
     let out: Vec<f32> = Vec.with_capacity(n)
     for _ in 0..n { out.push(0.0) }

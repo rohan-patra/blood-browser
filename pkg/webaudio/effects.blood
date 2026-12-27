@@ -328,11 +328,6 @@ const DOWN_KERNEL: u64 = 128
 /// Samples of input the down sampler delays.
 const DOWN_DELAY: u64 = 128
 
-priv fn blackman(x: f64) -> f64 {
-    let two_pi = 6.283185307179586
-    0.42 - 0.5 * std.f64.cos(two_pi * x) + 0.08 * std.f64.cos(two_pi * 2.0 * x)
-}
-
 priv fn up_kernel() -> Vec<f32> {
     let alpha = 0.16
     let a0 = 0.5 * (1.0 - alpha)
