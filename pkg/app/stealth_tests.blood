@@ -191,9 +191,12 @@ priv fn popped(move io: net.Handle, site: str) -> Vec<str> needs { std.tasks.Tas
             mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"$step,\"y\":20,\"button\":\"$button\",\"clickCount\":1}") ?? .Null)?
         }
         out.push(value_of(mut p, "log.join('; ')"))
-        // Held until the last button is up. A frame that has gone holds nothing, nor does one of another site.
-        let _ = value_of(mut p, "onmouseup = onauxclick = e => log.push(e.type); log.length = 0")
-        for (kind, x, button, held) in [("mouseMoved", 220u32, "none", 0u32), ("mousePressed", 220, "right", 2), ("mousePressed", 220, "left", 3), ("mouseMoved", 20, "left", 3), ("mouseReleased", 20, "right", 1), ("mouseReleased", 20, "left", 0),
+        // Held until the last button is up, and no button stays down after. A frame that isn't drawn or has gone holds
+        // nothing, nor does one of another site.
+        let _ = value_of(mut p, "onmousemove = e => log.push('top ' + e.buttons); onmouseup = onauxclick = e => log.push(e.type); log.length = 0")
+        for (kind, x, button, held) in [("mouseMoved", 220u32, "none", 0u32), ("mousePressed", 220, "left", 1), ("mousePressed", 20, "right", 3), ("mouseReleased", 20, "right", 1), ("mouseReleased", 20, "left", 0), ("mouseMoved", 21, "none", 0), ("log = [log.at(-1)]", 0, "", 0),
+                ("mouseMoved", 220, "none", 0), ("mousePressed", 220, "right", 2), ("mousePressed", 220, "left", 3), ("mouseMoved", 20, "left", 3), ("mouseReleased", 20, "right", 1), ("mouseReleased", 20, "left", 0),
+                ("mouseMoved", 220, "none", 0), ("mousePressed", 220, "left", 1), ("document.querySelector('iframe').style.display = 'none'", 0, "", 0), ("mouseMoved", 20, "left", 1), ("mouseReleased", 20, "left", 0), ("document.querySelector('iframe').style.display = ''", 0, "", 0),
                 ("mouseMoved", 220, "none", 0), ("mousePressed", 220, "left", 1), ("document.querySelector('iframe').remove()", 0, "", 0), ("mouseMoved", 20, "left", 1), ("mouseReleased", 20, "left", 0),
                 ("document.body.innerHTML = '<iframe src=' + location.href.replace('127.0.0.1', 'localhost') + ' style=\"position:absolute;left:200px;top:0;border:0\"></iframe>'", 0, "", 0),
                 ("mouseMoved", 220, "none", 0), ("mousePressed", 220, "left", 1), ("mouseMoved", 20, "left", 1), ("mouseReleased", 20, "left", 0)] {
@@ -249,7 +252,7 @@ test "popups, offsets and a drag out of a frame are Chrome's with a profile" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let seen = driven_as("chrome", "popped")?
         // As a headed Chrome under Xvfb has them.
-        let chrome = ["1,0,320,320,239", "100,44,320,320,239", "1,1,168,168,239", "33,44,320,274", "10,9 9.703125,9.3125", "mousemove 20; mousemove -180; mouseup -180; top", "mousemove 20; mousemove -180; mouseup -180; mouseup -180; mousemove 20; top; mouseup; top; mouseup"]
+        let chrome = ["1,0,320,320,239", "100,44,320,320,239", "1,1,168,168,239", "33,44,320,274", "10,9 9.703125,9.3125", "mousemove 20; mousemove -180; mouseup -180; top", "top 0; mousemove 20; mousemove -180; mouseup -180; mouseup -180; mousemove 20; top 1; mouseup; mousemove 20; top 1; mouseup; top 1; mouseup"]
         assert seen.len() == chrome.len()
         for i in 0..seen.len() { assert seen[i] == chrome[i] }
     }

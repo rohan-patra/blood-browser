@@ -165,7 +165,7 @@ priv fn doc_chain(mut p: web.Page, doc: u32) -> Vec<u32> {
 }
 
 /// The frame that heads the process `doc` is in, as Chrome splits them: where the site changes, and at a
-/// sandbox. None for a frame that has gone, which holds nothing.
+/// sandbox. None for a frame that has gone or has no box, which holds nothing.
 priv fn process_root(mut p: web.Page, doc: u32) -> u32 {
     let chain = doc_chain(mut p, doc)
     chain.reverse()
@@ -173,7 +173,9 @@ priv fn process_root(mut p: web.Page, doc: u32) -> u32 {
     let (root, site, boxed) = (p.top, "", false)
     for d in chain {
         p.host.enter(d)
-        if p.host.view.retired { return web.NO_SLOT }
+        let (up, owner) = (p.host.view.parent, p.host.view.owner)
+        if p.host.view.retired || up != web.NO_SLOT && { p.host.enter(up); web.frame_matrix(mut p.host, owner) is .None } { return web.NO_SLOT }
+        p.host.enter(d)
         let own = site_name(p.host.doc.url)
         if p.host.is_boxed(d) && !boxed || own != "" && site != "" && own != site { root = d }
         boxed = p.host.is_boxed(d)

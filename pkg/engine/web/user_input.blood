@@ -107,6 +107,8 @@ priv fn hold(mut rt: js.Runtime, p: Pointer) {
     rt.host.events.input.page = match p.page { .Some(page) => .Some((p.at, page)), _ => .None }
     rt.host.events.input.button = p.button
     rt.host.events.input.mask = p.buttons
+    // Else a document that saw a press and not its release says for good that a button is down.
+    if p.buttons == 0 { rt.host.events.input.down = false }
     rt.host.events.input.mods = (if p.shift { 1u32 } else { 0 }) | (if p.ctrl { 2u32 } else { 0 }) | (if p.alt { 4u32 } else { 0 }) | (if p.meta { 8u32 } else { 0 })
 }
 
