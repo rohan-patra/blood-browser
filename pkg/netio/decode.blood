@@ -202,6 +202,8 @@ priv fn Decoding.try_flush(mut d: Decoding, marker: u64, mut out: Vec<u8>) fails
         .Ok(v) => v
         .Err(e) => { if e == .TooLarge { fail e }; return }
     }
+    // Brotli has nothing to go on from, so with nothing new the second reading is wasted.
+    if brotli && first.len() <= d.given { return }
     a.truncate(end - skip)
     a.push_bytes(two)
     let .Ok(second) = try decode_whole(coding, a, limit + 1) else { return }
