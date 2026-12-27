@@ -437,6 +437,8 @@ priv fn retire_window(mut h: Host, context: u32) {
     for d in 0..h.documents() { if !frame_view(h, d).retired && h.window_of(d) == context && !runs_worker(h, d) { docs.push(d) } }
     let gone: Vec<u64> = []
     h.loads.for_each { id, l => if docs.contains(l.doc) && !(l.what is .FontFile(_) | .FontIndex) { gone.push(id) } }
+    // Automation that hasn't heard of them yet mustn't: nothing would tell whose they were.
+    h.io.tap.notes.retain { n => !(n is .Start { id, .. } && gone.contains(id.raw)) }
     for id in gone {
         h.io.send(.Cancel(net.ReqId { raw: id }))
         let _ = h.loads.remove(id)

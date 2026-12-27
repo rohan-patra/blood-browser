@@ -370,3 +370,17 @@ test "a profile's popup sits and measures as Chrome 159's does" {
     assert p.evaluate("at('width=500,left=60')")? == "\"20,20,1280,934,899\""
     assert p.evaluate("[screenX, outerWidth, outerHeight].join()")? == "\"10,1280,900\""
 }
+
+test "a window that closes takes the requests automation has not heard of with it" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>x", "https://a.test/page")
+    p.wait(.Load, 1000)?
+    p.host.io.tap.mode = .Hold
+    let _ = p.evaluate("globalThis.w = open(''); w.fetch('https://a.test/theirs'); fetch('/mine'); 0")?
+    assert p.host.io.tap.notes.len() == 2
+    let _ = p.evaluate("w.close(); 0")?
+    p.wait(.Delay(20), 1000)?
+    assert p.host.io.tap.notes.len() == 1
+    assert p.host.io.tap.notes[0] is .Start { req, .. } && req.url == "https://a.test/mine"
+}
