@@ -414,3 +414,45 @@ test "canvas JS: repairing opaque alpha leaves preview pixels outside the clip a
         sample() === before && dest.getImageData(1,0,1,1).data[0] === 255
         ""","canvas")? == js.TRUE
 }
+
+test "canvas JS: another frame's canvas is a source, blank once the frame is gone" {
+    let p = input_page("")?
+    defer p.close()
+    p.host.tools.browser = true
+    p.host.o.visuals = true
+    let _ = p.set_content("<img id=far src=https://b.test/a.png>", "https://events.test/")
+    let png = paint.png_encode(raster.Bitmap { w:1, h:1, px:[0,128,0,128] })?
+    image_arrived(mut p.host, p.host.want_image("https://b.test/a.png"), .Some(move png), "image/png")
+    let _ = p.evaluate("""
+    var f = document.createElement('iframe'); document.body.append(f);
+    var d = f.contentDocument, make = () => { var c = d.createElement('canvas'); c.width = c.height = 4; return c; };
+    var lime = make(), dirty = make(), empty = make(); empty.width = 0;
+    var g = lime.getContext('2d'); g.fillStyle = '#0f0'; g.fillRect(0, 0, 4, 4);
+    dirty.getContext('2d').drawImage(document.getElementById('far'), 0, 0, 4, 4);
+    var own = () => { var c = document.createElement('canvas'); c.width = c.height = 4; return c.getContext('2d'); };
+    var read = x => { try { return x.getImageData(1, 1, 1, 1).data.join(); } catch (e) { return e.name; } };
+    var draw = v => { var x = own(); x.drawImage(v, 0, 0); return read(x); };
+    var pattern = v => { var x = own(); x.fillStyle = x.createPattern(v, 'repeat'); x.fillRect(0, 0, 4, 4); return read(x); };
+    var tex = v => {
+        var l = document.createElement('canvas').getContext('webgl');
+        l.bindTexture(l.TEXTURE_2D, l.createTexture());
+        try { l.texImage2D(l.TEXTURE_2D, 0, l.RGBA, l.RGBA, l.UNSIGNED_BYTE, v); } catch (e) { return e.name; }
+        l.bindFramebuffer(l.FRAMEBUFFER, l.createFramebuffer());
+        l.framebufferTexture2D(l.FRAMEBUFFER, l.COLOR_ATTACHMENT0, l.TEXTURE_2D, l.getParameter(l.TEXTURE_BINDING_2D), 0);
+        var px = new Uint8Array(4); l.readPixels(1, 1, 1, 1, l.RGBA, l.UNSIGNED_BYTE, px); return px.join();
+    };
+    var refused = v => { try { draw(v); } catch (e) { return e.name + (e instanceof TypeError || e instanceof DOMException); } };
+    var theirs = new f.contentWindow.Object(), bits = '';
+    var all = () => {
+        createImageBitmap(lime).then(b => bits = draw(b));
+        return [draw(lime), pattern(lime), tex(lime), draw(dirty), pattern(dirty), tex(dirty), refused(empty), refused(d.body), refused(theirs)].join(' ');
+    };
+    1
+    """)?
+    let refused = "InvalidStateErrortrue TypeErrortrue TypeErrortrue"
+    assert p.evaluate("all()")? == "\"0,255,0,255 0,255,0,255 0,255,0,255 SecurityError SecurityError SecurityError $refused\""
+    assert p.evaluate("bits")? == "\"0,255,0,255\""
+    let _ = p.evaluate("f.remove(); 1")?
+    assert p.evaluate("all()")? == "\"0,0,0,0 0,0,0,0 0,0,0,0 SecurityError SecurityError SecurityError $refused\""
+    assert p.evaluate("bits")? == "\"0,0,0,0\""
+}

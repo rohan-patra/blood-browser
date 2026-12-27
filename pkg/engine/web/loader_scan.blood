@@ -501,9 +501,9 @@ pub fn media_ok(h: Host, media: str) -> bool {
 
 /// Re-evaluate the container at navigation time, not just at insertion.
 /// Descendants cannot relax restrictions imposed by an outer sandbox.
-priv fn frame_sandbox(mut v: View, parent: View, doc: dom.Document, owner: base.NodeId) {
-    let boxed = doc.has_attr(owner, base.atom.SANDBOX)
-    let flags = if boxed { base.own(attr_or_empty(doc, owner, base.atom.SANDBOX)).ascii_lower_str() } else { "" }
+priv fn frame_sandbox(mut v: View, parent: View, attr: Option<str>) {
+    let boxed = attr.is_some()
+    let flags = base.own(attr ?? "").ascii_lower_str()
     v.sandbox_scripts = parent.sandbox_scripts || (boxed && !has_word(flags, "allow-scripts"))
     v.boxed = parent.boxed || boxed
     v.no_top = parent.no_top || (boxed && !has_word(flags, "allow-top-navigation"))
@@ -511,6 +511,19 @@ priv fn frame_sandbox(mut v: View, parent: View, doc: dom.Document, owner: base.
     v.no_popups = parent.no_popups || (boxed && !has_word(flags, "allow-popups"))
     v.free_popups = (parent.free_popups || (!parent.opaque_origin && !parent.sandbox_scripts && !parent.no_popups))
         && (if boxed { has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups })
+}
+
+priv fn sandbox_attr(doc: dom.Document, owner: base.NodeId) -> Option<str> {
+    if doc.has_attr(owner, base.atom.SANDBOX) { .Some(base.own(attr_or_empty(doc, owner, base.atom.SANDBOX))) } else { .None }
+}
+
+/// A navigation of the frame holding `doc` starts: it goes under the sandbox set now, not when the answer is in.
+priv fn note_sandbox(mut h: Host, doc: u32) {
+    let v: view View = frame_view(h, doc)
+    let (parent, owner) = (v.parent, v.owner)
+    if parent == NO_SLOT { return }
+    let attr = sandbox_attr(frame_tree(h, parent), owner)
+    h.view_at(doc) { v => v.sent_sandbox = .Some(attr.clone()) }
 }
 
 priv fn add_frame(mut h: Host, n: base.NodeId) {
@@ -556,7 +569,7 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
     if text is .None && !csp_url(mut h, "frame-src", url, n, true, false) { refused = url; text = .Some(""); url = "about:blank" }
     let size = base.Size { w: number_attr(h.doc, n, base.atom.WIDTH, 300.0), h: number_attr(h.doc, n, base.atom.HEIGHT, 150.0) }
     let v = View.new(h.o, size)
-    frame_sandbox(mut v, h.view, h.doc, n)
+    frame_sandbox(mut v, h.view, sandbox_attr(h.doc, n))
     v.allow = frame_rules(h, up, n)
     v.parent = up
     v.owner = n

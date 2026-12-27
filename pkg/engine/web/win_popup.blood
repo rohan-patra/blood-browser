@@ -155,6 +155,7 @@ priv fn send_to(mut h: Host, doc: u32, url: str) {
     if is_unloading(h, doc) { return }
     let from = h.at
     let itself = decides_itself(h, doc)
+    note_sandbox(mut h, doc)
     h.view_at(doc) { v =>
         v.script_urls.clear()
         v.initiator = from
@@ -276,6 +277,22 @@ priv fn open_apart(mut h: Host, url: str, quiet: bool, name: str, alone: bool = 
     if url != "about:blank" { send_to(mut h, c, url) }
 }
 
+/// The size of a tab this document opens. A popup takes none: with a profile it goes to the main window,
+/// and a popup with a process of its own takes on what the front said of that window.
+priv fn tab_size(mut h: Host) -> base.Size {
+    let (top, window) = (frame_top(h, h.at), h.window_of(h.at))
+    let apart = window == 0 && h.tools.popup_at.is_some()
+    if !h.tools.browser || !apart && top_index(h, window).filter({ i => h.tops[i].popup }).is_none() { return frame_view(h, top).size }
+    if apart && h.tools.home is .Some(r) {
+        h.tools.window_x = .Some(r.x.to_i32())
+        h.tools.window_y = .Some(r.y.to_i32())
+        h.tools.outer_size = .Some(base.Size { w: r.w, h: r.h })
+        h.o.width = r.w
+        h.o.height = r.h - CHROME_BARS
+    }
+    base.Size { w: h.o.width, h: h.o.height }
+}
+
 priv fn popup_view(r: base.Rect) -> base.Size { base.Size { w: r.w, h: r.h - POPUP_BARS } }
 
 pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> js.Value fails { js.Throw } {
@@ -303,11 +320,10 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     // One with no opener goes to the same place; Chrome shows its bars.
     if f.apart { open_apart(mut rt.host, if to.is_empty() { "about:blank" } else { to }, f.quiet, name, false, at); return js.NULL }
     if rt.host.windows_full() { rt.host.note("window.open blocked: too many windows"); return js.NULL }
-    let top = frame_top(rt.host, rt.host.at)
-    let page = frame_view(rt.host, top).size
-    // What a popup opens without asking for one is a tab of the main window, at that size.
-    if !popup && top_index(rt.host, rt.host.window_of(top)) is .Some(i) && rt.host.tops[i].popup { page = base.Size { w: rt.host.o.width, h: rt.host.o.height } }
-    let size = base.Size { w: if popup && wide > 0.0 { std.f32.clamp(wide, 100.0, 16384.0) } else { page.w }, h: if popup && high > 0.0 { std.f32.clamp(high, 100.0, 16384.0) } else { page.h } }
+    let page = if popup { frame_view(rt.host, frame_top(rt.host, rt.host.at)).size } else { tab_size(mut rt.host) }
+    // Without a profile, a size is taken whether or not it asks for a popup.
+    let own = rt.host.tools.browser
+    let size = base.Size { w: if (popup || !own) && wide > 0.0 { std.f32.clamp(wide, 100.0, 16384.0) } else { page.w }, h: if (popup || !own) && high > 0.0 { std.f32.clamp(high, 100.0, 16384.0) } else { page.h } }
     if at is .Some(r) { size = popup_view(r) }
     let context = open_top(mut rt.host, true, name, size)
     // Without a profile the page hears of no place, but a client is told the popup's own.
@@ -341,7 +357,7 @@ priv fn follow_elsewhere(mut rt: js.Runtime, n: base.NodeId, url: str) -> bool {
     say_window(rt.host, url, name, Features { apart })
     if apart { open_apart(mut rt.host, url, quiet, name); return true }
     if rt.host.windows_full() || !rt.host.o.scripts { return true }
-    let size = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
+    let size = tab_size(mut rt.host)
     let context = open_top(mut rt.host, true, name, size)
     if is_script_url(url) { send_script_url(mut rt.host, context, url) } else if url != "about:blank" { send_to(mut rt.host, context, url); rt.host.opened_at(context) }
     true
@@ -422,6 +438,8 @@ priv fn retire_window(mut h: Host, context: u32) {
     for d in 0..h.documents() { if !frame_view(h, d).retired && h.window_of(d) == context && !runs_worker(h, d) { docs.push(d) } }
     let gone: Vec<u64> = []
     h.loads.for_each { id, l => if docs.contains(l.doc) && !(l.what is .FontFile(_) | .FontIndex) { gone.push(id) } }
+    // Automation that hasn't heard of them yet mustn't: nothing would tell whose they were.
+    h.io.tap.notes.retain { n => !(n is .Start { id, .. } && gone.contains(id.raw)) }
     for id in gone {
         h.io.send(.Cancel(net.ReqId { raw: id }))
         let _ = h.loads.remove(id)

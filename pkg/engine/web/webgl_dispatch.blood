@@ -296,7 +296,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             if !js.gl_writable(rt,v,args.u[5]) { invalid = true }
         } else if image && v.is_nullish() && i == at {
             args.storage = true
-        } else if image && i == at && v.is_object() && webgl.bound_buffer(gl_of(rt,r).state,35052) == 0 && !unwrap(rt,v).is_none() {
+        } else if image && i == at && v.is_object() && webgl.bound_buffer(gl_of(rt,r).state,35052) == 0 && cv_class(mut rt,v) != 0 {
             let source = cv_source(mut rt,v,true,true)?
             if source.tainted { fail cv_error(mut rt,"SecurityError") }
             let sub = name == "texSubImage2D"
@@ -309,7 +309,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             }
             args.source = true
             args.count = source.bm.w
-            args.bitmap = unwrap(rt,v).cls == CLS_IMAGE_BITMAP
+            args.bitmap = cv_class(mut rt,v) == CLS_IMAGE_BITMAP
             args.bytes = std.mem.take(mut source.bm.px)
             for pixel in 0..args.bytes.len()/4 {
                 let j = pixel*4

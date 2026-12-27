@@ -243,6 +243,8 @@ priv fn by_value(mut rt: js.Runtime, v: js.Value, mut out: std.bytes.Bytes, dept
         told?
         return
     }
+    // A window of another origin has no prototype to show, and Chrome finds nothing in it.
+    if web.is_far(rt, v) && (rt.proto_of(v.ix()) ?? js.UNDEFINED) == js.NULL { out.push_str("{}"); return }
     if web.is_far(rt, v) { fail cdp_fail("Object reference chain is too long") }
     if rt.class_of(v) == js.CLASS_ARRAY {
         let n = rt.array_len(v.ix())
@@ -262,7 +264,8 @@ priv fn by_value(mut rt: js.Runtime, v: js.Value, mut out: std.bytes.Bytes, dept
         if k.is_symbol() { continue }
         let d = rt.get_own(v.ix(), k) catch { js.Throw { .. } => fail unread() }
         let .Some(x) = d else { continue }
-        if x.flags & js.ENUMERABLE == 0 { continue }
+        // Chrome leaves out a proxy's string keys.
+        if x.flags & js.ENUMERABLE == 0 || !k.is_index() && rt.class_of(v) == js.CLASS_PROXY { continue }
         let y = rt.get(v, k) catch { js.Throw { .. } => fail unread() }
         if y.is_undefined() { continue }
         if any { out.push_byte(',') }

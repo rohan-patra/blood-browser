@@ -220,6 +220,16 @@ test "a document nothing reaches is emptied at once, and one a script holds stay
     assert p.evaluate("kept.textContent")? == "\"x1\""
 }
 
+test "a frame in a document that was left has no window" {
+    let p = input_page("<iframe srcdoc='<iframe></iframe>'></iframe>")?
+    defer p.close()
+    p.wait(.Function("frames[0].document.querySelector('iframe')"), 2000)?
+    let _ = p.evaluate("var f = document.querySelector('iframe'), kept = f.contentDocument.querySelector('iframe'), ran = false; f.remove(); setTimeout(() => ran = true, 10); 1")?
+    p.host.sweep_at = 0
+    p.wait(.Function("ran"), 500)?
+    assert p.evaluate("[kept.contentWindow, kept.contentDocument].join()")? == "\",\""
+}
+
 test "a heap a swept frame left serves the next one its parent enters" {
     let p = input_page("")?
     defer p.close()
@@ -248,4 +258,15 @@ test "HTML: an answer for a frame that is long gone doesn't find its lists empty
     p.host.on_event(.Failed { id: net.ReqId { raw: 900002 }, kind: .Dns, message: "late" })
     assert !p.host.loads.contains(900001) && !p.host.loads.contains(900002)
     assert p.evaluate("loads")? == "120"
+}
+
+test "frames: a page that has loaded stays while its new `src` is on the way, which names the page around it" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<iframe id=f srcdoc=old src='https://events.test/next'></iframe>", "https://events.test/top")
+    p.wait(.Load, 1000)?
+    p.host.io.tap.mode = .Hold
+    assert p.evaluate("f.removeAttribute('srcdoc'); f.contentDocument.body.textContent")? == "\"old\""
+    for _ in 0..20 { if !p.host.io.tap.held.is_empty() { break }; let _ = p.pump(deadline_in(20)) }
+    assert p.host.io.tap.held.len() == 1 && p.host.io.tap.held[0].1.referrer == "https://events.test/top"
 }

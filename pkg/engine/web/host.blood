@@ -170,6 +170,8 @@ pub struct View {
     pub parent: u32 = NO_SLOT
     pub owner: base.NodeId = base.NO_NODE
     pub sandbox_scripts: bool = false
+    /// A frame's `sandbox` attribute as it was when the navigation on its way began.
+    pub sent_sandbox: Option<Option<str>> = .None
     /// Lazy frames of this document that have come near enough to load.
     awake: Set<u32> = Set.new()
     /// This document stands in for a lazy frame's own, which nobody has asked for yet.

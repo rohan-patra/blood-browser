@@ -30,3 +30,32 @@ test "target discovery hides the browser by default but honors explicit filters"
     assert !lets(read_filter(.Null),.Browser) && lets(read_filter(all),.Browser)
     assert lets(read_filter(tabs),.Tab) && !lets(read_filter(tabs),.Browser)
 }
+
+/// A popup's own process takes what the front said, then opens a tab.
+priv fn told_home(move io: net.Handle, said: str) -> str needs { std.tasks.Tasks } {
+    let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome" })
+    p.host.tools.popup_at = .Some(base.Rect { x: 40.0, y: 50.0, w: 320.0, h: 274.0 })
+    p.host.adopt_screen()
+    front_says(mut c, mut p, 0, std.json.Value.parse(said) ?? .Null)
+    let out = value_of(mut p, "var w = open(''); [w.outerWidth, w.outerHeight, w.screenX].join()")
+    p.close()
+    out
+}
+
+test "a popup with a process of its own is told when the main window changes" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, Sys } {
+        let f = test_front(["serve"])?
+        f.contexts.push(Context { id: "c", storage: Map.new() })
+        for popup in [false, true] {
+            let t = unstarted(if popup { "pop" } else { "main" })
+            t.desktop_window = ClientWindow { t: 1, popup, x: 50, y: 40, width: 1000, height: 700, state: "normal" }
+            t.display_owner = "c"
+            t.active_tab = true
+            f.targets.push(t)
+        }
+        sync_window(mut f, 0)
+        let sent = std.text.from_utf8_lossy(f.targets[1].tx)
+        let said = "${sent[sent.find("{") ?? 0..sent.len()]}"
+        assert net.with_io(net.Config {}, { move io => told_home(move io, said) }) == "1000,700,50"
+    }
+}

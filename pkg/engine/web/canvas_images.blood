@@ -68,15 +68,38 @@ priv fn cv_offscreen(rt: js.Runtime, id: Handle) -> ImageBitmap {
     ImageBitmap { bm: raster.Bitmap.new(c.w.to_u32(),c.h.to_u32()) }
 }
 
+/// The host class of `v`, which may stand for another frame's object.
+priv fn cv_class(mut rt: js.Runtime, v: js.Value) -> u16 {
+    let .Some(visit) = far_open(mut rt,v) else { return unwrap(rt,v).cls }
+    let cls = unwrap(rt,visit.value).cls
+    far_close(mut rt,visit)
+    cls
+}
+
 priv fn cv_source(mut rt: js.Runtime, value: js.Value, extended: bool, texture: bool) -> ImageBitmap fails { js.Throw } {
+    // Another frame's object is read in that frame, and refused in this one.
+    let far = far_open(mut rt,value)
+    let found = cv_held_by(mut rt,if far is .Some(visit) { visit.value } else { value },extended,texture)
+    if far is .Some(visit) { far_close(mut rt,visit) }
+    let .Some((out,check)) = found else { fail rt.type_error("The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.") }
+    if check && (out.open_layers || out.bm.w == 0 || out.bm.h == 0) { fail cv_error(mut rt,"InvalidStateError") }
+    out
+}
+
+/// What `value` holds, and whether being empty is an error. `None` for what is no source.
+priv fn cv_held_by(mut rt: js.Runtime, value: js.Value, extended: bool, texture: bool) -> Option<(ImageBitmap, bool)> {
     let r = unwrap(rt,value)
     let id = Handle { ix:r.ix }
     let out = ImageBitmap {}
-    if r.cls == CLS_HTML_CANVAS_ELEMENT { out = cv_element(mut rt,r.as_node(),texture) }
+    if r.cls == CLS_HTML_CANVAS_ELEMENT {
+        out = cv_element(mut rt,r.as_node(),texture)
+        // A removed frame's canvas shows nothing, as in Chrome, and stays as tainted as it was.
+        if rt.host.view.retired { out.bm = raster.Bitmap.new(HTMLCanvasElement_width(rt.host.doc,r.as_node()),HTMLCanvasElement_height(rt.host.doc,r.as_node())) }
+    }
     else if r.cls == CLS_OFFSCREEN_CANVAS { out = cv_offscreen(rt,id) }
     else if r.cls == CLS_IMAGE_BITMAP { out = rt.host.slots.image_bitmap.at[r.ix].clone() }
     else if r.cls == CLS_IMAGE_DATA && extended {
-        let .Some(s) = js.pixel_span(rt,ImageData_data(rt,id)) else { fail cv_error(mut rt,"InvalidStateError") }
+        let .Some(s) = js.pixel_span(rt,ImageData_data(rt,id)) else { return .Some((ImageBitmap {},true)) }
         let w = ImageData_width(rt,id)
         let h = ImageData_height(rt,id)
         let temp = raster.Canvas.new(w,h)
@@ -91,19 +114,18 @@ priv fn cv_source(mut rt: js.Runtime, value: js.Value, extended: bool, texture: 
         } else { images.items.push(paint.probe(move bytes)) }
         out.bm = paint.picture_bitmap(mut rt.host.db,images,0) ?? raster.Bitmap.new(0,0)
     } else if r.cls == CLS_HTML_IMAGE_ELEMENT || r.cls == CLS_SVG_IMAGE_ELEMENT || r.cls == CLS_HTML_VIDEO_ELEMENT {
-        let .Some(use) = rt.host.view.images.lookup(r.ix) else { return ImageBitmap {} }
+        let .Some(use) = rt.host.view.images.lookup(r.ix) else { return .Some((ImageBitmap {},false)) }
         let slot: view ImageSlot = rt.host.images[use.ix]
-        if slot.state is .Loading { return ImageBitmap {} }
-        let .Some(ix) = rt.host.pictures.find(slot.name()) else { fail cv_error(mut rt,"InvalidStateError") }
+        if slot.state is .Loading { return .Some((ImageBitmap {},false)) }
+        let .Some(ix) = rt.host.pictures.find(slot.name()) else { return .Some((ImageBitmap {},true)) }
         let origin = WindowOrWorkerGlobalScope_origin(rt)
         let data = slot.url.starts_with("data:")
         let same = (try std.url.parse(slot.url)).ok() is .Some(u) && u.origin() == origin && origin != "null"
         let allowed = !slot.reader.is_empty() && slot.reader == origin
         out.tainted = !data && !allowed && (slot.opaque || !same)
         out.bm = cv_picture(mut rt.host,ix) ?? raster.Bitmap.new(0,0)
-    } else { fail rt.type_error("The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.") }
-    if out.open_layers || out.bm.w == 0 || out.bm.h == 0 { fail cv_error(mut rt,"InvalidStateError") }
-    out
+    } else { return .None }
+    .Some((out,true))
 }
 
 pub fn CanvasFillStrokeStyles_create_pattern(mut rt: js.Runtime, this: Ref, value: js.Value, repetition: str) -> Handle fails { js.Throw } {

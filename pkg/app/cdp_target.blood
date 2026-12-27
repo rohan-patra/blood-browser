@@ -108,6 +108,7 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
         extra = ",\"inspected\":${q(inspected)}"
     }
     if win.popup { extra = "$extra,\"popup\":[${win.x},${win.y}]" }
+    if win.popup && home_of(f, c, t.to_u32()) is .Some(r) { extra = "$extra,\"home\":$r" }
     let stores: Vec<str> = []
     for s in stores_of(f, c, mine) { stores.push("[${q(s.0)},${s.1}]") }
     control(mut f, t, "{\"op\":\"open\"$extra,\"id\":\"$id\",\"context\":\"${f.contexts[c].id}\",\"url\":${q(url)},\"config\":${std.json.encode<CdpPageConfig>(page)},\"cookies\":${cookies_text(f, c, mine)},\"storage\":[${std.text.join(stores, ",")}],\"downloads\":${f.contexts[c].downloads},\"grants\":${f.contexts[c].grants}}")
@@ -646,7 +647,7 @@ priv fn window_came(mut f: Front, at: u64, win: u32, body: [u8]) needs { std.sys
         f.targets[n].desktop_window = move desk
         f.targets[n].display_owner = f.targets[by].display_owner.clone()
     }
-    // Its process is a popup's: it's told the window it really is in.
-    if moved { sync_window(mut f, n.to_u32()) }
+    // Its process is a popup's: with a profile, it's told the window it really is in.
+    if moved && f.targets[n].profile != "" { sync_window(mut f, n.to_u32()) }
     announce(mut f, n)
 }

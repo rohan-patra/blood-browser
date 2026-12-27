@@ -132,7 +132,11 @@ priv fn navigate_location(mut rt: js.Runtime, s: str, replace: bool) fails { js.
         return
     }
     if is_unloading(rt.host, rt.host.at) { return }
-    if navigate_turn(mut rt, NavAsk { kind, url: url.clone() })? { leave_for(mut rt, url, if instead { .Replace } else { .Auto }) }
+    if navigate_turn(mut rt, NavAsk { kind, url: url.clone() })? {
+        let here = rt.host.at
+        note_sandbox(mut rt.host, here)
+        leave_for(mut rt, url, if instead { .Replace } else { .Auto })
+    }
 }
 
 /// Commit cross-document navigations only through the page loader.

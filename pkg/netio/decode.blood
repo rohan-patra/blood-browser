@@ -13,6 +13,8 @@ pub enum DecodeError { Corrupt, TooLarge }
 pub struct Decoding {
     pub codings: Vec<Coding>
     priv gzip: Vec<std.compress.gzip.Decoder>
+    /// How much of a gzip stream's start has come, up to the 4 bytes that end with its flags.
+    priv head: u64 = 0
     priv zstd: Vec<std.compress.zstd.Decoder> = []
     priv zstd_fed: bool = false
     /// A stream with no length that a script reads, so flushes are looked for: how much is decoded
@@ -20,12 +22,10 @@ pub struct Decoding {
     priv flushes: bool = false
     priv given: u64 = 0
     priv spent: u64 = 0
-    /// The last flush boundary found: where it is in `held`, how much is decoded up to it, and the
-    /// last 32 KB of that, which is all a deflate decoder needs to go on from there.
-    priv mark: u64 = 0
-    priv base: u64 = 0
-    priv window: Vec<u8> = []
-    /// Undecoded bytes waiting for the end.
+    /// Where in the body what `held` decodes to begins: 0, until a flush boundary is found.
+    priv before: u64 = 0
+    /// Undecoded bytes waiting for the end. A deflate or gzip stream drops them at each flush
+    /// boundary, but for the last 32 KB decoded, as a stored block: all it takes to go on from there.
     priv held: Vec<u8>
     priv limit: u64
 }
@@ -70,12 +70,34 @@ pub fn Decoding.feed(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails { Dec
         d.feed_zstd(bytes, mut out)?
         return
     }
+    // Chrome ignores the reserved flag bits of the first header. The decoder refuses them.
+    if !d.gzip.is_empty() && d.head < 4 {
+        let i = 3 - d.head
+        if i < bytes.len() && bytes[i] & 0xe0 != 0 {
+            let own: Vec<u8> = []
+            own.push_bytes(bytes)
+            own[i] &= 0x1f
+            d.feed(own[..], mut out)?
+            return
+        }
+        d.head = std.num.min(d.head + bytes.len(), 4)
+    }
+    // Only the search for flushes wants a gzip stream kept. With none in this much, it ends.
+    if !d.gzip.is_empty() && d.held.len() + bytes.len() > FLUSH_HOLD { d.flushes = false; d.held = [] }
     if d.gzip.is_empty() || d.flushes {
-        if d.held.len() + bytes.len() > d.limit { fail DecodeError.TooLarge }
+        // 32773 is the stored block `try_flush` may have put at the head.
+        if d.gzip.is_empty() && d.held.len() + bytes.len() > d.limit + 32773 { fail DecodeError.TooLarge }
         d.held.push_bytes(bytes)
     }
+    // Where the last flush marker that these bytes complete ends, or 0. It may start before them.
+    // A flush is an empty block, whose header and padding bits leave the byte before it under 32:
+    // other places with those four bytes are not worth a replay.
+    let cut = d.held.len()
+    let old = cut - std.num.min(bytes.len(), cut)
+    while cut > old && !(cut > 4 && d.held[cut - 5] < 32 && d.held[..cut].ends_with(b"\x00\x00\xff\xff")) { cut -= 1 }
+    if cut == old { cut = 0 }
     if d.gzip.is_empty() {
-        if d.flushes { d.try_flush(mut out)? }
+        if d.flushes { d.try_flush(cut, mut out)? }
         return
     }
     // A server may append junk to a finished gzip stream. Browsers ignore it.
@@ -91,8 +113,8 @@ pub fn Decoding.feed(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails { Dec
     }
     d.catch_up(at, mut out)
     // The decoder keeps about 500 bytes of input back until more follows, and a flushed piece may be
-    // shorter: it is read apart, after the plain ten-byte header.
-    if d.flushes && bytes.ends_with(b"\x00\x00\xff\xff") && d.held[..].starts_with(b"\x1f\x8b\x08\x00") { d.try_flush(mut out)? }
+    // shorter: it is read apart.
+    if cut > 0 { d.try_flush(cut, mut out)? }
 }
 
 /// Take back what has been given out already from what the gzip decoder added to `out` after `at`.
@@ -126,57 +148,87 @@ priv fn Decoding.feed_zstd(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails
 
 /// What probing for flushes may cost, over 256 times what has arrived.
 const FLUSH_BUDGET: u64 = 67_108_864
+/// How much of a gzip stream is kept while no flush boundary turns up.
+const FLUSH_HOLD: u64 = 4_194_304
 
-/// A stream that was flushed stands on a byte boundary, and ending it there
-/// decodes all that was sent. Two different endings must agree, or the cut was in the middle of
-/// something. Deflate can go on from such a boundary, so what is before it is decoded once.
-priv fn Decoding.try_flush(mut d: Decoding, mut out: Vec<u8>) fails { DecodeError } {
+/// How long the header of the gzip stream that `s` starts is, with the fields its flags name.
+priv fn gzip_header(s: [u8]) -> u64 {
+    // Too short to hold any data.
+    if s.len() < 12 { return 12 }
+    let at = if s[3] & 4 != 0 { 12 + s[10].to_u64() + 256 * s[11].to_u64() } else { 10 }
+    for flag in [8u8, 16] {
+        if s[3] & flag != 0 {
+            while at < s.len() && s[at] != 0 { at += 1 }
+            at += 1
+        }
+    }
+    if s[3] & 2 != 0 { at + 2 } else { at }
+}
+
+/// Gives out all that has arrived of a kept stream. A deflate or gzip one can be read as far as it goes,
+/// cut anywhere. Where it was flushed it stands on a byte boundary and can go on from there, so what is
+/// before is decoded once. `marker` is where the last flush marker ends, or 0: two different endings must
+/// agree there, or the marker was in the middle of something. Brotli has only those endings to go by.
+priv fn Decoding.try_flush(mut d: Decoding, marker: u64, mut out: Vec<u8>) fails { DecodeError } {
     if d.spent > FLUSH_BUDGET + 256 * d.held.len() { return }
-    let tail = d.held.len() - d.mark
-    d.spent += tail + std.num.max(d.given - d.base, 4 * tail)
-    let coding: Coding = if d.codings[0] == .Brotli { .Brotli } else { .Deflate }
-    // An empty last block; for the second ending, a block before it: for deflate, one holding a byte.
-    // zlib's wrapper is left out, since its checksum has not arrived.
-    let (skip, one, two): (u64, [u8], [u8]) = if coding == .Brotli { (0, b"\x03", b"\x06\x03") } else {
+    d.spent += d.held.len() + std.num.max(d.given - d.before, 4 * d.held.len())
+    let brotli = d.codings[0] == .Brotli
+    let skip = 0u64
+    if !brotli {
+        // zlib's wrapper is left out, since its checksum has not arrived.
         let zlib = d.held.len() >= 2 && d.held[0] & 0x0f == 8 && (d.held[0].to_u64() * 256 + d.held[1].to_u64()) % 31 == 0
-        (if d.codings[0] == .Gzip { 10 } else if zlib { 2 } else { 0 }, b"\x03\x00", b"\x00\x01\x00\xfe\xff\x00\x03\x00")
+        // A bare stored block with set padding bits passes for that wrapper, and its length and the length's complement
+        // follow. Then nothing is guessed: `finish` tries both readings.
+        if zlib && (d.held.len() < 5 || (d.held[1] ^ d.held[3]) == 255 && (d.held[2] ^ d.held[4]) == 255) { return }
+        skip = if d.held[..].starts_with(b"\x1f\x8b") { gzip_header(d.held[..]) } else if zlib { 2 } else { 0 }
+        if skip >= d.held.len() { return }
+        let text: Vec<u8> = []
+        let o = std.compress.deflate.Options { max_out: d.limit - d.before + 1 }
+        let .Ok(status) = try std.compress.deflate.inflate_prefix_into(d.held[skip..d.held.len()], o, 32768, mut text) else { return }
+        if text.len() > d.limit - d.before { fail DecodeError.TooLarge }
+        d.give(text[..], mut out)
+        // Past a final block there is nothing to go on from. A later gzip member comes from the decoder.
+        if status is .Complete { return }
     }
+    // An empty last block; for the second ending, a block before it: for deflate, one holding a byte.
+    let (end, one, two): (u64, [u8], [u8]) = if brotli { (d.held.len(), b"\x03", b"\x06\x03") } else { (marker, b"\x03\x00", b"\x00\x01\x00\xfe\xff\x00\x03\x00") }
+    if end <= skip { return }
+    let coding: Coding = if brotli { .Brotli } else { .Deflate }
     let a: Vec<u8> = []
-    if coding == .Deflate {
-        // The window again, as a stored block.
-        let n = d.window.len().to_u16()
-        a.push(0)
-        a.push_u16_le(n)
-        a.push_u16_le(n ^ 0xffff)
-        a.push_bytes(d.window[..])
-    }
-    a.push_bytes(d.held[std.num.max(d.mark, skip)..d.held.len()])
-    let end = a.len()
+    a.push_bytes(d.held[skip..end])
     a.push_bytes(one)
-    let limit = d.limit - d.base + d.window.len()
+    let limit = d.limit - d.before
     let first = match try decode_whole(coding, a, limit) {
         .Ok(v) => v
         .Err(e) => { if e == .TooLarge { fail e }; return }
     }
-    let total = d.base + first.len() - d.window.len()
-    let flushed = coding == .Deflate && d.held[..].ends_with(b"\x00\x00\xff\xff")
-    if total <= d.given && !flushed { return }
-    a.truncate(end)
+    // Brotli has nothing to go on from, so with nothing new the second reading is wasted.
+    if brotli && first.len() <= d.given { return }
+    a.truncate(end - skip)
     a.push_bytes(two)
     let .Ok(second) = try decode_whole(coding, a, limit + 1) else { return }
     if !second[..].starts_with(first[..]) || second.len() > first.len() + 1 { return }
-    if total > d.given {
-        out.push_bytes(first[d.window.len() + d.given - d.base..first.len()])
-        d.given = total
-    }
-    // No byte more means a final block or a gzip member ended earlier: no place to go on from.
-    if flushed && second.len() > first.len() {
-        d.mark = d.held.len()
-        d.base = total
-        d.window.clear()
-        d.window.push_bytes(first[first.len() - std.num.min(first.len(), 32768)..first.len()])
+    if brotli { d.give(first[..], mut out); return }
+    // No byte more means a final block ended earlier: no place to go on from.
+    if second.len() > first.len() {
+        let n = std.num.min(first.len(), 32768)
+        d.before += first.len() - n
+        let held: Vec<u8> = [0]
+        held.push_u16_le(n.to_u16())
+        held.push_u16_le(n.to_u16() ^ 0xffff)
+        held.push_bytes(first[first.len() - n..first.len()])
+        held.push_bytes(d.held[end..d.held.len()])
+        d.held = move held
         d.spent = 0
     }
+}
+
+/// Appends what of `text`, which begins at `before` in the body, has not been given out.
+priv fn Decoding.give(mut d: Decoding, text: [u8], mut out: Vec<u8>) {
+    let total = d.before + text.len()
+    if total <= d.given { return }
+    out.push_bytes(text[d.given - d.before..text.len()])
+    d.given = total
 }
 
 /// The body is complete (or `cut`, when what can be decoded is wanted anyway).
@@ -208,11 +260,11 @@ pub fn Decoding.finish(mut d: Decoding, mut out: Vec<u8>) fails { DecodeError } 
     let i = d.codings.len()
     while i > 0 {
         i -= 1
-        cur = decode_whole(d.codings[i], cur, d.limit)?
+        cur = decode_whole(d.codings[i], cur, d.limit - d.before)?
     }
     if d.given > 0 {
-        if cur.len() < d.given { fail DecodeError.Corrupt }
-        out.push_bytes(cur[d.given..cur.len()])
+        if cur.len() < d.given - d.before { fail DecodeError.Corrupt }
+        out.push_bytes(cur[d.given - d.before..cur.len()])
         return
     }
     if out.is_empty() { out = move cur } else { out.push_bytes(cur) }

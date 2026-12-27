@@ -345,6 +345,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageC
         page.host.tools.window_x = .Some(x)
         page.host.tools.window_y = .Some(y)
         page.host.tools.popup_at = .Some(base.Rect { x: x.to_f32(), y: y.to_f32(), w: outer.w, h: outer.h })
+        take_home(mut page, open)
     }
     page.host.adopt_screen()
     set_locale(mut page, config.language)
@@ -495,6 +496,8 @@ priv fn other_requests(mut tabs: Vec<Cdp>) {
     for i in 1..tabs.len() {
         if tabs[i].nav is .Some(n) { theirs.push(n.req) }
         for raw in tabs[i].net.reqs.keys_view() { theirs.push(raw) }
+        // A frame's document isn't among those until this window has heard that its request started.
+        for f in tabs[i].frames { if f.pending_request != 0 { theirs.push(f.pending_request) } }
     }
     tabs[0].theirs = move theirs
 }
