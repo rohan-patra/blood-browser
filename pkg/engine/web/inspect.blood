@@ -642,7 +642,7 @@ pub fn Tools.tell_front(t: Tools, win: u32, text: str) {
     if t.out is .Some(s) { let _ = s.tx.send(std.bytes.Bytes.into_vec(move b)) }
 }
 
-priv fn tell_all(t: Tools, window: u32, method: str, params: str) {
+fn tell_all(t: Tools, window: u32, method: str, params: str) {
     for s in t.sessions {
         if !s.page || s.window != window { continue }
         let sid = if s.sid == "" { "" } else { ",\"sessionId\":\"${s.sid}\"" }
@@ -650,7 +650,7 @@ priv fn tell_all(t: Tools, window: u32, method: str, params: str) {
     }
 }
 
-priv fn quoted(s: str) -> str {
+fn quoted(s: str) -> str {
     let b = std.bytes.Bytes.new()
     std.json.push_str(mut b, s)
     b.to_str() ?? "\"\""

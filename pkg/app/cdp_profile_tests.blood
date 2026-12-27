@@ -561,6 +561,25 @@ test "what a window wrote as it closed reaches the context" {
     }
 }
 
+test "a client hears of each window a page opens, listed as Chrome lists it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let said = net.with_io(net.Config {}, { move io =>
+            let (c, p) = window_of_test(move io, CdpPageConfig {})
+            let heard = std.sync.Channel.unbounded<Vec<u8>>()
+            p.host.tools.connect(heard.sink(), .None)
+            p.host.tools.sessions.push(web.ToolSession { window: 0, ix: 1, sid: "s", page: true })
+            let _ = value_of(mut p, "open('about:blank#a', '', 'noopener,width=400,height=300.5'); document.body.innerHTML = '<a target=_blank href=about:blank#b>b</a>'; document.querySelector('a').click(); 0")
+            let out: Vec<str> = []
+            while heard.try_recv() is .Ok(b) { out.push(std.text.from_utf8_lossy(b[9..])) }
+            heard.release()
+            p.close()
+            std.text.join(out, "\n")
+        })
+        assert said.contains("about:blank#a\",\"windowName\":\"_blank\",\"windowFeatures\":[\"width=400\",\"height=300\",\"resizable\",\"noopener\"],\"userGesture\":false},\"sessionId\":\"s\"")
+        assert said.contains("about:blank#b\",\"windowName\":\"_blank\",\"windowFeatures\":[\"menubar\",\"toolbar\",\"status\",\"scrollbars\",\"resizable\",\"noopener\"]")
+    }
+}
+
 test "a closing popup says its last words under its own profile" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?

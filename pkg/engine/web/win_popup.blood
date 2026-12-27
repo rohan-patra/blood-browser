@@ -187,7 +187,7 @@ priv fn find_window(h: Host, name: str) -> u32 {
     NO_SLOT
 }
 
-priv struct Features { popup: Option<bool> = .None, any: bool = false, bars: bool = false, menu: bool = false, fixed: bool = false, scroll: bool = false, status: bool = false, apart: bool = false, quiet: bool = false, x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0 }
+priv struct Features { popup: Option<bool> = .None, any: bool = false, bars: bool = false, menu: bool = false, fixed: bool = false, scroll: bool = false, status: bool = false, apart: bool = false, quiet: bool = false, x: Option<f32> = .None, y: Option<f32> = .None, w: Option<f32> = .None, h: Option<f32> = .None }
 
 priv fn feature_gap(c: u8) -> bool { c is ' ' | '\t' | '\n' | '\r' | 12 | '=' | ',' }
 
@@ -235,14 +235,27 @@ priv fn read_features(text: str, chrome: bool) -> Features {
             "status" => if feature_on(value) { f.status = true }
             "noopener" => if feature_on(value) { f.apart = true }
             "noreferrer" => if feature_on(value) { f.apart = true; f.quiet = true }
-            "left" | "screenx" => f.x = feature_number(value, chrome)
-            "top" | "screeny" => f.y = feature_number(value, chrome)
-            "width" | "innerwidth" => f.w = feature_number(value, chrome)
-            "height" | "innerheight" => f.h = feature_number(value, chrome)
+            "left" | "screenx" => f.x = .Some(feature_number(value, chrome))
+            "top" | "screeny" => f.y = .Some(feature_number(value, chrome))
+            "width" | "innerwidth" => f.w = .Some(feature_number(value, chrome))
+            "height" | "innerheight" => f.h = .Some(feature_number(value, chrome))
             _ => {}
         }
     }
     f
+}
+
+/// Asking for anything but all of a normal window's bars makes a popup.
+priv fn asks_popup(f: Features) -> bool { f.popup ?? (f.any && !(f.bars && f.menu && !f.fixed && f.scroll && f.status)) }
+
+/// Chrome's `Page.windowOpen`: to whoever watches this window, before anything shows the new one.
+priv fn say_window(h: Host, url: str, name: str, f: Features) {
+    let list: Vec<str> = []
+    for (key, given) in [("left", f.x), ("top", f.y), ("width", f.w), ("height", f.h)] { if given is .Some(n) { list.push("\"$key=${n.to_i32()}\"") } }
+    if !asks_popup(f) { list.push("\"menubar\",\"toolbar\",\"status\",\"scrollbars\"") }
+    if !f.fixed { list.push("\"resizable\"") }
+    if f.apart { list.push("\"noopener\"") }
+    tell_all(h.tools, h.window_of(h.at), "Page.windowOpen", "{\"url\":${quoted(url)},\"windowName\":${quoted(if name == "" { "_blank" } else { name })},\"windowFeatures\":[${std.text.join(list, ",")}],\"userGesture\":${user_active(h)}}")
 }
 
 /// Open a page nobody here can reach. Automation gives it a process of its own.
@@ -278,14 +291,15 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     }
     if rt.host.view.no_popups || rt.host.view.leaving || !rt.host.o.scripts { rt.host.note("window.open blocked: $to"); return js.NULL }
     let name = if blank { "" } else { base.own(target) }
-    // Asking for anything but all of a normal window's bars makes a popup.
-    let popup = f.popup ?? (f.any && !(f.bars && f.menu && !f.fixed && f.scroll && f.status))
-    let at: Option<base.Rect> = if popup && desktop_chrome(rt.host) { .Some(popup_rect(rt.host, f.x, f.y, f.w, f.h)) } else { .None }
+    let popup = asks_popup(f)
+    let (wide, high) = (f.w ?? 0.0, f.h ?? 0.0)
+    let at: Option<base.Rect> = if popup && desktop_chrome(rt.host) { .Some(popup_rect(rt.host, f.x ?? 0.0, f.y ?? 0.0, wide, high)) } else { .None }
+    say_window(rt.host, if to.is_empty() { "about:blank" } else { to }, name, f)
     // One with no opener goes to the same place; Chrome shows its bars.
     if f.apart { open_apart(mut rt.host, if to.is_empty() { "about:blank" } else { to }, f.quiet, name, false, at); return js.NULL }
     if rt.host.windows_full() { rt.host.note("window.open blocked: too many windows"); return js.NULL }
     let page = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
-    let size = base.Size { w: if popup && f.w > 0.0 { std.f32.clamp(f.w, 100.0, 16384.0) } else { page.w }, h: if popup && f.h > 0.0 { std.f32.clamp(f.h, 100.0, 16384.0) } else { page.h } }
+    let size = base.Size { w: if popup && wide > 0.0 { std.f32.clamp(wide, 100.0, 16384.0) } else { page.w }, h: if popup && high > 0.0 { std.f32.clamp(high, 100.0, 16384.0) } else { page.h } }
     if at is .Some(r) { size = popup_view(r) }
     let context = open_top(mut rt.host, true, name, size)
     if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].popup = popup; rt.host.tops[i].at = at }
@@ -314,6 +328,7 @@ priv fn follow_elsewhere(mut rt: js.Runtime, n: base.NodeId, url: str) -> bool {
     }
     if rt.host.view.no_popups { rt.host.note("popup blocked: $url"); return true }
     let name = if blank { "" } else { target }
+    say_window(rt.host, url, name, Features { apart })
     if apart { open_apart(mut rt.host, url, quiet, name); return true }
     if rt.host.windows_full() || !rt.host.o.scripts { return true }
     let size = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
