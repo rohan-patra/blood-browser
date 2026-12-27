@@ -1,66 +1,92 @@
-# [![Blood Browser by Context.dev](docs/assets/banner.png)](https://link.context.dev/blood)
+# Blood Browser, with Chrome's fingerprint
 
-<p align="center">
-  <b>A whole browser in one 26 MB file.</b><br>
-  Built for scraping and automation. Written from scratch in <a href="https://blood-lang.org">Blood</a>. No Chromium inside.
-</p>
+**A small, fast headless browser for real web scraping. It connects like Chrome, and uses a fraction of Chrome's memory.**
 
-<p align="center">
-  <a href="LICENSE"><img alt="MIT License" src="https://shieldcn.dev/badge/license-MIT.svg?size=xs&amp;variant=secondary"></a>
-  <a href="#quickstart"><img alt="Linux and macOS" src="https://shieldcn.dev/badge/platform-Linux_%26_macOS.svg?size=xs&amp;variant=secondary"></a>
-  <a href="https://blood-lang.org"><img alt="Written in Blood" src="https://shieldcn.dev/badge/written_in-Blood.svg?size=xs&amp;variant=secondary"></a>
-</p>
+This is a fork of [Blood Browser](https://github.com/context-dot-dev/blood-browser) by [Context.dev](https://link.context.dev/blood), a browser written from scratch in [Blood](https://blood-lang.org), with no Chromium inside. The original is fast and light, but servers can tell at once that it isn't Chrome. This version adds Chrome profiles: with one, the TLS handshake, HTTP/2, request headers and what page scripts see are those of a real Chrome release. It stays about as fast and as light as the original.
 
-<p align="center">
-  <a href="https://link.context.dev/linkedingh"><picture><source media="(max-width: 500px)" srcset="https://shieldcn.dev/badge/Follow_us_on_LinkedIn-0A66C2.svg?size=xs&amp;fontSize=9.25&amp;font=roboto&amp;padX=3&amp;iconSize=9&amp;gap=2&amp;logoColor=fff&amp;logo=ri:FaLinkedin"><img alt="Follow us on LinkedIn" src="https://shieldcn.dev/badge/Follow_us_on_LinkedIn-0A66C2.svg?size=xs&amp;logoColor=fff&amp;logo=ri:FaLinkedin"></picture></a>
-  <a href="https://link.context.dev/xgh"><picture><source media="(max-width: 500px)" srcset="https://shieldcn.dev/badge/Follow_us_on_X-000000.svg?size=xs&amp;fontSize=9.25&amp;font=roboto&amp;padX=3&amp;iconSize=9&amp;gap=2&amp;logoColor=fff&amp;logo=x"><img alt="Follow us on X" src="https://shieldcn.dev/badge/Follow_us_on_X-000000.svg?size=xs&amp;logoColor=fff&amp;logo=x"></picture></a>
-  <a href="https://link.context.dev/contextgh"><picture><source media="(max-width: 500px)" srcset="https://shieldcn.dev/badge/Visit_Context.dev-2563EB.svg?size=xs&amp;fontSize=9.25&amp;font=roboto&amp;padX=3&amp;iconSize=9&amp;gap=2&amp;logoColor=fff&amp;logo=data:image/svg%2Bxml;base64%2CPHN2ZyB2aWV3Qm94PSIwIDAgNzcyLjMyIDUzMS4yIj48cGF0aCBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0yODcuNTYsMEg3NDUuMjZBMjcuMDYsMjcuMDYsMCwwLDEsNzcyLjMyLDI3LjA2VjQ4NC43N0EyNy4wNiwyNy4wNiwwLDAsMSw3NDUuMjYsNTExLjgzSDI4NC41MUEyNC4wMSwyNC4wMSwwLDAsMSwyNjAuNSw0ODcuODJWMjcuMDZBMjcuMDYsMjcuMDYsMCwwLDEsMjg3LjU2LDBaTTI2MC41LDM1OC4yOGExNTMuNTUsMTUzLjU1LDAsMSwwLDMwNy4xLDBhMTUzLjU1LDE1My41NSwwLDEsMCwtMzA3LjEsMFoiLz48Y2lyY2xlIGN4PSIxNTMuNTUiIGN5PSIzNzcuNjQiIHI9IjE1My41NSIvPjwvc3ZnPg%3D%3D"><img alt="Visit Context.dev" src="https://shieldcn.dev/badge/Visit_Context.dev-2563EB.svg?size=xs&amp;logoColor=fff&amp;logo=data:image/svg%2Bxml;base64%2CPHN2ZyB2aWV3Qm94PSIwIDAgNzcyLjMyIDUzMS4yIj48cGF0aCBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0yODcuNTYsMEg3NDUuMjZBMjcuMDYsMjcuMDYsMCwwLDEsNzcyLjMyLDI3LjA2VjQ4NC43N0EyNy4wNiwyNy4wNiwwLDAsMSw3NDUuMjYsNTExLjgzSDI4NC41MUEyNC4wMSwyNC4wMSwwLDAsMSwyNjAuNSw0ODcuODJWMjcuMDZBMjcuMDYsMjcuMDYsMCwwLDEsMjg3LjU2LDBaTTI2MC41LDM1OC4yOGExNTMuNTUsMTUzLjU1LDAsMSwwLDMwNy4xLDBhMTUzLjU1LDE1My41NSwwLDEsMCwtMzA3LjEsMFoiLz48Y2lyY2xlIGN4PSIxNTMuNTUiIGN5PSIzNzcuNjQiIHI9IjE1My41NSIvPjwvc3ZnPg%3D%3D"></picture></a>
-</p>
-
-<p align="center">
-  <a href="#quickstart">Quickstart</a> ·
-  <a href="#what-its-for">What it's for</a> ·
-  <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#commands">Commands</a> ·
-  <a href="#use-it-with-your-tools">Playwright &amp; friends</a> ·
-  <a href="#docs">Docs</a>
-</p>
+[Quickstart](#quickstart) · [Chrome profiles](#chrome-profiles) · [Performance](#performance) · [Commands](#commands) · [Playwright and others](#use-it-with-your-tools) · [Limits](#good-to-know) · [Docs](#docs)
 
 ## Quickstart
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh
-```
-
-Open a new terminal. Grab a page's HTML, after its JavaScript has run:
+Build it from source. The original's installer, npm package and Docker image don't have the profiles. On Ubuntu 24.04, with 20 GB of memory and swap together:
 
 ```sh
-blood-browser html example.com
+sudo apt-get install clang-18 lld-18 curl git ca-certificates fonts-liberation
+git clone --recurse-submodules https://github.com/rohan-patra/blood-browser && cd blood-browser
+./install.sh doctor
+./install.sh build
 ```
 
-Take a screenshot:
+On another system, `doctor` names the packages it needs. The program goes to `~/.local/bin` (`--prefix` changes that); if the build prints an `export PATH` line, run it. To update later, run `./install.sh build update`.
+
+Then scrape a page as Chrome, after its JavaScript has run:
 
 ```sh
-blood-browser screenshot example.com -o page.png
+blood-browser html https://example.com --profile chrome
 ```
 
-That's it. No Chrome to download, no drivers, nothing else to install. The same line works on Linux (x64 and Arm64, glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8, Amazon Linux 2023) and on Macs with Apple silicon.
-
-With Node, there's nothing to install at all:
+Or make Chrome the default for every command and server:
 
 ```sh
-npx -y @context-dot-dev/blood-browser html example.com
+export BLOOD_PROFILE=chrome
+blood-browser markdown https://example.com
+blood-browser serve --cdp        # for Playwright and Puppeteer
 ```
 
-## What it's for
+Profiles are off until you choose one.
 
-- **Scraping.** Runs the page's JavaScript and hands you the finished HTML, text, links or JSON.
-- **Browser automation.** Click, type, log in, check out. Keep your Playwright, Puppeteer or Selenium scripts.
-- **Crawling at scale.** A 933-page crawl in 29 MB of memory. Headless Chromium took a whole gigabyte.
-- **Screenshots and PDFs.** From launch to picture in 20 milliseconds on a small page.
-- **AI agents.** An MCP server is built in, so Claude Code, Codex and Cursor can browse with it.
+## Chrome profiles
 
-## Benchmarks
+`chrome` is the newest release we have; `blood-browser profiles` lists the others, such as `chrome_133`. Sessions, browser contexts and API requests can each choose their own.
+
+| Layer | What matches Chrome |
+| --- | --- |
+| TLS | Cipher suites, extensions and their order, GREASE, post-quantum key share, ALPS, certificate compression (JA3 and JA4) |
+| HTTP/2 | Settings, window sizes, priorities, pseudo-header order |
+| Headers | Values and order for each kind of request, client hints with `Accept-CH` and `Critical-CH` |
+| Page scripts | `navigator`, `userAgentData`, `window.chrome`, plugins, `console`, screen and window sizes, error messages, mouse and keyboard events, frames and popups |
+| Automation | `navigator.webdriver` is false, and a connected client leaves no trace in `console` or in error stacks. Names that Playwright or Puppeteer add to the page themselves stay visible |
+
+TLS and HTTP/2 data is generated at build time from [bogdanfinn/tls-client](https://github.com/bogdanfinn/tls-client). `tools/profiles/update.sh` brings in new Chrome releases, and `tools/upstream/sync.sh` brings in changes from the original browser.
+
+[Every way to choose a profile, and exactly what it covers](docs/PROFILES.md)
+
+### Settings that should fit together
+
+A profile can't fix settings that contradict each other:
+
+- **Window size:** Playwright sets its own page size of 1280x720. Pass `viewport: null` to keep the profile's, or choose a common one.
+- **Time zone:** with a profile, the `TZ` environment variable sets it. Choose the one where your proxy is.
+- **Behaviour:** mouse movement and pace are up to your script.
+
+### Proxies and logins
+
+```sh
+blood-browser html https://example.com --profile chrome --proxy socks5h://user:pass@proxy.example:1080
+```
+
+With `socks5h`, the proxy looks up host names, so your own DNS server doesn't see them. HTTP proxies work too. There is no built-in rotation: start each session or context with the proxy it should use.
+
+Each profile keeps its own cookies, so switching profiles doesn't link the two visits. `--cookie-file` loads cookies you already have. For a login that should last, choose a fixed version such as `--profile chrome_133`: `chrome` moves to a newer release when you update, and starts without the old one's cookies.
+
+## Performance
+
+This version against the original, the same pages on the same machine:
+
+| | Original | This version | With `--profile chrome` |
+| --- | ---: | ---: | ---: |
+| Small page | 13 ms | 13 ms | 13 ms |
+| 10,000 paragraphs | 176 ms | 161 ms | 185 ms |
+| Script-heavy page | 342 ms | 345 ms | 348 ms |
+| Math-heavy page | 1,685 ms | 1,746 ms | 2,142 ms |
+| Memory, one open page | 12 MB | 9 MB | 11 MB |
+| Memory, ten open pages | 39 MB | 39 MB | 33 MB |
+
+<sub>From launch to answer with `eval`, median of 31 runs on local pages. Memory is what the processes don't share with others, median of 5 runs. Intel Xeon E5-2690 v4, 27 December 2026. With a profile, `Math.sin` and similar functions give exactly Chrome's digits, which makes them slower; only pages that call them very often notice. Without one, this version runs 2 to 9% more processor instructions than the original.</sub>
+
+### The original's benchmarks
+
+Measured by the original project against headless Chromium, without a profile:
 
 | | Blood Browser | Headless Chromium | |
 | --- | ---: | ---: | --- |
@@ -73,6 +99,14 @@ npx -y @context-dot-dev/blood-browser html example.com
 | Size on disk | 26 MB | 273 MB | **10x less** |
 
 <sub>Headless Chromium is `chrome-headless-shell` 151. The crawl and the Puppeteer script are public scripts, used unchanged. The gap is biggest on light pages. On heavy sites it shrinks, and Chrome wins some. <a href="docs/BENCHMARKS.md">Every number, and how to run them yourself</a>.</sub>
+
+## What it's for
+
+- **Scraping.** Runs the page's JavaScript and hands you the finished HTML, text, links or JSON.
+- **Browser automation.** Click, type, log in, check out. Keep your Playwright, Puppeteer or Selenium scripts.
+- **Crawling at scale.** A 933-page crawl in 29 MB of memory. Headless Chromium took a whole gigabyte.
+- **Screenshots and PDFs.** From launch to picture in 20 milliseconds on a small page.
+- **AI agents.** An MCP server is built in, so Codex, Cursor and other MCP clients can browse with it.
 
 ## Commands
 
@@ -89,10 +123,6 @@ npx -y @context-dot-dev/blood-browser html example.com
 
 `blood-browser --help` lists everything.
 
-## Look like Chrome
-
-`--profile chrome` (or an exact release such as `chrome_133`) makes the TLS handshake, HTTP/2, request headers and `navigator` those of Chrome. `BLOOD_PROFILE` sets it for every command, and `blood-browser profiles` lists the names. It's off by default, and page script can still tell the difference. [What it covers, and every way to choose it](docs/PROFILES.md)
-
 ## Use it with your tools
 
 | Works with | Run |
@@ -100,7 +130,8 @@ npx -y @context-dot-dev/blood-browser html example.com
 | **Playwright** | `blood-browser serve --cdp` |
 | **Puppeteer** | `blood-browser serve --cdp` |
 | **Selenium** | `blood-browser serve --webdriver` |
-| **MCP** (Claude Code, Codex, Cursor) | `blood-browser mcp` |
+| **Stagehand** 3.7.5 | `blood-browser serve --cdp` |
+| **MCP** (Codex, Cursor and others) | `blood-browser mcp` |
 | **Command line** | `blood-browser html example.com` |
 | **HTTP**, from any language | `blood-browser serve` |
 
@@ -124,14 +155,11 @@ const browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9222' })
 browser = webdriver.Remote('http://127.0.0.1:9222', options=webdriver.ChromeOptions())
 ```
 
-**MCP**, for Claude Code and Codex (they start it themselves)
+**MCP**, for Codex (it starts the browser itself; other clients run the same `blood-browser mcp`)
 
 ```sh
-claude mcp add blood-browser -- "$(command -v blood-browser)" mcp
 codex mcp add blood-browser -- "$(command -v blood-browser)" mcp
 ```
-
-In one click: [Cursor](https://cursor.com/en/install-mcp?name=blood-browser&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjb250ZXh0LWRvdC1kZXYvYmxvb2QtYnJvd3NlciIsIm1jcCJdfQ%3D%3D) or [VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=blood-browser&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40context-dot-dev/blood-browser%22%2C%22mcp%22%5D%7D). In Claude Code: `/plugin install blood-browser --marketplace context-dot-dev/blood-browser`. These run it through npx, so there's nothing to install first.
 
 **HTTP**
 
@@ -188,51 +216,28 @@ browser.quit()
 
 </details>
 
-## Docker
-
-```sh
-docker run --rm ghcr.io/context-dot-dev/blood-browser html example.com
-docker run --rm -p 127.0.0.1:9222:9222 -e BLOOD_BROWSER_TOKEN=secret ghcr.io/context-dot-dev/blood-browser
-```
-
-Connect to `ws://127.0.0.1:9222/?token=secret`. Pick your own token, and never open that port to the internet.
-
 ## Good to know
 
 It's early, and it's moving fast. Not there yet:
 
 - **Audio and video** don't play. Web Audio graphs run under a Chrome profile, silently.
-- **Sites that block bots** will block this one too. It gives its own name unless you choose a [profile](docs/PROFILES.md), and it doesn't hide that it's automated.
+- **Some sites will still block it.** A profile makes the connection and page consistent with Chrome. It doesn't solve CAPTCHAs or challenges, and in our tests Cloudflare's full challenge pages did not let it through. Your IP address and how fast you ask matter too.
+- **It isn't Chrome.** A site that looks closely can tell. WebRTC, WebGPU, Media Source, AudioWorklet and WebCodecs are missing, canvas pictures and text widths differ from any real Chrome's, and graphics report a software renderer. The newest profile can also be some releases behind the current Chrome.
+- **Scrape responsibly.** Follow the law and the site's terms, and keep your request rate reasonable.
 - **Very heavy web apps** can be slow.
-- **Windows** has no version yet. Use WSL or Docker. Intel Macs too.
+- **Windows** has an [experimental command line](docs/WINDOWS.md), without servers, MCP or the agent, and we haven't tested profiles on it. Use WSL for everything. Intel Macs have no version.
 - **It hasn't had a security audit.** Don't open pages you don't trust on a machine with secrets.
 
 [What works and what doesn't](docs/SUPPORT.md) · [How close it gets to Chrome](docs/CONFORMANCE.md)
 
 ## Docs
 
-[Commands](apps/web/content/docs/cli.mdx) · [HTTP](apps/web/content/docs/http-api.mdx) · [Playwright](apps/web/content/docs/playwright.mdx) · [Puppeteer](apps/web/content/docs/puppeteer.mdx) · [Selenium](apps/web/content/docs/selenium.mdx) · [MCP](apps/web/content/docs/mcp.mdx) · [AI agent](apps/web/content/docs/agent.mdx) · [Scraping guide](apps/web/content/docs/guides/scraping.mdx) · [Servers](apps/web/content/docs/server.mdx) · [Troubleshooting](apps/web/content/docs/about/troubleshooting.mdx)
-
-## Build from source
-
-<details>
-<summary>Four lines and a coffee.</summary>
-
-On Ubuntu 24.04, with 20 GB of memory and swap together:
-
-```sh
-sudo apt-get install clang-18 lld-18 curl git ca-certificates fonts-liberation
-gh repo clone context-dot-dev/blood-browser && cd blood-browser
-./install.sh doctor
-./install.sh build
-```
-
-On another system, `doctor` names the packages it needs. [How the code is laid out](docs/ARCHITECTURE.md)
-
-</details>
+[Commands](apps/web/content/docs/cli.mdx) · [HTTP](apps/web/content/docs/http-api.mdx) · [Playwright](apps/web/content/docs/playwright.mdx) · [Puppeteer](apps/web/content/docs/puppeteer.mdx) · [Selenium](apps/web/content/docs/selenium.mdx) · [MCP](apps/web/content/docs/mcp.mdx) · [AI agent](apps/web/content/docs/agent.mdx) · [Scraping guide](apps/web/content/docs/guides/scraping.mdx) · [Servers](apps/web/content/docs/server.mdx) · [Troubleshooting](apps/web/content/docs/about/troubleshooting.mdx) · [Code layout](docs/ARCHITECTURE.md) · [Updating from the original](docs/UPSTREAM.md)
 
 ## License
 
-[MIT](LICENSE). Fork it, change it, make it better. Fonts and other third-party files keep [their own terms](THIRD-PARTY.md).
+This fork is under the [MIT + No Claude license](LICENSE) ([MITNC-1.0](https://github.com/the-shop/mitnc/blob/8dea197056e82416279401cd7223d6ff8ad0f198/versions/MITNC-1.0/LICENSE)). Use it, change it and sell it as you would with MIT, unless you are Anthropic, PBC, one of its affiliates, or acting for them. Despite the name, it doesn't stop anyone else from using Claude, or any other tool, with this code.
 
-**Why it exists:** we're [Context.dev](https://link.context.dev/blood), and we wanted to see if our web crawler could run faster on far fewer resources. So we built it a browser.
+That makes it source-available, not open source as the OSI defines it. The code from the original Blood Browser is copyright Context.dev and contributors, whose [MIT notice](LICENSE-MIT) stays with it, and it remains available under MIT from [the original](https://github.com/context-dot-dev/blood-browser). Fonts and other third-party files keep [their own terms](THIRD-PARTY.md).
+
+Blood Browser is made by [Context.dev](https://link.context.dev/blood). This fork isn't affiliated with them, with Google, or with the makers of tls-client.
