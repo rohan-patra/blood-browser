@@ -8,6 +8,8 @@ priv struct InputState {
     pressed_doc: Option<u32> = .None
     /// The document the pointer was over last.
     over: u32 = web.NO_SLOT
+    /// Where the last move was, for a raw update.
+    moved_at: Option<base.Point> = .None
     /// Moves and presses of the mouse come as a finger's.
     touch_mouse: bool = false
     /// The session that carries on with drags itself.
@@ -78,11 +80,28 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
             tilt_x: whole(v, "tiltX"), tilt_y: whole(v, "tiltY"), altitude: j_at(v, "altitudeAngle").as_f64(), azimuth: j_at(v, "azimuthAngle").as_f64()
         }) } else { .None }
     }
-    c.input.x = x
-    c.input.y = y
-    if c.input.over != a.doc && c.input.over < p.host.documents() {
+    let browser = p.host.tools.browser
+    // A wheel doesn't move what Chrome counts movement from.
+    if !browser || kind != "mouseWheel" {
+        c.input.x = x
+        c.input.y = y
+    }
+    if browser && kind == "mouseMoved" {
+        // The raw update comes first, and counts from the last move wherever the pointer's other events count from.
+        if secure_doc(mut p, a.doc) && p.open_heap(a.doc) is .Some(h) {
+            web.user_raw(mut p.runtimes[h.ix], a.node, q, c.input.moved_at ?? base.Point { x, y })
+            p.close_heap(h)
+        }
+        c.input.moved_at = .Some(base.Point { x, y })
+        q.real = true
+    }
+    // Without a profile the first document counts as the one the pointer came from.
+    let from = if !browser && c.input.over == web.NO_SLOT { 0u32 } else { c.input.over }
+    if browser && q.buttons == 0 {
+        if from != a.doc { cross_frames(mut p, from, a.doc, base.Point { x, y }, q) }
+    } else if from != a.doc && from < p.host.documents() {
         // The pointer leaves one document for another.
-        if p.open_heap(c.input.over) is .Some(h) { web.user_move(mut p.runtimes[h.ix], base.NO_NODE, q); p.close_heap(h) }
+        if p.open_heap(from) is .Some(h) { web.user_move(mut p.runtimes[h.ix], base.NO_NODE, q); p.close_heap(h) }
     }
     c.input.over = a.doc
     let h = p.open_heap(a.doc) ?? return
@@ -91,7 +110,6 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
     if kind == "mouseMoved" && q.buttons == 0 && (x < 0.0 || y < 0.0 || x >= p.host.inner_size().w || y >= p.host.inner_size().h) {
         web.user_move(mut p.runtimes[h.ix], base.NO_NODE, q)
         p.close_heap(h)
-        c.input.over = web.NO_SLOT
         return
     }
     match kind {
@@ -110,6 +128,63 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
     }
     p.close_heap(h)
     if !wheeled { p.wheel_outer(a.doc, j_num(v, "deltaX", 0.0).to_f32(), j_num(v, "deltaY", 0.0).to_f32()) }
+}
+
+/// `doc` and the documents it is a frame in, innermost first.
+priv fn doc_chain(mut p: web.Page, doc: u32) -> Vec<u32> {
+    let chain: Vec<u32> = []
+    let at = doc
+    defer { p.host.enter(p.top) }
+    while at < p.host.documents() {
+        chain.push(at)
+        p.host.enter(at)
+        at = p.host.view.parent
+    }
+    chain
+}
+
+/// Chrome keeps a parent's pointer over the frame element while it is in the frame: the documents left
+/// behind hear it go, and those on the way to the new one hear it come onto their frame elements.
+priv fn cross_frames(mut p: web.Page, from: u32, to: u32, point: base.Point, q: web.Pointer) {
+    let old = doc_chain(mut p, from)
+    let new = doc_chain(mut p, to)
+    for doc in old {
+        if new.contains(doc) { continue }
+        // Where the pointer went, as the document it left sees that.
+        let gone = q
+        gone.at = p.host.from_page(doc, point) ?? q.at
+        gone.page = .Some(point)
+        if p.open_heap(doc) is .Some(h) { web.user_move(mut p.runtimes[h.ix], base.NO_NODE, gone); p.close_heap(h) }
+    }
+    let at = point
+    let i = new.len()
+    while i > 1 {
+        i -= 1
+        p.host.enter(new[i - 1])
+        let frame = p.host.view.owner
+        p.host.enter(new[i])
+        let inner = web.into_frame(mut p.host, frame, at)
+        p.host.enter(p.top)
+        let over = q
+        over.at = at
+        over.page = .Some(point)
+        if p.open_heap(new[i]) is .Some(h) { web.user_over(mut p.runtimes[h.ix], frame, over); p.close_heap(h) }
+        at = inner ?? return
+    }
+}
+
+/// Whether raw updates come to `doc`: a frame with no address of its own goes by its parent's.
+priv fn secure_doc(mut p: web.Page, doc: u32) -> bool {
+    let at = doc
+    defer { p.host.enter(p.top) }
+    while at < p.host.documents() {
+        p.host.enter(at)
+        let up = p.host.view.parent
+        let own = !(up != web.NO_SLOT && p.host.doc.url.starts_with("about:"))
+        if own && !web.WindowOrWorkerGlobalScope_is_secure_context(p.host.doc) { return false }
+        at = up
+    }
+    true
 }
 
 /// Whether document `inner` is `doc` or a frame somewhere in it.

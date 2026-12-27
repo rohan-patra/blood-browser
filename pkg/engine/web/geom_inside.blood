@@ -192,6 +192,12 @@ pub fn Host.page_matrix(mut h: Host, doc: u32) -> base.Affine {
     m
 }
 
+/// A point of the page's viewport in that of document `doc`, inside its frame or not.
+pub fn Host.from_page(mut h: Host, doc: u32, p: base.Point) -> Option<base.Point> {
+    let back = turned_back(h.page_matrix(doc))?
+    .Some(back.apply(p.x, p.y))
+}
+
 /// A point of this document's viewport, in that of the document in frame element `n`. Nothing when it's
 /// outside of it.
 pub fn into_frame(mut h: Host, n: base.NodeId, p: base.Point) -> Option<base.Point> {

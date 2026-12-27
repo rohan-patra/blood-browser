@@ -64,13 +64,14 @@ pub fn InputEvent_get_target_ranges(mut rt: js.Runtime, this: Handle) -> js.Valu
 pub fn PointerEvent_get_predicted_events(mut rt: js.Runtime, this: Handle) -> js.Value { event_sequence(mut rt, this, "predictedEvents") }
 /// Input is never merged here, so a real move stands for itself: one copy that doesn't bubble, as in Chrome.
 pub fn PointerEvent_get_coalesced_events(mut rt: js.Runtime, this: Handle) -> js.Value {
-    let real = rt.host.slots.event.at[this.ix].trusted && rt.host.slots.event.at[this.ix].name == "pointermove"
+    let name = base.own(rt.host.slots.event.at[this.ix].name)
+    let real = rt.host.slots.event.at[this.ix].trusted && name is "pointermove" | "pointerrawupdate"
     if real {
         // The copy shares the data, so the list in it is not its own.
         if !rt.host.slots.event.at[this.ix].bubbles { return rt.new_array([]) }
         let list = field_or(mut rt, this, "coalescedEvents", js.NULL)
         if !list.is_object() || rt.array_len(list.ix()) == 0 {
-            let copy = new_event(mut rt, CLS_POINTER_EVENT, "pointermove", EventInit {})
+            let copy = new_event(mut rt, CLS_POINTER_EVENT, name, EventInit {})
             let data = event_data(mut rt, this)
             rt.host.slots.event.at[copy.ix].data = data
             rt.host.slots.event.at[copy.ix].trusted = true

@@ -11,6 +11,8 @@ pub struct Pointer {
     /// Where movement counts from, in the page's viewport, from a client that knows: Chrome counts it from where
     /// the pointer was if it was over this document or a frame in it, else there is none.
     pub came: Option<base.Point> = .None
+    /// A move that a client of a profile sends, which is one even to where the pointer is.
+    pub real: bool = false
     pub button: i16 = 0
     /// Every button held after this step, as in `MouseEvent.buttons`.
     pub buttons: u16 = 0
@@ -101,10 +103,23 @@ pub fn user_resized(mut rt: js.Runtime) { let _ = fire_event(mut rt, WINDOW, "re
 priv fn hold(mut rt: js.Runtime, p: Pointer) {
     rt.host.events.input.pen = p.pen
     rt.host.events.input.came = p.came
+    rt.host.events.input.real = p.real
     rt.host.events.input.page = match p.page { .Some(page) => .Some((p.at, page)), _ => .None }
     rt.host.events.input.button = p.button
     rt.host.events.input.mask = p.buttons
     rt.host.events.input.mods = (if p.shift { 1u32 } else { 0 }) | (if p.ctrl { 2u32 } else { 0 }) | (if p.alt { 4u32 } else { 0 }) | (if p.meta { 8u32 } else { 0 })
+}
+
+/// Chrome's `pointerrawupdate`, which comes ahead of everything else a move does.
+pub fn user_raw(mut rt: js.Runtime, n: base.NodeId, p: Pointer, from: base.Point) {
+    hold(mut rt, p)
+    raw_update(mut rt, n, p.at, from)
+}
+
+/// The pointer goes into the frame at `n`: this document has it over that element from here on.
+pub fn user_over(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
+    hold(mut rt, p)
+    pointer_target(mut rt, n, p.at, false)
 }
 
 /// `n` is what lies under the pointer, or nothing.

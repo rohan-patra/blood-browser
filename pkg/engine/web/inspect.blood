@@ -354,7 +354,8 @@ pub fn Page.set_zone(mut p: Page, name: str, strict: bool) -> bool {
             // `GMT+5:30` and the like go by the offset alone: +05:30.
             let far = if m < 0 { -m } else { m }
             label = "${if m < 0 { "-" } else { "+" }}${far / 600}${far / 60 % 10}:${far % 60 / 10}${far % 10}"
-            zone = js.date.Zone.fixed(label, m)
+            // Chrome's `Date` calls a `GMT` name at no offset by Greenwich's.
+            zone = js.date.Zone.fixed(if p.host.tools.browser && m == 0 && name.starts_with("GMT") { "GMT" } else { label }, m)
         } else {
             let known = js.zone_identifier(name)
             let listed = known.is_some()

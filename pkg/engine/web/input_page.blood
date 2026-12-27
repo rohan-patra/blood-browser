@@ -46,6 +46,7 @@ priv struct InputState {
     page: Option<(base.Point, base.Point)> = .None
     from_page: Option<(base.Point, base.Point)> = .None
     came: Option<base.Point> = .None
+    real: bool = false
     edited: base.NodeId = base.NO_NODE
 }
 
@@ -75,6 +76,7 @@ priv fn perform_input(mut rt: js.Runtime, move a: InputAction) -> bool {
     rt.host.events.input.silent = !rt.host.o.scripts
     rt.host.events.input.page = .None
     rt.host.events.input.came = .None
+    rt.host.events.input.real = false
     match a.kind {
         .Key | .Text => return input_key(mut rt, a.node, a.text)
         .Move => input_move(mut rt, a.node, a.at)

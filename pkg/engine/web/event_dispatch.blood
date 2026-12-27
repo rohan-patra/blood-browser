@@ -79,11 +79,14 @@ priv fn event_path(host: Host, start: Ref, related: Ref, composed: bool, load: b
             target = event_retarget(d, start, at)
             other = event_retarget(d, related, at)
             tree = event_root(d, at.as_node())
+            if at == other { break }
         } else if n == d.root && !load {
             at = WINDOW
             tree = base.NO_NODE
         } else { break }
-        if at == other { break }
+        // Only leaving a shadow tree ends a path at the related target: in one tree Chrome goes on up, so a
+        // window hears the pointer come out of a child. Without a profile it stops as before.
+        if !host.tools.browser && at == other { break }
     }
     out
 }

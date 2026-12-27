@@ -67,6 +67,13 @@ pub fn Events.hears(e: Events, name: str) -> bool {
     false
 }
 
+/// Whether `target` itself listens for `name`, or only on the way down if `capture`.
+pub fn Events.listens(e: Events, target: Ref, name: str, capture: bool) -> bool {
+    let .Some(i) = e.index.lookup(event_key(target)) else { return false }
+    for x in e.lists[i] { if x.name == name && !x.removed && (x.capture || !capture) { return true } }
+    false
+}
+
 priv fn name_bit(name: str) -> u64 {
     if name.is_empty() { return 1 }
     1u64 << ((name.len() * 5 + name.byte(0).to_u64() * 3 + name.byte(name.len() - 1).to_u64()) & 63)
