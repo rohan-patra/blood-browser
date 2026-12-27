@@ -568,7 +568,7 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
         if context == 0 || (p.host.tops[i].told && p.host.tops[i].id == "") { continue }
         let known = std.mem.take(mut p.host.tops[i].id)
         p.host.tops[i].told = true
-        let doc = if p.host.tops[i].doc == web.NO_SLOT { context } else { p.host.tops[i].doc }
+        let doc = p.host.tops[i].doc
         let by = tabs.find_index({ c => c.window == p.host.tops[i].opener }) ?? 0
         let win = p.host.tops[i].number
         if known == "" {

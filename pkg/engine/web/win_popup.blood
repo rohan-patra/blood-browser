@@ -43,6 +43,13 @@ pub fn Host.window_of(h: Host, doc: u32) -> u32 {
     if c == NO_SLOT { 0 } else { c }
 }
 
+/// Whether there's no room for another window. Closed ones don't count.
+pub fn Host.windows_full(h: Host) -> bool {
+    let open = 0u64
+    for t in h.tops { if !t.closed { open += 1 } }
+    open >= MAX_WINDOWS
+}
+
 priv fn top_index(h: Host, context: u32) -> Option<u64> { h.tops.find_index { t => t.context == context } }
 
 /// The document a window shows, `NO_SLOT` when it's gone.
@@ -144,7 +151,7 @@ priv fn find_window(h: Host, name: str) -> u32 {
         at = up
     }
     if h.tops.is_empty() && window_name(h, 0) == name { return h.window_doc(0) }
-    for t in h.tops { if !t.closed && t.name == name && t.doc != NO_SLOT { return t.doc } }
+    for t in h.tops { if !t.closed && t.name == name { return t.doc } }
     for d in 0..h.documents() {
         let v = frame_view(h, d)
         if v.retired || v.parent == NO_SLOT || h.window_of(d) != h.window_of(h.at) { continue }
@@ -217,7 +224,7 @@ priv fn open_apart(mut h: Host, url: str, quiet: bool, name: str, alone: bool = 
     if is_script_url(url) { return }
     let referrer = if quiet { "" } else { h.doc.url.clone() }
     if h.tools.on { h.tools.popups.push(Detached { window: h.window_of(h.at), url: base.own(url), referrer, alone, at }); return }
-    if h.tops.len() >= MAX_WINDOWS { return }
+    if h.windows_full() { return }
     let size = if at is .Some(r) { popup_view(r) } else { h.view.size }
     let c = open_top(mut h, false, name, size)
     if top_index(h, c) is .Some(i) { h.tops[i].at = at }
@@ -249,7 +256,7 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     let at: Option<base.Rect> = if popup && desktop_chrome(rt.host) { .Some(popup_rect(rt.host, f.x, f.y, f.w, f.h)) } else { .None }
     // One with no opener goes to the same place; Chrome shows its bars.
     if f.apart { open_apart(mut rt.host, if to.is_empty() { "about:blank" } else { to }, f.quiet, name, false, at); return js.NULL }
-    if rt.host.tops.len() >= MAX_WINDOWS { rt.host.note("window.open blocked: too many windows"); return js.NULL }
+    if rt.host.windows_full() { rt.host.note("window.open blocked: too many windows"); return js.NULL }
     let page = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
     let size = base.Size { w: if f.w > 0.0 { std.f32.clamp(f.w, 100.0, 16384.0) } else { page.w }, h: if f.h > 0.0 { std.f32.clamp(f.h, 100.0, 16384.0) } else { page.h } }
     if at is .Some(r) { size = popup_view(r) }
@@ -281,7 +288,7 @@ priv fn follow_elsewhere(mut rt: js.Runtime, n: base.NodeId, url: str) -> bool {
     if rt.host.view.no_popups { rt.host.note("popup blocked: $url"); return true }
     let name = if blank { "" } else { target }
     if apart { open_apart(mut rt.host, url, quiet, name); return true }
-    if rt.host.tops.len() >= MAX_WINDOWS || !rt.host.o.scripts { return true }
+    if rt.host.windows_full() || !rt.host.o.scripts { return true }
     let size = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
     let context = open_top(mut rt.host, true, name, size)
     if is_script_url(url) { send_script_url(mut rt.host, context, url) } else if url != "about:blank" { send_to(mut rt.host, context, url); rt.host.opened_at(context) }
@@ -376,10 +383,9 @@ priv fn retire_window(mut h: Host, context: u32) {
 priv fn sweep_windows(mut h: Host) -> bool {
     let any = false
     for i in 0..h.tops.len() {
-        if !h.tops[i].closed || h.tops[i].doc == NO_SLOT { continue }
+        if !h.tops[i].closed || frame_view(h, h.tops[i].doc).retired { continue }
         let c = h.tops[i].context
         for d in family(h, h.tops[i].doc) { will_tell(mut h, d, false) }
-        h.tops[i].doc = NO_SLOT
         retire_window(mut h, c)
         any = true
     }

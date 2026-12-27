@@ -17,6 +17,12 @@ test "popups: close, and what is left" {
     assert p.evaluate("var v = open(); v.eval('close()'); v.closed")? == "true"
 }
 
+test "popups: only open ones count, and a closed one reads as Chrome's" {
+    let p = input_page("<title>main</title>")?
+    defer p.close()
+    assert p.evaluate("var all = []; for (let i = 0; i < 30; i++) { const w = open(); w.document.title = 'n' + i; w.close(); all.push(w) } var w = all[0]; [all.length, w.closed, w.opener === null, w.document.title].join()")? == "\"30,true,true,n0\""
+}
+
 test "popups: noopener gives nothing back, and opener = null cuts the tie" {
     let p = input_page("")?
     defer p.close()

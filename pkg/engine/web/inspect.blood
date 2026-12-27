@@ -822,7 +822,7 @@ priv fn hold_window(mut h: Host, window: u32) {
 /// does next, such as a dialog, is from a page clients know. The rest follows from `land` in the page loop.
 priv fn land_window(mut h: Host, window: u32) {
     let i = top_index(h, window) ?? return
-    let doc = if h.tops[i].doc == NO_SLOT { h.tops[i].context } else { h.tops[i].doc }
+    let doc = h.tops[i].doc
     if h.tops[i].scripted || h.tops[i].submission.is_some() || doc >= h.documents() || frame_view(h, doc).refresh.is_some() { return }
     h.tops[i].landed = true
     let frame = "{\"id\":\"${h.tops[i].id}\",\"loaderId\":\"${h.tops[i].loader}\",\"url\":\"about:blank\",\"domainAndRegistry\":\"\",\"securityOrigin\":\"://\",\"mimeType\":\"text/html\",\"secureContextType\":\"InsecureScheme\",\"crossOriginIsolatedContextType\":\"NotIsolated\",\"gatedAPIFeatures\":[]}"

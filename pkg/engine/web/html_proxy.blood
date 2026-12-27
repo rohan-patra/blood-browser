@@ -208,6 +208,7 @@ priv fn peer_op(mut rt: js.Runtime, id: u32, index: u32, a: js.Args) -> js.Value
         }
         if name == "length" { return js.Value.uint(frame_view(rt.host, target).frames.len()) }
         if name == "closed" { return js.Value.bool(is_closed(rt.host, target)) }
+        if name == "opener" && is_closed(rt.host, target) { return js.NULL }
         if name is "close" | "focus" | "blur" { return window_native(mut rt, r.doc, name) }
     }
     if !frame_access(rt.host, rt.host.at, target) {

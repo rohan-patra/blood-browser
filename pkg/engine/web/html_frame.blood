@@ -27,7 +27,7 @@ priv fn frame_top(h: Host, doc: u32) -> u32 {
 priv fn frame_current(h: Host, doc: u32) -> u32 {
     let v = frame_view(h, doc)
     if v.parent == NO_SLOT {
-        for t in h.tops { if t.context == v.context { return if t.doc == NO_SLOT { t.context } else { t.doc } } }
+        for t in h.tops { if t.context == v.context { return t.doc } }
         return doc
     }
     let id = frame_view(h, v.parent).frames.lookup(v.owner.ix) ?? doc

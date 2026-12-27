@@ -57,7 +57,7 @@ pub fn Host.keep_identities(mut h: Host, name: str, sent: str) {
         h.identities.switched = true
         for i in 0..h.tops.len() {
             let other = h.tops[i].context
-            if h.tops[i].closed || h.tops[i].doc == NO_SLOT || other == window || kept_at(h, other).is_some() { continue }
+            if h.tops[i].closed || other == window || kept_at(h, other).is_some() { continue }
             h.identities.kept.push(Kept { window: other, profile: before.clone() })
         }
     }
@@ -110,7 +110,7 @@ fn Host.arrive_identity(mut h: Host, window: u32) {
 /// Give up what closed windows kept, once their documents have heard that they are leaving.
 fn Host.release_closed(mut h: Host) {
     if h.identities.kept.is_empty() || h.telling { return }
-    for i in 0..h.tops.len() { if h.tops[i].closed && h.tops[i].doc == NO_SLOT { h.release_identity(h.tops[i].context) } }
+    for i in 0..h.tops.len() { if h.tops[i].closed && frame_view(h, h.tops[i].doc).retired { h.release_identity(h.tops[i].context) } }
 }
 
 /// Every window has gone but `window`, which starts over as the profile last taken, or as its opener's
