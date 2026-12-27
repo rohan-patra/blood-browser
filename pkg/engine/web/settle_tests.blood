@@ -246,3 +246,15 @@ test "settle: content that came late has to stand longer" {
     h.scheduler.shown_wall = t + 9_000_000_000
     assert calm_ns(h) == 1_000_000_000
 }
+
+test "a long task of a page that a client drives ends alone, and the page's timers go on" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    p.host.tools.on = true
+    p.host.o.settle_ms = 50
+    let _ = p.set_content("<script>var n = 0, done = 0; setInterval(() => n++, 10); setTimeout(() => { const t = Date.now(); while (Date.now() - t < 200); done = 1 }, 1)</script>", "https://example.test/")
+    p.wait(.Load, 2000)?
+    let stop = now() + 2_000_000_000
+    while now() < stop && p.evaluate("done && n > 3")? != "true" { let _ = p.pump(now() + 20_000_000) }
+    assert !p.host.unsettled && now() < stop
+}

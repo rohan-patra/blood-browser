@@ -32,6 +32,10 @@ priv fn initialize_realm(mut rt: js.Runtime) {
 /// page doesn't notice when it is busy; here its work comes off the page's time.
 priv const GUEST_TASK_NS: u64 = 1_500_000_000
 
+/// What one task may take while a client drives the page. Other browsers have no limit; this one only keeps a script that
+/// never ends from holding the client off for good. A task that reaches it ends alone: the page's others go on.
+priv const LIVE_TASK_MS: u64 = 60_000
+
 /// Whether the current document is a frame of another origin than the page, one that a client isn't watching.
 priv fn guest(h: Host) -> bool {
     if h.view.parent == NO_SLOT || h.tools.on { return false }
@@ -71,8 +75,9 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
     }
     // A blocking script can enqueue microtasks forever, before EOF or the
     // next network event can be processed. Limit this turn as well.
-    let cap = deadline_in(rt.host.o.settle_ms)
-    let cutoff = if rt.host.unsettled || rt.host.settle_until == 0 { cap } else { std.num.min(cap, rt.host.settle_until) }
+    let live = rt.host.tools.on
+    let cap = deadline_in(if live { std.num.max(LIVE_TASK_MS, rt.host.o.settle_ms) } else { rt.host.o.settle_ms })
+    let cutoff = if live || rt.host.unsettled || rt.host.settle_until == 0 { cap } else { std.num.min(cap, rt.host.settle_until) }
     let budget = std.num.min(cutoff, rt.host.deadline)
     // A script that was stopped doesn't take the page's later ones with it. What the caller asks for gets time of its
     // own, or nothing could be read from a page that used up its time.
@@ -145,7 +150,7 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
             let step = if micro { "jobs" } else { activity }
             rt.host.clock.add("cutoff $why $step", now().saturating_sub(rt.host.clock.birth) / 1000)
         }
-        stop_scripts(mut rt.host)
+        if live && budget == cutoff { rt.host.note("a script took too long and was stopped") } else { stop_scripts(mut rt.host) }
         if evaluation && !ok { rt.host.result = "null" }
         return true
     }
