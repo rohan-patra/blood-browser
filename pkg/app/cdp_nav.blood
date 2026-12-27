@@ -587,6 +587,8 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
             return
         }
     }
+    // The page stays, and what it does next goes by the sandbox set then.
+    p.host.view_at(c.frames[frame].doc) { v => v.sent_sandbox = .None }
     c.frames[frame].loading = false
     c.emit_in(frame, .Page, "Page.frameStoppedLoading", "{\"frameId\":\"${c.frames[frame].id}\"}")
 }

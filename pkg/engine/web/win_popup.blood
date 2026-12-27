@@ -155,6 +155,7 @@ priv fn send_to(mut h: Host, doc: u32, url: str) {
     if is_unloading(h, doc) { return }
     let from = h.at
     let itself = decides_itself(h, doc)
+    note_sandbox(mut h, doc)
     h.view_at(doc) { v =>
         v.script_urls.clear()
         v.initiator = from

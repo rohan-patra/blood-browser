@@ -77,7 +77,8 @@ priv fn replace_frame(mut p: Page, redirects: u32, url: str) {
     let held = !p.host.view.scripts.loaded
     let parent = v.parent
     let owner = v.owner
-    frame_sandbox(mut v, frame_view(p.host, parent), frame_tree(p.host, parent), owner)
+    let attr = p.host.view.sent_sandbox.clone() ?? sandbox_attr(frame_tree(p.host, parent), owner)
+    frame_sandbox(mut v, frame_view(p.host, parent), attr)
     v.allow = frame_rules(p.host, parent, owner)
     let how = p.host.view.arrival
     let from = p.host.doc.url.clone()

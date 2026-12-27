@@ -27,7 +27,7 @@ priv fn agent_server(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock } f
             let to = if head.starts_with("get /there") { "/a" } else { "http://localhost:${std.sys.Net.local_port(listener)?}/a" }
             "HTTP/1.1 302 Found\r\nLocation: $to\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         } else {
-            let body = if head.starts_with("get /echo") { agent.clone() } else { "<!doctype html><body>$agent</body>" }
+            let body = if head.starts_with("get /echo") { agent.clone() } else if head.starts_with("get /script") { "<script>parent.ran = true</script>" } else { "<!doctype html><body>$agent</body>" }
             let kind = if head.starts_with("get /file") { "application/octet-stream" } else { "text/html" }
             "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n$body"
         }

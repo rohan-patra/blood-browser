@@ -66,3 +66,47 @@ test "a frame whose next page can't be fetched shows the error page" {
         assert seen == " false true false true"
     }
 }
+
+test "a frame goes under the sandbox it has when its navigation starts" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen = ""
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out = ""
+                with_client(mut p)
+                c.started = true
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "globalThis.f = document.body.appendChild(document.createElement('iframe')); 0")
+                    drive_page(mut c, mut p)
+                    for step in [
+                        "f.src = '/a'",
+                        "f.src = '/script'; f.sandbox = 'allow-same-origin'",
+                        // A page that stays after all goes by what is set when it leaves.
+                        "f.src = '/none'",
+                        "f.removeAttribute('sandbox'); f.contentWindow.location.reload()",
+                        "f.sandbox = 'allow-same-origin'; f.contentWindow.location = '/script?2'; f.removeAttribute('sandbox')",
+                    ] {
+                        let _ = value_of(mut p, "globalThis.ran = false; $step; 0")
+                        drive_page(mut c, mut p)
+                        out = "$out ${value_of(mut p, "ran")}"
+                    }
+                } catch { e => out = "failed: ${e.message}" }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == " false true false true false"
+    }
+}
