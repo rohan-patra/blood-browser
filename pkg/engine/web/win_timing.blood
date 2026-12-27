@@ -150,14 +150,17 @@ priv fn sync_timing(mut rt: js.Runtime) {
         rt.host.platform.realm.timing.nav = ResourceClock { url: rt.host.doc.url.clone(), initiator: "navigation", how: navigation_type(rt.host), finish: rt.host.platform.realm.timing.interactive }
     }
     let nav = rt.host.platform.realm.timing.nav_handle
+    // The navigation entry's prototypes are costly: make it once the page has `performance` or an observer to read it with.
+    sync_world(mut rt)
+    let asked = rt.host.bindings.singletons.lookup(CLS_PERFORMANCE).is_some() || !rt.host.slots.performance_observer.at.is_empty()
     if !rt.host.platform.realm.timing.nav.url.is_empty() {
         let clock = rt.host.platform.realm.timing.nav.clone()
-        if nav.is_none() {
-            let item = PerformanceEntry { name: clock.url.clone(), kind: "navigation", duration: clock.finish, clock: move clock }
+        if nav.is_none() && asked {
+            let item = PerformanceEntry { name: clock.url.clone(), kind: "navigation", duration: std.num.max(rt.host.platform.realm.timing.complete, clock.finish), clock: move clock }
             let h = rt.host.slots.performance_entry.add(move item, CLS_PERFORMANCE_NAVIGATION_TIMING)
             rt.host.platform.realm.timing.nav_handle = h
             publish_entry(mut rt, h)
-        } else {
+        } else if !nav.is_none() {
             rt.host.slots.performance_entry.at[nav.ix].duration = std.num.max(rt.host.platform.realm.timing.complete, clock.finish)
             rt.host.slots.performance_entry.at[nav.ix].clock = move clock
         }
