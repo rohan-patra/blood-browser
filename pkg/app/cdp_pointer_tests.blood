@@ -25,7 +25,8 @@ priv fn mouse_heard(profile: str, html: str, steps: [[str]]) -> Vec<str>
         let _ = value_of(mut p, "globalThis.L = []; for (const t of ['pointermove','mousemove','pointerdown','pointerup','mouseover','mouseout','mousedown','mouseup','click']) addEventListener(t, e => L.push(t + e.button), true); 0")
         for group in steps {
             for step in group {
-                let _ = try mouse_command(mut c, mut p, std.json.Value.parse("{\"clickCount\":1,$step}") ?? .Null)
+                let method = if step.contains("\"drag") || step.contains("\"drop\"") { "Input.dispatchDragEvent" } else { "Input.dispatchMouseEvent" }
+                let _ = try input_command(mut c, mut p, 1, method, std.json.Value.parse("{\"clickCount\":1,$step}") ?? .Null)
             }
             out.push(value_of(mut p, "L.splice(0).join() + ' ' + (document.querySelector('p:hover')?.id ?? '')"))
         }
@@ -91,5 +92,23 @@ test "with a profile no script takes a window to a data: URL, and a client still
             out
         })
         assert seen[0] == "about:blank" && seen[1] == "about:blank" && seen[2] == "data:text/html,c"
+    }
+}
+
+test "with a profile a drag step onto something new only enters it, and its events carry Chrome's buttons" {
+    let html = "<div ondragstart='L.length=0' ondragenter='L.push(`enter `+event.target.id+event.buttons)' ondragover='event.preventDefault(); L.push(`over `+event.target.id+event.buttons)' ondrop='event.preventDefault(); L.push(`drop `+event.target.id+event.buttons)' ondragend='L.push(`end `+event.buttons)'><p id=s draggable=true style='height:50px;margin:0'></p><p id=d style='height:50px;margin:0'></p></div>"
+    let press = "\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":20"
+    let onto = "\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":70"
+    let steps: [[str]] = [
+        // Onto `d` and straight back: `s` takes a drop only once it has been gone over.
+        [press.clone(), onto.clone(), "\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":20", "\"type\":\"mouseReleased\",\"button\":\"left\",\"buttons\":0,\"x\":20,\"y\":20"],
+        [press, onto, "\"type\":\"dragOver\",\"x\":30,\"y\":70", "\"type\":\"drop\",\"x\":30,\"y\":70"],
+    ]
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let chrome = mouse_heard("chrome", html, steps)
+        assert chrome[0].starts_with("enter d1,over d1,enter s1,end 0 ")
+        assert chrome[1].starts_with("enter d1,over d1,over d0,over d0,drop d0,end 0 ")
+        let plain = mouse_heard("", html, steps)
+        assert plain[0].starts_with("enter d1,over d1,enter s1,over s1,drop s1,end 1 ")
     }
 }

@@ -375,8 +375,10 @@ priv fn drag_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cdp
 
 priv fn drag_step(mut c: Cdp, mut p: web.Page, kind: str, to: base.Point, mods: u64) {
     let (a, at) = hit_at(mut p, to.x, to.y)
+    // A client's own step has no pointer: Chrome says with a profile that no button is down.
+    let buttons: u16 = if p.host.tools.browser { 0 } else { 1 }
     let h = p.open_heap(a.doc) ?? return
-    web.user_drag(mut p.runtimes[h.ix], a.node, kind, web.Pointer { at, page: .Some(to), buttons: 1, shift: mods & MOD_SHIFT != 0, ctrl: mods & MOD_CTRL != 0, alt: mods & MOD_ALT != 0, meta: mods & MOD_META != 0 })
+    web.user_drag(mut p.runtimes[h.ix], a.node, kind, web.Pointer { at, page: .Some(to), buttons, shift: mods & MOD_SHIFT != 0, ctrl: mods & MOD_CTRL != 0, alt: mods & MOD_ALT != 0, meta: mods & MOD_META != 0 })
     p.close_heap(h)
 }
 

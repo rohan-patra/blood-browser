@@ -129,7 +129,7 @@ pub fn user_move(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     hold(mut rt, p)
     if rt.host.events.input.dragging {
         // One that a client carries on with moves by `user_drag`.
-        if !rt.host.events.input.caught { drag_over(mut rt, n, p.at) }
+        if !rt.host.events.input.caught { drag_over(mut rt, n, p.at, false) }
         return
     }
     input_move(mut rt, n, p.at)
@@ -154,7 +154,11 @@ pub fn user_move(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
                 let doc = rt.host.at
                 let data = drag_data(rt)
                 rt.host.tools.drags.push(ToolDrag { doc, items: data, mask: drag_mask(rt) })
-            } else { drag_over(mut rt, n, p.at) }
+            } else {
+                drag_over(mut rt, n, p.at, false)
+                // The move that starts a drag enters and goes over, which with a profile are two steps.
+                if rt.host.tools.browser { drag_over(mut rt, n, p.at, false) }
+            }
         }
         return
     }
@@ -209,23 +213,33 @@ priv fn drag_data(rt: js.Runtime) -> Vec<(str, str)> {
     out
 }
 
-priv fn drag_enter(mut rt: js.Runtime, n: base.NodeId) {
+/// Whether `n` is new under the drag and took it on entering.
+priv fn drag_enter(mut rt: js.Runtime, n: base.NodeId) -> bool {
     let last = rt.host.events.input.over
-    if last == n { return }
+    if last == n { return false }
     rt.host.events.input.over = n
-    let _ = mouse_notify(mut rt, n, "dragenter", 0, last)
+    let took = !mouse_notify(mut rt, n, "dragenter", 0, last)
     if last.is_some() { let _ = mouse_notify(mut rt, last, "dragleave", 0, n) }
+    took && n.is_some()
 }
 
-priv fn drag_over(mut rt: js.Runtime, n: base.NodeId, at: base.Point) {
+priv fn drag_over(mut rt: js.Runtime, n: base.NodeId, at: base.Point, dropping: bool) {
     let source = rt.host.events.input.grabbed
+    let moved = rt.host.events.input.point.x != at.x || rt.host.events.input.point.y != at.y
     rt.host.events.input.point = at
-    let _ = mouse_notify(mut rt, source, "drag", 0, base.NO_NODE)
-    drag_enter(mut rt, n)
+    // With a profile, as in Chrome: a step onto something new only enters and leaves, so what takes no
+    // drop on entering gets none, and a step that stays put has no `drag`.
+    let browser = rt.host.tools.browser
+    let entered = rt.host.events.input.over != n
+    if !browser || moved || entered || dropping { let _ = mouse_notify(mut rt, source, "drag", 0, base.NO_NODE) }
     let store = rt.host.events.input.transfer
     // "" says that the page didn't choose.
     rt.host.slots.data_transfer.at[store.ix].effect = ""
-    let took = n.is_some() && !mouse_notify(mut rt, n, "dragover", 0, base.NO_NODE)
+    let took = drag_enter(mut rt, n)
+    if !browser || !entered {
+        rt.host.slots.data_transfer.at[store.ix].effect = ""
+        took = n.is_some() && !mouse_notify(mut rt, n, "dragover", 0, base.NO_NODE)
+    }
     let mask = drag_mask(rt)
     let effect: str = match rt.host.slots.data_transfer.at[store.ix].effect {
         "" => if mask == 19 { "copy" } else if mask & 16 != 0 { "move" } else if mask & 1 != 0 { "copy" } else if mask & 2 != 0 { "link" } else { "none" }
@@ -264,9 +278,9 @@ pub fn user_drag(mut rt: js.Runtime, n: base.NodeId, kind: str, p: Pointer) {
     hold(mut rt, p)
     rt.host.events.input.point = p.at
     match kind {
-        "dragEnter" => drag_enter(mut rt, n)
-        "dragOver" => drag_over(mut rt, n, p.at)
-        "drop" => { drag_over(mut rt, n, p.at); end_drag(mut rt, n, true) }
+        "dragEnter" => { let _ = drag_enter(mut rt, n) }
+        "dragOver" => drag_over(mut rt, n, p.at, false)
+        "drop" => { drag_over(mut rt, n, p.at, true); end_drag(mut rt, n, true) }
         _ => { let over = rt.host.events.input.over; end_drag(mut rt, over, false) }
     }
 }
@@ -325,7 +339,8 @@ pub fn user_cancel_press(mut rt: js.Runtime) {
 pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     let input: view InputState = rt.host.events.input
     let still = input.dragging && input.over == n && input.point.x == p.at.x && input.point.y == p.at.y
-    if !still { arrive(mut rt, n, p, false) }
+    // A release where the drag is makes no step, but with a profile says which buttons are still down.
+    if !still { arrive(mut rt, n, p, false) } else if rt.host.tools.browser { hold(mut rt, p) }
     let from = rt.host.events.input.pressed
     rt.host.events.input.pressed = base.NO_NODE
     rt.host.events.input.sizing = .None
