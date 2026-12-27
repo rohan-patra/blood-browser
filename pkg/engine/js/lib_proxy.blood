@@ -48,10 +48,16 @@ priv fn reflect_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
         }
         return UNDEFINED
     }
-    if !x.is_object() { fail rt.type_error("Target must be an object") }
+    if id == 0 && rt.new_target.is_undefined() { fail rt.type_error("Constructor Proxy requires 'new'") }
+    if !x.is_object() {
+        if id <= 1 { fail rt.type_error("Cannot create proxy with a non-object as target or handler") }
+        if id == 3 { fail not_called(mut rt, 34, x) }
+        if id == 4 { fail rt.not_constructor(x) }
+        let m = rt.method_name(a)
+        fail rt.type_error("Reflect.$m called on non-object")
+    }
     if id <= 1 {
-        if id == 0 && rt.new_target.is_undefined() { fail rt.type_error("Proxy requires new") }
-        if !y.is_object() { fail rt.type_error("Handler must be an object") }
+        if !y.is_object() { fail rt.type_error("Cannot create proxy with a non-object as target or handler") }
         let p = rt.new_object_with(NULL, CLASS_PROXY, 3)
         rt.set_hidden(p, 0, x)
         rt.set_hidden(p, 1, y)
@@ -135,9 +141,19 @@ priv fn proxy_enter(mut rt: Runtime) fails { Throw } {
 priv fn proxy_trap(mut rt: Runtime, o: u32, k: Key) -> ProxyTrap fails { Throw } {
     let t = rt.val(o + 2)
     let h = rt.val(o + 3)
-    if !t.is_object() { fail rt.type_error("Cannot perform operation on a revoked proxy") }
+    if !t.is_object() {
+        let trap = rt.key_text(k)
+        fail rt.type_error("Cannot perform '$trap' on a proxy that has been revoked")
+    }
     let far = rt.val(o + 4).bits & PROXY_FAR != 0
-    ProxyTrap { t, h, f: rt.get_method(h, k)?, far }
+    let found = rt.get(h, k)?
+    if !found.is_nullish() && !rt.is_callable(found) {
+        let value = rt.shown(found)
+        let trap = rt.key_text(k)
+        let of = rt.shown(h)
+        fail rt.type_error("'$value' returned for property '$trap' of object '$of' is not a function")
+    }
+    ProxyTrap { t, h, f: if found.is_nullish() { UNDEFINED } else { found }, far }
 }
 
 priv fn proxy_invariant(mut rt: Runtime) -> Throw { rt.type_error("Proxy result violates a target invariant") }
@@ -156,7 +172,10 @@ priv fn proxy_call(mut rt: Runtime, o: Value, this: Value, args: [Value], target
     let arr = rt.new_array(args)
     if target.is_undefined() { return rt.call(p.f, p.h, [p.t, this, arr])? }
     let v = rt.call(p.f, p.h, [p.t, arr, target])?
-    if !v.is_object() { fail rt.type_error("Proxy construct must return an object") }
+    if !v.is_object() {
+        let s = rt.shown(v)
+        fail rt.type_error("'construct' on proxy: trap returned non-object ('$s')")
+    }
     v
 }
 
@@ -218,10 +237,13 @@ priv fn proxy_proto(mut rt: Runtime, o: u32, proto: Value) -> Value fails { Thro
         return Value.bool(rt.set_proto_of(p.t.ix(), proto)?)
     }
     let result = if get { rt.call(p.f, p.h, [p.t])? } else { rt.call(p.f, p.h, [p.t, proto])? }
-    if get && !result.is_object() && !result.is_null() { fail proxy_invariant(mut rt) }
+    if get && !result.is_object() && !result.is_null() { fail rt.type_error("'getPrototypeOf' on proxy: trap returned neither object nor null") }
     if !get && !rt.truthy(result) { return FALSE }
     if p.far { return if get { result } else { TRUE } }
-    if !rt.is_extensible(p.t.ix())? && rt.proto_of(p.t.ix())? != (if get { result } else { proto }) { fail proxy_invariant(mut rt) }
+    if !rt.is_extensible(p.t.ix())? && rt.proto_of(p.t.ix())? != (if get { result } else { proto }) {
+        fail rt.type_error(if get { "'getPrototypeOf' on proxy: proxy target is non-extensible but the trap did not return its actual prototype" }
+            else { "'setPrototypeOf' on proxy: trap returned truish for setting a new prototype on the non-extensible proxy target" })
+    }
     if get { result } else { TRUE }
 }
 
@@ -235,7 +257,11 @@ priv fn proxy_extensible(mut rt: Runtime, o: u32, prevent: bool) -> bool fails {
     let v = rt.call(p.f, p.h, [p.t])?
     let answer = rt.truthy(v)
     if p.far || (prevent && !answer) { return answer }
-    if rt.is_extensible(p.t.ix())? != (answer && !prevent) { fail proxy_invariant(mut rt) }
+    if rt.is_extensible(p.t.ix())? != (answer && !prevent) {
+        if prevent { fail rt.type_error("'preventExtensions' on proxy: trap returned truish but the proxy target is extensible") }
+        let real = !answer
+        fail rt.type_error("'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is '$real')")
+    }
     answer
 }
 
@@ -245,7 +271,7 @@ priv fn proxy_own(mut rt: Runtime, o: u32, k: Key) -> Option<Desc> fails { Throw
     let p = proxy_trap(mut rt, o, js.sym.GET_OWN_PROPERTY_DESCRIPTOR)?
     if p.f.is_undefined() { return rt.get_own(p.t.ix(), k)? }
     let v = rt.call(p.f, p.h, [p.t, rt.key_value(k)])?
-    if !v.is_object() && !v.is_undefined() { fail proxy_invariant(mut rt) }
+    if !v.is_object() && !v.is_undefined() { fail proxy_lies(mut rt, "getOwnPropertyDescriptor", k, "trap returned neither object nor undefined for", "") }
     if p.far {
         if v.is_undefined() { return .None }
         let real = rt.to_descriptor(v)?
@@ -253,17 +279,22 @@ priv fn proxy_own(mut rt: Runtime, o: u32, k: Key) -> Option<Desc> fails { Throw
     }
     let current = rt.get_own(p.t.ix(), k)?
     if v.is_undefined() {
-        if current is .Some(d) && (d.flags & CONFIGURABLE == 0 || !rt.is_extensible(p.t.ix())?) { fail proxy_invariant(mut rt) }
+        if current is .Some(d) && (d.flags & CONFIGURABLE == 0 || !rt.is_extensible(p.t.ix())?) {
+            fail proxy_lies(mut rt, "getOwnPropertyDescriptor", k, "trap returned undefined for", if d.flags & CONFIGURABLE == 0 { " which exists in the proxy target as non-configurable" } else { " which exists in the non-extensible proxy target" })
+        }
         return .None
     }
     let extend = rt.is_extensible(p.t.ix())?
     let raw = rt.to_descriptor(v)?
     let d = if raw.is_accessor() { Desc.accessor(raw.get, raw.set, raw.flags & 6) } else { Desc.data(raw.value, raw.flags & 7) }
     if current is .Some(cur) {
-        if !compatible(mut rt, cur, d) { fail proxy_invariant(mut rt) }
+        if !compatible(mut rt, cur, d) { fail proxy_lies(mut rt, "getOwnPropertyDescriptor", k, "trap returned descriptor for", " that is incompatible with the existing property in the proxy target") }
         if d.flags & CONFIGURABLE == 0 && (cur.flags & CONFIGURABLE != 0 ||
-            (d.is_data() && d.flags & WRITABLE == 0 && cur.flags & WRITABLE != 0)) { fail proxy_invariant(mut rt) }
-    } else if !extend || d.flags & CONFIGURABLE == 0 { fail proxy_invariant(mut rt) }
+            (d.is_data() && d.flags & WRITABLE == 0 && cur.flags & WRITABLE != 0)) {
+            fail proxy_lies(mut rt, "getOwnPropertyDescriptor", k, "trap reported non-configurability for", " which is either non-existent or configurable in the proxy target")
+        }
+    } else if !extend { fail proxy_lies(mut rt, "getOwnPropertyDescriptor", k, "trap returned a descriptor for", " that does not exist on the non-extensible proxy target") }
+    else if d.flags & CONFIGURABLE == 0 { fail proxy_lies(mut rt, "getOwnPropertyDescriptor", k, "trap reported non-configurability for", " which is either non-existent or configurable in the proxy target") }
     .Some(d)
 }
 
@@ -295,29 +326,36 @@ priv fn proxy_keys(mut rt: Runtime, o: u32) -> Vec<Key> fails { Throw } {
     let p = proxy_trap(mut rt, o, js.sym.OWN_KEYS)?
     if p.f.is_undefined() { return rt.own_keys(p.t.ix())? }
     let v = rt.call(p.f, p.h, [p.t])?
-    if !v.is_object() { fail proxy_invariant(mut rt) }
+    if !v.is_object() { fail rt.type_error("CreateListFromArrayLike called on non-object") }
     let n = rt.length_of(v)?
     if n > rt.max_stack { fail rt.range_error("Too many proxy keys") }
     let out: Vec<Key> = []
     let seen: Set<u64> = []
     for i in 0..n {
         let x = rt.get(v, Key.index(i.to_u32()))?
-        if !x.is_string() && !x.is_symbol() { fail proxy_invariant(mut rt) }
+        if !x.is_string() && !x.is_symbol() {
+            let s = rt.shown(x)
+            fail rt.type_error("$s is not a valid property name")
+        }
         let k = rt.to_key(x)?
         let _ = seen.insert(k.bits)
         out.push(k)
     }
-    if out.len() != seen.len() { fail proxy_invariant(mut rt) }
+    if out.len() != seen.len() { fail rt.type_error("'ownKeys' on proxy: trap returned duplicate entries") }
     if p.far { return move out }
     let extend = rt.is_extensible(p.t.ix())?
     let target_keys = rt.own_keys(p.t.ix())?
-    let invalid = !extend && target_keys.len() != n
+    let missing: Option<Key> = .None
     for k in target_keys {
         let d = rt.get_own(p.t.ix(), k)?
         let fixed = d is .Some(desc) && desc.flags & CONFIGURABLE == 0
-        if (fixed || !extend) && !seen.contains(k.bits) { invalid = true }
+        if missing is .None && (fixed || !extend) && !seen.contains(k.bits) { missing = .Some(k) }
     }
-    if invalid { fail proxy_invariant(mut rt) }
+    if missing is .Some(k) {
+        let name = rt.key_text(k)
+        fail rt.type_error("'ownKeys' on proxy: trap result did not include '$name'")
+    }
+    if !extend && target_keys.len() != n { fail rt.type_error("'ownKeys' on proxy: trap returned extra keys but proxy target is non-extensible") }
     move out
 }
 

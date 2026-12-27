@@ -275,7 +275,11 @@ priv fn rx_compile(mut rt: Runtime, o: Value, p: Value, f: Value) -> u64 fails {
     let units: Vec<u16> = Vec.with_capacity(c.len.to_u64())
     for i in 0u32..c.len { units.push(rt.unit(c, i).to_u16()) }
     let program = js.regexp.compile(units, flags) catch {
-        js.regexp.Error { message, .. } => { fail rt.syntax_error("Invalid regular expression: $message") }
+        js.regexp.Error { message, .. } => {
+            if message == "Invalid flags" { fail rt.syntax_error("Invalid flags supplied to RegExp constructor '$flags'") }
+            let source = rt.to_utf8(p)
+            fail rt.syntax_error("Invalid regular expression: /$source/$flags: $message")
+        }
     }
     let k = rt.regexp_cache.ticket + 1
     rt.regexp_cache.ticket = k

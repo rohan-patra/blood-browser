@@ -58,7 +58,7 @@ priv fn find_dense(mut rt: Runtime, o: Value, n: u64, id: u32, x: Value, lo: u64
         let v = rt.list_get(list, i.to_u32())
         // The same bits are the same value, except that NaN isn't equal to itself for the two older ones.
         let hit = if v.bits == x.bits { !number || id == 12 || x.as_num() == x.as_num() }
-            else if number { v.is_number() && v.as_num() == x.as_num() }
+            else if number { v.is_number() && (v.as_num() == x.as_num() || id == 12 && v.as_num() != v.as_num() && x.as_num() != x.as_num()) }
             else if text { v.is_string() && rt.str_eq(v, x) }
             else if x.is_undefined() { id == 12 && v.is_empty() }
             else if x.is_bigint() { rt.strict_eq(v, x) }

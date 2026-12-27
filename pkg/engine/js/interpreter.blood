@@ -171,10 +171,10 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
     }
     let this = rt.stack[args + 1]
     let kind = info.kind
-    if (kind is .ClassConstructor | .DerivedConstructor) && !target.is_object() { fail rt.type_error("Class constructor requires new") }
+    if (kind is .ClassConstructor | .DerivedConstructor) && !target.is_object() { fail rt.class_called(rt.stack[args]) }
     if kind is .DerivedConstructor { this = EMPTY }
     else if target.is_object() {
-        if !info.ctor { fail rt.type_error("Not a constructor") }
+        if !info.ctor { fail rt.type_error("${callee_text(mut rt, true)} is not a constructor") }
         let p = rt.get(target, js.sym.PROTOTYPE)?
         if !p.is_object() { p = default_prototype(mut rt, target, P_OBJECT)? }
         this = rt.new_object_with(p, CLASS_OBJECT, 0)
@@ -459,7 +459,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let v = Value { bits: rt.heap[env_slot(rt, scope_out(rt, rt.stack[base + 1], b), c)] }
                 if v.is_empty() {
                     rt.frames[fi].pc = pc
-                    fail rt.reference_error("Cannot access before initialization")
+                    fail scope_uninitialized(mut rt, scope_out(rt, rt.stack[base + 1], b), c)
                 }
                 rt.stack[dst] = v
             }
@@ -467,7 +467,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let at = env_slot(rt, scope_out(rt, rt.stack[base + 1], b >> 1), c)
                 if b & 1 == 0 && (Value { bits: rt.heap[at] }).is_empty() {
                     rt.frames[fi].pc = pc
-                    fail rt.reference_error("Cannot access before initialization")
+                    fail scope_uninitialized(mut rt, scope_out(rt, rt.stack[base + 1], b >> 1), c)
                 }
                 rt.heap[at] = rt.stack[dst].bits
             }
@@ -488,7 +488,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             LEAVE => { rt.stack[dst] = Value { bits: rt.heap[rt.stack[dst].ix() + 2] } }
             CLEAR => { for i in 0u32..b { rt.stack[dst + i] = if c == 0 { UNDEFINED } else { EMPTY } } }
             COERCIBLE => {
-                if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail rt.type_error("Cannot destructure null or undefined") }
+                if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail destructured(mut rt, frame, rt.stack[dst], b, c) }
             }
             RARE => {
                 rt.frames[fi].pc = pc
@@ -745,53 +745,45 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                         let v = scalar_call(mut rt, f, n, base + b + 2, c)?
                         if !v.is_empty() { rt.stack[dst] = v; continue }
                     }
-                    if op != NEW && frame.flags == 0 && rt.handlers.len() == frame.handler &&
-                        rt.funcs[frame.func].strict && tail_return(rt.code, pc, a) {
-                        // Never overwrite argument registers borrowed from our caller.
-                        // Reuse the same private window across the entire tail chain.
-                        let start = if frame.window == NIL { base } else { frame.window }
-                        for i in 0..c + 2 { rt.stack[start + i] = rt.stack[base + b + i] }
-                        rt.frames.truncate(fi)
-                        rt.top = start + c + 2
-                        push_frame(mut rt, start, c, UNDEFINED, frame.dst)?
-                        rt.frames[fi].window = start
-                    } else {
-                        let top = rt.top
-                        let args = base + b
-                        // A hot method call with an object receiver needs no
-                        // boxing, constructor, activation or stack growth.
-                        // Publish the full frame before running any bytecode.
-                        let end = top.to_u64() + rt.funcs[n].regs.to_u64()
-                        if op != NEW && rt.funcs[n].start != NIL && fi < 15999 &&
-                            end <= rt.max_stack && end <= rt.stack.len() &&
-                            rt.units[rt.funcs[n].unit].realm == rt.realm &&
-                            !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
-                            (rt.funcs[n].kind is .Normal | .Method) &&
-                            (rt.funcs[n].strict || rt.stack[args+1].is_object()) {
-                            let copied = std.num.min(rt.funcs[n].prefix.to_u32(), c)
-                            rt.stack[top] = UNDEFINED
-                            rt.stack[top+1] = Value { bits: rt.heap[f.ix()+3] }
-                            rt.stack[top+2] = rt.stack[args+1]
-                            rt.stack[top+3] = f
-                            rt.stack[top+4] = UNDEFINED
-                            for i in 0u32..copied { rt.stack[top+5+i] = rt.stack[args+2+i] }
-                            rt.top = end.to_u32()
-                            frame = Frame { pc:rt.funcs[n].start+copied, base:top,
-                                first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
-                                handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
-                            rt.frames.push(frame)
-                            fi += 1
-                            base = top
-                            pc = frame.pc
-                            continue
-                        }
-                        push_frame(mut rt, args, c, target, dst)?
+                    let top = rt.top
+                    let args = base + b
+                    // A hot method call with an object receiver needs no
+                    // boxing, constructor, activation or stack growth.
+                    // Publish the full frame before running any bytecode.
+                    let end = top.to_u64() + rt.funcs[n].regs.to_u64()
+                    if op != NEW && rt.funcs[n].start != NIL && fi < 15999 &&
+                        end <= rt.max_stack && end <= rt.stack.len() &&
+                        rt.units[rt.funcs[n].unit].realm == rt.realm &&
+                        !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
+                        (rt.funcs[n].kind is .Normal | .Method) &&
+                        (rt.funcs[n].strict || rt.stack[args+1].is_object()) {
+                        let copied = std.num.min(rt.funcs[n].prefix.to_u32(), c)
+                        rt.stack[top] = UNDEFINED
+                        rt.stack[top+1] = Value { bits: rt.heap[f.ix()+3] }
+                        rt.stack[top+2] = rt.stack[args+1]
+                        rt.stack[top+3] = f
+                        rt.stack[top+4] = UNDEFINED
+                        for i in 0u32..copied { rt.stack[top+5+i] = rt.stack[args+2+i] }
+                        rt.top = end.to_u32()
+                        frame = Frame { pc:rt.funcs[n].start+copied, base:top,
+                            first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
+                            handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
+                        rt.frames.push(frame)
                         fi += 1
+                        base = top
+                        pc = frame.pc
+                        continue
                     }
+                    // Two call sites, so that the frame builder isn't compiled into this loop:
+                    // with one, loops that call nothing ran about a tenth slower.
+                    if op == NEW { push_frame(mut rt, args, c, f, dst)? }
+                    else { push_frame(mut rt, args, c, UNDEFINED, dst)? }
+                    fi += 1
                     frame = rt.frames[fi]
                     base = frame.base
                     pc = frame.pc
                 } else if kind == CLASS_NATIVE {
+                    if op == NEW && !rt.is_constructor(f) { fail rt.type_error("${callee_text(mut rt, true)} is not a constructor") }
                     if op != NEW {
                         let q = quick_number(rt, f)
                         if q != 0 {
@@ -871,14 +863,14 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     defer { rt.realm = saved }
                     let info = rt.funcs[frame.func]
                     if !v.is_undefined() && rt.units[info.unit].tree.funcs[info.index].kind is .DerivedConstructor {
-                        fail rt.type_error("Derived constructor returned a primitive")
+                        fail rt.type_error("Derived constructors may only return object or undefined")
                     }
                     v = rt.stack[base + 2]
                     if v.is_empty() {
                         let slot = shared_this_slot(mut rt, frame)
                         if slot != 0 { v = rt.val(slot) }
                     }
-                    if v.is_empty() { fail rt.reference_error("super() has not been called") }
+                    if v.is_empty() { fail rt.reference_error("Must call super constructor in derived class before accessing 'this' or returning from derived constructor") }
                 }
                 if frame.flags & FRAME_RESUMED != 0 && rt.hidden(frame.new_target, G_ASYNC).is_undefined() {
                     let g = frame.new_target
@@ -1021,7 +1013,8 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         OBJECT => { out = rt.new_object() }
         SPREAD => {
             let v = rt.stack[base + b]
-            let it = rt.iterate(v)?
+            if v.is_nullish() { fail rt.type_error("${callee_text(mut rt, false)} is not iterable") }
+            let it = rt.iterate(v, true)?
             while rt.step(it)? is .Some(item) { rt.array_push(x, item) }
             return
         }
@@ -1089,7 +1082,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             } else {
                 let o = rt.to_object(obj)?
                 let ok = rt.delete(o, k)?
-                if !ok && info.strict { fail rt.type_error("Cannot delete property") }
+                if !ok && info.strict { fail rt.delete_refused(o, k) }
                 out = Value.bool(ok)
             }
         }
@@ -1148,12 +1141,12 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             return
         }
         CHECK => {
-            if x.is_empty() { fail rt.reference_error("Cannot access before initialization") }
+            if x.is_empty() { let key = rt.unit_key(unit, b); fail rt.not_initialized(key) }
             return
         }
         CONST_ERR => {
             if c == 1 && !info.strict { return }
-            fail rt.type_error("Assignment to constant variable")
+            fail rt.type_error("Assignment to constant variable.")
         }
         RESOLVE => {
             let key = rt.unit_key(unit, b)
@@ -1179,7 +1172,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
                     if !lexical && obj != global && !rt.has(obj, key)? {
                         if info.strict { fail rt.reference_error("Binding has been deleted") }
                     } else { out = rt.get(obj, key)? }
-                    if out.is_empty() { fail rt.reference_error("Cannot access before initialization") }
+                    if out.is_empty() { fail rt.not_initialized(key) }
                 }
             } else if op == DEL_NAME {
                 if lexical {
@@ -1189,9 +1182,9 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             } else {
                 if lexical {
                     if rt.get_own(obj.ix(), key)? is .Some(d) {
-                        if !init && d.value.is_empty() { fail rt.reference_error("Cannot access before initialization") }
+                        if !init && d.value.is_empty() { fail rt.not_initialized(key) }
                         if !init && !info.strict && d.flags & 7 == ENUMERABLE { return }
-                        if !init && d.flags & WRITABLE == 0 { fail rt.type_error("Assignment to constant variable") }
+                        if !init && d.flags & WRITABLE == 0 { fail rt.type_error("Assignment to constant variable.") }
                         rt.define_flags(obj, key, x, d.flags & 7)
                     }
                 } else {
@@ -1231,7 +1224,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         ASYNC_DELEGATE => { out = async_delegate(mut rt, rt.stack[base + b], x, base + c)? }
         NO_THROW => { fail rt.type_error("Missing throw method") }
         CHECK_RESULT => {
-            if !x.is_object() { fail rt.type_error("Iterator result is not an object") }
+            if !x.is_object() { fail rt.not_result(x) }
             return
         }
         START_GEN => { out = start_generator(mut rt, frame, b, c)? }
@@ -1241,7 +1234,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             out = delegate_step(mut rt, state, x, mode)?
         }
         UNWRAP_ITER => {
-            if !x.is_object() { fail rt.type_error("Iterator result is not an object") }
+            if !x.is_object() { fail rt.not_result(x) }
             let done = rt.get(x, js.sym.DONE)?
             let finished = rt.truthy(done)
             rt.stack[base + b] = Value.bool(finished)
@@ -1272,7 +1265,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         }
         ITER => {
             let src = rt.stack[base + b]
-            let it = rt.iterate(src)?
+            let it = rt.iterate(src, true)?
             out = rt.new_state_object(NULL, 0, [it.object, it.next, FALSE])
         }
         NEXT | CLOSE_ITER => {
@@ -1297,7 +1290,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
                 } else if c == 3 {
                     // An elision consumes the step but never observes result.value.
                     let result = rt.call(it.next, it.object, [])?
-                    if !result.is_object() { fail rt.type_error("Iterator result must be an object") }
+                    if !result.is_object() { fail rt.not_result(result) }
                     let done = rt.get(result, js.sym.DONE)?
                     if !rt.truthy(done) { rt.set_hidden(state, 3, FALSE) }
                 } else if rt.step(it)? is .Some(v) {
@@ -1406,17 +1399,23 @@ priv fn enumerate(mut rt: Runtime, src: Value) -> Value fails { Throw } {
     result
 }
 
-// A call whose result goes directly to return, including through the
-// forward jump at the join of a conditional. Never cross a handler.
-priv fn tail_return(code: [u32], at: u32, result: u32) -> bool {
-    let pc = at
-    for _ in 0..16 {
-        let w = code[pc]
-        if w & 127 == RET { return (if w & 128 != 0 { code[pc+1] } else { w >> 8 & 255 }) == result }
-        if w & 127 != JMP { break }
-        let next = if w & 128 != 0 { code[pc+2] } else { w >> 16 & 255 }
-        if next <= pc { break }
-        pc = next
+/// `const {a} = null`, and `null.a += 1`. `b` is the pattern's first name (plus one) or, with `c`, the
+/// register holding the key that was about to be read.
+priv fn destructured(mut rt: Runtime, frame: Frame, v: Value, b: u32, c: u32) -> Throw {
+    let what = if v.is_null() { "null" } else { "undefined" }
+    if c != 0 {
+        let k = rt.shown(rt.stack[frame.base + b])
+        return rt.type_error("Cannot read properties of $what (reading '$k')")
     }
-    false
+    if b == 0 { return rt.type_error("Cannot destructure '$what' as it is $what.") }
+    let name = base.own(std.text.from_utf8_slice(rt.units[rt.funcs[frame.func].unit].tree.str(b - 1)) ?? "")
+    rt.type_error("Cannot destructure property '$name' of '$what' as it is $what.")
+}
+
+pub fn Runtime.class_called(mut rt: Runtime, f: Value) -> Throw {
+    rt.unlazy(f.ix())
+    let name = stack_data(mut rt, f, js.sym.NAME)
+    if !name.is_string() || rt.str_len(name) == 0 { return rt.type_error("Class constructors cannot be invoked without 'new'") }
+    let s = rt.to_utf8(name)
+    rt.type_error("Class constructor $s cannot be invoked without 'new'")
 }

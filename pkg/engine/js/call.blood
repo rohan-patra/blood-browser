@@ -144,7 +144,7 @@ pub fn Runtime.call_rooted(mut rt: Runtime, f: Value, this: Value, args: [Value]
 }
 
 pub fn Runtime.construct(mut rt: Runtime, f: Value, args: [Value]) -> Value fails { Throw } {
-    if !rt.is_constructor(f) { fail rt.type_error("Not a constructor") }
+    if !rt.is_constructor(f) { fail rt.not_constructor(f) }
     apply(mut rt, f, UNDEFINED, args, f)?
 }
 
@@ -336,6 +336,15 @@ pub fn Runtime.apply_here(mut rt: Runtime, f: Value, this: Value, args: [Value],
     apply(mut rt, f, this, args, target)?
 }
 
+/// Note for error stacks that the built-in whose arguments start at `base` is running.
+@inline(always)
+pub fn Runtime.enter_native(mut rt: Runtime, base: u32) {
+    rt.natives.push(base.to_u64() | (rt.frames.len() << 32) | (if rt.new_target.is_object() { 1u64 << 63 } else { 0 }))
+}
+
+@inline(always)
+pub fn Runtime.leave_native(mut rt: Runtime) { rt.natives.truncate(rt.natives.len() - 1) }
+
 /// CALL already placed the receiver and arguments, but still needs to
 /// enter a native frame. apply() has already entered one (window=false).
 /// Keep the same GC/realm and result protocol for both entry paths.
@@ -348,7 +357,7 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
             fail rt.range_error("Maximum call stack size exceeded")
         }
         if target.is_object() {
-            if !rt.is_constructor(f) { fail rt.type_error("Not a constructor") }
+            if !rt.is_constructor(f) { fail rt.not_constructor(f) }
             rt.stack[base - 1] = UNDEFINED
         }
         rt.depth += 1
@@ -365,10 +374,15 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
     let previous = rt.realm
     rt.realm = (raw >> 40).to_u32()
     defer { rt.realm = previous }
-    let dispatch = rt.mods[raw & 4095].f
+    let module = rt.mods[raw & 4095]
     let protect = raw & (2u64 << 36) == 0
     if protect { rt.no_gc += 1 }
+    // Stacks name the language's natives only.
+    let noted = !module.notes_itself && (raw & 4095).to_u32() < rt.core_mods
+    if noted { rt.enter_native(base) }
+    let dispatch = module.f
     let ok = dispatch(mut rt, (raw >> 12).to_u32() & 65535, base, argc)
+    if noted { rt.leave_native() }
     if protect { rt.no_gc -= 1 }
     if rt.worlds && (raw & 4095).to_u32() >= rt.core_mods {
         // Page state may hold a value another world stored there.
@@ -397,11 +411,15 @@ pub fn Runtime.capture_stack(mut rt: Runtime, e: Value) {
     let stack = stack_text(mut rt, e, UNDEFINED)
     if rt.class_of(e) == CLASS_ERROR {
         rt.set_hidden(e, 0, stack)
-        let get = rt.proto(F_STACK_GET)
-        if !get.is_undefined() {
-            let _ = rt.ordinary_define(e.ix(), js.sym.STACK, Desc.accessor(get, rt.proto(F_STACK_SET), CONFIGURABLE))
-        }
     } else { rt.define_flags(e, js.sym.STACK, stack, HIDDEN) }
+}
+
+/// The `stack` accessor of an error. An error gets it before its message, the order V8 lists them in.
+pub fn Runtime.stack_slot(mut rt: Runtime, e: Value) {
+    let get = rt.proto(F_STACK_GET)
+    if !get.is_undefined() {
+        let _ = rt.ordinary_define(e.ix(), js.sym.STACK, Desc.accessor(get, rt.proto(F_STACK_SET), CONFIGURABLE))
+    }
 }
 
 /// `String(v)` for a message, whatever `v` is. Scripts can't run after a limit was hit, so the text of

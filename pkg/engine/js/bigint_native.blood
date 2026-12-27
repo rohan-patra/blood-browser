@@ -66,14 +66,21 @@ pub fn to_big(mut rt: Runtime, v: Value, allow_number: bool) -> Value fails { Th
     if x.is_bool() { return if x == TRUE { rt.new_bigint(false, [1]) } else { rt.new_bigint(false, []) } }
     if x.is_string() {
         let b = numeric_bytes(mut rt, x)
-        let .Some(n) = js.big.from_text(b) else { fail rt.syntax_error("Invalid BigInt") }
+        let .Some(n) = js.big.from_text(b) else {
+            let s = rt.shown(x)
+            fail rt.syntax_error("Cannot convert $s to a BigInt")
+        }
         return store_big(mut rt, n)
     }
     if x.is_number() && allow_number {
-        let .Some(n) = js.big.from_f64(x.as_num()) else { fail rt.range_error("BigInt requires an integer") }
+        let .Some(n) = js.big.from_f64(x.as_num()) else {
+            let s = rt.shown(x)
+            fail rt.range_error("The number $s cannot be converted to a BigInt because it is not an integer")
+        }
         return store_big(mut rt, n)
     }
-    fail rt.type_error("Cannot convert to BigInt")
+    let s = rt.shown(x)
+    fail rt.type_error("Cannot convert $s to a BigInt")
 }
 
 priv fn describe_symbol(mut rt: Runtime, v: Value) -> Value fails { Throw } {
@@ -89,7 +96,7 @@ priv fn big_symbol_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
     let receiver = rt.this(a)
     // Both have [[Construct]] (e.g. as Reflect.construct's newTarget)
     // but their own constructor algorithms reject a defined newTarget.
-    if (id == 20 || id == 30) && !rt.new_target.is_undefined() { fail rt.type_error("Cannot construct this primitive") }
+    if (id == 20 || id == 30) && !rt.new_target.is_undefined() { fail rt.type_error("${rt.method_name(a)} is not a constructor") }
     if id == 20 { return to_big(mut rt, arg, true)? }
     if id == 21 || id == 22 {
         let bits = rt.to_index(arg)?
@@ -101,7 +108,7 @@ priv fn big_symbol_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
     }
     if id < 30 {
         let v = if rt.class_of(receiver) == CLASS_BIGINT { rt.hidden(receiver, 0) } else { receiver }
-        if !v.is_bigint() { fail rt.type_error("BigInt method requires a BigInt") }
+        if !v.is_bigint() { fail rt.wrong_this("BigInt", a) }
         if id == 23 { return v }
         let r = if id == 24 { radix_arg(mut rt, arg)? } else { 10 }
         let text = js.big.to_text(runtime_big(rt, v), r)
@@ -120,7 +127,7 @@ priv fn big_symbol_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
         return if rt.symbol_registry.contains(arg) { rt.val(arg.ix() + 1) } else { UNDEFINED }
     }
     let v = if rt.class_of(receiver) == CLASS_SYMBOL { rt.hidden(receiver, 0) } else { receiver }
-    if !v.is_symbol() { fail rt.type_error("Symbol method requires a Symbol") }
+    if !v.is_symbol() { fail rt.wrong_this("Symbol", a) }
     if id == 34 { return describe_symbol(mut rt, v)? }
     if id == 35 { return rt.val(v.ix() + 1) }
     v

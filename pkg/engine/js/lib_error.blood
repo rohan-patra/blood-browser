@@ -53,6 +53,7 @@ priv fn error_builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw 
     }
     let p = rt.proto_from_new_target(id)?
     let e = rt.new_object_with(p, CLASS_ERROR, 1)
+    rt.stack_slot(e)
     let offset: u32 = if id == P_SUPPRESSED_ERROR { 2 } else if id == P_AGGREGATE_ERROR { 1 } else { 0 }
     let msg = rt.arg(a, offset)
     if !msg.is_undefined() { rt.define_flags(e, js.sym.MESSAGE, rt.to_string(msg)?, HIDDEN) }
@@ -77,7 +78,7 @@ priv fn error_builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw 
 
 /// Never execute user code from the error path, even if an Error
 /// prototype has a getter or a revoked proxy in its prototype chain.
-priv fn stack_data(mut rt: Runtime, o: Value, k: Key) -> Value {
+pub fn stack_data(mut rt: Runtime, o: Value, k: Key) -> Value {
     let obj = o
     for _ in 0..32 {
         if !obj.is_object() || rt.class_of(obj) == CLASS_PROXY { break }
@@ -91,14 +92,14 @@ priv fn stack_data(mut rt: Runtime, o: Value, k: Key) -> Value {
 
 /// Return addresses of calls are recorded in compilation order. A runtime
 /// error not associated with a call falls back to the function position.
-priv fn stack_position(rt: Runtime, f: Frame, info: Func) -> u32 {
+priv fn stack_position(rt: Runtime, pc: u32, info: Func) -> u32 {
     let lo: u64 = 0
     let hi = rt.call_positions.len()
     while lo < hi {
         let mid = (lo + hi) / 2
         let pair = rt.call_positions[mid]
-        if pair.0 == f.pc { return pair.1 }
-        if pair.0 < f.pc { lo = mid + 1 } else { hi = mid }
+        if pair.0 == pc { return pair.1 }
+        if pair.0 < pc { lo = mid + 1 } else { hi = mid }
     }
     rt.units[info.unit].tree.funcs[info.index].from
 }
@@ -135,12 +136,12 @@ priv fn value_text(mut rt: Runtime, v: Value) -> str {
 
 /// The function or class of the call that is running, as its source has it: `a.b` in `a.b()`. What isn't
 /// a name is "(intermediate value)".
-priv fn callee_text(mut rt: Runtime, made: bool) -> str {
+pub fn callee_text(mut rt: Runtime, made: bool) -> str {
     let none = "(intermediate value)"
     if rt.frames.is_empty() { return none }
     let frame = rt.frames[rt.frames.len() - 1]
     let info = rt.funcs[frame.func]
-    let pos = stack_position(rt, frame, info).to_u64()
+    let pos = stack_position(rt, frame.pc, info).to_u64()
     let b: [u8] = rt.units[info.unit].tree.text()
     let i = pos
     if made && i + 3 < b.len() && b[i] == 'n' && b[i + 1] == 'e' && b[i + 2] == 'w' { i += 3; while i < b.len() && b[i] <= ' ' { i += 1 } }
@@ -153,7 +154,7 @@ priv fn callee_text(mut rt: Runtime, made: bool) -> str {
     loop {
         let k = from
         while k > 0 && b[k - 1] <= ' ' { k -= 1 }
-        if made || k == 0 || b[k - 1] != '.' { break }
+        if made || k == 0 || b[k - 1] != '.' || (k > 2 && b[k - 2] == '.' && b[k - 3] == '.') { break }
         k -= 1
         if k > 0 && b[k - 1] == '?' { k -= 1 }
         while k > 0 && b[k - 1] <= ' ' { k -= 1 }
@@ -194,7 +195,7 @@ pub fn Runtime.caller_location(mut rt: Runtime) -> Option<(str, u32, u32)> {
     if rt.frames.is_empty() { return .None }
     let frame = rt.frames[rt.frames.len()-1]
     let info = rt.funcs[frame.func]
-    let pos = stack_position(rt, frame, info)
+    let pos = stack_position(rt, frame.pc, info)
     .Some(source_location(mut rt.units[info.unit], pos))
 }
 
@@ -346,62 +347,342 @@ priv fn eval_origin(mut rt: Runtime) -> str {
     let label = if rt.class_of(func) == CLASS_FUNCTION { rt.hidden(func, 4) } else { UNDEFINED }
     let name = if label.is_string() && rt.str_len(label) != 0 { rt.to_utf8(label) } else { "<anonymous>" }
     let place = if rt.units[info.unit].origin != "" { rt.units[info.unit].origin.clone() } else {
-        let pos = stack_position(rt, frame, info)
+        let pos = stack_position(rt, frame.pc, info)
         let at = stack_location(mut rt.units[info.unit], pos)
         if at.starts_with("<anonymous>:") { base.own(at[11..]) } else { at }
     }
     "eval at $name ($place)"
 }
 
-/// The class a method was called on, as V8 puts it before the method's name. "" for plain functions.
-priv fn receiver_name(mut rt: Runtime, frame: Frame, info: Func) -> str {
-    if info.kind is .Arrow || info.index == 0 || frame.flags & FRAME_CONSTRUCT != 0 { return "" }
-    let this = rt.stack[frame.base + 2]
-    if !this.is_object() || this == rt.global() || rt.class_of(this) == CLASS_GLOBAL || rt.class_of(this) == CLASS_PROXY { return "" }
+/// The `natives` entry that stands for `Function.prototype[Symbol.hasInstance]` run by `instanceof`.
+pub const NATIVE_HAS_INSTANCE: u64 = 1u64 << 62
+
+/// What V8 puts before the name of a function in a stack: the kind of value it was called on.
+/// "" for the global object and no value.
+priv fn type_name(mut rt: Runtime, this: Value) -> str {
+    if this.is_number() { return "Number" }
+    if this.is_string() { return "String" }
+    if this.is_bool() { return "Boolean" }
+    if this.is_symbol() { return "Symbol" }
+    if this.is_bigint() { return "BigInt" }
+    if !this.is_object() || this == rt.global() || rt.class_of(this) == CLASS_GLOBAL { return "" }
+    if rt.class_of(this) == CLASS_PROXY { return "Object" }
     if rt.is_callable(this) {
         let own = stack_data(mut rt, this, js.sym.NAME)
         return if own.is_string() && rt.str_len(own) != 0 { rt.to_utf8(own) } else { "Function" }
     }
-    let o = this
-    for _i in 0..64 {
-        let c = stack_data(mut rt, o, js.sym.CONSTRUCTOR)
-        if c.is_object() {
-            let n = stack_data(mut rt, c, js.sym.NAME)
-            if n.is_string() && rt.str_len(n) != 0 { return rt.to_utf8(n) }
-        }
-        o = rt.proto_of(o.ix()) catch { Throw { .. } => return "Object" }
-        if !o.is_object() || rt.class_of(o) == CLASS_PROXY { break }
+    // V8 names a generator after its function.
+    if rt.class_of(this) == CLASS_GENERATOR && rt.hidden(this, G_DATA).is_cell() {
+        let f = rt.list_get(rt.hidden(this, G_DATA).ix(), 3)
+        let own = stack_data(mut rt, f, js.sym.NAME)
+        if own.is_string() && rt.str_len(own) != 0 { return rt.to_utf8(own) }
     }
-    "Object"
+    constructor_name(mut rt, this, true)
+}
+
+/// What V8 writes for a running built-in of the language, "" for one it leaves out: `call`, `apply` and
+/// their like, the error constructors and everything a page gets from the browser rather than from V8.
+priv fn native_name(mut rt: Runtime, entry: u64, f: Value) -> str {
+    if entry & NATIVE_HAS_INSTANCE != 0 { return "[Symbol.hasInstance]" }
+    if rt.class_of(f) != CLASS_NATIVE { return "" }
+    let raw = rt.heap[f.ix() + 2]
+    // A class constructor that its class didn't write.
+    if (raw & 4095).to_u32() == rt.class_mod && (raw >> 12) & 65535 == 0 { return "" }
+    let label = rt.hidden(f, 1)
+    if !label.is_string() || rt.str_len(label) == 0 { return "" }
+    let name = rt.to_utf8(label)
+    if name is "call" | "apply" | "construct" | "captureStackTrace" | "eval" { return "" }
+    if (raw >> 36) & 1 != 0 && (name.ends_with("Error") || name == "Array") { return "" }
+    if entry >> 63 != 0 { return "new $name" }
+    if unowned(name) { return name }
+    let this = rt.stack[(entry & 0xFFFF_FFFF).to_u32() - 1]
+    let owner = type_name(mut rt, this)
+    if owner == "" || name.starts_with(owner) { name } else { "$owner.$name" }
+}
+
+/// Names V8 writes without the receiver in front.
+priv fn unowned(name: str) -> bool { name.starts_with("get ") || name.starts_with("set ") || name.starts_with("[") }
+
+/// The RegExp method that a String method is running, which V8 leaves out of a stack.
+priv fn inside_string_method(mut rt: Runtime, name: str, native: u64, at: u64) -> bool {
+    if native == 0 || !name.starts_with("[Symbol.") || (rt.natives[native - 1] >> 32) & 0x3FFF_FFFF != at { return false }
+    let f = rt.stack[(rt.natives[native - 1] & 0xFFFF_FFFF).to_u32() - 2]
+    if rt.class_of(f) != CLASS_NATIVE { return false }
+    let outer = rt.hidden(f, 1)
+    if !outer.is_string() { return false }
+    let method = name[8..name.len() - 1]
+    if !rt.to_utf8(outer).starts_with(method) { return false }
+    // With its own `exec` a RegExp takes V8's slow path, which shows.
+    let re = rt.stack[(rt.natives[native] & 0xFFFF_FFFF).to_u32() - 1]
+    let exec = rt.key("exec")
+    rt.class_of(stack_data(mut rt, re, exec)) == CLASS_NATIVE
+}
+
+/// "name (file:line:column)" for a script function, running or waiting at `pc`.
+priv fn script_frame(mut rt: Runtime, number: u64, pc: u32, func: Value, this: Value, constructs: bool) -> str {
+    let info = rt.funcs[number]
+    let pos = stack_position(rt, pc, info)
+    let loc = stack_location(mut rt.units[info.unit], pos)
+    let label = if rt.class_of(func) == CLASS_FUNCTION { rt.hidden(func, 4) } else { UNDEFINED }
+    let name = if label.is_string() { rt.to_utf8(label) } else { "" }
+    // The code of an `eval` itself.
+    if name is "" | "anonymous" && rt.units[info.unit].origin != "" { name = "eval" }
+    if info.index != 0 && !constructs && !unowned(name) && this.is_object() && rt.class_of(this) != CLASS_PROXY {
+        let owner = type_name(mut rt, this)
+        if owner != "" { name = if name == "" { "$owner.<anonymous>" } else if name.starts_with(owner) { name } else { "$owner.$name" } }
+    }
+    if constructs { name = if name == "" { "new <anonymous>" } else { "new $name" } }
+    if name == "" { loc } else { "$name ($loc)" }
+}
+
+/// The promise an async function or generator that is waiting settles when it goes on.
+priv fn async_promise(rt: Runtime, g: Value) -> Value {
+    if rt.hidden(g, G_ASYNC).is_undefined() { return rt.hidden(g, G_PROMISE) }
+    let head = rt.hidden(g, G_HEAD)
+    if head.is_cell() { rt.list_get(head.ix(), 0) } else { UNDEFINED }
+}
+
+/// Which of the promise module's own functions `f` is; 0 if none.
+priv fn promise_function(rt: Runtime, f: Value) -> u64 {
+    if rt.class_of(f) != CLASS_NATIVE { return 0 }
+    let raw = rt.heap[f.ix() + 2]
+    if (raw & 4095).to_u32() == rt.promise_mod { (raw >> 12) & 65535 } else { 0 }
+}
+
+/// "Promise.all (index 0)" and the promise that waits for all, when `f` is what a combinator
+/// attached to one of its inputs.
+priv fn combinator_frame(mut rt: Runtime, f: Value) -> Option<(str, Value)> {
+    let id = promise_function(rt, f)
+    if id != 20 && id != 21 { return .None }
+    let record = rt.list_get(rt.hidden(f, 2).ix(), 0)
+    if !record.is_cell() { return .None }
+    let name = match rt.list_get(record.ix(), 3).ix() {
+        7 => "all"
+        9 => "any"
+        10 => "allSettled"
+        _ => return .None
+    }
+    let index = rt.key_text(Key { bits: rt.hidden(f, 3).bits })
+    let cap = rt.list_get(record.ix(), 0)
+    .Some(("async Promise.$name (index $index)", rt.hidden(cap, 1)))
+}
+
+/// The promise that `f` settles, when it is a promise's own resolving function.
+priv fn let_through(rt: Runtime, f: Value) -> Option<Value> {
+    let id = promise_function(rt, f)
+    if id != 1 && id != 2 { return .None }
+    let p = rt.list_get(rt.hidden(f, 2).ix(), 0)
+    if p.is_object() { .Some(p) } else { .None }
+}
+
+/// V8's asynchronous frames: from the job that is running, the async functions and combinators
+/// that wait for its outcome, as long as exactly one thing waits at each step.
+priv fn async_frames(mut rt: Runtime, mut text: str, room: u32) {
+    let left = room
+    if rt.next_job == 0 || rt.next_job > rt.jobs.len() { return }
+    let job = rt.jobs[rt.next_job - 1]
+    if job.kind != JOB_THEN { return }
+    let p = if rt.class_of(job.a) == CLASS_GENERATOR { async_promise(rt, job.a) }
+        else if rt.is_state(job.a, STATE_CAPABILITY) { rt.hidden(job.a, 1) }
+        else { job.a }
+    for _ in 0..64 {
+        if left == 0 || text.len() > 1048576 || rt.class_of(p) != CLASS_PROMISE || rt.hidden(p, 0).bits != 0 { break }
+        let reaction = rt.hidden(p, 2)
+        if !reaction.is_cell() || rt.list_get(reaction.ix(), 3).is_cell() { break }
+        let child = rt.list_get(reaction.ix(), 0)
+        let ok = rt.list_get(reaction.ix(), 1)
+        let err = rt.list_get(reaction.ix(), 2)
+        if rt.class_of(child) == CLASS_GENERATOR {
+            let data = rt.hidden(child, G_DATA)
+            if !data.is_cell() { break }
+            let func = rt.list_get(data.ix(), 3)
+            let number: u64 = rt.hidden(func, 0).ix().to_u64()
+            let line = script_frame(mut rt, number, rt.hidden(child, G_PC).ix(), func, rt.list_get(data.ix(), 2), false)
+            text.push("\n    at async $line")
+            left -= 1
+            p = async_promise(rt, child)
+            continue
+        }
+        let waits = combinator_frame(mut rt, ok)
+        if waits is .None { waits = combinator_frame(mut rt, err) }
+        if waits is .Some((line, all)) {
+            text.push("\n    at $line")
+            left -= 1
+            p = all
+        } else if let_through(rt, ok) is .Some(settles) {
+            // `Promise.race`, and a promise resolved with another.
+            p = settles
+        } else if rt.is_state(child, STATE_CAPABILITY) { p = rt.hidden(child, 1) }
+        else { p = child }
+    }
 }
 
 priv fn stack_text(mut rt: Runtime, e: Value, skip: Value) -> Value {
-    let text = rt.error_summary(e)
     let key = rt.key("stackTraceLimit")
     let limit = stack_data(mut rt, rt.proto(F_STACK_ERROR), key)
-    let left = if limit.is_number() { std.num.min(limit.as_num().to_u32(), 256) } else { 10 }
+    if !limit.is_number() { return UNDEFINED }
+    let text = rt.error_summary(e)
+    let left = std.num.min(limit.as_num().to_u32(), 256)
     let skipping = rt.is_callable(skip)
-    for i in 0..rt.frames.len() {
+    let native = rt.natives.len()
+    let at = rt.frames.len()
+    // Innermost first: the built-ins above each script frame, then the frame.
+    loop {
         if left == 0 || text.len() > 1048576 { break }
-        let frame = rt.frames[rt.frames.len() - 1 - i]
+        if native > 0 && (rt.natives[native - 1] >> 32) & 0x3FFF_FFFF >= at {
+            native -= 1
+            let entry = rt.natives[native]
+            let f = if entry & NATIVE_HAS_INSTANCE != 0 { UNDEFINED } else { rt.stack[(entry & 0xFFFF_FFFF).to_u32() - 2] }
+            if skipping {
+                if f == skip { skipping = false }
+                continue
+            }
+            let name = native_name(mut rt, entry, f)
+            if name == "" || inside_string_method(mut rt, name, native, at) { continue }
+            text.push("\n    at $name (<anonymous>)")
+            left -= 1
+            continue
+        }
+        if at == 0 { break }
+        at -= 1
+        let frame = rt.frames[at]
         let func = rt.stack[frame.base + 3]
         if skipping {
             if func == skip { skipping = false }
             continue
         }
-        let info = rt.funcs[frame.func]
-        let pos = stack_position(rt, frame, info)
-        let loc = stack_location(mut rt.units[info.unit], pos)
-        let label = if rt.class_of(func) == CLASS_FUNCTION { rt.hidden(func, 4) } else { UNDEFINED }
+        // An arrow's own slot doesn't hold what it was called on; the caller's arguments still do.
+        let arrow = rt.funcs[frame.func].kind is .Arrow && frame.flags & FRAME_RESUMED == 0
+        let this = rt.stack[if arrow { frame.args - 1 } else { frame.base + 2 }]
+        let line = script_frame(mut rt, frame.func.to_u64(), frame.pc, func, this, frame.flags & FRAME_CONSTRUCT != 0)
         text.push("\n    at ")
-        let name = if label.is_string() { rt.to_utf8(label) } else { "" }
-        // The code of an `eval` itself.
-        if name is "" | "anonymous" && rt.units[info.unit].origin != "" { name = "eval" }
-        let owner = receiver_name(mut rt, frame, info)
-        if owner != "" { name = if name == "" { "$owner.<anonymous>" } else if name.starts_with(owner) { name } else { "$owner.$name" } }
-        if frame.flags & FRAME_CONSTRUCT != 0 { text.push("new "); if name == "" { name = "<anonymous>" } }
-        if name != "" { text.push("$name ($loc)") } else { text.push(loc) }
+        text.push(line)
         left -= 1
     }
+    if !skipping { async_frames(mut rt, mut text, left) }
     rt.str(text)
+}
+
+/// A value as V8 writes it into a message, without running any of the page's code.
+pub fn Runtime.shown(mut rt: Runtime, v: Value) -> str {
+    if !v.is_object() { return value_text(mut rt, v) }
+    if rt.class_of(v) == CLASS_ARRAY { return "[object Array]" }
+    if rt.class_of(v) != CLASS_PROXY && rt.is_callable(v) {
+        let text = function_text(mut rt, v)
+        return rt.to_utf8(text)
+    }
+    let name = constructor_name(mut rt, v, false)
+    "#<$name>"
+}
+
+/// The same with the type in front, as V8 names the argument a built-in turned down.
+pub fn Runtime.typed_value(mut rt: Runtime, v: Value) -> str {
+    if v.is_undefined() { return "undefined" }
+    if v.is_null() { return "object null" }
+    if v.is_string() { let s = rt.to_utf8(v); return "string \"$s\"" }
+    if v.is_bool() { let s = value_text(mut rt, v); return "boolean $s" }
+    if v.is_number() { let s = value_text(mut rt, v); return "number $s" }
+    if v.is_symbol() { return "symbol" }
+    if v.is_bigint() { return "bigint" }
+    if rt.is_callable(v) { "function" } else { "object" }
+}
+
+/// The `name` of the constructor of `v` or of what it inherits from, reading data only. A stack also
+/// takes a `@@toStringTag` for it.
+pub fn constructor_name(mut rt: Runtime, v: Value, tags: bool) -> str {
+    let o = v
+    for _i in 0..64 {
+        if !o.is_object() || rt.class_of(o) == CLASS_PROXY { break }
+        if tags && ordinary_get_own(mut rt, o.ix(), js.sym.AT_TO_STRING_TAG) is .Some(t) && t.value.is_string() && rt.str_len(t.value) != 0 {
+            let tag = rt.to_utf8(t.value)
+            return if tag == "Iterator Helper" { "Iterator" } else { tag }
+        }
+        if ordinary_get_own(mut rt, o.ix(), js.sym.CONSTRUCTOR) is .Some(c) && rt.is_callable(c.value) {
+            let n = stack_data(mut rt, c.value, js.sym.NAME)
+            if n.is_string() && rt.str_len(n) != 0 { return rt.to_utf8(n) }
+        }
+        o = rt.plain_proto(o)
+    }
+    "Object"
+}
+
+/// The name of the built-in that is running, for "X.prototype.name called on ...".
+pub fn Runtime.method_name(mut rt: Runtime, a: Args) -> str {
+    let f = rt.callee(a)
+    if rt.class_of(f) != CLASS_NATIVE { return "" }
+    rt.to_utf8(rt.hidden(f, 1))
+}
+
+/// A method of a wrapper type on a value of another type.
+pub fn Runtime.wrong_this(mut rt: Runtime, kind: str, a: Args) -> Throw {
+    let m = rt.method_name(a)
+    rt.type_error("$kind.prototype.$m requires that 'this' be a $kind")
+}
+
+pub fn Runtime.not_constructor(mut rt: Runtime, v: Value) -> Throw {
+    let s = rt.shown(v)
+    rt.type_error("$s is not a constructor")
+}
+
+pub fn Runtime.not_function(mut rt: Runtime, v: Value) -> Throw {
+    let t = rt.typed_value(v)
+    rt.type_error("$t is not a function")
+}
+
+pub fn Runtime.not_result(mut rt: Runtime, v: Value) -> Throw {
+    let t = rt.shown(v)
+    rt.type_error("Iterator result $t is not an object")
+}
+
+/// What a built-in says of an argument it can't iterate.
+pub fn Runtime.not_iterable(mut rt: Runtime, v: Value) -> Throw {
+    let t = rt.typed_value(v)
+    rt.type_error("$t is not iterable (cannot read property Symbol(Symbol.iterator))")
+}
+
+pub fn Runtime.incompatible(mut rt: Runtime, method: str, v: Value) -> Throw {
+    let t = rt.shown(v)
+    rt.type_error("Method $method called on incompatible receiver $t")
+}
+
+/// DefineProperty said no.
+pub fn Runtime.define_failed(mut rt: Runtime, o: Value, key: Key) -> Throw {
+    let name = rt.key_text(key)
+    if rt.class_of(o) == CLASS_PROXY { return rt.type_error("'defineProperty' on proxy: trap returned falsish for property '$name'") }
+    let fresh = (try rt.get_own(o.ix(), key)) is .Ok(.None)
+    if fresh && (try rt.is_extensible(o.ix())) is .Ok(false) { return rt.type_error("Cannot define property $name, object is not extensible") }
+    rt.type_error("Cannot redefine property: $name")
+}
+
+/// SetPrototypeOf said no.
+pub fn Runtime.proto_refused(mut rt: Runtime, o: Value) -> Throw {
+    if rt.class_of(o) == CLASS_PROXY { return rt.type_error("'setPrototypeOf' on proxy: trap returned falsish") }
+    if (try rt.is_extensible(o.ix())) is .Ok(false) {
+        let t = rt.shown(o)
+        return rt.type_error("$t is not extensible")
+    }
+    rt.type_error("Cyclic __proto__ value")
+}
+
+/// A strict write that didn't take.
+pub fn Runtime.write_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
+    let name = rt.key_text(key)
+    let t = rt.shown(o)
+    if o.is_object() && rt.class_of(o) != CLASS_PROXY && (try rt.get_own(o.ix(), key)) is .Ok(.None) &&
+        (try rt.is_extensible(o.ix())) is .Ok(false) {
+        return rt.type_error("Cannot add property $name, object is not extensible")
+    }
+    rt.type_error("Cannot assign to read only property '$name' of object '$t'")
+}
+
+pub fn Runtime.delete_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
+    let name = rt.key_text(key)
+    let t = rt.shown(o)
+    rt.type_error("Cannot delete property '$name' of $t")
+}
+
+/// A binding used before its declaration ran.
+pub fn Runtime.not_initialized(mut rt: Runtime, key: Key) -> Throw {
+    let name = rt.key_text(key)
+    rt.reference_error("Cannot access '$name' before initialization")
 }

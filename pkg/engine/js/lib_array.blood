@@ -47,7 +47,7 @@ priv fn lib_array_extra(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
         return rt.build(move buf)
     }
     let x = rt.arg(a, 0)
-    if id == 1 && !rt.is_callable(x) { fail rt.type_error("Mapper must be a function") }
+    if id == 1 && !rt.is_callable(x) { fail rt.not_function(x) }
     let depth = if id == 1 || x.is_undefined() { 1.0 } else { rt.to_integer(x)? }
     let result = lib_species_array(mut rt, o, 0)?
     let frames: Vec<FlatFrame> = []

@@ -47,7 +47,9 @@ priv fn weak_grow(mut rt: Runtime, o: Value) fails { Throw } {
 
 priv fn weak_call(mut rt: Runtime, op: u32, set: bool, o: Value, x: Value, y: Value) -> Value fails { Throw } {
     if op == 0 {
-        if rt.new_target.is_undefined() { fail rt.type_error("Weak collection requires new") }
+        if rt.new_target.is_undefined() {
+            fail rt.type_error(if set { "Constructor WeakSet requires 'new'" } else { "Constructor WeakMap requires 'new'" })
+        }
         let proto = rt.proto_from_new_target(if set { P_WEAK_SET } else { P_WEAK_MAP })?
         let obj = rt.new_object_with(proto, CLASS_WEAK_MAP, 3)
         rt.set_hidden(obj, 1, Value.raw(0))
@@ -57,7 +59,7 @@ priv fn weak_call(mut rt: Runtime, op: u32, set: bool, o: Value, x: Value, y: Va
     if rt.class_of(o) != CLASS_WEAK_MAP || rt.hidden(o, 2) != Value.bool(set) {
         fail rt.type_error("Invalid weak collection receiver")
     }
-    if op == 6 && !rt.is_callable(y) { fail rt.type_error("Callback is not callable") }
+    if op == 6 && !rt.is_callable(y) { fail rt.not_function(y) }
     if !weak_key(rt, x) {
         if op == 4 { return UNDEFINED }
         if op < 3 { return FALSE }
@@ -125,7 +127,8 @@ priv fn weak_reference(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw
     let x = rt.arg(a, 0)
     let this = rt.this(a)
     if id == 0 {
-        if rt.new_target.is_undefined() || !weak_key(rt, x) { fail rt.type_error("Invalid WeakRef target") }
+        if rt.new_target.is_undefined() { fail rt.type_error("Constructor WeakRef requires 'new'") }
+        if !weak_key(rt, x) { fail rt.type_error("WeakRef: invalid target") }
         let proto = rt.proto_from_new_target(P_WEAK_REF)?
         let _ = rt.kept.insert(x.bits)
         return make_weak_ref(mut rt, proto, x)
@@ -137,7 +140,8 @@ priv fn weak_reference(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw
         return obj
     }
     if id == 2 {
-        if rt.new_target.is_undefined() || !rt.is_callable(x) { fail rt.type_error("Expected cleanup callback") }
+        if rt.new_target.is_undefined() { fail rt.type_error("Constructor FinalizationRegistry requires 'new'") }
+        if !rt.is_callable(x) { fail rt.type_error("FinalizationRegistry: cleanup must be callable") }
         let proto = rt.proto_from_new_target(P_FINALIZATION_REGISTRY)?
         return rt.new_state_object(proto, STATE_FINALIZATION, [x, UNDEFINED])
     }

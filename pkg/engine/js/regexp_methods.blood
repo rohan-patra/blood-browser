@@ -14,7 +14,8 @@ priv fn rx_string(mut rt: Runtime, id: u32, o: Value, x: Value, y: Value) -> Val
         if (id == 21 || id == 25) && rt.is_regexp(x)? {
             let f = rt.get(x, js.sym.FLAGS)?
             if f.is_nullish() || !rx_has(mut rt, rt.to_string(f)?, 'g') {
-                fail rt.type_error("Expected a global regular expression")
+                let m = if id == 21 { "matchAll" } else { "replaceAll" }
+                fail rt.type_error("String.prototype.$m called with a non-global RegExp argument")
             }
         }
         let method = rt.get_method(x, key)?

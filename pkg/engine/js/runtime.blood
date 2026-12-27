@@ -101,7 +101,11 @@ namespace js
 /// A module's dispatcher: runs native `id` with its arguments at `stack[base..base + argc]`. It puts
 /// the result in `rt.ret` and answers true, or a thrown value in `rt.exc` and answers false.
 @derive(Copy)
-pub struct NativeMod { pub f: fn(mut Runtime, u32, u32, u32) -> bool }
+pub struct NativeMod {
+    pub f: fn(mut Runtime, u32, u32, u32) -> bool
+    /// Its natives note themselves for error stacks, where they call script or throw.
+    pub notes_itself: bool = false
+}
 
 @derive(Copy, Eq)
 pub enum DefKind { Method, Getter, Setter }
@@ -147,6 +151,8 @@ pub const FRAME_ENTRY: u32 = 1
 pub const FRAME_CONSTRUCT: u32 = 2
 /// Nesting that `JSON` and `structuredClone` follow.
 pub const MAX_DATA_NESTING: u32 = 1500
+/// How far `instanceof` and `isPrototypeOf` follow a chain: V8 gives up on a proxy's after 100 * 1024.
+pub const MAX_PROTO_WALK: u32 = 102_400
 
 /// The frame belongs to a generator or async function; `Frame.new_target` holds its object.
 pub const FRAME_RESUMED: u32 = 4
@@ -189,6 +195,9 @@ pub linear struct Runtime {
     /// Address of a cell that always holds undefined: what caches of absent properties point at.
     pub absent: u32 = 0
     pub depth: u32
+    /// The built-ins that are running, for error stacks: where their arguments start in `stack`,
+    /// how many script frames were below them (bits 32..61) and whether `new` called them (bit 63).
+    pub natives: Vec<u64> = []
     /// Page realms raise a catchable RangeError before the VM runs
     /// out of stack. Reserve headroom for handlers.
     pub recursion_guard: bool = false
@@ -583,8 +592,7 @@ pub fn Runtime.proto_of_primitive(rt: Runtime, v: Value) -> Value {
 /// `v[key] = x` in strict code: throws a TypeError when it doesn't work.
 pub fn Runtime.set(mut rt: Runtime, v: Value, key: Key, x: Value) fails { Throw } {
     if !rt.try_set(v, key, x)? {
-        let name = rt.key_text(key)
-        fail rt.type_error("Cannot assign to read only property '$name' of object")
+        fail rt.write_refused(v, key)
     }
 }
 
@@ -621,10 +629,7 @@ pub fn Runtime.delete(mut rt: Runtime, o: Value, key: Key) -> bool fails { Throw
 pub fn Runtime.get_method(mut rt: Runtime, v: Value, key: Key) -> Value fails { Throw } {
     let f = rt.get(v, key)?
     if f.is_nullish() { return UNDEFINED }
-    if !rt.is_callable(f) {
-        let t = rt.key_text(key)
-        fail rt.type_error("$t is not a function")
-    }
+    if !rt.is_callable(f) { fail rt.not_function(f) }
     f
 }
 
@@ -798,6 +803,7 @@ pub fn Runtime.unlazy(mut rt: Runtime, o: u32) {
 /// An error object of the kind whose prototype is intrinsic `which`, with `message` and `stack`.
 pub fn Runtime.new_error(mut rt: Runtime, which: u32, message: str) -> Value {
     let e = rt.new_object_with(rt.proto(which), CLASS_ERROR, 1)
+    rt.stack_slot(e)
     let m = rt.str(message)
     rt.define_flags(e, js.sym.MESSAGE, m, HIDDEN)
     rt.capture_stack(e)

@@ -27,7 +27,7 @@ priv fn install_typed_methods(mut rt: Runtime, p: Value, m: u32) {
 priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     let v = rt.this(a)
     if id == 71 || id == 72 { return typed_static(mut rt, id, a)? }
-    if rt.class_of(v) != CLASS_TYPED_ARRAY || (id != 82 && view_span(rt, v).is_none()) { fail rt.type_error("Invalid typed array") }
+    if rt.class_of(v) != CLASS_TYPED_ARRAY || (id != 82 && view_span(rt, v).is_none()) { fail rt.type_error("this is not a typed array.") }
     let x = rt.arg(a, 0)
     let y = rt.arg(a, 1)
     let len = typed_length(rt, v)
@@ -183,7 +183,7 @@ priv fn typed_each(mut rt: Runtime, id: u32, a: Args, v: Value, len: u64, kind: 
     let f = rt.arg(a, 0)
     let receiver = rt.arg(a, 1)
     if id >= 111 { return typed_sort(mut rt, v, kind, len, f, id == 112)? }
-    if !rt.is_callable(f) { fail rt.type_error("Expected a callable") }
+    if !rt.is_callable(f) { fail rt.not_function(f) }
     let right = id == 106 || id == 107 || id == 109
     let reduce = id == 108 || id == 109
     let acc = receiver

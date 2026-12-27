@@ -180,6 +180,14 @@ priv fn env_slot(rt: Runtime, env: u32, slot: u32) -> u32 {
     if slot < ENV_INLINE { env + ENV_FIRST + slot } else { (rt.heap[env + 1] >> 32).to_u32() + 1 + slot - ENV_INLINE }
 }
 
+/// An addressed binding has its name only in its scope's shape.
+priv fn scope_uninitialized(mut rt: Runtime, scope: u32, slot: u32) -> Throw {
+    let shape = rt.shapes[rt.shape_of(scope)]
+    let key: u64 = 0
+    for p in rt.tables[shape.table].props { if p.slot == slot { key = p.key; break } }
+    rt.not_initialized(Key { bits: key })
+}
+
 /// The scope `levels` out from `env`.
 @inline(always)
 priv fn scope_out(rt: Runtime, env: Value, levels: u32) -> u32 {
@@ -301,14 +309,14 @@ priv fn top_slow(mut rt: Runtime, frame: Frame, op: u32, dst: u32, name: u32, c:
             return
         }
         let v = rt.get(obj, key)?
-        if v.is_empty() { fail rt.reference_error("Cannot access before initialization") }
+        if v.is_empty() { fail rt.not_initialized(key) }
         rt.stack[dst] = v
         return
     }
     let x = rt.stack[dst]
     if rt.class_of(obj) == CLASS_ENV {
         if rt.get_own(obj.ix(), key)? is .Some(d) {
-            if d.flags & ACCESSOR == 0 && d.value.is_empty() { fail rt.reference_error("Cannot access before initialization") }
+            if d.flags & ACCESSOR == 0 && d.value.is_empty() { fail rt.not_initialized(key) }
             if d.flags & WRITABLE == 0 { fail rt.type_error("Assignment to constant variable") }
             rt.define_flags(obj, key, x, d.flags & 7)
         }

@@ -90,8 +90,8 @@ priv fn async_iterator_op(mut rt: Runtime, m: u32, id: u32, a: Args) -> Value fa
             fail rt.type_error("Iterator has no throw method")
         }
     }
-    let result = if a.argc == 0 { rt.call(f, o, [])? } else { rt.call(f, o, [value])? }
-    if !result.is_object() { fail rt.type_error("Expected iterator result object") }
+    let result = (if a.argc == 0 { rt.call(f, o, [])? } else { rt.call(f, o, [value])? }) catch { e => { if id == 3 { close_after_throw(mut rt, Iter { object: o, next: UNDEFINED }) }; fail e } }
+    if !result.is_object() { fail rt.not_result(result) }
     let flag = rt.get(result, js.sym.DONE)?
     let done = rt.truthy(flag)
     let v = rt.get(result, js.sym.VALUE)?

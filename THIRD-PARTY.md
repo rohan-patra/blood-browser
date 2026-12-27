@@ -13,7 +13,7 @@ The [MIT + No Claude licence](LICENSE) (MITNC-1.0) covers this fork's own code. 
 | Public Suffix List | `pkg/netio/suffixes.blood` | [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/); that file stays under it |
 | Blood's standard library and packages, and cryptography adapted from its TLS package | the compiled program, `pkg/webcrypto` | MIT, copyright 2026 Anomaly ([text](pkg/webcrypto/LICENSE)); [Blood's own third-party notices](packaging/blood-notices.md) |
 | MinGW-w64 runtime | Windows executable | Public domain and ZPL-2.1 (notice below) |
-| Elementary functions after Sun's fdlibm | `pkg/engine/js/num_math.blood` | Free to use, with the notice kept in the file ([text](#fdlibm)) |
+| Elementary functions after Sun's fdlibm | `pkg/engine/js/num_math.blood`, `pkg/engine/js/num_cr.blood` | Free to use, with the notice kept in the file ([text](#fdlibm)) |
 | `pow` after Arm's optimized-routines | `pkg/engine/js/num_pow.blood` | MIT, copyright 2018 Arm Limited ([text](#arm-optimized-routines)) |
 | Numeric tables of the AV1 specification | `pkg/avif` | [Notice of the Alliance for Open Media](pkg/avif/NOTICE) |
 | WebGL names and the `WebGLContextEvent` interface, from the Khronos WebGL specifications | `pkg/engine/web/webgl_names.blood`, `tools/idl/webgl.idl` | Khronos Group, notice in `webgl_names.blood` |
@@ -158,7 +158,7 @@ SOFTWARE.
 
 ## fdlibm
 
-`pkg/engine/js/num_math.blood` follows Sun's fdlibm.
+`pkg/engine/js/num_math.blood` follows Sun's fdlibm, as do the formulas of `acosh`, `asinh` and `atanh` in `num_cr.blood`.
 
 Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
 

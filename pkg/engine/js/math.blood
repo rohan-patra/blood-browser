@@ -1,7 +1,7 @@
 namespace js
 
 priv fn install_math(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: math_dispatch })
+    let m = rt.add_mod(NativeMod { f: math_first, notes_itself: true })
     let obj = rt.new_object()
     rt.set_tag(obj, "Math")
     rt.define_global("Math", obj)
@@ -53,6 +53,25 @@ priv fn install_math(mut rt: Runtime) {
     ])
 }
 
+/// The first call settles the rounding, so that later ones don't ask: a page of a Chrome profile gets
+/// Chrome's last bit.
+priv fn math_first(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
+    let m = rt.heap[rt.stack[base - 2].ix() + 2] & 4095
+    rt.mods[m].f = math_dispatch
+    if rt.host.tools.browser { rt.mods[m].f = math_rounded }
+    let chosen = rt.mods[m].f
+    chosen(mut rt, id, base, argc)
+}
+
+priv fn math_rounded(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
+    if (js.num.ROUNDED >> id.to_u64()) & 1 == 0 { return math_dispatch(mut rt, id, base, argc) }
+    let a = Args { base, argc }
+    let x = math_number(mut rt, a.base, rt.arg(a, 0)) catch { Throw { v } => { return rt.threw(v) } }
+    let y = if id != 29 { 0.0 } else { math_number(mut rt, a.base, rt.arg(a, 1)) catch { Throw { v } => { return rt.threw(v) } } }
+    rt.ret = Value.num(nan_sign(id, x, js.num.rounded(id, x, y)))
+    true
+}
+
 priv fn math_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
     let n = math_call(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = Value.num(n)
@@ -70,8 +89,27 @@ priv fn first_random(rt: Runtime) -> u64 {
     std.bytes.load_u64_le(std.crypto.sha256(b), 0) | 1
 }
 
+/// `v`, an argument of the call at `base`, as a number. Anything but a number may run script or
+/// throw, and only then does a stack need the function of Math that is running.
+@inline(always)
+priv fn math_number(mut rt: Runtime, base: u32, v: Value) -> f64 fails { Throw } {
+    if v.is_number() { return v.as_num() }
+    math_coerce(mut rt, base, v)?
+}
+
+@inline(never)
+priv fn math_coerce(mut rt: Runtime, base: u32, v: Value) -> f64 fails { Throw } {
+    rt.enter_native(base)
+    defer { rt.leave_native() }
+    rt.to_number(v)?
+}
+
 priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 fails { Throw } {
-    if id == 36 { return precise_sum(mut rt, rt.arg(a, 0))? }
+    if id == 36 {
+        rt.enter_native(a.base)
+        defer { rt.leave_native() }
+        return precise_sum(mut rt, rt.arg(a, 0))?
+    }
     if id == 35 {
         let n = if rt.random == 0 { first_random(rt) } else { rt.random }
         n ^= n << 13
@@ -82,20 +120,21 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 fails { Throw } {
     }
     if id == 32 {
         let values = Vec.with_capacity<f64>(a.argc.to_u64())
-        for i in 0u32..a.argc { values.push(rt.to_number(rt.arg(a, i))?) }
-        return js.num.hypot(values)
+        for i in 0u32..a.argc { values.push(math_number(mut rt, a.base, rt.arg(a, i))?) }
+        let r = js.num.hypot(values)
+        return if r == r { r } else { js.num.NAN }
     }
     if id == 33 || id == 34 {
         let max = id == 33
         let v = if max { -js.num.INF } else { js.num.INF }
         for i in 0u32..a.argc {
-            let n = rt.to_number(rt.arg(a, i))?
-            if n.is_nan() || (if max { n > v } else { n < v }) || (n == 0.0 && v == 0.0 && (n.to_bits() == 0) == max) { v = n }
+            let n = math_number(mut rt, a.base, rt.arg(a, i))?
+            if v == v && (n != n || (if max { n > v } else { n < v }) || (n == 0.0 && v == 0.0 && (n.to_bits() == 0) == max)) { v = n }
         }
         return v
     }
-    let x = rt.to_number(rt.arg(a, 0))?
-    match id {
+    let x = math_number(mut rt, a.base, rt.arg(a, 0))?
+    let r = match id {
         0 => x.abs()
         1 => js.num.acos(x)
         2 => js.num.acosh(x)
@@ -125,11 +164,23 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 fails { Throw } {
         26 => js.num.tan(x)
         27 => js.num.tanh(x)
         28 => x.trunc()
-        29 => js.num.atan2(x, rt.to_number(rt.arg(a, 1))?)
-        30 => js.num.to_int32(x).wrapping_mul(rt.to_int32(rt.arg(a, 1))?).to_f64()
-        _ => js.num.pow(x, rt.to_number(rt.arg(a, 1))?)
+        29 => js.num.atan2(x, math_number(mut rt, a.base, rt.arg(a, 1))?)
+        30 => js.num.to_int32(x).wrapping_mul(js.num.to_int32(math_number(mut rt, a.base, rt.arg(a, 1))?)).to_f64()
+        _ => js.num.pow(x, math_number(mut rt, a.base, rt.arg(a, 1))?)
     }
+    nan_sign(id, x, r)
 }
+
+/// The sign of a NaN shows in a typed array, and V8's differs from function to function.
+/// `sqrt` and `pow` have it right as they are.
+priv fn nan_sign(id: u32, x: f64, r: f64) -> f64 {
+    if r == r || id == 25 || id > 30 { return r }
+    if x != x && (NAN_OF_ARGUMENT >> id.to_u64()) & 1 != 0 { x } else { js.num.NAN }
+}
+
+/// acos, asin, asinh, atan, cbrt, ceil, cosh, exp, expm1, f16round, floor, fround, log, log10, log2,
+/// round, sign, sinh, tanh and trunc: the functions that give a NaN argument back.
+priv const NAN_OF_ARGUMENT: u64 = 0x197B_F9BA
 
 priv fn precise_sum(mut rt: Runtime, items: Value) -> f64 fails { Throw } {
     let sum = js.num.ExactSum.new()

@@ -50,3 +50,15 @@ test "a module that didn't come is the element's affair, one with wrong code or 
         assert said.contains(want[i - 1])
     }
 }
+
+test "stack positions in an inline module are the document's, as in a classic script" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.module_loader = .Some(page_module_loader())
+    rt.host.o.scripts = true
+    let url = "https://example.test/"
+    rt.host.set_content("<p>\n\n  <script type=module>globalThis.at=new Error().stack</script>", url)
+    eval_module(mut rt, 0)?
+    rt.run_jobs()?
+    assert rt.eval_script("at.includes(':3:37')", url)? == js.TRUE
+}

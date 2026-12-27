@@ -199,7 +199,8 @@ priv fn promise_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
     let this = rt.this(a)
     match id {
         0 => {
-            if rt.new_target.is_undefined() || !rt.is_callable(arg) { fail rt.type_error("Invalid Promise constructor call") }
+            if rt.new_target.is_undefined() { fail rt.type_error("Promise constructor cannot be invoked without 'new'") }
+            if !rt.is_callable(arg) { fail rt.type_error("Promise resolver ${rt.shown(arg)} is not a function") }
             let proto = rt.proto_from_new_target(P_PROMISE)?
             let p = rt.new_promise()
             if proto != rt.proto(P_PROMISE) { rt.change_proto(p.ix(), proto.ix()) }
@@ -217,7 +218,7 @@ priv fn promise_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
             UNDEFINED
         }
         3 => {
-            if rt.class_of(this) != CLASS_PROMISE { fail rt.type_error("Invalid Promise receiver") }
+            if rt.class_of(this) != CLASS_PROMISE { fail rt.incompatible("Promise.prototype.then", this) }
             let ctor = promise_species(mut rt, this)?
             let err = rt.arg(a, 1)
             if ctor == rt.proto(F_PROMISE) { return rt.then(this, arg, err) }
@@ -449,6 +450,12 @@ priv fn element_done(mut rt: Runtime, shared: u32) -> Value fails { Throw } {
     if rt.list_get(shared, 3).ix() == 9 {
         let e = rt.new_error(P_AGGREGATE_ERROR, "All promises were rejected")
         rt.define_flags(e, js.sym.ERRORS, values, HIDDEN)
+        // V8 gives this one no frames.
+        if rt.hidden(e, 0).is_string() {
+            let summary = rt.error_summary(e)
+            let stack = rt.str(summary)
+            rt.set_hidden(e, 0, stack)
+        }
         let reject = rt.hidden(cap, 3)
         return rt.call(reject, UNDEFINED, [e])?
     }

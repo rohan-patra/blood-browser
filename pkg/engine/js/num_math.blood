@@ -1,5 +1,6 @@
 /// The functions of `Math`, with V8's results to the last bit where V8 uses fdlibm (Node 24 is
-/// the reference; Chrome 151 answers differently in the last bit of about 5% of values).
+/// the reference; Chrome 159 rounds to the nearest double and differs in the last bit of some
+/// values: pages with a Chrome profile use `num_cr.blood`).
 ///
 /// The algorithms and constants are those of Sun's fdlibm as FreeBSD maintains it: "Developed at
 /// SunSoft, a Sun Microsystems, Inc. business. Permission to use, copy, modify, and distribute
@@ -406,40 +407,45 @@ pub fn tanh(x: f64) -> f64 {
     if x < 0.0 { -z } else { z }
 }
 
-pub fn asinh(x: f64) -> f64 {
+pub fn asinh(x: f64) -> f64 { asinh_over(x, log, log1p) }
+pub fn acosh(x: f64) -> f64 { acosh_over(x, log, log1p) }
+pub fn atanh(x: f64) -> f64 { atanh_over(x, log1p) }
+
+/// V8's formulas, over this file's logarithms or the correctly rounded ones.
+pub fn asinh_over(x: f64, ln: fn(f64) -> f64, ln1p: fn(f64) -> f64) -> f64 {
     let ix = abs_word(x)
     if ix >= 0x7FF00000 { return x + x }
     if ix < 0x3E300000 { return x }
     let ax = x.abs()
     let w: f64 = 0.0
     if ix > 0x41B00000 {
-        w = log(ax) + 6.93147180559945286227e-01
+        w = ln(ax) + 6.93147180559945286227e-01
     } else if ix > 0x40000000 {
-        w = log(2.0 * ax + 1.0 / ((x * x + 1.0).sqrt() + ax))
+        w = ln(2.0 * ax + 1.0 / ((x * x + 1.0).sqrt() + ax))
     } else {
         let t = x * x
-        w = log1p(ax + t / (1.0 + (1.0 + t).sqrt()))
+        w = ln1p(ax + t / (1.0 + (1.0 + t).sqrt()))
     }
     if x < 0.0 { -w } else { w }
 }
 
-pub fn acosh(x: f64) -> f64 {
+pub fn acosh_over(x: f64, ln: fn(f64) -> f64, ln1p: fn(f64) -> f64) -> f64 {
     if !(x >= 1.0) { return NAN }
     let hx = hi_word(x)
     if hx >= 0x41B00000 {
         if hx >= 0x7FF00000 { return x + x }
-        return log(x) + 6.93147180559945286227e-01
+        return ln(x) + 6.93147180559945286227e-01
     }
     if x == 1.0 { return 0.0 }
     if hx > 0x40000000 {
         let t = x * x
-        return log(2.0 * x - 1.0 / (x + (t - 1.0).sqrt()))
+        return ln(2.0 * x - 1.0 / (x + (t - 1.0).sqrt()))
     }
     let t = x - 1.0
-    log1p(t + (2.0 * t + t * t).sqrt())
+    ln1p(t + (2.0 * t + t * t).sqrt())
 }
 
-pub fn atanh(x: f64) -> f64 {
+pub fn atanh_over(x: f64, ln1p: fn(f64) -> f64) -> f64 {
     let ax = x.abs()
     if !(ax <= 1.0) { return NAN }
     if ax == 1.0 { return x / 0.0 }
@@ -447,9 +453,9 @@ pub fn atanh(x: f64) -> f64 {
     let t: f64 = 0.0
     if ax < 0.5 {
         t = ax + ax
-        t = 0.5 * log1p(t + t * ax / (1.0 - ax))
+        t = 0.5 * ln1p(t + t * ax / (1.0 - ax))
     } else {
-        t = 0.5 * log1p((ax + ax) / (1.0 - ax))
+        t = 0.5 * ln1p((ax + ax) / (1.0 - ax))
     }
     if x < 0.0 { -t } else { t }
 }

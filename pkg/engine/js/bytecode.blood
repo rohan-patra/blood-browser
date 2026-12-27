@@ -748,6 +748,17 @@ priv fn write_place(mut b: Builder, u: Unit, p: Place, src: u32, init: bool) {
     else { b.emit(p.op + 1, src, p.base, p.key) }
 }
 
+/// One more than the string id of a pattern's first property name; 0 if it isn't written as a name.
+priv fn first_name(u: Unit, list: u32) -> u32 {
+    for x in u.tree.list(list) {
+        let item = u.tree.nodes[x]
+        if item.op is .PatRest { return 0 }
+        let key = u.tree.nodes[item.a]
+        return if key.op is .Str { key.a + 1 } else { 0 }
+    }
+    0
+}
+
 priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool) {
     if !b.error.is_empty() { return }
     let n = u.tree.nodes[id]
@@ -762,7 +773,7 @@ priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool) {
             pattern(mut b, u, n.a, value, init)
         }
         .PatObject => {
-            b.emit(COERCIBLE, value, 0, 0)
+            b.emit(COERCIBLE, value, first_name(u, n.a), 0)
             let used = b.reg()
             b.emit(ARRAY, used, 0, 0)
             for x in u.tree.list(n.a) {
@@ -1000,7 +1011,7 @@ priv fn expr(mut b: Builder, u: Unit, id: u32, dst: u32) {
         .ImportMeta => b.emit(IMPORT_META, dst, 0, 0)
         .Await => {
             expr(mut b, u, n.a, dst)
-            await_value(mut b, dst)
+            await_value(mut b, dst, n.pos)
         }
         .Yield | .YieldStar => yield_expr(mut b, u, n, dst)
         .Paren => expr(mut b, u, n.a, dst)
@@ -1034,7 +1045,7 @@ priv fn assignment(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         return
     }
     if p.op == INDEX || p.op == SUPER_GET {
-        b.emit(COERCIBLE, p.base, 0, 0)
+        b.emit(COERCIBLE, p.base, if p.op == INDEX { p.key } else { 0 }, if p.op == INDEX { 1 } else { 0 })
         b.emit(TO_KEY, p.key, p.key, 0)
     }
     read_place(mut b, u, p, dst)
@@ -1154,6 +1165,7 @@ priv fn array_items(mut b: Builder, u: Unit, items: u32, dst: u32) {
         let spread = item.op is .Spread
         expr(mut b, u, if spread { item.a } else { x }, r)
         b.emit(if spread { SPREAD } else { APPEND }, dst, r, 0)
+        if spread { b.call_positions.push((b.here(), if u.tree.nodes[item.a].op is .Ident | .Member { u.tree.nodes[item.a].pos } else { item.pos })) }
     }
 }
 
@@ -1371,7 +1383,7 @@ priv fn stmt(mut b: Builder, u: Unit, id: u32) {
                 r = b.reg()
                 expr(mut b, u, n.a, r)
             }
-            if b.async_gen && n.op is .Return && n.a != NIL { await_value(mut b, r) }
+            if b.async_gen && n.op is .Return && n.a != NIL { await_value(mut b, r, NIL) }
             b.emit(if n.op is .Throw { RAISE } else { RET }, r, 0, 0)
         }
         .While | .DoWhile | .For | .ForOf | .ForIn => loop_stmt(mut b, u, n, NIL)
@@ -1943,7 +1955,7 @@ priv fn yield_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         let start = b.here()
         if b.async_gen {
             b.emit(ASYNC_DELEGATE, dst, it, mode)
-            await_value(mut b, dst)
+            await_value(mut b, dst, NIL)
             let normal = b.jump(JNULL, missing)
             let close = b.jump(JF, missing)
             b.emit(RET, dst, 0, 0)
@@ -1957,7 +1969,7 @@ priv fn yield_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         b.emit(JMP, 0, start, 0)
         b.patch(end)
     } else {
-        if b.async_gen { await_value(mut b, dst) }
+        if b.async_gen { await_value(mut b, dst, NIL) }
         b.emit(PAUSE, dst, mode, b.next)
         let ok = b.jump(JNULL, mode)
         let ret = b.jump(JT, mode)
@@ -1972,9 +1984,11 @@ priv fn yield_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
     b.patch(ok)
 }
 
-priv fn await_value(mut b: Builder, dst: u32) {
+/// `pos` is where an `await` is written, for the async frames of a stack, or NIL.
+priv fn await_value(mut b: Builder, dst: u32, pos: u32) {
     let mode = b.reg()
     b.emit(AWAIT_VALUE, dst, mode, b.next)
+    if pos != NIL { b.call_positions.push((b.here(), pos)) }
     let ok = b.jump(JNULL, mode)
     b.emit(RAISE, dst, 0, 0)
     b.patch(ok)
@@ -2091,7 +2105,7 @@ priv fn for_await(mut b: Builder, u: Unit, n: js.ast.Node, label: u32) {
     let start = b.here()
     let end = if async {
         b.emit(ASYNC_NEXT, value, it, 0)
-        await_value(mut b, value)
+        await_value(mut b, value, NIL)
         b.emit(UNWRAP_ITER, value, done, 2)
         b.jump(JT, done)
     } else {
@@ -2126,7 +2140,7 @@ priv fn for_await(mut b: Builder, u: Unit, n: js.ast.Node, label: u32) {
     if async {
         b.emit(ASYNC_CLOSE, value, it, 0)
         let absent = b.jump(JEMPTY, value)
-        await_value(mut b, value)
+        await_value(mut b, value, NIL)
         b.emit(CHECK_RESULT, value, 0, 0)
         b.patch(absent)
     } else { b.emit(CLOSE_ITER, it, 0, 0) }
@@ -2174,7 +2188,7 @@ priv fn end_resources(mut b: Builder, cleanup: ResourceScope) {
     let failed = b.jump(TRY, value)
     b.emit(DISPOSE_NEXT, value, head, 0)
     let done = b.jump(JEMPTY, value)
-    await_value(mut b, value)
+    await_value(mut b, value, NIL)
     b.emit(END_TRY, 0, 0, 0)
     b.emit(JMP, 0, start, 0)
     b.patch(failed)

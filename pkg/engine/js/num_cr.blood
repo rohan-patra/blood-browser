@@ -1,0 +1,480 @@
+/// `Math` rounded to the nearest double, which is what Chrome answers: it computes these with
+/// LLVM's libm (compared on 20000 inputs each against Chrome 159). Used by pages with a Chrome
+/// profile. Every function works out the value as a pair of doubles, good to some 70 bits or more,
+/// and rounds that. `acosh`, `asinh` and `atanh` are `num_math.blood`'s formulas over such logarithms.
+///
+/// The argument reduction of the trigonometric functions and the first guesses come from
+/// `num_math.blood`, after Sun's fdlibm: "Developed at SunSoft, a Sun Microsystems, Inc. business.
+/// Permission to use, copy, modify, and distribute this software is freely granted, provided that this
+/// notice is preserved."
+namespace js.num
+
+/// `h + l`, `l` below half a unit of `h`.
+priv struct Dd { h: f64, l: f64 }
+
+priv const LN2_1: f64 = 0.693147180559663
+priv const LN2_2: f64 = 2.8235290563031577e-13
+priv const LN2_3: f64 = 1.94704509238075e-31
+
+@inline
+priv fn dd(h: f64) -> Dd { Dd { h, l: 0.0 } }
+
+@inline
+priv fn neg(a: Dd) -> Dd { Dd { h: -a.h, l: -a.l } }
+
+/// The sum of two doubles, exactly.
+@inline
+priv fn two_sum(a: f64, b: f64) -> Dd {
+    let s = a + b
+    let v = s - a
+    Dd { h: s, l: (a - (s - v)) + (b - v) }
+}
+
+/// The same when `a` is not the smaller.
+@inline
+priv fn quick(a: f64, b: f64) -> Dd {
+    let s = a + b
+    Dd { h: s, l: b - (s - a) }
+}
+
+/// The product of two doubles, exactly.
+@inline
+priv fn two_prod(a: f64, b: f64) -> Dd {
+    let p = a * b
+    Dd { h: p, l: std.f64.fma(a, b, -p) }
+}
+
+@inline
+priv fn add(a: Dd, b: Dd) -> Dd {
+    let s = two_sum(a.h, b.h)
+    let t = two_sum(a.l, b.l)
+    let v = quick(s.h, s.l + t.h)
+    quick(v.h, t.l + v.l)
+}
+
+@inline
+priv fn add_d(a: Dd, b: f64) -> Dd {
+    let s = two_sum(a.h, b)
+    quick(s.h, s.l + a.l)
+}
+
+@inline
+priv fn mul(a: Dd, b: Dd) -> Dd {
+    let p = two_prod(a.h, b.h)
+    quick(p.h, p.l + (a.h * b.l + a.l * b.h))
+}
+
+@inline
+priv fn mul_d(a: Dd, b: f64) -> Dd {
+    let p = two_prod(a.h, b)
+    quick(p.h, p.l + a.l * b)
+}
+
+priv fn div(a: Dd, b: Dd) -> Dd {
+    let q1 = a.h / b.h
+    let r = add(a, neg(mul_d(b, q1)))
+    let q2 = r.h / b.h
+    r = add(r, neg(mul_d(b, q2)))
+    add_d(quick(q1, q2), r.h / b.h)
+}
+
+/// The square root of a positive pair.
+priv fn root(a: Dd) -> Dd {
+    let q = a.h.sqrt()
+    let r = add(a, neg(two_prod(q, q)))
+    quick(q, r.h / (2.0 * q))
+}
+
+// ---------------------------------------------------------------- exponentials
+
+/// 2^(j/64) as pairs.
+priv const POW_H: [f64; 64] = [
+    1.0, 1.0108892860517005, 1.0218971486541166, 1.0330248790212284,
+    1.0442737824274138, 1.0556451783605572, 1.0671404006768237, 1.0787607977571199,
+    1.0905077326652577, 1.102382583307841, 1.1143867425958924, 1.1265216186082418,
+    1.1387886347566916, 1.1511892299529827, 1.1637248587775775, 1.1763969916502812,
+    1.189207115002721, 1.202156731452703, 1.215247359980469, 1.22848053610687,
+    1.241857812073484, 1.255380757024691, 1.2690509571917332, 1.2828700160787783,
+    1.2968395546510096, 1.3109612115247644, 1.3252366431597413, 1.339667524053303,
+    1.3542555469368927, 1.3690024229745905, 1.383909881963832, 1.3989796725383112,
+    1.4142135623730951, 1.42961333839197, 1.4451808069770467, 1.460917794180647,
+    1.4768261459394993, 1.4929077282912648, 1.5091644275934228, 1.5255981507445384,
+    1.5422108254079407, 1.559004400237837, 1.5759808451078865, 1.593142151342267,
+    1.6104903319492543, 1.6280274218573478, 1.645755478153965, 1.6636765803267364,
+    1.681792830507429, 1.7001063537185235, 1.718619298122478, 1.7373338352737062,
+    1.7562521603732995, 1.7753764925265212, 1.7947090750031072, 1.8142521755003989,
+    1.8340080864093424, 1.8539791250833855, 1.8741676341103, 1.8945759815869656,
+    1.9152065613971474, 1.9360617934922943, 1.9571441241754002, 1.978456026387951
+]
+priv const POW_L: [f64; 64] = [
+    0.0, -1.5234778603368577e-17, 5.109225028973444e-17, 7.600838874027088e-18,
+    8.551889705537965e-17, 1.759325738772092e-18, -7.899853966841582e-17, -6.656660436056593e-17,
+    -3.046782079812471e-17, 5.2660368715706944e-17, 1.0410278456845571e-16, 5.165856758795457e-17,
+    8.912812676025408e-17, 3.250710218863827e-17, 3.8292048369240935e-17, 5.554203254218079e-17,
+    3.982015231465646e-17, 6.644981499252301e-17, -7.712630692681488e-17, -1.89878163130253e-17,
+    4.658027591836937e-17, -6.7113898212968784e-18, 2.667932131342186e-18, 1.713594918243561e-17,
+    2.5382502794888315e-17, -7.181536135519454e-17, -2.8587312100388614e-17, 8.927282594831732e-17,
+    7.70094837980299e-17, 9.593797919118849e-17, -6.770511658794786e-17, -9.614213209051323e-17,
+    -9.667293313452913e-17, -1.2031642489053655e-17, -3.0237581349939873e-17, -5.600377186075216e-17,
+    -3.483994556892796e-17, 1.4192920154284036e-17, -1.016455327754295e-16, -1.1024941712342561e-16,
+    7.949834809697621e-17, 3.7812070533575275e-17, -1.0136916471278304e-17, -1.0094406542311964e-16,
+    2.4707192569797888e-17, -6.712955084707084e-17, -1.0125679913674773e-16, 5.8909926967131e-17,
+    8.199010020581497e-17, -8.0237193703977e-18, -1.851380418263111e-17, 3.164389299292957e-17,
+    2.960140695448873e-17, 6.429731796556572e-17, 1.8227458427912087e-17, -9.969531538920349e-17,
+    3.283107224245627e-17, 9.761887490727594e-17, -6.122763413004143e-17, 3.4034035352165297e-17,
+    -1.0619946056195963e-16, 1.0332385960676326e-16, 8.960767791036668e-17, 4.0388753109278167e-17
+]
+
+/// One step of Horner's rule where the coefficient is by far the larger term: `c + z p`.
+@inline
+priv fn horner(c: Dd, z: Dd, p: Dd) -> Dd {
+    let m = mul(z, p)
+    let s = quick(c.h, m.h)
+    quick(s.h, s.l + (c.l + m.l))
+}
+
+/// `e^x` as `2^k (1 + m)`. `x` is finite, within the range of `exp`.
+priv struct Power { k: i32, m: Dd }
+
+@inline
+priv fn power(x: f64) -> Power {
+    // x = n ln2/64 + r.
+    let n = (x * 92.33262065455553 + (if x < 0.0 { -0.5 } else { 0.5 })).to_i32()
+    let t = n.to_f64()
+    let p = two_prod(t, LN2_1 * 0.015625)
+    let r = add(two_sum(x - p.h, -p.l), neg(add_d(two_prod(t, LN2_2 * 0.015625), t * (LN2_3 * 0.015625))))
+    let a = r.h
+    let high = 0.041666666666666664 + a * (0.008333333333333333 + a * (0.001388888888888889 + a * (0.0001984126984126984 + a * 2.48015873015873e-05)))
+    let q = horner(Dd { h: 0.16666666666666666, l: 9.25185853854297e-18 }, r, dd(high))
+    q = horner(dd(0.5), r, q)
+    let m = add(r, mul(mul(r, r), q))
+    let j = (n & 63).to_u64()
+    if j != 0 {
+        let c = Dd { h: POW_H[j], l: POW_L[j] }
+        m = add_d(add(c, mul(c, m)), -1.0)
+    }
+    Power { k: n >> 6, m }
+}
+
+/// `e^x` as a pair, for `x` near 0.
+priv fn exp_pair(x: f64) -> Dd {
+    let p = power(x)
+    let v = add_d(p.m, 1.0)
+    let f = pow2(p.k)
+    Dd { h: v.h * f, l: v.l * f }
+}
+
+/// `v 2^k` rounded once, for `v` near 1.
+priv fn scale(v: Dd, k: i32) -> f64 {
+    if k > 1023 { return (v.h + v.l) * pow2(1023) * pow2(k - 1023) }
+    if k > -1022 { return (v.h + v.l) * pow2(k) }
+    if k < -1090 { return 0.0 }
+    if v.h * pow2(k + 1022) >= 1.0 { return (v.h + v.l) * pow2(k) }
+    // Beside 1, a double has the spacing that subnormals have beside 2^-1022.
+    let f = pow2(k + 1022)
+    let s = two_sum(1.0, v.h * f)
+    ((s.h + (s.l + v.l * f)) - 1.0) * 2.2250738585072014e-308
+}
+
+pub fn cr_exp(x: f64) -> f64 {
+    if !(x <= 709.782712893384) { return if x != x { NAN } else { INF } }
+    if x < -745.1332191019412 { return 0.0 }
+    if x.abs() < 1e-9 {
+        let s = two_sum(1.0, x)
+        if x * x == 0.0 { return s.h }
+        return s.h + settle(s.l, x * x * 0.5 + x * x * x * 0.16666666666666666, true)
+    }
+    let p = power(x)
+    scale(add_d(p.m, 1.0), p.k)
+}
+
+/// What a series has below its leading term, `a + b` and then terms of the sign `up` says, as one
+/// double that rounds the same way when the leading term is added: rounding to odd, its last bit
+/// set where anything was left out.
+@inline
+priv fn settle(a: f64, b: f64, up: bool) -> f64 {
+    let w = two_sum(a, b)
+    let bits = w.h.to_bits()
+    if (bits & 1) != 0 || w.h == 0.0 { return w.h }
+    let above = if w.l != 0.0 { w.l > 0.0 } else { up }
+    std.f64.from_bits(if above == (w.h > 0.0) { bits + 1 } else { bits - 1 })
+}
+
+/// `e^x - 1` for `x` up to 700.
+priv fn expm1_pair(x: f64) -> Dd {
+    let p = power(x)
+    if p.k == 0 { return p.m }
+    let v = add_d(p.m, 1.0)
+    let f = pow2(p.k)
+    add_d(Dd { h: v.h * f, l: v.l * f }, -1.0)
+}
+
+pub fn cr_expm1(x: f64) -> f64 {
+    if x != x { return NAN }
+    if x > 700.0 { return cr_exp(x) }
+    if x < -40.0 { return -1.0 }
+    if x.abs() < 1e-9 {
+        if x * x == 0.0 { return x }
+        return x + settle(x * x * 0.5, x * x * x * 0.16666666666666666, true)
+    }
+    let v = expm1_pair(x)
+    v.h + v.l
+}
+
+pub fn cr_sinh(x: f64) -> f64 {
+    let a = x.abs()
+    if !(a >= 3.725290298461914e-09) || a == INF { return x }
+    if a > 40.0 {
+        if a > 710.4758600739439 { return x * INF }
+        let p = power(a)
+        let v = scale(add_d(p.m, 1.0), p.k - 1)
+        return if x < 0.0 { -v } else { v }
+    }
+    let e = add_d(expm1_pair(a), 1.0)
+    let v = add(e, neg(div(dd(1.0), e)))
+    let r = (v.h + v.l) * 0.5
+    if x < 0.0 { -r } else { r }
+}
+
+pub fn cr_cosh(x: f64) -> f64 {
+    let a = x.abs()
+    if x != x { return NAN }
+    if a < 3.725290298461914e-09 { return 1.0 }
+    if a > 40.0 {
+        if a > 710.4758600739439 { return INF }
+        let p = power(a)
+        return scale(add_d(p.m, 1.0), p.k - 1)
+    }
+    let e = add_d(expm1_pair(a), 1.0)
+    let v = add(e, div(dd(1.0), e))
+    (v.h + v.l) * 0.5
+}
+
+pub fn cr_tanh(x: f64) -> f64 {
+    let a = x.abs()
+    if !(a >= 3.725290298461914e-09) { return x }
+    let r = 1.0
+    if a < 22.0 {
+        let u = expm1_pair(2.0 * a)
+        let q = div(u, add_d(u, 2.0))
+        r = q.h + q.l
+    }
+    if x < 0.0 { -r } else { r }
+}
+
+// ---------------------------------------------------------------- logarithms
+
+/// `x = 2^e m` with `m` near 1, and `ln m`. `x` is positive and finite.
+priv struct Logarithm { e: f64, m: Dd }
+
+priv fn logarithm(x0: f64) -> Logarithm {
+    let x = x0
+    let e: i32 = 0
+    if hi_word(x) < 0x0010_0000 { x *= TWO54; e = -54 }
+    let h = hi_word(x)
+    e += (h >> 20).to_i32() - 1023
+    let m = with_hi(x, (h & 0x000F_FFFF) | 0x3FF0_0000)
+    if m > 1.4142135623730951 { m *= 0.5; e += 1 }
+    // One step of Newton's method from a guess that is right to the last bit or so.
+    let y = log(m)
+    let v = exp_pair(y)
+    let d = ((m - v.h) - v.l) / v.h
+    Logarithm { e: e.to_f64(), m: two_sum(y, d) }
+}
+
+priv fn natural(x: f64) -> Dd {
+    let l = logarithm(x)
+    add(add_d(add(dd(l.e * LN2_1), two_prod(l.e, LN2_2)), l.e * LN2_3), l.m)
+}
+
+/// The logarithms of what has none to work out.
+priv fn log_special(x: f64) -> f64 {
+    if x == 0.0 { -INF } else if x == INF { INF } else { NAN }
+}
+
+pub fn cr_log(x: f64) -> f64 {
+    if !(x > 0.0 && x < INF) { return log_special(x) }
+    natural(x).h
+}
+
+pub fn cr_log2(x: f64) -> f64 {
+    if !(x > 0.0 && x < INF) { return log_special(x) }
+    let l = logarithm(x)
+    add_d(mul(l.m, Dd { h: 1.4426950408889634, l: 2.0355273740931033e-17 }), l.e).h
+}
+
+pub fn cr_log10(x: f64) -> f64 {
+    if !(x > 0.0 && x < INF) { return log_special(x) }
+    mul(natural(x), Dd { h: 0.4342944819032518, l: 1.098319650216765e-17 }).h
+}
+
+pub fn cr_log1p(x: f64) -> f64 {
+    if !(x > -1.0 && x < INF) { return if x == -1.0 { -INF } else if x == INF { INF } else { NAN } }
+    let a = x.abs()
+    if a < 1e-9 {
+        if x * x == 0.0 { return x }
+        return x + settle(-(x * x * 0.5), x * x * x * 0.3333333333333333, false)
+    }
+    let u = two_sum(1.0, x)
+    add_d(natural(u.h), u.l / u.h).h
+}
+
+pub fn cr_cbrt(x: f64) -> f64 {
+    let a = x.abs()
+    if !(a > 0.0 && a < INF) { return x }
+    // Keep the cube of the guess and what it misses by in range.
+    if a < 1e-270 { return cr_cbrt(x * pow2(300)) * pow2(-100) }
+    if a > 1e270 { return cr_cbrt(x * pow2(-300)) * pow2(100) }
+    let y = cbrt(x)
+    let r = add_d(mul_d(two_prod(y, y), y), -x)
+    y - r.h / (3.0 * y * y)
+}
+
+// ---------------------------------------------------------------- trigonometry
+
+/// The sine of a pair no further from 0 than pi/4.
+@inline
+priv fn sine(r: Dd) -> Dd {
+    let z = mul(r, r)
+    let a = z.h
+    // Terms of x^11 on need no more than a double.
+    let t = -7.647163731819816e-13 + a * (2.8114572543455206e-15 + a * (-8.22063524662433e-18 + a * 1.9572941063391263e-20))
+    let p = dd(-2.505210838544172e-08 + a * (1.6059043836821613e-10 + a * t))
+    p = horner(Dd { h: 2.7557319223985893e-06, l: -1.858393274046472e-22 }, z, p)
+    p = horner(Dd { h: -0.0001984126984126984, l: -1.7209558293420705e-22 }, z, p)
+    p = horner(Dd { h: 0.008333333333333333, l: 1.1564823173178714e-19 }, z, p)
+    p = horner(Dd { h: -0.16666666666666666, l: -9.25185853854297e-18 }, z, p)
+    add(r, mul(mul(r, z), p))
+}
+
+@inline
+priv fn cosine(r: Dd) -> Dd {
+    let z = mul(r, r)
+    let a = z.h
+    // Terms of x^10 on need no more than a double.
+    let t = -1.1470745597729725e-11 + a * (4.779477332387385e-14 + a * (-1.5619206968586225e-16 + a * 4.110317623312165e-19))
+    let p = dd(-2.755731922398589e-07 + a * (2.08767569878681e-09 + a * t))
+    p = horner(Dd { h: 2.48015873015873e-05, l: 2.1511947866775882e-23 }, z, p)
+    p = horner(Dd { h: -0.001388888888888889, l: 5.300543954373577e-20 }, z, p)
+    p = horner(Dd { h: 0.041666666666666664, l: 2.3129646346357427e-18 }, z, p)
+    p = horner(dd(-0.5), z, p)
+    horner(dd(1.0), z, p)
+}
+
+/// Sine, tangent and arctangent of an `x` so near 0 that only its last bit could differ: what
+/// Chrome's libm answers, which shows beside the smallest normal numbers.
+@inline
+priv fn tiny(x: f64, grow: bool) -> f64 {
+    if x == 0.0 { return x }
+    let step = x * 5.551115123125783e-17
+    if grow { x + step } else { x - step }
+}
+
+/// `x` as `n` quarter turns and what is left. `x` is finite.
+priv struct Turns { n: u32, r: Dd }
+
+priv fn turns(x: f64) -> Turns {
+    if abs_word(x) <= 0x3FE921FB { return Turns { n: 0, r: dd(x) } }
+    let q = reduce(x)
+    Turns { n: q.n, r: two_sum(q.a, q.b) }
+}
+
+pub fn cr_sin(x: f64) -> f64 {
+    let a = x.abs()
+    if !(a >= 7.450580596923828e-09) { return tiny(x, false) }
+    if a == INF { return NAN }
+    let t = turns(x)
+    let v = if (t.n & 1) == 0 { sine(t.r) } else { cosine(t.r) }
+    if (t.n & 2) == 0 { v.h } else { -v.h }
+}
+
+pub fn cr_cos(x: f64) -> f64 {
+    let a = x.abs()
+    if !(a < INF) { return NAN }
+    if a < 7.450580596923828e-09 { return 1.0 }
+    let t = turns(x)
+    let v = if (t.n & 1) == 0 { cosine(t.r) } else { sine(t.r) }
+    if t.n == 1 || t.n == 2 { -v.h } else { v.h }
+}
+
+pub fn cr_tan(x: f64) -> f64 {
+    let a = x.abs()
+    if !(a >= 7.450580596923828e-09) { return tiny(x, true) }
+    if a == INF { return NAN }
+    let t = turns(x)
+    let s = sine(t.r)
+    let c = cosine(t.r)
+    if (t.n & 1) == 0 { div(s, c).h } else { -(div(c, s).h) }
+}
+
+/// The angle of the point, from fdlibm's answer and one step of Newton's method. Neither is
+/// infinite, and the angle is nowhere near 0 compared with them.
+priv fn angle(y: Dd, x: Dd) -> Dd {
+    let start = atan2(y.h, x.h)
+    let t = turns(start)
+    let s = sine(t.r)
+    let c = cosine(t.r)
+    let sin = match t.n { 0 => s, 1 => c, 2 => neg(s), _ => neg(c) }
+    let cos = match t.n { 0 => c, 1 => neg(s), 2 => neg(c), _ => s }
+    let off = add(mul(y, cos), neg(mul(x, sin)))
+    let along = add(mul(x, cos), mul(y, sin))
+    two_sum(start, off.h / along.h)
+}
+
+pub fn cr_atan(x: f64) -> f64 {
+    let a = x.abs()
+    if a < 1.4901161193847656e-08 { return tiny(x, false) }
+    if !(a < 7.378697629483821e19) { return atan(x) }
+    angle(dd(x), dd(1.0)).h
+}
+
+/// `sqrt(1 - x^2)`.
+priv fn leg(x: f64) -> Dd { root(mul(two_sum(1.0, -x), two_sum(1.0, x))) }
+
+pub fn cr_asin(x: f64) -> f64 {
+    let a = x.abs()
+    if !(a < 1.0 && a >= 7.450580596923828e-09) { return asin(x) }
+    angle(dd(x), leg(x)).h
+}
+
+pub fn cr_acos(x: f64) -> f64 {
+    if !(x.abs() < 1.0) { return acos(x) }
+    angle(leg(x), dd(x)).h
+}
+
+pub fn cr_atan2(y: f64, x: f64) -> f64 {
+    let ay = y.abs()
+    let ax = x.abs()
+    // Zeros, infinities and NaN have their answers in fdlibm, as does a point so close to the
+    // positive axis that the angle is the quotient.
+    if !(ay > 0.0 && ax > 0.0 && ay < INF && ax < INF) { return atan2(y, x) }
+    // What the quotient of very small numbers leaves over must not vanish below the range.
+    if ay < 1e-250 && ax < 1e50 { return cr_atan2(y * pow2(600), x * pow2(600)) }
+    if x > 0.0 && ay / ax < 7.450580596923828e-09 {
+        let q = y / x
+        // Adding 0 makes -0 positive, which is what Chrome answers when nothing is left of the quotient.
+        return if q.abs() > 1e-290 { add_d(Dd { h: q, l: std.f64.fma(-q, x, y) / x }, -(q * q * q) * 0.3333333333333333).h } else { q + 0.0 }
+    }
+    // Bring the larger near 1, so no product leaves the range.
+    let big = if ay > ax { ay } else { ax }
+    let e = ((hi_word(big) >> 20) & 0x7FF).to_i32() - 1023
+    let f = pow2(-(if e > 1000 { 1000 } else if e < -1000 { -1000 } else { e }))
+    angle(dd(y * f), dd(x * f)).h
+}
+
+// ---------------------------------------------------------------- the functions of `Math`
+
+/// The numbers `math.blood` gives the functions here: acos to atanh, cbrt, cos to expm1, log to
+/// log10, sin, sinh, tan, tanh and atan2.
+pub const ROUNDED: u64 = 0x2D9E_3CFE
+
+/// The function with number `id`; `y` is the second argument of atan2.
+pub fn rounded(id: u32, x: f64, y: f64) -> f64 {
+    match id {
+        1 => cr_acos(x), 2 => acosh_over(x, cr_log, cr_log1p), 3 => cr_asin(x), 4 => asinh_over(x, cr_log, cr_log1p),
+        5 => cr_atan(x), 6 => atanh_over(x, cr_log1p),
+        7 => cr_cbrt(x), 10 => cr_cos(x), 11 => cr_cosh(x), 12 => cr_exp(x), 13 => cr_expm1(x), 17 => cr_log(x),
+        18 => cr_log1p(x), 19 => cr_log2(x), 20 => cr_log10(x), 23 => cr_sin(x), 24 => cr_sinh(x), 26 => cr_tan(x),
+        27 => cr_tanh(x), _ => cr_atan2(x, y)
+    }
+}

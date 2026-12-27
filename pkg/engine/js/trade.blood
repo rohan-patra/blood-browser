@@ -29,6 +29,7 @@ pub fn Runtime.trade(mut a: Runtime, mut b: Runtime) {
     swap(mut a.epoch, mut b.epoch)
     swap(mut a.absent, mut b.absent)
     swap(mut a.depth, mut b.depth)
+    swap(mut a.natives, mut b.natives)
     swap(mut a.recursion_guard, mut b.recursion_guard)
     swap(mut a.native_limit, mut b.native_limit)
     swap(mut a.max_depth, mut b.max_depth)
