@@ -15,7 +15,8 @@ pub struct Decoding {
     priv gzip: Vec<std.compress.gzip.Decoder>
     priv zstd: Vec<std.compress.zstd.Decoder> = []
     priv zstd_fed: bool = false
-    /// Brotli or deflate as it arrives: how much is decoded and passed on, and what that has cost.
+    /// A stream with no length that a script reads, so flushes are looked for. For Brotli and deflate:
+    /// how much is decoded and passed on, and what that has cost.
     priv flushes: bool = false
     priv given: u64 = 0
     priv spent: u64 = 0
@@ -53,7 +54,7 @@ pub fn Decoding.streams(d: Decoding) -> bool { !d.gzip.is_empty() || !d.zstd.is_
 pub fn Decoding.incremental(mut d: Decoding, open_ended: bool) {
     if d.codings.len() != 1 { return }
     match d.codings[0] {
-        .Gzip => {}
+        .Gzip => d.flushes = open_ended
         .Zstd => d.zstd.push(std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: d.limit }))
         .Brotli | .Deflate => d.flushes = open_ended
     }
@@ -74,6 +75,11 @@ pub fn Decoding.feed(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails { Dec
     if d.gzip[0].is_finished() { return }
     try {
         let _ = d.gzip[0].push_bounded(bytes, 0, mut out)?
+        // A flushed piece ends in an empty block. The decoder keeps about 500 bytes of input back until
+        // more follows, so more empty blocks follow here: they add nothing to the stream.
+        if d.flushes && bytes.ends_with(b"\x00\x00\xff\xff") {
+            for _k in 0..120 { let _ = d.gzip[0].push_bounded(b"\x00\x00\x00\xff\xff", 0, mut out)? }
+        }
     } catch {
         std.compress.gzip.Error.OutputTooLarge => fail DecodeError.TooLarge
         // Everything is there; Chrome doesn't look at the checksum either.

@@ -84,6 +84,12 @@ priv fn run_live(header: str, parts: [[u8]], limit: u64, open_ended: bool) -> Ve
     seen
 }
 
+test "a stream a script reads is decoded as it is flushed, in gzip" {
+    // As above. The decoder by itself keeps pieces this small until more follows.
+    let seen = run_live("gzip", [b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xca\xcf\x4b\x55\x00\x00\x00\x00\xff\xff", b"\x2a\x29\xcf\x57\x00\x00\x00\x00\xff\xff"], 1000, true) catch { _ => [] }
+    assert seen.len() == 3 && seen[0] == "one " && seen[1] == "one two "
+}
+
 test "a stream a script reads is decoded as it is flushed, in Brotli and Zstandard" {
     // Node's zlib streams, flushed after "one " and after "two ".
     let br: [[u8]] = [b"\x8b\x01\x80one ", b"\x18\x00\x08two ", b"\x20\x00\x08three\x03"]
