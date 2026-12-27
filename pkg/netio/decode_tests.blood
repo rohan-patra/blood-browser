@@ -158,3 +158,42 @@ test "a flushed stream keeps to the size limit" {
     let d = std.compress.deflate.deflate(big)
     assert (try run_live("deflate", [d], 1000, true)) is .Err(.TooLarge)
 }
+
+/// `body` given to a stream a script reads, 64 KB at a time.
+priv fn feed_live(mut d: Decoding, body: [u8], mut out: Vec<u8>) fails { DecodeError } {
+    let at = 0u64
+    while at < body.len() {
+        let to = std.num.min(at + 65536, body.len())
+        d.feed(body[at..to], mut out)?
+        at = to
+    }
+}
+
+test "a gzip body at the limit is taken however long it is packed, and stops being held" {
+    let text: Vec<u8> = []
+    let x = 1u32
+    for _ in 0..5_000_000 { x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); text.push((x >> 24).to_u8()) }
+    let gz = std.compress.gzip.compress(text)
+    assert gz.len() > text.len()
+    let .Some(d) = Decoding.from_header("gzip", text.len()) else { return }
+    d.incremental(true)
+    let out: Vec<u8> = []
+    feed_live(mut d, gz, mut out)?
+    d.finish(mut out)?
+    assert out == text && d.held.is_empty()
+}
+
+test "a long flushed stream holds only the window and the piece after it" {
+    for coding in ["gzip", "deflate"] {
+        let .Some(d) = Decoding.from_header(coding, 4000) else { return }
+        d.incremental(true)
+        let out: Vec<u8> = []
+        if coding == "gzip" { d.feed(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03", mut out)? }
+        // A stored "xy", then a flush.
+        for _ in 0..2000 { d.feed(b"\x00\x02\x00\xfd\xffxy\x00\x00\x00\xff\xff", mut out)? }
+        assert out.len() == 4000 && d.held.len() == 4005
+        d.feed(b"\x03\x00", mut out)?
+        d.finish(mut out)?
+        assert out.len() == 4000
+    }
+}
