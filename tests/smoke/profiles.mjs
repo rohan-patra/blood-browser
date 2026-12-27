@@ -16,8 +16,8 @@ export async function profiles(bin, run, check, base) {
 
   // Whether the server and the page were both told `agent`.
   const is = (said, agent) => { try { const [sent, own] = JSON.parse(said); return sent === agent && own === agent; } catch { return false; } };
-  const cli = async (args, env = {}) => {
-    const p = spawn(bin, ['eval', `${base}/who`, '--script', SAY, ...args], { env: { ...process.env, ...env }, timeout: 20000 });
+  const cli = async (args, env = {}, say = SAY) => {
+    const p = spawn(bin, ['eval', `${base}/who`, '--script', say, ...args], { env: { ...process.env, ...env }, timeout: 20000 });
     let out = ''; p.stdout.on('data', (d) => out += d); p.stderr.on('data', (d) => out += d);
     await new Promise((r) => p.on('close', r));
     try { return JSON.parse(out); } catch { return out; }
@@ -32,6 +32,9 @@ export async function profiles(bin, run, check, base) {
   check('profiles: none over environment', said !== '' && !is(said, chrome), said);
   said = await cli(['--profile', 'chrome', '--user-agent', 'Mine/1.0']);
   check('profiles: user agent over profile', is(said, 'Mine/1.0'), said);
+  const ZONE = "Intl.DateTimeFormat().resolvedOptions().timeZone + new Date(0).getTimezoneOffset()";
+  said = await cli(['--profile', 'chrome'], { TZ: 'Asia/Tokyo' }, ZONE);
+  check('profiles: time zone from TZ', said === 'Asia/Tokyo-540', said);
   said = await cli(['--profile', 'firefox']);
   check('profiles: unknown name', String(said).includes('blood-browser profiles'), said);
 
