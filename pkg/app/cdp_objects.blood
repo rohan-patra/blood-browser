@@ -233,6 +233,13 @@ priv fn by_value(mut rt: js.Runtime, v: js.Value, mut out: std.bytes.Bytes, dept
     if v.is_bool() { out.push_str(if v == js.TRUE { "true" } else { "false" }); return }
     if v.is_bigint() || v.is_symbol() { fail cdp_fail("Object couldn't be returned by value") }
     if !v.is_object() { out.push_str("null"); return }
+    // An object of a same-origin frame is told from inside that frame. A window is its whole page.
+    if web.far_open(mut rt, v) is .Some(visit) {
+        let told = try by_value(mut rt, visit.value, mut out, depth, mut most)
+        web.far_close(mut rt, visit)
+        told?
+        return
+    }
     if web.is_far(rt, v) { fail cdp_fail("Object reference chain is too long") }
     if rt.class_of(v) == js.CLASS_ARRAY {
         let n = rt.array_len(v.ix())
