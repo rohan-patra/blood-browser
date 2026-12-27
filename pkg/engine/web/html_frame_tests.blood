@@ -220,6 +220,16 @@ test "a document nothing reaches is emptied at once, and one a script holds stay
     assert p.evaluate("kept.textContent")? == "\"x1\""
 }
 
+test "a frame in a document that was left has no window" {
+    let p = input_page("<iframe srcdoc='<iframe></iframe>'></iframe>")?
+    defer p.close()
+    p.wait(.Function("frames[0].document.querySelector('iframe')"), 2000)?
+    let _ = p.evaluate("var f = document.querySelector('iframe'), kept = f.contentDocument.querySelector('iframe'), ran = false; f.remove(); setTimeout(() => ran = true, 10); 1")?
+    p.host.sweep_at = 0
+    p.wait(.Function("ran"), 500)?
+    assert p.evaluate("[kept.contentWindow, kept.contentDocument].join()")? == "\",\""
+}
+
 test "a heap a swept frame left serves the next one its parent enters" {
     let p = input_page("")?
     defer p.close()

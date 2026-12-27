@@ -71,7 +71,8 @@ priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
 }
 
 priv fn frame_for(mut rt: js.Runtime, n: base.NodeId) -> u32 {
-    if !connected(rt.host.doc, n) { return NO_SLOT }
+    // A document that was left has let its frames go.
+    if rt.host.view.retired || !connected(rt.host.doc, n) { return NO_SLOT }
     if rt.host.view.frames.get_view(n.ix) is .Some(i) { return i.to_owned() }
     // A script can observe a parser-created iframe before the next scan.
     if rt.host.o.scripts || rt.host.o.visuals { add_frame(mut rt.host, n) }
