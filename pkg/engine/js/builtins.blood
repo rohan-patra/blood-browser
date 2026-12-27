@@ -95,6 +95,7 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
         return o
     }
     if id == 25 {
+        if x.is_nullish() { fail rt.type_error("${rt.shown(x)} is not iterable") }
         let entries = rt.iterate(x)?
         let result = rt.new_object()
         while rt.step(entries)? is .Some(pair) {
@@ -397,7 +398,7 @@ pub fn not_called(mut rt: Runtime, id: u32, this: Value) -> Throw {
     if id == 36 { return rt.type_error("Function.prototype.toString requires that 'this' be a Function") }
     let name = if id == 33 { "call" } else { "apply" }
     let s = rt.shown(this)
-    let kind = if this.is_nullish() { "undefined" } else if this.is_number() { "a number" } else if this.is_string() { "a string" } else if this.is_bool() { "a boolean" } else { "an object" }
+    let kind = if this.is_undefined() { "undefined" } else if this.is_null() { "null" } else if this.is_symbol() { "a symbol" } else if this.is_bigint() { "a bigint" } else if this.is_number() { "a number" } else if this.is_string() { "a string" } else if this.is_bool() { "a boolean" } else { "an object" }
     rt.type_error("Function.prototype.$name was called on $s, which is $kind and not a function")
 }
 

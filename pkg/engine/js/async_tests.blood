@@ -42,3 +42,8 @@ test "async iterator disposal calls return without arguments" {
 test "long interleaved await queues preserve FIFO across compaction" {
     verify_async("let out='';async function tick(c){for(let i=0;i<513;i++){await i;if(i%128===0)out+=c}}tick('a');tick('b')", "ababababab")?
 }
+
+test "async iteration words what it can't read, and a job after return's await has no async frames" {
+    verify_async("let out=[],t=5;const f=()=>1;(async()=>{try{for await(const x of t);}catch(e){out.push(e.message)}try{for await(const x of f());}catch(e){out.push(e.message)}async function*g(){yield* t}await g().next().catch(e=>out.push(e.message));try{for await(const x of {[Symbol.asyncIterator](){return 1}});}catch(e){out.push(e.message)}const o={[Symbol.asyncIterator]:5};try{for await(const x of o);}catch(e){out.push(e.message)}await Array.fromAsync({[Symbol.iterator]:5}).catch(e=>out.push(e.message))})()", "t is not async iterable,f(...) is not a function or its return value is not async iterable,undefined is not a function,Result of the Symbol.asyncIterator method is not an object,o is not async iterable,Array.fromAsync requires that the property of the first argument, items[Symbol.iterator], when exists, be a function")?
+    verify_async("let out;async function*g(){try{yield 1}finally{throw Error()}}(async function f(){const i=g();await i.next();try{await i.return(0)}catch(e){out=e.stack.split('\\n').length}})()", "2")?
+}

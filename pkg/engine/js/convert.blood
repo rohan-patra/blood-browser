@@ -115,10 +115,15 @@ pub fn Runtime.to_length(mut rt: Runtime, v: Value) -> u64 fails { Throw } {
 
 /// ToIndex: a RangeError outside 0 to 2^53 - 1.
 pub fn Runtime.to_index(mut rt: Runtime, v: Value) -> u64 fails { Throw } {
-    if v.is_undefined() { return 0 }
+    let .Some(n) = rt.index_of(v)? else { fail rt.range_error("Invalid index") }
+    n
+}
+
+/// ToIndex for a caller with its own words for a number out of range.
+pub fn Runtime.index_of(mut rt: Runtime, v: Value) -> Option<u64> fails { Throw } {
+    if v.is_undefined() { return .Some(0) }
     let n = rt.to_integer(v)?
-    if n < 0.0 || n > 9007199254740991.0 { fail rt.range_error("Invalid index") }
-    n.to_u64()
+    if n < 0.0 || n > 9007199254740991.0 { .None } else { .Some(n.to_u64()) }
 }
 
 /// An optional relative position, as `slice(start, end)` takes them: `missing` when undefined,

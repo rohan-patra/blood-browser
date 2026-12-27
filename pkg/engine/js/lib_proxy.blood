@@ -26,6 +26,11 @@ priv fn install_proxy(mut rt: Runtime) {
     rt.set_tag(r, "Reflect")
 }
 
+priv fn list_from_array_like(mut rt: Runtime, v: Value) -> Vec<Value> fails { Throw } {
+    if !v.is_object() { fail rt.type_error("CreateListFromArrayLike called on non-object") }
+    elements(mut rt, v)?
+}
+
 priv fn proxy_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
     let v = reflect_call(mut rt, id, Args { base, argc }) catch {
         Throw { v } => { return rt.threw(v) }
@@ -72,16 +77,15 @@ priv fn reflect_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
     }
     match id {
         3 => {
-            if !rt.is_callable(x) || !z.is_object() { fail rt.type_error("Invalid arguments to Reflect.apply") }
-            let args = elements(mut rt, z)?
+            if !rt.is_callable(x) { fail not_called(mut rt, 34, x) }
+            let args = list_from_array_like(mut rt, z)?
             return rt.call(x, y, args)?
         }
         4 => {
             let target = if a.argc < 3 { x } else { z }
-            if !rt.is_constructor(x) || !rt.is_constructor(target) || !y.is_object() {
-                fail rt.type_error("Invalid arguments to Reflect.construct")
-            }
-            let args = elements(mut rt, y)?
+            if !rt.is_constructor(x) { fail rt.not_constructor(x) }
+            if !rt.is_constructor(target) { fail rt.not_constructor(target) }
+            let args = list_from_array_like(mut rt, y)?
             return apply(mut rt, x, UNDEFINED, args, target)?
         }
         9 => { return rt.proto_of(x.ix())? }
@@ -94,7 +98,7 @@ priv fn reflect_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
         }
         13 => { return Value.bool(rt.prevent_extensions(x.ix())?) }
         15 => {
-            if !y.is_object() && !y.is_null() { fail rt.type_error("Invalid prototype") }
+            if !y.is_object() && !y.is_null() { fail bad_prototype(mut rt, y) }
             return Value.bool(rt.set_proto_of(x.ix(), y)?)
         }
         _ => {}
@@ -195,14 +199,14 @@ priv fn proxy_access(mut rt: Runtime, o: u32, key: Key, receiver: Value, value: 
     if rt.get_own(p.t.ix(), key)? is .Some(d) && d.flags & CONFIGURABLE == 0 {
         if d.is_accessor() {
             if get && d.get.is_undefined() && !v.is_undefined() {
-                let got = rt.describe(v)
+                let got = rt.shown(v)
                 fail proxy_lies(mut rt, "get", key, "", " is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '$got')")
             }
             if !get && d.set.is_undefined() { fail proxy_lies(mut rt, "set", key, "trap returned truish for", " which exists in the proxy target as a non-configurable and non-writable accessor property without a setter") }
         } else if d.flags & WRITABLE == 0 && !rt.same_value(d.value, if get { v } else { value }) {
             if !get { fail proxy_lies(mut rt, "set", key, "trap returned truish for", " which exists in the proxy target as a non-configurable and non-writable data property with a different value") }
-            let want = rt.describe(d.value)
-            let got = rt.describe(v)
+            let want = rt.shown(d.value)
+            let got = rt.shown(v)
             fail proxy_lies(mut rt, "get", key, "", " is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '$want' but got '$got')")
         }
     }
@@ -280,7 +284,7 @@ priv fn proxy_own(mut rt: Runtime, o: u32, k: Key) -> Option<Desc> fails { Throw
     let current = rt.get_own(p.t.ix(), k)?
     if v.is_undefined() {
         if current is .Some(d) && (d.flags & CONFIGURABLE == 0 || !rt.is_extensible(p.t.ix())?) {
-            fail proxy_lies(mut rt, "getOwnPropertyDescriptor", k, "trap returned undefined for", if d.flags & CONFIGURABLE == 0 { " which exists in the proxy target as non-configurable" } else { " which exists in the non-extensible proxy target" })
+            fail proxy_lies(mut rt, "getOwnPropertyDescriptor", k, "trap returned undefined for", if d.flags & CONFIGURABLE == 0 { " which is non-configurable in the proxy target" } else { " which exists in the non-extensible proxy target" })
         }
         return .None
     }

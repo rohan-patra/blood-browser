@@ -393,6 +393,11 @@ priv const INIT_INSTANCE: u32 = 124
 priv const DIRECT_LIST: u32 = 125
 priv const ENUM_NEXT: u32 = 113
 priv const COERCIBLE: u32 = 112
+// How `destructured` words a pattern's error; the source's position is above these.
+priv const COERCE_NAMED: u32 = 2
+priv const COERCE_CALLED: u32 = 4
+priv const COERCE_READS: u32 = 8
+priv const COERCE_PARAMETER: u32 = 16
 priv const NAME_VALUE: u32 = 111
 priv const DIRECT: u32 = 78
 priv const INVOKE: u32 = 114
@@ -748,32 +753,84 @@ priv fn write_place(mut b: Builder, u: Unit, p: Place, src: u32, init: bool) {
     else { b.emit(p.op + 1, src, p.base, p.key) }
 }
 
+/// A literal that V8 names by its value, not by its source.
+priv fn literal_named_by_value(u: Unit, n: js.ast.Node) -> bool {
+    match n.op {
+        .Num | .BigInt => true
+        .Object => u.tree.list(n.a).is_empty()
+        .Unary => n.flags & 7 == 0 && u.tree.nodes[n.a].op is .Num
+        _ => false
+    }
+}
+
+/// Emits an instruction that iterates `src`, the value of the expression `node`.
+priv fn emit_iter(mut b: Builder, u: Unit, op: u32, dst: u32, src: u32, node: u32, how: u32) {
+    let n = u.tree.nodes[node]
+    let said = how
+    while n.op is .Call | .New { n = u.tree.nodes[n.a]; if how != 0 { said = how | ITER_CALLED } }
+    if how != 0 && said == how && literal_named_by_value(u, n) { said = how | ITER_LITERAL }
+    b.emit(op, dst, src, said)
+    b.call_positions.push((b.here(), n.pos))
+}
+
+/// Whether V8 names what a declaration's array pattern reads rather than print the value.
+priv fn names_source(u: Unit, node: u32) -> bool {
+    let n = u.tree.nodes[node]
+    if n.flags & js.ast.F_PARENED != 0 { return false }
+    if n.op is .Call | .New { return u.tree.nodes[n.a].op is .Ident }
+    n.op is .Ident | .Str | .Null | .True | .False | .Array | .Object || literal_named_by_value(u, n)
+}
+
 /// One more than the string id of a pattern's first property name; 0 if it isn't written as a name.
 priv fn first_name(u: Unit, list: u32) -> u32 {
     for x in u.tree.list(list) {
         let item = u.tree.nodes[x]
         if item.op is .PatRest { return 0 }
         let key = u.tree.nodes[item.a]
-        return if key.op is .Str { key.a + 1 } else { 0 }
+        return if key.op is .Str && item.flags & js.ast.F_COMPUTED == 0 { key.a + 1 } else { 0 }
     }
     0
 }
 
-priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool) {
+/// `COERCIBLE` ahead of an object pattern, placed as V8 places it: after the first name.
+priv fn coercible(mut b: Builder, u: Unit, n: js.ast.Node, value: u32, source: u32, inner: bool) {
+    let list = u.tree.list(n.a)
+    let name = first_name(u, n.a)
+    let how = if source == NIL { COERCE_PARAMETER } else { 0 }
+    let at = n.pos + 1
+    if name != 0 {
+        let item = u.tree.nodes[list[0]]
+        at = u.tree.nodes[item.a].pos + u.tree.str(name - 1).len().to_u32()
+        // V8 reads the first property of a pattern inside another, or with a default.
+        if inner || u.tree.nodes[item.b].op is .PatDefault { how = COERCE_READS }
+    }
+    if how == 0 && u.tree.nodes[source].flags & js.ast.F_PARENED == 0 {
+        let s = u.tree.nodes[source]
+        let called = 0u32
+        while s.op is .Call { s = u.tree.nodes[s.a]; called = COERCE_CALLED }
+        if s.op is .Ident | .Member { how = COERCE_NAMED | called | (s.pos << 5) }
+    }
+    b.emit(COERCIBLE, value, name, how)
+    b.call_positions.push((b.here(), at))
+}
+
+/// `source` is the expression `value` came from, or `NIL`; `inner` a pattern inside a pattern, or
+/// an array being assigned, whose source V8 doesn't name.
+priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool, source: u32 = NIL, inner: bool = false) {
     if !b.error.is_empty() { return }
     let n = u.tree.nodes[id]
     let saved = b.next
     match n.op {
-        .PatRest => pattern(mut b, u, n.a, value, init)
+        .PatRest => pattern(mut b, u, n.a, value, init, NIL, inner)
         .PatDefault => {
             let j = b.jump(JDEF, value)
             expr(mut b, u, n.b, value)
             infer_binding_name(mut b, u, n.a, n.b, value)
             b.patch(j)
-            pattern(mut b, u, n.a, value, init)
+            pattern(mut b, u, n.a, value, init, NIL, inner)
         }
         .PatObject => {
-            b.emit(COERCIBLE, value, first_name(u, n.a), 0)
+            coercible(mut b, u, n, value, source, inner)
             let used = b.reg()
             b.emit(ARRAY, used, 0, 0)
             for x in u.tree.list(n.a) {
@@ -781,7 +838,7 @@ priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool) {
                 let r = b.reg()
                 if item.op is .PatRest {
                     b.emit(UNPACK, r, value, used)
-                    pattern(mut b, u, item.a, r, init)
+                    pattern(mut b, u, item.a, r, init, NIL, true)
                 } else {
                     let k = b.reg()
                     expr(mut b, u, item.a, k)
@@ -791,7 +848,7 @@ priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool) {
                     let target = if prop.op is .PatDefault { prop.a } else { item.b }
                     if u.tree.nodes[target].op is .PatArray | .PatObject {
                         b.emit(INDEX, r, value, k)
-                        pattern(mut b, u, item.b, r, init)
+                        pattern(mut b, u, item.b, r, init, NIL, true)
                     } else {
                         let p = place(mut b, u, target)
                         b.emit(INDEX, r, value, k)
@@ -809,7 +866,8 @@ priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool) {
         }
         .PatArray => {
             let it = b.reg()
-            b.emit(ITER, it, value, 0)
+            if source == NIL { b.emit(ITER, it, value, 0) }
+            else { emit_iter(mut b, u, ITER, it, value, source, if !inner && names_source(u, source) { ITER_NAMED } else { 0 }) }
             let pending = b.reg()
             let close = iterator_guard(mut b, pending)
             for x in u.tree.list(n.a) {
@@ -821,7 +879,7 @@ priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool) {
                 let lhs = u.tree.nodes[target]
                 if lhs.op is .PatObject | .PatArray {
                     b.emit(NEXT, r, it, if rest { 2 } else { 1 })
-                    pattern(mut b, u, x, r, init)
+                    pattern(mut b, u, x, r, init, NIL, true)
                 } else {
                     // Evaluate a reference (including a computed key expression) before
                     // advancing the iterator; the target may itself yield or throw.
@@ -975,7 +1033,7 @@ priv fn expr(mut b: Builder, u: Unit, id: u32, dst: u32) {
             read_ref(mut b, u, sup.c, target, false)
             let args = b.reg()
             b.emit(ARRAY, args, 0, 0)
-            array_items(mut b, u, n.a, args)
+            array_items(mut b, u, n.a, args, ITER_ARGUMENT)
             b.emit(SUPER_CALL, dst, f, args)
             write_ref(mut b, u, sup.a, dst, true)
             b.emit(INIT_INSTANCE, dst, f, 0)
@@ -1034,7 +1092,7 @@ priv fn assignment(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
     }
     if u.tree.nodes[n.a].op is .PatObject | .PatArray {
         expr(mut b, u, n.b, dst)
-        pattern(mut b, u, n.a, dst, false)
+        pattern(mut b, u, n.a, dst, false, n.b, u.tree.nodes[n.a].op is .PatArray)
         return
     }
     let p = place(mut b, u, n.a)
@@ -1146,7 +1204,7 @@ priv fn call_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         if bare { b.load(this, UNDEFINED) }
         let list = b.reg()
         b.emit(ARRAY, list, 0, 0)
-        array_items(mut b, u, n.b, list)
+        array_items(mut b, u, n.b, list, if n.flags & js.ast.F_EVAL != 0 { 0 } else { ITER_ARGUMENT })
         b.emit(if n.op is .New { NEW_LIST } else if n.flags & js.ast.F_EVAL != 0 { DIRECT_LIST } else { CALL_LIST }, dst, f, list)
     } else {
         for x in u.tree.list(n.b) {
@@ -1157,15 +1215,21 @@ priv fn call_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
     }
 }
 
-priv fn array_items(mut b: Builder, u: Unit, items: u32, dst: u32) {
+priv fn array_items(mut b: Builder, u: Unit, items: u32, dst: u32, how: u32) {
     let r = b.reg()
-    for x in u.tree.list(items) {
+    let list = u.tree.list(items)
+    let said = how
+    // V8 has words of its own for a call's spread only when it is the one, at the end.
+    if how == ITER_ARGUMENT {
+        for i in 1..list.len() { if u.tree.nodes[list[i - 1]].op is .Spread { said = 0 } }
+    }
+    for x in list {
         if x == NIL { b.load(r, EMPTY); b.emit(APPEND, dst, r, 0); continue }
         let item = u.tree.nodes[x]
         let spread = item.op is .Spread
         expr(mut b, u, if spread { item.a } else { x }, r)
-        b.emit(if spread { SPREAD } else { APPEND }, dst, r, 0)
-        if spread { b.call_positions.push((b.here(), if u.tree.nodes[item.a].op is .Ident | .Member { u.tree.nodes[item.a].pos } else { item.pos })) }
+        if spread { emit_iter(mut b, u, SPREAD, dst, r, item.a, said) }
+        else { b.emit(APPEND, dst, r, 0) }
     }
 }
 
@@ -1176,7 +1240,7 @@ priv fn literal(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         for x in ids { if x == NIL || u.tree.nodes[x].op is .Spread { small = false } }
         if !small {
             b.emit(ARRAY, dst, 0, 0)
-            array_items(mut b, u, n.a, dst)
+            array_items(mut b, u, n.a, dst, ITER_NAMED)
             return
         }
         // Evaluate the items side by side, then make the array at its final size.
@@ -1336,7 +1400,7 @@ priv fn stmt(mut b: Builder, u: Unit, id: u32) {
                     if b.resource == NIL { b.error = "Missing disposal scope"; break }
                     b.emit(ACQUIRE, b.resource, r, n.flags.to_u32())
                 }
-                pattern(mut b, u, d.a, r, n.flags != 0)
+                pattern(mut b, u, d.a, r, n.flags != 0, d.b)
             }
         }
         .ClassDecl => {
@@ -1611,7 +1675,12 @@ priv fn loop_stmt(mut b: Builder, u: Unit, n: js.ast.Node, label: u32) {
             stmt(mut b, u, head.a)
         }
         expr(mut b, u, head.b, source)
-        b.emit(if n.op is .ForIn { FOR_KEYS } else { ITER }, it, source, 0)
+        if n.op is .ForIn { b.emit(FOR_KEYS, it, source, 0) }
+        else {
+            // `for of` words an object literal with properties as a built-in does.
+            let of = u.tree.nodes[head.b]
+            emit_iter(mut b, u, ITER, it, source, head.b, if of.op is .Object && !u.tree.list(of.a).is_empty() { 0 } else { ITER_NAMED })
+        }
     } else if n.op is .DoWhile {
         body = n.a
         cond = n.b
@@ -1949,7 +2018,10 @@ priv fn yield_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         let missing = b.reg()
         let it = b.reg()
         let done = b.reg()
-        b.emit(if b.async_gen { ASYNC_ITER } else { ITER }, it, dst, 0)
+        // V8 words a plain name or literal behind `yield*` as a built-in does.
+        let how = if b.async_gen { ITER_ASYNC | ITER_DELEGATE }
+            else if u.tree.nodes[n.a].op is .Member | .Index | .Private | .Call | .New { ITER_DELEGATE } else { 0 }
+        emit_iter(mut b, u, if b.async_gen { ASYNC_ITER } else { ITER }, it, dst, n.a, how)
         b.load(dst, UNDEFINED)
         b.load(mode, UNDEFINED)
         let start = b.here()
@@ -1960,7 +2032,7 @@ priv fn yield_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
             let close = b.jump(JF, missing)
             b.emit(RET, dst, 0, 0)
             b.patch(close)
-            b.emit(NO_THROW, 0, 0, 0)
+            b.emit(NO_THROW, dst, 0, 0)
             b.patch(normal)
         } else { b.emit(DELEGATE, dst, it, mode) }
         b.emit(UNWRAP_ITER, dst, done, if b.async_gen { 1 } else { 0 })
@@ -2100,7 +2172,7 @@ priv fn for_await(mut b: Builder, u: Unit, n: js.ast.Node, label: u32) {
     for _ in 0u32..4 { let _ = b.reg() }
     expr(mut b, u, head.b, value)
     let async = n.flags & js.ast.F_AWAIT != 0
-    b.emit(if async { ASYNC_ITER } else { ITER }, it, value, 0)
+    emit_iter(mut b, u, if async { ASYNC_ITER } else { ITER }, it, value, head.b, ITER_NAMED | (if async { ITER_ASYNC } else { 0 }))
     b.load(0, UNDEFINED)
     let start = b.here()
     let end = if async {

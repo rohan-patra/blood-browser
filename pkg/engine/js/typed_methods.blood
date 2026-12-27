@@ -24,10 +24,16 @@ priv fn install_typed_methods(mut rt: Runtime, p: Value, m: u32) {
     rt.define_flags(p, js.sym.AT_ITERATOR, f, HIDDEN)
 }
 
+priv fn typed_gone(mut rt: Runtime, a: Args, state: str = "detached or out-of-bounds") -> Throw {
+    let m = rt.method_name(a)
+    rt.type_error("Cannot perform %TypedArray%.prototype.$m on a $state ArrayBuffer")
+}
+
 priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     let v = rt.this(a)
     if id == 71 || id == 72 { return typed_static(mut rt, id, a)? }
-    if rt.class_of(v) != CLASS_TYPED_ARRAY || (id != 82 && view_span(rt, v).is_none()) { fail rt.type_error("this is not a typed array.") }
+    if rt.class_of(v) != CLASS_TYPED_ARRAY { fail rt.type_error("this is not a typed array.") }
+    if id != 82 && view_span(rt, v).is_none() { fail typed_gone(mut rt, a) }
     let x = rt.arg(a, 0)
     let y = rt.arg(a, 1)
     let len = typed_length(rt, v)
@@ -42,7 +48,7 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
         return typed_read(mut rt, v, i.to_u64())
     }
     if id == 81 {
-        let off = rt.to_index(y)?
+        let at = rt.index_of(y)?
         if view_span(rt, v).is_none() { fail rt.type_error("Invalid target") }
         let available = typed_length(rt, v)
         let src = rt.to_object(x)?
@@ -51,7 +57,8 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
             fail rt.type_error("Invalid source")
         }
         let count = if typed { typed_length(rt, src) } else { rt.length_of(src)? }
-        if off + count > available { fail rt.range_error("Source too large") }
+        let off = at ?? available + 1
+        if off + count > available { fail rt.range_error("offset is out of bounds") }
         if typed && copy_elements(mut rt, v, off, src, 0, count) { return UNDEFINED }
         let temp: Vec<Value> = []
         let overlap = typed && shared_owner(rt, rt.hidden(src, 0)) == shared_owner(rt, rt.hidden(v, 0))
@@ -82,7 +89,7 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
             return checked_species(mut rt, result, kind, 0, false)?
         }
         let dest = typed_species(mut rt, v, kind, count)?
-        if count > 0 && view_span(rt, v).is_none() { fail rt.type_error("Invalid view") }
+        if count > 0 && view_span(rt, v).is_none() { fail typed_gone(mut rt, a) }
         let left = std.num.min(count, typed_length(rt, v).saturating_sub(start))
         if copy_elements(mut rt, dest, 0, v, start, left) { return dest }
         for i in 0..left {
@@ -97,7 +104,7 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
         let target = if id == 85 { rt.to_position(x, len, 0)? } else { 0 }
         let start = rt.to_position(y, len, 0)?
         let end = rt.to_position(rt.arg(a, 2), len, len)?
-        let .Some(span) = view_span(rt, v) else { fail rt.type_error("Invalid view") }
+        let .Some(span) = view_span(rt, v) else { fail typed_gone(mut rt, a, "detached") }
         let n = std.num.min(span.bytes / width, len)
         let count = std.num.min(n.saturating_sub(target), std.num.min(end, n).saturating_sub(start))
         for i in 0..count {
@@ -111,10 +118,10 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
         let at = if id == 88 { rt.to_integer(x)? } else { 0.0 }
         if at < 0.0 { at += len.to_f64() }
         let replace = if id == 88 { encode_element(mut rt, kind, y)? } else { 0 }
-        if id == 88 && (at < 0.0 || at >= typed_length(rt, v).to_f64()) { fail rt.range_error("Invalid index") }
+        if id == 88 && (at < 0.0 || at >= typed_length(rt, v).to_f64()) { fail rt.range_error("Invalid typed array index") }
         let dest = if id == 86 { v } else { typed_alloc(mut rt, rt.proto(P_INT8_ARRAY + kind), kind, len)? }
-        let .Some(src) = view_span(rt, v) else { fail rt.type_error("Invalid view") }
-        let .Some(dst) = view_span(rt, dest) else { fail rt.type_error("Invalid view") }
+        let .Some(src) = view_span(rt, v) else { fail typed_gone(mut rt, a) }
+        let .Some(dst) = view_span(rt, dest) else { fail typed_gone(mut rt, a) }
         for i in 0..(if id == 86 { len / 2 } else { len }) {
             let j = if id == 88 { i } else { len - 1 - i }
             let bits = if id == 88 && i == at.to_u64() { replace } else if j >= src.bytes / width {

@@ -200,16 +200,25 @@ priv fn private_access(mut rt: Runtime, obj: Value, k: Key, write: bool, value: 
     value
 }
 
+/// What `super()` calls is the prototype of the constructor, which a program can change.
+priv fn super_constructor(mut rt: Runtime, f: Value) -> Value fails { Throw } {
+    let parent = rt.proto_of(f.ix())?
+    if rt.is_constructor(parent) { return parent }
+    let p = if parent.is_null() || parent == rt.proto(P_FUNCTION) { "null" } else { rt.shown(parent) }
+    let n = stack_data(mut rt, f, js.sym.NAME)
+    let name = if n.is_string() && rt.str_len(n) != 0 { rt.to_utf8(n) } else { "anonymous class" }
+    fail rt.type_error("Super constructor $p of $name is not a constructor")
+}
+
 priv fn default_ctor(mut rt: Runtime, a: Args) -> Value fails { Throw } {
     let f = rt.callee(a)
     let target = rt.new_target
     if target.is_undefined() { fail rt.class_called(f) }
-    let parent = rt.hidden(f, 2)
-    let obj = if parent.is_undefined() {
+    let obj = if rt.hidden(f, 2).is_undefined() {
         let p = rt.proto_from_new_target(P_OBJECT)?
         rt.new_object_with(p, CLASS_OBJECT, 0)
     } else {
-        if !rt.is_constructor(parent) { fail rt.type_error("Invalid superclass") }
+        let parent = super_constructor(mut rt, f)?
         let args = rt.stack.slice(a.base.to_u64(), (a.base + a.argc).to_u64())
         apply(mut rt, parent, UNDEFINED, args, target)?
     }
