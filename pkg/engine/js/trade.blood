@@ -81,6 +81,7 @@ pub fn Runtime.trade(mut a: Runtime, mut b: Runtime) {
     swap(mut a.over, mut b.over)
     swap(mut a.trimmed_pressure, mut b.trimmed_pressure)
     swap(mut a.asked, mut b.asked)
+    swap(mut a.said_no, mut b.said_no)
     swap(mut a.read_heap, mut b.read_heap)
     swap(mut a.read_rss, mut b.read_rss)
     swap(mut a.gc_stress, mut b.gc_stress)

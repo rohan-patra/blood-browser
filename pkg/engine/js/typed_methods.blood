@@ -34,7 +34,7 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
     let v = rt.this(a)
     if id == 71 || id == 72 { return typed_static(mut rt, id, a)? }
     if rt.class_of(v) != CLASS_TYPED_ARRAY { fail rt.type_error("this is not a typed array.") }
-    if id != 82 && view_span(rt, v).is_none() { fail typed_gone(mut rt, a) }
+    if id != 81 && id != 82 && view_span(rt, v).is_none() { fail typed_gone(mut rt, a) }
     let x = rt.arg(a, 0)
     let y = rt.arg(a, 1)
     let len = typed_length(rt, v)
@@ -49,8 +49,11 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
         return typed_read(mut rt, v, i.to_u64())
     }
     if id == 81 {
-        let .Some(off) = rt.index_of(y)? else { fail rt.range_error(OUTSIDE_SOURCE) }
-        if view_span(rt, v).is_none() { fail rt.type_error("Invalid target") }
+        // Only a negative offset fails at once: one too large fails after the source's length was read.
+        let at = rt.to_integer(y)?
+        if at < 0.0 { fail rt.range_error(OUTSIDE_SOURCE) }
+        let off = std.num.min(at, 9007199254740992.0).to_u64()
+        if view_span(rt, v).is_none() { fail typed_gone(mut rt, a) }
         let available = typed_length(rt, v)
         let src = rt.to_object(x)?
         let typed = rt.class_of(src) == CLASS_TYPED_ARRAY

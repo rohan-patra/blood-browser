@@ -678,10 +678,19 @@ pub fn Runtime.incompatible(mut rt: Runtime, method: str, v: Value) -> Throw {
     rt.type_error("Method $method called on incompatible receiver $t")
 }
 
+priv fn falsish(mut rt: Runtime, trap: str, name: str) -> Throw {
+    rt.type_error("'$trap' on proxy: trap returned falsish for property '$name'")
+}
+
 /// DefineProperty said no.
 pub fn Runtime.define_failed(mut rt: Runtime, o: Value, key: Key) -> Throw {
     let name = rt.key_text(key)
-    if rt.class_of(o) == CLASS_PROXY { return rt.type_error("'defineProperty' on proxy: trap returned falsish for property '$name'") }
+    let o = o
+    if rt.class_of(o) == CLASS_PROXY {
+        if !rt.said_no.is_empty() { return falsish(mut rt, rt.said_no, name) }
+        // No trap refused, so the target at the bottom did.
+        while rt.class_of(o) == CLASS_PROXY { o = rt.hidden(o, 0) }
+    }
     let fresh = (try rt.get_own(o.ix(), key)) is .Ok(.None)
     if fresh && (try rt.is_extensible(o.ix())) is .Ok(false) { return rt.type_error("Cannot define property $name, object is not extensible") }
     rt.type_error("Cannot redefine property: $name")
@@ -700,6 +709,7 @@ pub fn Runtime.proto_refused(mut rt: Runtime, o: Value) -> Throw {
 /// A strict write that didn't take.
 pub fn Runtime.write_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
     let name = rt.key_text(key)
+    if o.is_object() && rt.class_of(o) == CLASS_PROXY && !rt.said_no.is_empty() { return falsish(mut rt, rt.said_no, name) }
     let t = rt.shown(o)
     if o.is_object() && rt.class_of(o) != CLASS_PROXY && (try rt.get_own(o.ix(), key)) is .Ok(.None) &&
         (try rt.is_extensible(o.ix())) is .Ok(false) {
@@ -710,6 +720,7 @@ pub fn Runtime.write_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
 
 pub fn Runtime.delete_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
     let name = rt.key_text(key)
+    if o.is_object() && rt.class_of(o) == CLASS_PROXY && !rt.said_no.is_empty() { return falsish(mut rt, rt.said_no, name) }
     let t = rt.shown(o)
     rt.type_error("Cannot delete property '$name' of $t")
 }
