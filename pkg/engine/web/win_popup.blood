@@ -298,7 +298,10 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     // One with no opener goes to the same place; Chrome shows its bars.
     if f.apart { open_apart(mut rt.host, if to.is_empty() { "about:blank" } else { to }, f.quiet, name, false, at); return js.NULL }
     if rt.host.windows_full() { rt.host.note("window.open blocked: too many windows"); return js.NULL }
-    let page = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
+    let top = frame_top(rt.host, rt.host.at)
+    let page = frame_view(rt.host, top).size
+    // What a popup opens without asking for one is a tab of the main window, at that size.
+    if !popup && top_index(rt.host, rt.host.window_of(top)) is .Some(i) && rt.host.tops[i].popup { page = base.Size { w: rt.host.o.width, h: rt.host.o.height } }
     let size = base.Size { w: if popup && wide > 0.0 { std.f32.clamp(wide, 100.0, 16384.0) } else { page.w }, h: if popup && high > 0.0 { std.f32.clamp(high, 100.0, 16384.0) } else { page.h } }
     if at is .Some(r) { size = popup_view(r) }
     let context = open_top(mut rt.host, true, name, size)

@@ -22,6 +22,7 @@ test "popups: a size without a popup is nothing" {
     let p = input_page("")?
     defer p.close()
     assert p.evaluate("[open('', 'a', 'popup=0,width=320,height=240').innerWidth === innerWidth, open('', 'b', 'width=320,height=240').innerWidth].join()")? == "\"true,320\""
+    assert p.evaluate("open('', 'c', 'popup,width=300,height=200').eval(\"open('', 'd').innerWidth\") === innerWidth")? == "true"
 }
 
 test "popups: only open ones count, and a closed one reads as Chrome's" {
