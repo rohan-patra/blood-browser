@@ -154,6 +154,62 @@ test "deflate comes out as it is flushed, with zlib's wrapper or without" {
     assert std.text.join(run_live("deflate", bare, 1000, true)?, "|") == want
 }
 
+/// The stream of "a flush is read from the one before it": flushes end at 25, 41 and 51, the member at 61.
+priv fn node_member() -> Vec<u8> {
+    let m: Vec<u8> = []
+    m.push_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xca\xcf\x4b\x55\x28\x29\xcf\xd7\x51\x00\x00\x00\x00\xff\xff")
+    m.push_bytes(b"\xca\x87\x31\x4a\x32\x8a\x52\x53\xad\x15\x00\x00\x00\x00\xff\xff\x82\x52\x70\x61\x00\x00\x00\x00\xff\xff")
+    m.push_bytes(b"\x03\x00\x1f\x3c\x01\x20\x29\x00\x00\x00")
+    m
+}
+
+/// What a live gzip body shows after its first `at` bytes, after the rest, and at its end.
+priv fn split_live(body: [u8], at: u64) -> Vec<str> {
+    run_live("gzip", [body[0..at].clone(), body[at..body.len()].clone()], 100_000, true) catch { _ => [] }
+}
+
+test "a flush shows what came before it, whatever follows it in the same packet" {
+    let (one, two) = ("one two, ", "one two, one two, three; ")
+    // Two flushes, then a stored block of 700 bytes.
+    let body = node_member()
+    body.truncate(41)
+    body.push_bytes(b"\x00\xbc\x02\x43\xfd")
+    for _ in 0..700 { body.push('n') }
+    for more in [1u64, 4u64, 600u64] {
+        assert split_live(body[..], 25 + more)[0].starts_with(one)
+        assert split_live(body[..], 41 + more)[0].starts_with(two)
+    }
+    for at in 1u64..41u64 {
+        let seen = split_live(body[0..41], at)
+        assert seen.len() == 3 && seen[1] == two && two.starts_with(seen[0])
+        if at >= 25 { assert seen[0].starts_with(one) }
+    }
+}
+
+test "a later gzip member is shown as it is flushed" {
+    let body = node_member()
+    body.push_bytes(node_member()[..])
+    let text = "one two, one two, three; three; one two, "
+    // Cut after each of the second member's first flushes, and inside its header.
+    assert split_live(body[..], 61 + 25)[0] == "${text}one two, "
+    assert split_live(body[..], 61 + 41)[0] == "${text}one two, one two, three; "
+    assert split_live(body[..], 61 + 5)[1] == "${text}${text}"
+}
+
+test "bytes that look like a flush hold nothing back" {
+    let .Some(d) = Decoding.from_header("gzip", 1000) else { return }
+    d.incremental(true)
+    let out: Vec<u8> = []
+    // A flush, then part of a stored block whose data holds the marker.
+    let part = node_member()
+    part.truncate(25)
+    part.push_bytes(b"\x00\x09\x00\xf6\xffAA\x00\x00\xff\xffB")
+    d.feed(part[..], mut out)?
+    assert out.len() == 16
+    d.feed(b"CD\x00\x00\x00\xff\xff", mut out)?
+    assert out.len() == 18 && out[15] == 'B' && out[17] == 'D'
+}
+
 test "a flushed stream keeps to the size limit" {
     let big: Vec<u8> = []
     for _ in 0..100_000 { big.push(0) }
