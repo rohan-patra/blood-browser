@@ -769,6 +769,53 @@ test "a window opened at an address takes its opener's profile for that document
     }
 }
 
+test "a frame of a window that a page opened goes where it's sent" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let site = "http://127.0.0.1:$port"
+        let seen = ""
+        scope {
+            let server = fork { agent_server(listener) catch { std.sys.IoError { .. } => assert false } }
+            seen = net.with_io(net.Config {}, { move io =>
+                let (c, p) = window_of_test(move io, CdpPageConfig {})
+                let out = ""
+                try {
+                    go_to(mut c, mut p, "$site/a")?
+                    let _ = value_of(mut p, "window.other = window.open('$site/popup'); 0")
+                    with_client(mut p)
+                    let tabs: Vec<Cdp> = []
+                    tabs.push(move c)
+                    let _ = new_windows(mut tabs, mut p)
+                    run_tab(mut tabs[1], mut p)
+                    // As the process's loop does it: the first window takes what's no one else's.
+                    tabs[0].lead = true
+                    for script in ["const f = other.document.createElement('iframe'); f.src = '/f1'; other.document.body.append(f)", "other.frames[0].location = '/f2'"] {
+                        use_tab(mut tabs[0], mut p)
+                        let _ = value_of(mut p, script)
+                        for _ in 0..50 {
+                            other_requests(mut tabs)
+                            for i in 0..tabs.len() { use_tab(mut tabs[i], mut p); settle(mut tabs[i], mut p) }
+                            let _ = p.pump(std.perf.now_ns() + 10_000_000)
+                        }
+                    }
+                    use_tab(mut tabs[0], mut p)
+                    out = value_of(mut p, "other.frames[0].location.pathname")
+                } catch { e => out = "failed: ${e.message}" }
+                p.close()
+                out
+            })
+            if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(spare) {
+                let _ = try std.sys.Net.send(spare, std.bytes.of_str("GET /quit HTTP/1.1\r\n\r\n"))
+                std.sys.Net.close_quiet(move spare)
+            }
+            let _ = std.tasks.Task.join(move server)
+        }
+        assert seen == "/f2"
+    }
+}
+
 test "synchronous requests go by the profile their window has taken" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?

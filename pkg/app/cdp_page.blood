@@ -497,6 +497,8 @@ priv fn other_requests(mut tabs: Vec<Cdp>) {
     for i in 1..tabs.len() {
         if tabs[i].nav is .Some(n) { theirs.push(n.req) }
         for raw in tabs[i].net.reqs.keys_view() { theirs.push(raw) }
+        // A frame's document isn't among those until this window has heard that its request started.
+        for f in tabs[i].frames { if f.pending_request != 0 { theirs.push(f.pending_request) } }
     }
     tabs[0].theirs = move theirs
 }
