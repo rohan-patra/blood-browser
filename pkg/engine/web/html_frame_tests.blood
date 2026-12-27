@@ -259,3 +259,14 @@ test "HTML: an answer for a frame that is long gone doesn't find its lists empty
     assert !p.host.loads.contains(900001) && !p.host.loads.contains(900002)
     assert p.evaluate("loads")? == "120"
 }
+
+test "frames: a page that has loaded stays while its new `src` is on the way, which names the page around it" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<iframe id=f srcdoc=old src='https://events.test/next'></iframe>", "https://events.test/top")
+    p.wait(.Load, 1000)?
+    p.host.io.tap.mode = .Hold
+    assert p.evaluate("f.removeAttribute('srcdoc'); f.contentDocument.body.textContent")? == "\"old\""
+    for _ in 0..20 { if !p.host.io.tap.held.is_empty() { break }; let _ = p.pump(deadline_in(20)) }
+    assert p.host.io.tap.held.len() == 1 && p.host.io.tap.held[0].1.referrer == "https://events.test/top"
+}

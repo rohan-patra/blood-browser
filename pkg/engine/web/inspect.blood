@@ -293,6 +293,12 @@ pub fn Page.take_refresh(mut p: Page, doc: u32) -> Option<(f64, str)> {
     r
 }
 
+/// Whether the page around frame document `doc` last sent it somewhere: the request then names that page.
+pub fn Page.sent_by_parent(p: Page, doc: u32) -> bool {
+    let v: view View = frame_view(p.host, doc)
+    v.parent != NO_SLOT && v.initiator == v.parent
+}
+
 /// A child-frame navigation has committed. Keep the existing request id:
 /// an attachment or failed request must not destroy the previous document.
 pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, move head: net.Head, since: u64) -> u32 {
@@ -316,7 +322,9 @@ pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, mo
     p.host.active += 1
     head.wire = .None
     p.host.time_navigation(id.raw, since)
-    p.host.on_event(.Head { id, head: move head })
+    // A request that failed leaves the error page, as in Chrome.
+    if head.url == REFUSED_URL { p.host.on_event(.Failed { id, kind: .Connect, message: "frame navigation failed" }) }
+    else { p.host.on_event(.Head { id, head: move head }) }
     p.host.enter(back)
     made
 }

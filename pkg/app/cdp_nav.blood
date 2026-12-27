@@ -502,7 +502,8 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
             if i == 0 && c.nav is .Some(active) && active.cmd != 0 { continue }
             let from = c.frames[i].url.clone()
             let repeat = url == from
-            let _ = try navigate(mut c, mut p, i.to_u32(), url, from, 0, 0, repeat)
+            let by = if p.sent_by_parent(c.frames[i].doc) { "" } else { from }
+            let _ = try navigate(mut c, mut p, i.to_u32(), url, by, 0, 0, repeat)
         }
     }
 }

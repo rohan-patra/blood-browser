@@ -33,7 +33,7 @@ priv fn pending_navigation(mut p: Page) -> bool {
     // Nobody is there to ask, so an objection changes nothing.
     let here = p.host.at
     let _ = p.may_leave(here)
-    let from = p.host.doc.url.clone()
+    let from = if p.sent_by_parent(p.host.at) { frame_tree(p.host, p.host.view.parent).url.clone() } else { p.host.doc.url.clone() }
     if frame {
         replace_frame(mut p, if sent { 0 } else { hops + 1 }, nav.0)
     } else if p.host.window_of(p.host.at) != 0 {
