@@ -50,6 +50,13 @@ priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs {
             mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseMoved\",$at}") ?? .Null)?
             went.push(value_of(mut p, "got"))
         }
+        // Through a scaled frame and back, whole pixels stay whole.
+        let _ = value_of(mut p, "document.querySelector('iframe').style.transform = 'scale(0.7)'; 0")
+        drive_page(mut c, mut p)
+        for i in 0..6 { mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseMoved\",\"x\":${170 + 3 * i},\"y\":${70 + 2 * i}}") ?? .Null)? }
+        went.push(value_of(mut p, "got"))
+        let _ = value_of(mut p, "document.querySelector('iframe').style.transform = ''; 0")
+        drive_page(mut c, mut p)
         // A drag starts where the press was, not where the driver's pointer is by then.
         let _ = value_of(mut p, "frames[0].document.body.innerHTML = '<div draggable=true style=height:60px>x</div>'; frames[0].ondragstart = e => { e.preventDefault(); globalThis.got = [e.clientX, e.clientY, e.screenX, e.screenY].join(' ') }; 0")
         drive_page(mut c, mut p)
@@ -73,11 +80,24 @@ priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs {
         out.push(if std.text.from_utf8_lossy(c.tx).contains("Runtime.consoleAPICalled") { "said" } else { "unsaid" })
         apply_desktop(mut c, mut p, std.json.Value.parse("{\"bounds\":{\"left\":40,\"top\":50,\"width\":1280,\"height\":800,\"windowState\":\"normal\"}}") ?? .Null)
         out.push(value_of(mut p, WINDOW_AT))
+        // Where an event at 100,200 is on the screen, and what is done to the viewport under it.
+        let _ = value_of(mut p, "onmousedown = e => { globalThis.got = e.screenX + ',' + e.screenY }; 0")
+        let on_screen: Vec<str> = []
+        let point = std.json.Value.parse("{\"type\":\"mousePressed\",\"x\":100,\"y\":200,\"button\":\"left\",\"clickCount\":1}") ?? .Null
+        mouse_command(mut c, mut p, point.clone())?
+        on_screen.push(value_of(mut p, "got"))
         for (method, params) in [("setDeviceMetricsOverride", "{\"width\":1920,\"height\":1080}"), ("clearDeviceMetricsOverride", "{}"),
                 ("setDeviceMetricsOverride", "{\"width\":390,\"height\":844,\"mobile\":true}"), ("clearDeviceMetricsOverride", "{}")] {
             let _ = emulation_command(mut c, mut p, 1, "Emulation.$method", std.json.Value.parse(params) ?? .Null)?
             out.push(value_of(mut p, WINDOW_AT))
+            mouse_command(mut c, mut p, point.clone())?
+            on_screen.push(value_of(mut p, "got"))
         }
+        apply_desktop(mut c, mut p, std.json.Value.parse("{\"bounds\":{\"left\":0,\"top\":0,\"width\":1920,\"height\":1080,\"windowState\":\"fullscreen\"}}") ?? .Null)
+        let _ = emulation_command(mut c, mut p, 1, "Emulation.setDeviceMetricsOverride", std.json.Value.parse("{\"width\":1280,\"height\":720}") ?? .Null)?
+        mouse_command(mut c, mut p, point.clone())?
+        on_screen.push(value_of(mut p, "got"))
+        out.push(std.text.join(on_screen, " "))
         out.push(dragged)
         out.push(std.text.join(went, " / "))
     } catch { e => out.push("failed: ${e.message}") }
@@ -150,7 +170,7 @@ test "a controlled window of a Chrome profile reads as Chrome's own" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let chrome = driven_as("chrome_154")?
         let none = driven_as("")?
-        assert chrome.len() == 22 && none.len() == 22
+        assert chrome.len() == 23 && none.len() == 23
         // A window a client sizes and places is that size outside, around the toolbar.
         assert chrome[15] == "1280 713 1280 800 40 50 1920 1080" && none[15] == "1280 800 1280 800 40 50 800 600"
         // A viewport too big for it has a window that holds it. Mobile emulation puts a profile's at 0,0.
@@ -172,8 +192,11 @@ test "a controlled window of a Chrome profile reads as Chrome's own" {
         // In a frame the offset of the frame counts too.
         assert chrome[7] == "10 20 120 167"
         assert none[7] == "10 20 110 70"
-        assert chrome[20] == "10 50 120 167" && none[20] == "10 50 110 70"
-        assert chrome[21] == "7 7 / 7 7 / 0 0" && none[21] == chrome[21]
+        // The window's place and toolbar, whatever viewport is emulated; a phone shows the page small; no toolbar in fullscreen.
+        assert chrome[20] == "140,337 140,337 140,337 79,216 140,337 100,200"
+        assert none[20] == "140,250 140,250 140,250 140,250 140,250 100,560"
+        assert chrome[21] == "10 50 120 167" && none[21] == "10 50 110 70"
+        assert chrome[22] == "7 7 / 7 7 / 0 0 / 3 2" && none[22] == chrome[22]
     }
 }
 

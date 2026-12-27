@@ -13,13 +13,13 @@ pub fn Element_release_pointer_capture(mut rt: js.Runtime, this: base.NodeId, id
     if Element_has_pointer_capture(rt, this, id) { rt.host.events.input.captured = base.NO_NODE }
 }
 
-/// Where a point of this document's viewport is in the page's. A driver's own point needs no walk up
-/// through the frames, which every move would pay for.
+/// Where a point of this document's viewport is in the page's, to 1/64 of a pixel: through a scaled frame and back,
+/// a whole point stays whole.
 priv fn top_point(mut rt: js.Runtime, point: base.Point) -> base.Point {
-    match rt.host.events.input.page {
-        .Some((at, page)) if at == point => page
-        _ => rt.host.page_matrix().apply(point.x, point.y)
-    }
+    let m = rt.host.page_matrix(rt.host.at)
+    if m.is_identity() { return point }
+    let p = m.apply(point.x, point.y)
+    base.Point { x: std.f32.round(p.x * 64.0) / 64.0, y: std.f32.round(p.y * 64.0) / 64.0 }
 }
 
 priv fn mouse_init(mut rt: js.Runtime, name: str, detail: i32, other: base.NodeId) -> MouseEventInit {
@@ -27,7 +27,7 @@ priv fn mouse_init(mut rt: js.Runtime, name: str, detail: i32, other: base.NodeI
     let x = point.x.to_f64()
     let y = point.y.to_f64()
     let top = top_point(mut rt, point)
-    let origin = rt.host.screen_origin()
+    let (screen_x, screen_y) = rt.host.screen_point(top.x.to_f64(), top.y.to_f64())
     let enter = name is "pointerenter" | "pointerleave" | "mouseenter" | "mouseleave"
     let capture = name is "gotpointercapture" | "lostpointercapture"
     let cancelable = !enter && !capture && !(name is "dragend" | "dragleave" | "pointercancel")
@@ -36,7 +36,7 @@ priv fn mouse_init(mut rt: js.Runtime, name: str, detail: i32, other: base.NodeI
     let button: i16 = if name.starts_with("pointer") && name != "pointerup" && name != "pointerdown" { -1 } else if name is "mousemove" | "click" | "dblclick" || enter { 0 } else { rt.host.events.input.button }
     let m = rt.host.events.input.mods
     let held = rt.host.events.input.mask
-    MouseEventInit { base: EventModifierInit { base: move ui, shift_key: m & 1 != 0, ctrl_key: m & 2 != 0, alt_key: m & 4 != 0, meta_key: m & 8 != 0 }, screen_x: (top.x + origin.x).to_f64(), screen_y: (top.y + origin.y).to_f64(), client_x: x, client_y: y,
+    MouseEventInit { base: EventModifierInit { base: move ui, shift_key: m & 1 != 0, ctrl_key: m & 2 != 0, alt_key: m & 4 != 0, meta_key: m & 8 != 0 }, screen_x, screen_y, client_x: x, client_y: y,
         button, buttons: if held != 0 { held } else if rt.host.events.input.down && rt.host.events.input.button == 0 { 1 } else { 0 }, related_target: node_target(rt.host.doc, other)
         movement_x: if name is "mousemove" | "pointermove" { rt.host.events.input.step.x.to_f64() } else { 0.0 }, movement_y: if name is "mousemove" | "pointermove" { rt.host.events.input.step.y.to_f64() } else { 0.0 } }
 }

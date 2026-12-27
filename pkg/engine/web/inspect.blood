@@ -59,6 +59,8 @@ pub linear struct Tools {
     pub outer_size: Option<base.Size> = .None
     pub window_x: Option<i32> = .None
     pub window_y: Option<i32> = .None
+    /// The window fills the screen: a desktop Chrome's then has no toolbar in it.
+    pub fullscreen: bool = false
     pub minimized: bool = false
     pub force_focus: bool = false
     /// Emulated delay in ms and bytes per second down, for `navigator.connection`. 0 is no limit.

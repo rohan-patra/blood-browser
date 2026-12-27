@@ -14,8 +14,7 @@ priv fn first_window(t: u32, page: CdpPageConfig, profile: str) -> ClientWindow 
     let win = ClientWindow { t, width: page.width, height: page.height }
     if profile == "" { return win }
     if !page.window_named {
-        let own = web.PageOptions {}
-        win.width = own.width.to_u32()
+        win.width = 1280
         win.height = web.CHROME_HEIGHT.to_u32()
     }
     win.x = web.CHROME_AT
@@ -93,6 +92,7 @@ priv fn driver_rect(mut f: Front, d: u64, t: u32, op: str, v: std.json.Value) ->
 
 priv fn driver_resize(mut c: Cdp, mut p: web.Page, v: std.json.Value) {
     c.driver.minimized = j_str(v,"state") == "minimized"
+    p.host.tools.fullscreen = j_str(v,"state") == "fullscreen"
     c.actual_screen = .Some(base.Size { w: 1920.0, h: 1080.0 })
     if !c.override_screen { let screen = c.actual_screen.clone(); set_desktop(mut c, mut p, screen) }
     p.host.tools.window_x = .Some(j_num(v,"x",0.0).to_i32())

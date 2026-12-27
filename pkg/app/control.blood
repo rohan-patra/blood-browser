@@ -4,20 +4,12 @@ namespace app
 @derive(Copy)
 priv struct NodeAt { doc: u32, node: base.NodeId }
 
-/// From the viewport of document `doc` to the page's: through its frame's content box, and so on up.
-priv fn doc_matrix(mut p: web.Page, doc: u32) -> base.Affine {
-    p.host.enter(doc)
-    let m = p.host.page_matrix()
-    p.host.enter(p.top)
-    m
-}
-
 /// Where a document's viewport starts in the page's.
-priv fn doc_offset(mut p: web.Page, doc: u32) -> base.Point { doc_matrix(mut p, doc).apply(0.0, 0.0) }
+priv fn doc_offset(mut p: web.Page, doc: u32) -> base.Point { p.host.page_matrix(doc).apply(0.0, 0.0) }
 
 /// The corners of a node's boxes in the page's viewport: one for a block, one a line for an inline.
 priv fn node_corners(mut p: web.Page, a: NodeAt) -> Vec<[base.Point; 4]> {
-    let m = doc_matrix(mut p, a.doc)
+    let m = p.host.page_matrix(a.doc)
     p.host.enter(a.doc)
     let out = web.node_quads(mut p.host, a.node)
     p.host.enter(p.top)

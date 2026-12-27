@@ -42,11 +42,10 @@ priv fn follow_profile(mut c: Cdp, mut p: web.Page, was: str) {
     if c.zone != "" || !p.host.tools.browser { let _ = p.set_zone(c.zone, false) }
     let home = if was == "" { 0 } else { web.CHROME_AT }
     let size = p.host.tools.outer_size ?? base.Size { w: c.config.width.to_f32(), h: c.config.height.to_f32() }
-    let held = ClientWindow { t: 0, x: p.host.tools.window_x ?? home, y: p.host.tools.window_y ?? home, width: size.w.to_u32(), height: size.h.to_u32() }
-    let win = reprofiled(held, c.config.window_named, was, c.config.profile)
-    // As the front will say it, before the new document can look.
-    let said = "{\"bounds\":${browser_bounds(win)},\"hidden\":${p.host.tools.minimized},\"screenWidth\":${c.display.w.to_u32()},\"screenHeight\":${c.display.h.to_u32()}}"
-    apply_desktop(mut c, mut p, std.json.Value.parse(said) ?? .Null)
+    let state = if p.host.tools.fullscreen { "fullscreen" } else { "normal" }
+    let held = ClientWindow { t: 0, state, x: p.host.tools.window_x ?? home, y: p.host.tools.window_y ?? home, width: size.w.to_u32(), height: size.h.to_u32() }
+    // Before the new document can look.
+    seat_window(mut c, mut p, reprofiled(held, c.config.window_named, was, c.config.profile), false)
 }
 
 /// The old document has gone: from here on the page is `who`. A change asked for since stays waiting.

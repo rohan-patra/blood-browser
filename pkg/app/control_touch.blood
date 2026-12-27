@@ -34,10 +34,10 @@ priv fn contact_slot(mut input: ActionState, source: str) -> u64 fails { DriverE
 priv fn contact_value(mut rt: js.Runtime, finger: Contact) -> js.Value {
     let x = finger.at.x.to_f64()
     let y = finger.at.y.to_f64()
-    let origin = rt.host.screen_origin()
+    let (screen_x, screen_y) = rt.host.screen_point(finger.x, finger.y)
     let h = web.Touch_new(mut rt,web.TouchInit {
         identifier: finger.touch ?? finger.id, target: web.node_target(rt.host.doc,finger.node)
-        client_x: x, client_y: y, screen_x: finger.x + origin.x.to_f64(), screen_y: finger.y + origin.y.to_f64()
+        client_x: x, client_y: y, screen_x, screen_y
         page_x: x + rt.host.view.scroll.x.to_f64(), page_y: y + rt.host.view.scroll.y.to_f64()
         radius_x: (finger.width / 2.0).to_f32(), radius_y: (finger.height / 2.0).to_f32(), force: finger.pressure
     })
@@ -74,14 +74,14 @@ priv fn contact_pointer(mut rt: js.Runtime, finger: Contact, kind: str, a: std.j
     let enter = kind is "pointerenter" | "pointerleave"
     let flags = web.EventInit { bubbles: !enter, cancelable: !enter && kind != "pointercancel", composed: !enter }
     let down = kind is "pointerdown" | "pointermove"
-    let origin = rt.host.screen_origin()
+    let (screen_x, screen_y) = rt.host.screen_point(finger.x, finger.y)
     let mouse = web.MouseEventInit {
         base: web.EventModifierInit {
             base: web.UIEventInit { base: move flags, r#view: web.WINDOW, detail: if kind == "click" { 1 } else { 0 } }
             shift_key: mods & MOD_SHIFT != 0, ctrl_key: mods & MOD_CTRL != 0
             alt_key: mods & MOD_ALT != 0, meta_key: mods & MOD_META != 0
         }
-        screen_x: finger.x + origin.x.to_f64(), screen_y: finger.y + origin.y.to_f64(), client_x: finger.at.x.to_f64(), client_y: finger.at.y.to_f64()
+        screen_x, screen_y, client_x: finger.at.x.to_f64(), client_y: finger.at.y.to_f64()
         button: if kind is "pointerdown" | "pointerup" | "click" { 0 } else { -1 }, buttons: if down { 1 } else { 0 }
     }
     let target = web.node_target(rt.host.doc,finger.node)
