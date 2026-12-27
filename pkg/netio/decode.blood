@@ -92,8 +92,8 @@ pub fn Decoding.feed(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails { Dec
     }
     d.catch_up(at, mut out)
     // The decoder keeps about 500 bytes of input back until more follows, and a flushed piece may be
-    // shorter: it is read apart, after the plain ten-byte header.
-    if d.flushes && bytes.ends_with(b"\x00\x00\xff\xff") && (d.held[0] == 0 || d.held[..].starts_with(b"\x1f\x8b\x08\x00")) { d.try_flush(mut out)? }
+    // shorter: it is read apart, after the header. What marks the flush may have come in two pieces.
+    if d.flushes && d.held[..].ends_with(b"\x00\x00\xff\xff") && (d.held[0] == 0 || d.held[..].starts_with(b"\x1f\x8b\x08")) { d.try_flush(mut out)? }
 }
 
 /// Take back what has been given out already from what the gzip decoder added to `out` after `at`.
@@ -130,6 +130,19 @@ const FLUSH_BUDGET: u64 = 67_108_864
 /// How much of a gzip stream is kept while no flush boundary turns up.
 const FLUSH_HOLD: u64 = 4_194_304
 
+/// How long the header of the gzip stream that `s` starts is, with the fields its flags name.
+priv fn gzip_header(s: [u8]) -> u64 {
+    if s.len() < 12 { return 10 }
+    let at = if s[3] & 4 != 0 { 12 + s[10].to_u64() + 256 * s[11].to_u64() } else { 10 }
+    for flag in [8u8, 16] {
+        if s[3] & flag != 0 {
+            while at < s.len() && s[at] != 0 { at += 1 }
+            at += 1
+        }
+    }
+    if s[3] & 2 != 0 { at + 2 } else { at }
+}
+
 /// A stream that was flushed stands on a byte boundary, and ending it there
 /// decodes all that was sent. Two different endings must agree, or the cut was in the middle of
 /// something. Deflate can go on from such a boundary, so what is before it is decoded once.
@@ -141,10 +154,11 @@ priv fn Decoding.try_flush(mut d: Decoding, mut out: Vec<u8>) fails { DecodeErro
     // zlib's wrapper is left out, since its checksum has not arrived.
     let (skip, one, two): (u64, [u8], [u8]) = if coding == .Brotli { (0, b"\x03", b"\x06\x03") } else {
         let zlib = d.held.len() >= 2 && d.held[0] & 0x0f == 8 && (d.held[0].to_u64() * 256 + d.held[1].to_u64()) % 31 == 0
-        (if d.held[..].starts_with(b"\x1f\x8b") { 10 } else if zlib { 2 } else { 0 }, b"\x03\x00", b"\x00\x01\x00\xfe\xff\x00\x03\x00")
+        (if d.held[..].starts_with(b"\x1f\x8b") { gzip_header(d.held[..]) } else if zlib { 2 } else { 0 }, b"\x03\x00", b"\x00\x01\x00\xfe\xff\x00\x03\x00")
     }
+    if skip >= d.held.len() { return }
     let a: Vec<u8> = []
-    a.push_bytes(d.held[std.num.min(skip, d.held.len())..d.held.len()])
+    a.push_bytes(d.held[skip..d.held.len()])
     let end = a.len()
     a.push_bytes(one)
     let limit = d.limit - d.before
