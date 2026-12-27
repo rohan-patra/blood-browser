@@ -568,7 +568,7 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
         if context == 0 || (p.host.tops[i].told && p.host.tops[i].id == "") { continue }
         let known = std.mem.take(mut p.host.tops[i].id)
         p.host.tops[i].told = true
-        let doc = if p.host.tops[i].doc == web.NO_SLOT { context } else { p.host.tops[i].doc }
+        let doc = p.host.tops[i].doc
         let by = tabs.find_index({ c => c.window == p.host.tops[i].opener }) ?? 0
         let win = p.host.tops[i].number
         if known == "" {
@@ -594,7 +594,7 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
         // The target exists for interception, but its first URL isn't
         // committed. Don't report a transient about:blank as ready.
         let pending = p.host.view.refresh.is_some() || p.host.tops[i].submission.is_some()
-        if known == "" { c.tell_front("{\"op\":\"window\",\"id\":\"${c.id}\",\"opener\":\"${tabs[by].id}\",\"pending\":$pending,\"profile\":${q(c.config.profile)}}") }
+        if known == "" { c.tell_front("{\"op\":\"window\",\"id\":\"${c.id}\",\"opener\":\"${tabs[by].id}\",\"pending\":$pending,\"profile\":${q(c.config.profile)}${p.host.popup_field(i)}}") }
         c.committed(p, 0)
         if pending || known != "" { c.opening = true; c.frames[0].url = "" }
         if known != "" { c.early = true; c.lands = p.host.tops[i].landed }

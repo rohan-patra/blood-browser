@@ -437,7 +437,7 @@ pub fn user_text(mut rt: js.Runtime, text: str) {
 /// A person did something. What only they may start is allowed for a while.
 priv fn activate(mut h: Host) { h.html_api.activated = now(); h.html_api.ever_active = true }
 pub fn Page.user_gesture(mut p: Page) { activate(mut p.host) }
-priv fn user_active(h: Host) -> bool { h.html_api.activated != 0 && now() - h.html_api.activated < 5_000_000_000 }
+fn user_active(h: Host) -> bool { h.html_api.activated != 0 && now() - h.html_api.activated < 5_000_000_000 }
 /// Use the activation up, if there is one.
 priv fn take_activation(mut h: Host) -> bool {
     let yes = user_active(h)

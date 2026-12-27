@@ -29,3 +29,12 @@ test "a long chain of zero timers that writes only at its end is part of a plain
     p.wait(.Settled, 10000)?
     assert p.evaluate("document.body.textContent")? == "\"done\""
 }
+
+test "with a profile a timer set five timers deep waits 4 ms" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<script>var took = -1, n = 0, from = performance.now(); (function step(){ if (++n < 16) setTimeout(step); else took = performance.now() - from })()</script>", "https://a.test/")
+    p.wait(.Function("took >= 0"), 2000)?
+    assert p.evaluate("took >= 36")? == "true"
+}

@@ -642,7 +642,7 @@ pub fn Tools.tell_front(t: Tools, win: u32, text: str) {
     if t.out is .Some(s) { let _ = s.tx.send(std.bytes.Bytes.into_vec(move b)) }
 }
 
-priv fn tell_all(t: Tools, window: u32, method: str, params: str) {
+fn tell_all(t: Tools, window: u32, method: str, params: str) {
     for s in t.sessions {
         if !s.page || s.window != window { continue }
         let sid = if s.sid == "" { "" } else { ",\"sessionId\":\"${s.sid}\"" }
@@ -650,7 +650,7 @@ priv fn tell_all(t: Tools, window: u32, method: str, params: str) {
     }
 }
 
-priv fn quoted(s: str) -> str {
+fn quoted(s: str) -> str {
     let b = std.bytes.Bytes.new()
     std.json.push_str(mut b, s)
     b.to_str() ?? "\"\""
@@ -762,6 +762,13 @@ priv enum Guest {
     Changed(Vec<u8>)
 }
 
+/// What the front is told of a popup: where it is, if the browser has a place for it.
+pub fn Host.popup_field(h: Host, i: u64) -> str {
+    if !h.tops[i].popup { return "" }
+    let .Some(r) = h.tops[i].at else { return ",\"popup\":[]" }
+    ",\"popup\":[${r.x.to_i32()},${r.y.to_i32()},${r.w.to_i32()},${r.h.to_i32()}]"
+}
+
 /// Tell the front process of a window at once, if it's one that nobody has heard of. The page takes it
 /// up when the script has ended: see `new_windows` there.
 priv fn announce_window(mut h: Host, window: u32) -> bool {
@@ -788,7 +795,7 @@ priv fn announce_window(mut h: Host, window: u32) -> bool {
     loader.push_hex(std.bytes.load_u64_le(digest, 16), 16, .Upper)
     loader.push_hex(std.bytes.load_u64_le(digest, 24), 16, .Upper)
     h.tops[i].loader = loader.to_str() ?? ""
-    h.tools.tell_front(h.tops[i].number, "{\"op\":\"window\",\"id\":\"${h.tops[i].id}\",\"opener\":\"$opener\",\"pending\":true,\"profile\":${quoted(h.window_identity(window))}}")
+    h.tools.tell_front(h.tops[i].number, "{\"op\":\"window\",\"id\":\"${h.tops[i].id}\",\"opener\":\"$opener\",\"pending\":true,\"profile\":${quoted(h.window_identity(window))}${h.popup_field(i)}}")
     true
 }
 
@@ -822,7 +829,7 @@ priv fn hold_window(mut h: Host, window: u32) {
 /// does next, such as a dialog, is from a page clients know. The rest follows from `land` in the page loop.
 priv fn land_window(mut h: Host, window: u32) {
     let i = top_index(h, window) ?? return
-    let doc = if h.tops[i].doc == NO_SLOT { h.tops[i].context } else { h.tops[i].doc }
+    let doc = h.tops[i].doc
     if h.tops[i].scripted || h.tops[i].submission.is_some() || doc >= h.documents() || frame_view(h, doc).refresh.is_some() { return }
     h.tops[i].landed = true
     let frame = "{\"id\":\"${h.tops[i].id}\",\"loaderId\":\"${h.tops[i].loader}\",\"url\":\"about:blank\",\"domainAndRegistry\":\"\",\"securityOrigin\":\"://\",\"mimeType\":\"text/html\",\"secureContextType\":\"InsecureScheme\",\"crossOriginIsolatedContextType\":\"NotIsolated\",\"gatedAPIFeatures\":[]}"

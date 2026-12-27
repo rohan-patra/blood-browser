@@ -119,10 +119,14 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
     let id = rt.host.parked[target].view.scripts.realm
     let fresh = id == NO_SLOT
     if fresh {
-        let .Ok(child) = try js.Runtime.new() else { fail rt.range_error("Cannot initialize frame") }
-        id = rt.host.html_api.bridge.positions.len().to_u32()
-        rt.host.html_api.bridge.positions.push(rt.peer_heaps.len_linear().to_u32())
-        rt.peer_heaps.push_linear(move child)
+        // An empty heap a swept document left comes first, as for a document's own task.
+        let next = rt.host.html_api.bridge.positions.len().to_u32()
+        id = rt.host.free_heaps.pop() catch { NotFound {} => next }
+        if id == next {
+            let .Ok(child) = try js.Runtime.new() else { fail rt.range_error("Cannot initialize frame") }
+            rt.host.html_api.bridge.positions.push(rt.peer_heaps.len_linear().to_u32())
+            rt.peer_heaps.push_linear(move child)
+        }
         rt.host.parked[target].view.scripts.realm = id
     }
     let pos = rt.host.html_api.bridge.positions.get(id.to_u64()) ?? NO_SLOT

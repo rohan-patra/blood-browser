@@ -509,6 +509,42 @@ test "cookie commands work on the profile of the window they are about" {
     }
 }
 
+test "a frame's object comes by value in the parent's context" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let said = net.with_io(net.Config {}, { move io =>
+            let (c, p) = window_of_test(move io, CdpPageConfig {})
+            let _ = p.set_content("<iframe></iframe>", "about:blank")
+            let how = std.json.Value.parse("{\"expression\":\"new frames[0].Function('return { a: [1, {b: 2}] }')()\",\"returnByValue\":true}") ?? .Null
+            let answer = page_command(mut c, mut p, 0, 1, "Runtime.evaluate", how) ?? .None
+            // A getter that throws refuses the whole value, and the frame is left all the same.
+            let how = std.json.Value.parse("{\"expression\":\"new frames[0].Function('return { get a() { throw 1 }, b: 2 }')()\",\"returnByValue\":true}") ?? .Null
+            let thrown = try page_command(mut c, mut p, 0, 2, "Runtime.evaluate", how)
+            let refused = match thrown { .Ok(t) => t ?? "", .Err(e) => base.own(e.message) }
+            let how = std.json.Value.parse("{\"expression\":\"frames.length\"}") ?? .Null
+            let after = page_command(mut c, mut p, 0, 3, "Runtime.evaluate", how) ?? .None
+            p.close()
+            "${answer ?? "refused"} $refused ${after ?? ""}"
+        })
+        assert said.contains("{\"a\":[1,{\"b\":2}]}") && said.contains("Internal error") && !said.contains("\"value\":{\"b\":2}") && said.contains("\"value\":1,")
+    }
+}
+
+test "a popup with an opener has a browser window of its own, and a tab its opener's" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let f = test_front(["serve"])?
+        f.targets.push(unstarted("one"))
+        f.targets[0].host = .Some(0)
+        f.targets[0].desktop_window.t = 7
+        f.tab_serial = 7
+        window_came(mut f, 0, 2, std.bytes.of_str("{\"op\":\"window\",\"id\":\"two\",\"opener\":\"one\",\"pending\":false,\"profile\":\"\",\"popup\":[40,50,300,234]}"))
+        window_came(mut f, 0, 3, std.bytes.of_str("{\"op\":\"window\",\"id\":\"three\",\"opener\":\"one\",\"pending\":false,\"profile\":\"\"}"))
+        window_came(mut f, 0, 4, std.bytes.of_str("{\"op\":\"window\",\"id\":\"four\",\"opener\":\"two\",\"pending\":false,\"profile\":\"\"}"))
+        let popup = f.targets[1].desktop_window.clone()
+        assert popup.t != 7 && popup.popup && popup.x == 40 && popup.y == 50 && popup.width == 300 && popup.height == 234
+        assert f.targets[2].desktop_window.t == 7 && f.targets[3].desktop_window.t == 7
+    }
+}
+
 test "what a window wrote as it closed reaches the context" {
     provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
         let f = test_front(["serve"])?
@@ -522,6 +558,25 @@ test "what a window wrote as it closed reaches the context" {
         page_said(mut f, 0, 1, std.bytes.of_str("{\"op\":\"storage\",\"profile\":\"chrome_146\",\"origin\":\"https://a.test\",\"items\":{\"k\":\"late\"}}"))
         assert cookies_text(f, 0, "chrome_146").contains("late")
         assert stores_of(f, 0, "chrome_146").len() == 1
+    }
+}
+
+test "a client hears of each window a page opens, listed as Chrome lists it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let said = net.with_io(net.Config {}, { move io =>
+            let (c, p) = window_of_test(move io, CdpPageConfig {})
+            let heard = std.sync.Channel.unbounded<Vec<u8>>()
+            p.host.tools.connect(heard.sink(), .None)
+            p.host.tools.sessions.push(web.ToolSession { window: 0, ix: 1, sid: "s", page: true })
+            let _ = value_of(mut p, "open('about:blank#a', '', 'noopener,width=400,height=300.5'); document.body.innerHTML = '<a target=_blank href=about:blank#b>b</a>'; document.querySelector('a').click(); 0")
+            let out: Vec<str> = []
+            while heard.try_recv() is .Ok(b) { out.push(std.text.from_utf8_lossy(b[9..])) }
+            heard.release()
+            p.close()
+            std.text.join(out, "\n")
+        })
+        assert said.contains("about:blank#a\",\"windowName\":\"_blank\",\"windowFeatures\":[\"width=400\",\"height=300\",\"resizable\",\"noopener\"],\"userGesture\":false},\"sessionId\":\"s\"")
+        assert said.contains("about:blank#b\",\"windowName\":\"_blank\",\"windowFeatures\":[\"menubar\",\"toolbar\",\"status\",\"scrollbars\",\"resizable\",\"noopener\"]")
     }
 }
 

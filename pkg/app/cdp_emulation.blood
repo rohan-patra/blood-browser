@@ -145,9 +145,11 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
 
 /// Give the page another viewport. Frames follow when they're laid out.
 priv fn resize(mut c: Cdp, mut p: web.Page, w: f32, h: f32, scale: f32) {
-    if p.host.o.width == w && p.host.o.height == h && p.host.o.scale == scale { return }
-    p.host.o.width = w
-    p.host.o.height = h
+    // `p.host.o` has the main window's size, a popup's is its document's alone. One zeroed to force this is filled again.
+    let popup = p.host.o.width > 0.0 && p.host.own_popup() is .Some(_)
+    let was = if popup { p.host.view.size } else { base.Size { w: p.host.o.width, h: p.host.o.height } }
+    if was.w == w && was.h == h && p.host.o.scale == scale { return }
+    if !popup { p.host.o.width = w; p.host.o.height = h }
     p.host.o.scale = scale
     p.host.view.size = base.Size { w, h }
     p.host.view.phone_dirty = true

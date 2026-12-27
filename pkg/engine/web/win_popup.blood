@@ -22,6 +22,9 @@ pub struct Top {
     pub popup: bool = false
     /// Where a profile's Chrome puts a popup on the screen, and how big.
     pub at: Option<base.Rect> = .None
+    /// A client has this popup minimized, or filling the screen.
+    pub minimized: bool = false
+    pub full: bool = false
     /// Opened with a `javascript:` address: it stays without one, as nothing is ever committed.
     pub scripted: bool = false
     /// Clients have heard that its blank document is committed.
@@ -41,6 +44,42 @@ pub const MAX_WINDOWS: u64 = 20
 pub fn Host.window_of(h: Host, doc: u32) -> u32 {
     let c = frame_view(h, frame_top(h, doc)).context
     if c == NO_SLOT { 0 } else { c }
+}
+
+/// The popup that this document's window is, if it was opened in this process.
+pub fn Host.own_popup(h: Host) -> Option<u64> { top_index(h, h.window_of(h.at)).filter({ i => h.tops[i].popup }) }
+
+/// Move it. False when this document isn't in one.
+pub fn Host.move_popup(mut h: Host, to: base.Rect, full: bool) -> bool {
+    let .Some(i) = h.own_popup() else { return false }
+    h.tops[i].at = .Some(to)
+    h.tops[i].full = full
+    true
+}
+
+/// A window here that's hidden alone: a popup, or a tab a popup's process holds for another window.
+priv fn hides_alone(h: Host) -> Option<u64> {
+    top_index(h, h.window_of(h.at)).filter({ i => h.tops[i].popup || (h.tools.popup_at.is_some() && h.tops[i].context != 0) })
+}
+
+/// Whether a client has this document's window minimized.
+pub fn Host.minimized(h: Host) -> bool { if hides_alone(h) is .Some(i) { h.tops[i].minimized } else { h.tools.minimized } }
+
+/// Says whether that's news.
+pub fn Host.set_minimized(mut h: Host, on: bool) -> bool {
+    let news = h.minimized() != on
+    if hides_alone(h) is .Some(i) { h.tops[i].minimized = on } else { h.tools.minimized = on }
+    news
+}
+
+/// A popup that fills the screen has no bar.
+priv fn popup_bars(h: Host) -> f32 { if h.own_popup() is .Some(i) && h.tops[i].full { 0.0 } else { POPUP_BARS } }
+
+/// Whether there's no room for another window. Closed ones don't count.
+pub fn Host.windows_full(h: Host) -> bool {
+    let open = 0u64
+    for t in h.tops { if !t.closed { open += 1 } }
+    open >= MAX_WINDOWS
 }
 
 priv fn top_index(h: Host, context: u32) -> Option<u64> { h.tops.find_index { t => t.context == context } }
@@ -144,7 +183,7 @@ priv fn find_window(h: Host, name: str) -> u32 {
         at = up
     }
     if h.tops.is_empty() && window_name(h, 0) == name { return h.window_doc(0) }
-    for t in h.tops { if !t.closed && t.name == name && t.doc != NO_SLOT { return t.doc } }
+    for t in h.tops { if !t.closed && t.name == name { return t.doc } }
     for d in 0..h.documents() {
         let v = frame_view(h, d)
         if v.retired || v.parent == NO_SLOT || h.window_of(d) != h.window_of(h.at) { continue }
@@ -153,7 +192,7 @@ priv fn find_window(h: Host, name: str) -> u32 {
     NO_SLOT
 }
 
-priv struct Features { popup: Option<bool> = .None, any: bool = false, bars: bool = false, menu: bool = false, fixed: bool = false, scroll: bool = false, status: bool = false, apart: bool = false, quiet: bool = false, x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0 }
+priv struct Features { popup: Option<bool> = .None, any: bool = false, bars: bool = false, menu: bool = false, fixed: bool = false, scroll: bool = false, status: bool = false, apart: bool = false, quiet: bool = false, x: Option<f32> = .None, y: Option<f32> = .None, w: Option<f32> = .None, h: Option<f32> = .None }
 
 priv fn feature_gap(c: u8) -> bool { c is ' ' | '\t' | '\n' | '\r' | 12 | '=' | ',' }
 
@@ -201,14 +240,27 @@ priv fn read_features(text: str, chrome: bool) -> Features {
             "status" => if feature_on(value) { f.status = true }
             "noopener" => if feature_on(value) { f.apart = true }
             "noreferrer" => if feature_on(value) { f.apart = true; f.quiet = true }
-            "left" | "screenx" => f.x = feature_number(value, chrome)
-            "top" | "screeny" => f.y = feature_number(value, chrome)
-            "width" | "innerwidth" => f.w = feature_number(value, chrome)
-            "height" | "innerheight" => f.h = feature_number(value, chrome)
+            "left" | "screenx" => f.x = .Some(feature_number(value, chrome))
+            "top" | "screeny" => f.y = .Some(feature_number(value, chrome))
+            "width" | "innerwidth" => f.w = .Some(feature_number(value, chrome))
+            "height" | "innerheight" => f.h = .Some(feature_number(value, chrome))
             _ => {}
         }
     }
     f
+}
+
+/// Asking for anything but all of a normal window's bars makes a popup.
+priv fn asks_popup(f: Features) -> bool { f.popup ?? (f.any && !(f.bars && f.menu && !f.fixed && f.scroll && f.status)) }
+
+/// Chrome's `Page.windowOpen`: to whoever watches this window, before anything shows the new one.
+priv fn say_window(h: Host, url: str, name: str, f: Features) {
+    let list: Vec<str> = []
+    for (key, given) in [("left", f.x), ("top", f.y), ("width", f.w), ("height", f.h)] { if given is .Some(n) { list.push("\"$key=${n.to_i32()}\"") } }
+    if !asks_popup(f) { list.push("\"menubar\",\"toolbar\",\"status\",\"scrollbars\"") }
+    if !f.fixed { list.push("\"resizable\"") }
+    if f.apart { list.push("\"noopener\"") }
+    tell_all(h.tools, h.window_of(h.at), "Page.windowOpen", "{\"url\":${quoted(url)},\"windowName\":${quoted(if name == "" { "_blank" } else { name })},\"windowFeatures\":[${std.text.join(list, ",")}],\"userGesture\":${user_active(h)}}")
 }
 
 /// Open a page nobody here can reach. Automation gives it a process of its own.
@@ -217,7 +269,7 @@ priv fn open_apart(mut h: Host, url: str, quiet: bool, name: str, alone: bool = 
     if is_script_url(url) { return }
     let referrer = if quiet { "" } else { h.doc.url.clone() }
     if h.tools.on { h.tools.popups.push(Detached { window: h.window_of(h.at), url: base.own(url), referrer, alone, at }); return }
-    if h.tops.len() >= MAX_WINDOWS { return }
+    if h.windows_full() { return }
     let size = if at is .Some(r) { popup_view(r) } else { h.view.size }
     let c = open_top(mut h, false, name, size)
     if top_index(h, c) is .Some(i) { h.tops[i].at = at }
@@ -244,16 +296,22 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     }
     if rt.host.view.no_popups || rt.host.view.leaving || !rt.host.o.scripts { rt.host.note("window.open blocked: $to"); return js.NULL }
     let name = if blank { "" } else { base.own(target) }
-    // Asking for anything but all of a normal window's bars makes a popup.
-    let popup = f.popup ?? (f.any && !(f.bars && f.menu && !f.fixed && f.scroll && f.status))
-    let at: Option<base.Rect> = if popup && desktop_chrome(rt.host) { .Some(popup_rect(rt.host, f.x, f.y, f.w, f.h)) } else { .None }
+    let popup = asks_popup(f)
+    let (wide, high) = (f.w ?? 0.0, f.h ?? 0.0)
+    let at: Option<base.Rect> = if popup && desktop_chrome(rt.host) { .Some(popup_rect(rt.host, f.x ?? 0.0, f.y ?? 0.0, wide, high)) } else { .None }
+    say_window(rt.host, if to.is_empty() { "about:blank" } else { to }, name, f)
     // One with no opener goes to the same place; Chrome shows its bars.
     if f.apart { open_apart(mut rt.host, if to.is_empty() { "about:blank" } else { to }, f.quiet, name, false, at); return js.NULL }
-    if rt.host.tops.len() >= MAX_WINDOWS { rt.host.note("window.open blocked: too many windows"); return js.NULL }
-    let page = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
-    let size = base.Size { w: if f.w > 0.0 { std.f32.clamp(f.w, 100.0, 16384.0) } else { page.w }, h: if f.h > 0.0 { std.f32.clamp(f.h, 100.0, 16384.0) } else { page.h } }
+    if rt.host.windows_full() { rt.host.note("window.open blocked: too many windows"); return js.NULL }
+    let top = frame_top(rt.host, rt.host.at)
+    let page = frame_view(rt.host, top).size
+    // What a popup opens without asking for one is a tab of the main window, at that size.
+    if !popup && top_index(rt.host, rt.host.window_of(top)) is .Some(i) && rt.host.tops[i].popup { page = base.Size { w: rt.host.o.width, h: rt.host.o.height } }
+    let size = base.Size { w: if popup && wide > 0.0 { std.f32.clamp(wide, 100.0, 16384.0) } else { page.w }, h: if popup && high > 0.0 { std.f32.clamp(high, 100.0, 16384.0) } else { page.h } }
     if at is .Some(r) { size = popup_view(r) }
     let context = open_top(mut rt.host, true, name, size)
+    // Without a profile the page hears of no place, but a client is told the popup's own.
+    if popup && at.is_none() { at = .Some(base.Rect { x: f.x ?? 0.0, y: f.y ?? 0.0, w: size.w, h: size.h }) }
     if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].popup = popup; rt.host.tops[i].at = at }
     if is_script_url(to) {
         if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].scripted = true }
@@ -280,8 +338,9 @@ priv fn follow_elsewhere(mut rt: js.Runtime, n: base.NodeId, url: str) -> bool {
     }
     if rt.host.view.no_popups { rt.host.note("popup blocked: $url"); return true }
     let name = if blank { "" } else { target }
+    say_window(rt.host, url, name, Features { apart })
     if apart { open_apart(mut rt.host, url, quiet, name); return true }
-    if rt.host.tops.len() >= MAX_WINDOWS || !rt.host.o.scripts { return true }
+    if rt.host.windows_full() || !rt.host.o.scripts { return true }
     let size = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
     let context = open_top(mut rt.host, true, name, size)
     if is_script_url(url) { send_script_url(mut rt.host, context, url) } else if url != "about:blank" { send_to(mut rt.host, context, url); rt.host.opened_at(context) }
@@ -321,6 +380,7 @@ pub fn same_origin_url(a: str, b: str) -> bool {
 priv fn window_name(h: Host, doc: u32) -> str { h.window_names.get_cloned(context_of(h, doc)) ?? "" }
 
 pub fn Window_name(rt: js.Runtime) -> str {
+    if rt.host.view.retired { return "" }
     if own_top(rt) is .Some(i) { return rt.host.tops[i].name.clone() }
     window_name(rt.host, rt.host.at)
 }
@@ -368,16 +428,17 @@ priv fn retire_window(mut h: Host, context: u32) {
         if h.active > 0 { h.active -= 1 }
     }
     for d in docs { end_document(mut h, d) }
+    // Another window goes on, so nothing is reset: give the documents back before its next scripts.
+    h.sweep_at = 0
 }
 
 /// Take the documents of closed windows down. True when there were any.
 priv fn sweep_windows(mut h: Host) -> bool {
     let any = false
     for i in 0..h.tops.len() {
-        if !h.tops[i].closed || h.tops[i].doc == NO_SLOT { continue }
+        if !h.tops[i].closed || frame_view(h, h.tops[i].doc).retired { continue }
         let c = h.tops[i].context
         for d in family(h, h.tops[i].doc) { will_tell(mut h, d, false) }
-        h.tops[i].doc = NO_SLOT
         retire_window(mut h, c)
         any = true
     }
@@ -469,7 +530,7 @@ pub fn Window_resize_by(mut rt: js.Runtime, dx: i32, dy: i32) {
 
 // Documents that were left behind. Their numbers are never used again: much is remembered by them.
 
-/// How many retired documents keep everything, for scripts that still hold something of theirs.
+/// How many retired documents keep everything because a script may still hold something of theirs.
 priv const KEEP_RETIRED: u64 = 8
 
 /// Whether there are too many documents for another.
@@ -481,16 +542,37 @@ pub fn Host.crowded(h: Host) -> bool {
     live > MAX_FRAMES
 }
 
-/// A page can go through any number of frames. Give back the trees and heaps of those it left longest
-/// ago. Only between tasks: no script is running.
+/// The documents that scripts of one in use can get at: those still there, and whatever they were handed
+/// something of, directly or through others. What was handed over stays rooted.
+priv fn within_reach(h: Host) -> Vec<bool> {
+    let seen: Vec<bool> = []
+    for d in 0..h.documents() { seen.push(!frame_view(h, d).retired) }
+    let more = true
+    while more {
+        more = false
+        h.html_api.bridge.imports.for_each { key, _v =>
+            let (by, what) = key
+            let (doc, ix) = ((what >> 32).to_u32(), (what & 0xFFFF_FFFF).to_u32())
+            // A window or its `location` goes on to whatever it shows now.
+            if ix == 0 || ix == FAR_LOCATION { if doc < h.documents() { doc = frame_current(h, doc) } }
+            if by < h.documents() && doc < h.documents() && seen[by] && !seen[doc] { seen[doc] = true; more = true }
+        }
+    }
+    seen
+}
+
+/// A page can go through any number of documents. Give back the trees and heaps of those nothing reaches,
+/// and of all but the latest of the others. Only between tasks: no script is running.
 priv fn sweep_documents(mut p: Page) {
-    let old: Vec<u32> = []
-    for d in 1..p.host.documents() {
+    let reached = within_reach(p.host)
+    let held: Vec<u32> = []
+    for d in 0..p.host.documents() {
         if d == p.host.at || d == p.top || frame_view(p.host, d).gone { continue }
         let ended = p.host.platform.workers.any({ w => w.doc == d && w.stopped })
-        if frame_view(p.host, d).retired || ended { old.push(d) }
+        if !ended && !frame_view(p.host, d).retired { continue }
+        if ended || reached[d] { held.push(d) } else { hollow(mut p, d) }
     }
-    if old.len() > KEEP_RETIRED { for i in 0..old.len() - KEEP_RETIRED { hollow(mut p, old[i]) } }
+    if held.len() > KEEP_RETIRED { for i in 0..held.len() - KEEP_RETIRED { hollow(mut p, held[i]) } }
     p.host.sweep_at = p.host.documents() + 12
 }
 
@@ -513,8 +595,8 @@ priv fn hollow(mut p: Page, d: u32) {
         p.host.free_heaps.push(realm)
     }
     let url = p.host.parked[d].doc.url.clone()
-    // Pages may hold nodes of one that was theirs. A worker's has none.
-    p.host.parked[d].doc = if p.host.is_worker(d) { dom.Document.gone() } else { dom.Document.new() }
+    // Its objects died with the heap, so no script can reach it. A new document's table of names is about 240 KB.
+    p.host.parked[d].doc = dom.Document.gone()
     p.host.parked[d].doc.url = url
     p.host.view_at(d) { v => {
         v.gone = true

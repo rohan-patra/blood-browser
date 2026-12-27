@@ -46,12 +46,16 @@ priv struct Alarm {
     // A replay order key, never the wake time. Zero uses the ordinary deadline.
     rank: u64 = 0
     interval: u64
+    // How many timers deep it was set, as HTML counts them, up to 6.
+    nest: u8 = 0
 }
 
 pub struct Scheduler {
     priv alarms: Vec<Alarm> = []
     priv micro: Vec<(u32, u32)> = []
     priv next: u32 = 0
+    /// Of the timer whose task is running, microtasks included.
+    priv nest: u8 = 0
     priv epoch: u64 = 0
     /// When the last frame of a document ended and what the engine's own part of it took, in ns.
     priv frames: Map<u32,(u64,u64)> = Map.new()
@@ -110,7 +114,7 @@ pub fn Host.schedule(mut h: Host, kind: Callback, handle: u32, delay_ms: u32, re
     }
     let interval: u64 = if repeat && kind is .Timer { std.num.max(delay_ms, 1).to_u64() * 1_000_000 } else { 0 }
     let rank = if turn != 0 && kind is .Timer { turn + delay_ms.to_u64() * 1_000_000 } else { 0 }
-    h.scheduler.alarms.push(Alarm { doc: h.at, kind, handle, at, rank, interval })
+    h.scheduler.alarms.push(Alarm { doc: h.at, kind, handle, at, rank, interval, nest: std.num.min(h.scheduler.nest, 5) + 1 })
 }
 
 pub fn Host.cancel_callback(mut h: Host, kind: Callback, handle: u32) {
@@ -341,9 +345,11 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         p.host.enter(back)
         return 0
     }
+    let nest = if kind is .Timer { a.nest } else { 0 }
     if a.interval > 0 {
-        a.at = t + a.interval
+        a.at = t + if nest > 5 && p.host.tools.browser { std.num.max(a.interval, 4_000_000) } else { a.interval }
         a.rank = 0
+        a.nest = std.num.min(nest, 5) + 1
         p.host.scheduler.alarms.push(move a)
     }
     let stamp_ms = (stamp - p.host.scheduler.epoch).to_f64() / 1_000_000.0
@@ -353,7 +359,9 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         p.host.enter(back)
         return 0
     }
+    p.host.scheduler.nest = nest
     let _ = dispatch(mut p, .Callback { kind, handle, stamp_ms })
+    p.host.scheduler.nest = 0
     p.host.enter(back)
     0
 }

@@ -191,6 +191,13 @@ priv fn popped(move io: net.Handle, site: str) -> Vec<str> needs { std.tasks.Tas
             mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"$step,\"y\":20,\"button\":\"$button\",\"clickCount\":1}") ?? .Null)?
         }
         out.push(value_of(mut p, "log.join('; ')"))
+        // One begun in the parent stays there for a move and then goes on into the frame. A release goes where it is.
+        let _ = value_of(mut p, "log.length = 0")
+        for (kind, x, held) in [("mousePressed", 21u32, 1u32), ("mouseMoved", 220, 1), ("mouseMoved", 221, 1), ("mouseReleased", 221, 0), ("mouseMoved", 21, 0), ("mousePressed", 21, 1), ("mouseReleased", 220, 0)] {
+            mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"$kind\",\"x\":$x,\"y\":20,\"button\":\"left\",\"buttons\":$held,\"clickCount\":1}") ?? .Null)?
+        }
+        // We also move with a release, which Chrome doesn't.
+        out.push(value_of(mut p, "log.filter(x => x != 'mousemove 20').join('; ')"))
         // Held until the last button is up, and no button stays down after. A frame that isn't drawn or has gone holds
         // nothing, nor does one of another site.
         let _ = value_of(mut p, "onmousemove = e => log.push('top ' + e.buttons); onmouseup = onauxclick = e => log.push(e.type); log.length = 0")
@@ -252,9 +259,68 @@ test "popups, offsets and a drag out of a frame are Chrome's with a profile" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let seen = driven_as("chrome", "popped")?
         // As a headed Chrome under Xvfb has them.
-        let chrome = ["1,0,320,320,239", "100,44,320,320,239", "1,1,168,168,239", "33,44,320,274", "10,9 9.703125,9.3125", "mousemove 20; mousemove -180; mouseup -180; top", "top 0; mousemove 20; mousemove -180; mouseup -180; mouseup -180; mousemove 20; top 1; mouseup; mousemove 20; top 1; mouseup; top 1; mouseup"]
+        let chrome = ["1,0,320,320,239", "100,44,320,320,239", "1,1,168,168,239", "33,44,320,274", "10,9 9.703125,9.3125", "mousemove 20; mousemove -180; mouseup -180; top", "top; mousemove 21; mouseup 21; top; mouseup 20", "top 0; mousemove 20; mousemove -180; mouseup -180; mouseup -180; mousemove 20; top 1; mouseup; mousemove 20; top 1; mouseup; top 1; mouseup"]
         assert seen.len() == chrome.len()
         for i in 0..seen.len() { assert seen[i] == chrome[i] }
+    }
+}
+
+/// A popup opened in this process, as a client then sizes and minimizes it and the window that opened it.
+priv fn seated(move io: net.Handle) -> Vec<str> needs { std.tasks.Tasks } {
+    let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome" })
+    p.host.tools.on = true
+    p.host.adopt_screen()
+    let _ = value_of(mut p, "globalThis.w = open('', '', 'width=300,height=200'); 0")
+    let main = p.top
+    let popup = p.host.tops[p.host.tops.len() - 1].context
+    let reads = "[w.outerWidth, w.outerHeight, w.innerWidth, w.document.hidden, outerWidth, outerHeight, innerWidth, document.hidden].join()"
+    let out: Vec<str> = [value_of(mut p, "[outerWidth, outerHeight, innerWidth].join()")]
+    for (window, said) in [(popup, "\"width\":530,\"height\":430,\"windowState\":\"normal\"},\"hidden\":false"),
+            (popup, "\"width\":1920,\"height\":1080,\"windowState\":\"fullscreen\"},\"hidden\":false"),
+            (popup, "\"width\":530,\"height\":430,\"windowState\":\"minimized\"},\"hidden\":true"),
+            (0u32, "\"width\":1000,\"height\":700,\"windowState\":\"minimized\"},\"hidden\":true")] {
+        c.window = window
+        p.top = if window == 0 { main } else { p.host.window_doc(window) }
+        p.host.enter(p.top)
+        apply_desktop(mut c, mut p, std.json.Value.parse("{\"bounds\":{\"left\":0,\"top\":0,$said}") ?? .Null)
+        p.top = main
+        p.host.enter(main)
+        out.push(value_of(mut p, reads))
+    }
+    p.close()
+    out
+}
+
+test "a client sizes, fills and minimizes a popup alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let seen = net.with_io(net.Config {}, { move io => seated(move io) })
+        let own = seen[0].clone()
+        assert std.text.join(seen, " ") == "$own 530,430,530,false,$own,false 1920,1080,1920,false,$own,false 530,430,530,true,$own,false 530,430,530,true,1000,700,1000,true"
+    }
+}
+
+/// A popup in a process of its own, as a tab it opened is given the main window's size and then hidden.
+priv fn popups_tab(move io: net.Handle) -> str needs { std.tasks.Tasks } {
+    let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome" })
+    p.host.tools.on = true
+    p.host.tools.popup_at = .Some(base.Rect { x: 40.0, y: 50.0, w: 320.0, h: 274.0 })
+    p.host.adopt_screen()
+    let _ = value_of(mut p, "globalThis.w = open(''); 0")
+    let main = p.top
+    c.window = p.host.tops[p.host.tops.len() - 1].context
+    p.top = p.host.window_doc(c.window)
+    p.host.enter(p.top)
+    apply_desktop(mut c, mut p, std.json.Value.parse("{\"bounds\":{\"width\":780,\"height\":580,\"windowState\":\"normal\"},\"hidden\":true}") ?? .Null)
+    p.top = main
+    p.host.enter(main)
+    let out = value_of(mut p, "[w.outerWidth, w.innerWidth, w.document.hidden, document.hidden].join()")
+    p.close()
+    out
+}
+
+test "a popup's tab takes its window's size and is hidden without the popup" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert net.with_io(net.Config {}, { move io => popups_tab(move io) }) == "780,780,true,false"
     }
 }
 
