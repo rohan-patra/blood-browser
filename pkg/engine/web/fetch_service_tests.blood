@@ -75,6 +75,30 @@ test "service worker responds on a later navigation and survives reinstalling th
     assert p.html().contains("served")
 }
 
+test "a page and a frame go where the service worker redirects them, and a loop ends" {
+    let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
+    defer p.close()
+    let _ = p.set_content("<p>x","https://a.test/p")
+    let _ = p.evaluate("var ready=false; navigator.serviceWorker.register('/sw.js');navigator.serviceWorker.ready.then(()=>ready=true);void 0")?
+    serve_script(mut p,"""
+        self.onfetch=e=>{
+          const at=new URL(e.request.url).pathname;
+          if(at==='/old') e.respondWith(Response.redirect('/new',302));
+          else if(at==='/loop') e.respondWith(Response.redirect('/loop',302));
+          else e.respondWith(new Response('<p>'+at+'</p><iframe></iframe>',{headers:{'Content-Type':'text/html'}}));
+        };
+        """)
+    assert worker_wait(mut p,"ready")
+    let _ = p.goto_timed("https://a.test/old#part",1500)?
+    p.wait(.Load,1000)?
+    assert p.evaluate("location.href+document.querySelector('p').textContent")? == "\"https://a.test/new#part/new\""
+    let _ = p.evaluate("var f=document.querySelector('iframe'); f.src='/old'; void 0")?
+    assert worker_wait(mut p,"f.contentDocument?.querySelector('p')?.textContent==='/new'")
+    let _ = p.evaluate("var ended=false; f.onload=()=>ended=true; f.src='/loop'; void 0")?
+    assert worker_wait(mut p,"ended")
+    assert p.host.services.fetches.is_empty()
+}
+
 test "service worker message reply and fallback to ordinary networking" {
     let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
     defer p.close()

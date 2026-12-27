@@ -53,6 +53,14 @@ test "a frame whose next page can't be fetched shows the error page" {
                         drive_page(mut c, mut p)
                         out = "$out ${value_of(mut p, "f.contentDocument === null")}"
                     }
+                    // Another fragment is the same document, kept as it is.
+                    let _ = fetch_command(mut c, mut p, 1, 0, "Fetch.disable", .Null)?
+                    let _ = navigate(mut c, mut p, 1, "$site/b", "", 0, 0)?
+                    drive_page(mut c, mut p)
+                    let _ = value_of(mut p, "f.contentDocument.body.textContent = 'edited'; 0")
+                    let within = navigate(mut c, mut p, 1, "$site/b#part", "", 1, 9)? ?? "late"
+                    drive_page(mut c, mut p)
+                    out = "$out ${within.contains("loaderId")} ${value_of(mut p, "f.contentDocument.body.textContent + f.contentWindow.location.hash")}"
                     // The client hears how its own went, once. A second one ends the first, and so does the frame's end.
                     let _ = fetch_command(mut c, mut p, 1, 0, "Fetch.disable", .Null)?
                     c.tx = std.bytes.Bytes.new()
@@ -82,7 +90,7 @@ test "a frame whose next page can't be fetched shows the error page" {
             }
             let _ = std.tasks.Task.join(move server)
         }
-        assert seen == " false true false true 1:1 2:1net::ERR_ABORTED 3:1net::ERR_ABORTED,isDownload:true 4:1net::ERR_UNSAFE_PORT 5:1net::ERR_ABORTED 6:1 7:1net::ERR_ABORTED"
+        assert seen == " false true false true false edited#part 1:1 2:1net::ERR_ABORTED 3:1net::ERR_ABORTED,isDownload:true 4:1net::ERR_UNSAFE_PORT 5:1net::ERR_ABORTED 6:1 7:1net::ERR_ABORTED"
     }
 }
 

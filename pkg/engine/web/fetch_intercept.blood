@@ -195,10 +195,48 @@ priv fn service_body(mut rt:js.Runtime, id:u64, obj:js.Value, v:js.Value) {
     saved.bytes = source_bytes(mut rt,v) catch { js.Throw { .. } => { service_answer(mut rt,id,.None); return } }
     service_answer(mut rt,id,.Some(move saved))
 }
+/// The request a navigation goes on with where a worker redirects it. None: it can't.
+priv fn service_redirect(req:net.Request, r:SavedResponse) -> Option<net.Request> {
+    let field = r.fields.find({ h => h.name == "location" })?
+    let to = (try std.url.resolve(req.url,field.value)).ok()?
+    if req.chain.hops >= 20 || !(to.scheme is "http" | "https") || !to.userinfo.is_empty() { return .None }
+    let next = req.clone()
+    next.url = with_fragment(to.text,req.url)
+    next.chain.hops += 1
+    if r.status == 303 && req.method != "HEAD" || r.status is 301 | 302 && req.method == "POST" {
+        next.chain.dropped_body = req.chain.dropped_body || req.method != "GET"
+        next.method = "GET"
+        next.body = []
+        next.blob_upload = false
+        next.disk_parts = []
+        next.headers.retain { h => !lower(h.name).starts_with("content-") }
+    }
+    let from = fetch_origin(req.url)
+    let crossed = req.referrer != "" && fetch_origin(req.referrer) != from
+    if crossed { next.chain.rel = .Cross }
+    if from != fetch_origin(next.url) { next.chain.tainted = req.chain.tainted || crossed }
+    .Some(move next)
+}
+/// The same worker sees the next address when that is its own too.
+priv fn service_follow(mut h:Host, raw:u64, f:ServiceFetch, move req:net.Request) {
+    let profile = if req.who is .Some(w) { w.profile.clone() } else { h.tools.profile.clone() }
+    if scope_match(h,req.url,true,profile) == f.reg {
+        let doc = h.services.registrations[f.reg].doc
+        h.services.fetches.insert(raw,ServiceFetch {req:move req,reg:f.reg,external:f.external})
+        service_post(mut h,doc,ServiceJob {reg:f.reg,op:6,request:raw})
+        return
+    }
+    if h.loads.get_view(raw) is .Some(load) { let _ = h.services.control.remove(load.doc) }
+    h.io.resume_request(net.ReqId {raw},move req)
+}
 priv fn service_answer(mut rt:js.Runtime, raw:u64, move answer:Option<SavedResponse>) {
     let .Some(f) = rt.host.services.fetches.remove(raw) else { return }
     if !f.external && !rt.host.loads.contains(raw) { return }
     let id = net.ReqId {raw}
+    if answer is .Some(r) && f.req.dest is .Document | .Frame && !(f.req.redirect is .Manual) && r.status is 301 | 302 | 303 | 307 | 308 && r.fields.any({ h => h.name == "location" }) {
+        if service_redirect(f.req,r) is .Some(next) { service_follow(mut rt.host,raw,f,move next); return }
+        answer = .None
+    }
     let url = strip_fragment(f.req.url)
     if !(rt.host.io.tap.mode is .Off) {
         let at = rt.host.io.now_ms()

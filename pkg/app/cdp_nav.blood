@@ -30,6 +30,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         }
         let loader = c.fresh_id()
         cancel_frame_request(mut c, mut p, frame)
+        if !force_load && c.form.is_none() && same_but_fragment(c.frames[frame].url, target) { return .Some(go_within(mut c, mut p, frame, target)) }
         c.frames[frame].refused = ""
         c.started(frame, target, loader)
         if !p.frame_may_go(c.frames[frame].doc, target) {
@@ -101,16 +102,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         }
     }
     if !force_load && same_but_fragment(c.frames[0].url, target) && !(p.host.view.arrival is .Reload | .Traverse) {
-        if p.open_heap(p.top) is .Some(h) {
-            let location = web.Window_location(mut p.runtimes[h.ix])
-            let handle = web.Handle { ix: web.unwrap(p.runtimes[h.ix], location).ix }
-            let _ = try web.Location_assign(mut p.runtimes[h.ix], handle, target)
-            p.close_heap(h)
-        } else { p.host.doc.url = target.clone() }
-        c.frames[0].url = target.clone()
-        c.frames[0].moves = p.host.view.scripts.moves
-        c.emit(.Page, "Page.navigatedWithinDocument", "{\"frameId\":\"$fid\",\"url\":${q(target)},\"navigationType\":\"fragment\"}")
-        return .Some("{\"frameId\":\"$fid\"}")
+        return .Some(go_within(mut c, mut p, 0, target))
     }
     if !said { c.started(0, target, loader) }
     c.frames[0].loading = false
@@ -136,6 +128,24 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     let id = p.host.start_control_navigation(move req)
     c.nav = .Some(Nav { req: id.raw, at: std.perf.now_ns(), frame, url: target, referrer: base.own(referrer), loader, session, cmd, who: move who })
     .None
+}
+
+/// Go to another fragment of the document that is there. Gives the answer to `Page.navigate`.
+priv fn go_within(mut c: Cdp, mut p: web.Page, frame: u32, target: str) -> str {
+    let fid = c.frames[frame].id.clone()
+    p.host.enter(c.frames[frame].doc)
+    if p.open_heap(c.frames[frame].doc) is .Some(h) {
+        let location = web.Window_location(mut p.runtimes[h.ix])
+        let handle = web.Handle { ix: web.unwrap(p.runtimes[h.ix], location).ix }
+        let _ = try web.Location_assign(mut p.runtimes[h.ix], handle, target)
+        p.close_heap(h)
+    } else { p.host.doc.url = target.clone() }
+    p.host.enter(c.frames[frame].doc)
+    c.frames[frame].url = target.clone()
+    c.frames[frame].moves = p.host.view.scripts.moves
+    p.host.enter(p.top)
+    c.emit_in(frame, .Page, "Page.navigatedWithinDocument", "{\"frameId\":\"$fid\",\"url\":${q(target)},\"navigationType\":\"fragment\"}")
+    "{\"frameId\":\"$fid\"}"
 }
 
 /// The old documents of the page go; `loader` names the new one, and `who` it is shown to, if not as before.
