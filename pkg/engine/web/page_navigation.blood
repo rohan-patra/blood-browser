@@ -2,6 +2,15 @@
 /// Harvest them when returning to the pump, and keep the original deadline.
 namespace web
 
+/// With a profile no script or link takes a window to a `data:` URL that it would show, as in Chrome.
+pub fn data_refused(mut p: Page, doc: u32, url: str) -> bool {
+    if !p.host.tools.browser || !url.starts_with("data:") { return false }
+    let kind = essence(url[5..url.find(",") ?? url.len()])
+    if kind != "" && shape_of(kind).is_none() { return false }
+    p.host.tools.events.push(.Log { doc, source: "security", level: "error", text: "Not allowed to navigate top frame to data URL: $url", url: "", failed: 0 })
+    true
+}
+
 priv fn pending_navigation(mut p: Page) -> bool {
     // Only a connected DevTools client can take over navigation via
     // Page.take_navigation. Preload scripts and passive exception collection
@@ -22,6 +31,10 @@ priv fn pending_navigation(mut p: Page) -> bool {
     }
     let .Some(nav) = target else { return false }
     let frame = p.host.view.parent != NO_SLOT
+    if !frame && !(p.host.view.arrival is .Traverse) && data_refused(mut p, p.host.at, nav.0) {
+        p.host.view.refresh = .None
+        return false
+    }
     // The limit is for a frame that keeps leaving by itself. Where another document sends it doesn't count.
     let sent = frame && p.host.view.initiator != NO_SLOT && p.host.view.initiator != p.host.at
     let hops = if sent { 0u32 } else if frame || p.host.window_of(p.host.at) != 0 { p.host.view.redirects } else { p.hops }

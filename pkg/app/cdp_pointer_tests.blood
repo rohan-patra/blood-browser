@@ -13,3 +13,124 @@ test "a headless page has a mouse, or touch when that is emulated" {
     let mouse = web.media_of(web.PageOptions {},size)
     assert css.media_matches(mouse,"(hover:hover) and (pointer:fine)")
 }
+
+/// Run `steps` of the mouse over `html` in a new window of `profile`, and after each group say what the page logged.
+priv fn mouse_heard(profile: str, html: str, steps: [[str]]) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks, std.sys.Process } {
+    net.with_io(net.Config { profile: base.own(profile) }, { move io =>
+        let (c, p) = window_of_test(move io, CdpPageConfig { profile: base.own(profile) })
+        let out: Vec<str> = []
+        let _ = value_of(mut p, "document.body.innerHTML = \"$html\"; 0")
+        drive_page(mut c, mut p)
+        let _ = value_of(mut p, "globalThis.L = []; for (const t of ['pointermove','mousemove','pointerdown','pointerup','mouseover','mouseout','mousedown','mouseup','click']) addEventListener(t, e => L.push(t + e.button), true); 0")
+        for group in steps {
+            for step in group {
+                let method = if step.contains("\"drag") || step.contains("\"drop\"") { "Input.dispatchDragEvent" } else { "Input.dispatchMouseEvent" }
+                let _ = try input_command(mut c, mut p, 1, method, std.json.Value.parse("{\"clickCount\":1,$step}") ?? .Null)
+            }
+            out.push(value_of(mut p, "L.splice(0).join() + ' ' + (document.querySelector('p:hover')?.id ?? '')"))
+        }
+        p.close()
+        out
+    })
+}
+
+test "with a profile a press or release fires no move of its own, and a second button is a pointermove" {
+    let html = "<p id=a style='height:50px;margin:0'></p><p id=b style='height:50px;margin:0'></p><iframe srcdoc='x' style='position:absolute;left:100px;top:0;border:0;width:80px;height:40px'></iframe>"
+    let left = "\"button\":\"left\",\"x\":20,\"y\":70"
+    let middle = "\"button\":\"middle\",\"x\":20,\"y\":70"
+    let steps: [[str]] = [
+        ["\"type\":\"mouseMoved\",\"x\":20,\"y\":20"],
+        ["\"type\":\"mousePressed\",\"buttons\":1,$left", "\"type\":\"mouseReleased\",\"buttons\":0,$left"],
+        ["\"type\":\"mousePressed\",\"buttons\":1,$left", "\"type\":\"mousePressed\",\"buttons\":5,$middle", "\"type\":\"mouseReleased\",\"buttons\":4,$left", "\"type\":\"mouseReleased\",\"buttons\":0,$middle"],
+        ["\"type\":\"mousePressed\",\"buttons\":1,\"button\":\"left\",\"x\":120,\"y\":20", "\"type\":\"mouseReleased\",\"buttons\":0,\"button\":\"left\",\"x\":120,\"y\":20"],
+    ]
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let chrome = mouse_heard("chrome", html, steps)
+        assert chrome[1] == "mouseout0,mouseover0,pointerdown0,mousedown0,pointerup0,mouseup0,click0 b"
+        assert chrome[2] == "pointerdown0,mousedown0,pointermove1,mousedown1,pointermove0,mouseup0,click0,pointerup1,mouseup1 b"
+        // The top document hears nothing of a press in its frame.
+        assert chrome[3] == " b"
+        let plain = mouse_heard("", html, steps)
+        assert plain[1].contains("pointermove-1,mousemove0,pointerdown0")
+    }
+}
+
+test "with a profile a frame that navigates while it holds the button hands the hold to its new document" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let heard = net.with_io(net.Config { profile: "chrome" }, { move io =>
+            let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome" })
+            let _ = value_of(mut p, "globalThis.L = []; document.body.innerHTML = '<iframe srcdoc=a style=\"border:0;width:80px;height:80px\"></iframe>'; 0")
+            drive_page(mut c, mut p)
+            let at = "\"button\":\"left\",\"clickCount\":1,\"x\":20,\"y\":20"
+            let _ = try mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mousePressed\",\"buttons\":1,$at}") ?? .Null)
+            let _ = value_of(mut p, "document.querySelector('iframe').srcdoc = '<script>for (const t of [`mouseup`, `click`]) addEventListener(t, () => top.L.push(t))</script>'; 0")
+            drive_page(mut c, mut p)
+            // Outside the frame: nothing but the hold takes it to the new document.
+            let _ = try mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseReleased\",\"button\":\"left\",\"buttons\":0,\"clickCount\":1,\"x\":200,\"y\":20}") ?? .Null)
+            let heard = value_of(mut p, "L.join()")
+            p.close()
+            heard
+        })
+        assert heard == "mouseup"
+    }
+}
+
+test "with a profile no script takes a window to a data: URL, and a client still can" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let seen = net.with_io(net.Config { profile: "chrome" }, { move io =>
+            let (c, p) = window_of_test(move io, CdpPageConfig { profile: "chrome" })
+            let out: Vec<str> = []
+            for script in ["location.href = 'data:text/html,a'", "document.head.innerHTML = '<meta http-equiv=refresh content=\"0;url=data:text/html,b\">'"] {
+                let _ = value_of(mut p, "$script; 0")
+                drive_page(mut c, mut p)
+                out.push(value_of(mut p, "location.href"))
+            }
+            let _ = try go_to(mut c, mut p, "data:text/html,c")
+            out.push(value_of(mut p, "location.href"))
+            p.close()
+            out
+        })
+        assert seen[0] == "about:blank" && seen[1] == "about:blank" && seen[2] == "data:text/html,c"
+    }
+}
+
+test "with a profile a drag step onto something new only enters it, and its events carry Chrome's buttons" {
+    let html = "<div ondragstart='L.length=0' ondragenter='L.push(`enter `+event.target.id+event.buttons)' ondragover='event.preventDefault(); L.push(`over `+event.target.id+event.buttons)' ondrop='event.preventDefault(); L.push(`drop `+event.target.id+event.buttons)' ondragend='L.push(`end `+event.buttons)'><p id=s draggable=true style='height:50px;margin:0'></p><p id=d style='height:50px;margin:0'></p></div>"
+    let press = "\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":20"
+    let onto = "\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":70"
+    let steps: [[str]] = [
+        // Onto `d` and straight back: `s` takes a drop only once it has been gone over.
+        [press.clone(), onto.clone(), "\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":20", "\"type\":\"mouseReleased\",\"button\":\"left\",\"buttons\":0,\"x\":20,\"y\":20"],
+        [press, onto, "\"type\":\"dragOver\",\"x\":30,\"y\":70", "\"type\":\"drop\",\"x\":30,\"y\":70"],
+    ]
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let chrome = mouse_heard("chrome", html, steps)
+        assert chrome[0].starts_with("enter d1,over d1,enter s1,end 0 ")
+        assert chrome[1].starts_with("enter d1,over d1,over d0,over d0,drop d0,end 0 ")
+        let plain = mouse_heard("", html, steps)
+        assert plain[0].starts_with("enter d1,over d1,enter s1,over s1,drop s1,end 1 ")
+    }
+}
+
+/// A draggable `s` over a `d`, which take a drop and say what is dragged, gone over and dropped, and where.
+priv fn drag_page() -> str {
+    "<div ondragstart='L.length=0' ondrag='L.push(`drag`)' ondragover='event.preventDefault(); L.push(`over `+event.target.id+event.clientY)' ondrop='event.preventDefault(); L.push(`drop `+event.target.id+event.clientY)'><p id=s draggable=true style='height:50px;margin:0'></p><p id=d style='height:50px;margin:0'></p></div>"
+}
+
+test "with a profile a release drops on what the drag is over, with no step of its own" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // Let go over `s`, where no step of the drag was: Chrome drops on `d`, where the last one was.
+        let heard = mouse_heard("chrome", drag_page(), [["\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":20", "\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":70"],
+            ["\"type\":\"mouseReleased\",\"button\":\"left\",\"buttons\":0,\"x\":20,\"y\":20"]])
+        assert heard[1].starts_with("drop d70 ")
+    }
+}
+
+test "with a profile every drag step over something fires drag but the first after entering it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let heard = mouse_heard("chrome", drag_page(), [["\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":20", "\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":20,\"y\":70"],
+            ["\"type\":\"dragOver\",\"x\":20,\"y\":20"], ["\"type\":\"dragOver\",\"x\":20,\"y\":20"], ["\"type\":\"dragOver\",\"x\":30,\"y\":20"]])
+        assert heard[1].starts_with("drag ") && heard[2].starts_with("over s20 ") && heard[3].starts_with("drag,over s20 ")
+    }
+}
