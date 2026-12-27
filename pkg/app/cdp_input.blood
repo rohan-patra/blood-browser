@@ -125,7 +125,7 @@ priv fn mouse_command(mut c: Cdp, mut p: web.Page, v: std.json.Value) fails { Cd
         "mousePressed" => {
             c.touched = true
             c.input.pressed_doc = .Some(a.doc)
-            if a.doc != p.top || q.buttons == button_mask(button) { c.input.held_by = .Some(a.doc) }
+            if a.doc != p.top { c.input.held_by = .Some(a.doc) }
             web.user_down(mut p.runtimes[h.ix], a.node, q)
         }
         "mouseReleased" => {
