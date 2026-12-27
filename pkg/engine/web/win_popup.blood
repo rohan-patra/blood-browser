@@ -43,6 +43,14 @@ pub fn Host.window_of(h: Host, doc: u32) -> u32 {
     if c == NO_SLOT { 0 } else { c }
 }
 
+/// Move the popup that this document's window is, if it was opened in this process.
+pub fn Host.move_popup(mut h: Host, to: base.Rect) -> bool {
+    let .Some(i) = top_index(h, h.window_of(h.at)) else { return false }
+    if !h.tops[i].popup { return false }
+    h.tops[i].at = .Some(to)
+    true
+}
+
 /// Whether there's no room for another window. Closed ones don't count.
 pub fn Host.windows_full(h: Host) -> bool {
     let open = 0u64

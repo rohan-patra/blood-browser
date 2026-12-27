@@ -762,6 +762,13 @@ priv enum Guest {
     Changed(Vec<u8>)
 }
 
+/// What the front is told of a popup: where it is, if the browser has a place for it.
+pub fn Host.popup_field(h: Host, i: u64) -> str {
+    if !h.tops[i].popup { return "" }
+    let .Some(r) = h.tops[i].at else { return ",\"popup\":[]" }
+    ",\"popup\":[${r.x.to_i32()},${r.y.to_i32()},${r.w.to_i32()},${r.h.to_i32()}]"
+}
+
 /// Tell the front process of a window at once, if it's one that nobody has heard of. The page takes it
 /// up when the script has ended: see `new_windows` there.
 priv fn announce_window(mut h: Host, window: u32) -> bool {
@@ -788,7 +795,7 @@ priv fn announce_window(mut h: Host, window: u32) -> bool {
     loader.push_hex(std.bytes.load_u64_le(digest, 16), 16, .Upper)
     loader.push_hex(std.bytes.load_u64_le(digest, 24), 16, .Upper)
     h.tops[i].loader = loader.to_str() ?? ""
-    h.tools.tell_front(h.tops[i].number, "{\"op\":\"window\",\"id\":\"${h.tops[i].id}\",\"opener\":\"$opener\",\"pending\":true,\"profile\":${quoted(h.window_identity(window))}}")
+    h.tools.tell_front(h.tops[i].number, "{\"op\":\"window\",\"id\":\"${h.tops[i].id}\",\"opener\":\"$opener\",\"pending\":true,\"profile\":${quoted(h.window_identity(window))}${h.popup_field(i)}}")
     true
 }
 

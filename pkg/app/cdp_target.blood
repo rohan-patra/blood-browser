@@ -627,5 +627,19 @@ priv fn window_came(mut f: Front, at: u64, win: u32, body: [u8]) needs { std.sys
         id: j_str(v, "id"), tab: hex_id(), ctx: f.targets[at].ctx.clone(), opener: j_str(v, "opener"), url: if j_bool(v,"pending",false) { "" } else { "about:blank" }
         rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), host: .Some(at), win, profile: j_str(v, "profile")
     })
+    // It's a tab of its opener's window, unless it's a popup: that has a window of its own.
+    if f.targets.find_index({ x => x.live && x.id == f.targets[n].opener }) is .Some(by) {
+        let desk = f.targets[by].desktop_window.clone()
+        if desk.t != 0 && j_has(v, "popup") {
+            f.tab_serial = f.tab_serial.wrapping_add(1)
+            desk.t = f.tab_serial
+            desk.popup = true
+            desk.state = "normal"
+            let r = j_at(v, "popup")
+            if r.len() == 4 { desk.x = int_at(r, 0); desk.y = int_at(r, 1); desk.width = int_at(r, 2).to_u32(); desk.height = int_at(r, 3).to_u32() }
+        }
+        f.targets[n].desktop_window = move desk
+        f.targets[n].display_owner = f.targets[by].display_owner.clone()
+    }
     announce(mut f, n)
 }
