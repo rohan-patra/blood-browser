@@ -219,6 +219,12 @@ pub fn Runtime.end_read(mut rt: Runtime) {
     rt.unweighed = 0
 }
 
+/// For a new script after one that ran out of memory and kept it, as one huge allocation does: it isn't stopped
+/// too, but gets the reserve a read gets, while that is below the page's own limit.
+pub fn Runtime.spare(mut rt: Runtime) {
+    if rt.out_of_memory && rt.live_bytes < PAGE_LIMIT { rt.set_heap_limit(std.num.max(rt.heap_limit, rt.live_bytes + READ_RESERVE)) }
+}
+
 /// A just-discarded layout tree can still be resident in the allocator.
 /// Trim at most once per pressure episode, never on every failed poll.
 priv fn claim_trim(mut rt: Runtime, rss: u64, pending: u64) -> bool {

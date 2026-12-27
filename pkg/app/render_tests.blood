@@ -117,6 +117,13 @@ test "a page whose scripts ran out of memory can still be read" {
     }
 }
 
+test "scripts after one that kept more memory than a page may still run" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what: .Text, html: .Some("<script>var a=[];for(;;)a.push('x'.repeat(1e8))</script><p id=p><script>p.textContent='next'</script>"), timeout_ms: 20000 })
+        assert o.ok() && o.notes.contains("RangeError: JavaScript heap limit exceeded") && std.text.from_utf8(o.body)?.contains("next")
+    }
+}
+
 test "a host reset with all: initial leaves its dialog in the page's stacking order" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let page = "<!doctype html><style>body{margin:0}.top{position:relative;z-index:3;background:blue;height:20px}.pop{position:fixed;inset:0;z-index:9;background:red}</style>"

@@ -90,6 +90,7 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
     let share = if !read && guest(rt.host) { deadline_in((GUEST_TASK_NS >> std.num.min(rt.host.work.frames_cut.to_u64(), 5)) / 1_000_000) } else { 0 }
     let capped = share != 0 && (budget == 0 || share < budget)
     if capped { budget = share }
+    if !read { rt.spare() }
     rt.set_deadline(budget)
     tick(mut rt.host, false)
     // Styles follow single changes only while they are recorded.
