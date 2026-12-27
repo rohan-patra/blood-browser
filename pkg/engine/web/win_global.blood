@@ -255,11 +255,11 @@ pub fn Host.window_at(h: Host) -> base.Point {
 
 /// A point of the page on the screen. Below a profile's Chrome's toolbar, which no emulated viewport
 /// moves, and as small as a phone shows the page; without a profile, below what the window has above
-/// its viewport.
+/// its viewport. Chrome has them in `float`.
 pub fn Host.screen_point(mut h: Host, x: f64, y: f64) -> (f64, f64) {
     if !h.tools.browser {
         let at = h.window_at()
-        return (x + at.x.to_f64(), y + (at.y + std.num.max(outer_window(h).h - h.o.height, 0.0)).to_f64())
+        return (as_float(x + at.x.to_f64()), as_float(y + (at.y + std.num.max(outer_window(h).h - h.o.height, 0.0)).to_f64()))
     }
     let scale = 1.0
     if h.tools.mobile {
@@ -268,11 +268,13 @@ pub fn Host.screen_point(mut h: Host, x: f64, y: f64) -> (f64, f64) {
         scale = h.shown_size().1.to_f64()
         h.enter(back)
     }
-    if popup_at(h) is .Some(r) { return (r.x.to_f64() + x, (r.y + POPUP_BARS).to_f64() + y) }
+    if popup_at(h) is .Some(r) { return (as_float(r.x.to_f64() + x), as_float((r.y + POPUP_BARS).to_f64() + y)) }
     let bars = if h.tools.fullscreen { 0.0 } else { CHROME_BARS.to_f64() }
     // A phone's `screenX` reads 0, but its events still tell where the window is.
-    ((h.tools.window_x ?? CHROME_AT).to_f64() + x * scale, (h.tools.window_y ?? CHROME_AT).to_f64() + bars + y * scale)
+    (as_float((h.tools.window_x ?? CHROME_AT).to_f64() + x * scale), as_float((h.tools.window_y ?? CHROME_AT).to_f64() + bars + y * scale))
 }
+
+priv fn as_float(v: f64) -> f64 { v.to_f32().to_f64() }
 
 /// The screen less its bottom panel. Cinnamon's default is 40 high: `panels-height` ['1:40'] in
 /// linuxmint/cinnamon, data/org.cinnamon.gschema.xml.

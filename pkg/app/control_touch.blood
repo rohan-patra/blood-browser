@@ -166,7 +166,7 @@ priv fn contact_action(mut c: Cdp, mut p: web.Page, i: u64, kind: str, a: std.js
     if !allowed && start { c.driver.input.contacts[i].quiet = true }
     if kind == "pointerUp" && c.driver.input.contacts[i].tap && p.runtimes[h.ix].host.doc.is_connected(finger.node) {
         web.user_tap(mut p.runtimes[h.ix],finger.node,web.Pointer {
-            at: finger.at, shift: mods & MOD_SHIFT != 0, ctrl: mods & MOD_CTRL != 0, alt: mods & MOD_ALT != 0, meta: mods & MOD_META != 0
+            at: finger.at, page: .Some(base.Point { x: finger.x.to_f32(), y: finger.y.to_f32() }), shift: mods & MOD_SHIFT != 0, ctrl: mods & MOD_CTRL != 0, alt: mods & MOD_ALT != 0, meta: mods & MOD_META != 0
         },finger.id,c.driver.input.contacts[i].quiet)
     }
     p.close_heap(h)

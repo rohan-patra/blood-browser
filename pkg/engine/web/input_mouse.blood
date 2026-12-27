@@ -13,13 +13,11 @@ pub fn Element_release_pointer_capture(mut rt: js.Runtime, this: base.NodeId, id
     if Element_has_pointer_capture(rt, this, id) { rt.host.events.input.captured = base.NO_NODE }
 }
 
-/// Where a point of this document's viewport is in the page's, to 1/64 of a pixel: through a scaled frame and back,
-/// a whole point stays whole.
+/// Where a point of this document's viewport is in the page's: a client's own point as it named it, since the
+/// way into a frame and back doesn't give it exactly.
 priv fn top_point(mut rt: js.Runtime, point: base.Point) -> base.Point {
-    let m = rt.host.page_matrix(rt.host.at)
-    if m.is_identity() { return point }
-    let p = m.apply(point.x, point.y)
-    base.Point { x: std.f32.round(p.x * 64.0) / 64.0, y: std.f32.round(p.y * 64.0) / 64.0 }
+    if rt.host.events.input.page is .Some((at, page)) && at.x == point.x && at.y == point.y { return page }
+    rt.host.page_matrix(rt.host.at).apply(point.x, point.y)
 }
 
 priv fn mouse_init(mut rt: js.Runtime, name: str, detail: i32, other: base.NodeId) -> MouseEventInit {
@@ -97,7 +95,7 @@ priv fn pointer_target(mut rt: js.Runtime, node: base.NodeId, pt: base.Point, mo
     rt.host.events.input.point = pt
     // Movement is how far the pointer went on the screen: a frame that scrolled or is scaled doesn't count.
     let here = top_point(mut rt, pt)
-    let last = if rt.host.events.input.moved { rt.host.events.input.last } else { here }
+    let last = rt.host.events.input.came ?? if rt.host.events.input.moved { rt.host.events.input.last } else { here }
     rt.host.events.input.step = base.Point { x: here.x - last.x, y: here.y - last.y }
     rt.host.events.input.last = here
     // A pointer that left a document starts anew when it's back.

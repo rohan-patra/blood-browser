@@ -42,6 +42,10 @@ priv struct InputState {
     /// A client carries on with it: see `Tools.hold_drags`.
     caught: bool = false
     point: base.Point = base.Point { x: 0.0, y: 0.0 }
+    /// A client's point as its document and as the page's viewport have it, for this step and for the press.
+    page: Option<(base.Point, base.Point)> = .None
+    from_page: Option<(base.Point, base.Point)> = .None
+    came: Option<base.Point> = .None
     edited: base.NodeId = base.NO_NODE
 }
 
@@ -69,6 +73,8 @@ pub struct InputAction {
 
 priv fn perform_input(mut rt: js.Runtime, move a: InputAction) -> bool {
     rt.host.events.input.silent = !rt.host.o.scripts
+    rt.host.events.input.page = .None
+    rt.host.events.input.came = .None
     match a.kind {
         .Key | .Text => return input_key(mut rt, a.node, a.text)
         .Move => input_move(mut rt, a.node, a.at)

@@ -57,6 +57,15 @@ priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs {
         went.push(value_of(mut p, "got"))
         let _ = value_of(mut p, "document.querySelector('iframe').style.transform = ''; 0")
         drive_page(mut c, mut p)
+        // A point just short of a whole pixel is as far from the screen's edge there as a whole one.
+        let _ = value_of(mut p, "globalThis.off = []; frames[0].onmousemove = e => { off.push(e.screenX - e.clientX, e.screenY - e.clientY) }; 0")
+        for at in ["\"x\":150,\"y\":82", "\"x\":150.995,\"y\":82.995"] { mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseMoved\",$at}") ?? .Null)? }
+        went.push(value_of(mut p, "[off[2] - off[0], off[3] - off[1]].join(' ')"))
+        // Its parent counts movement from where the pointer was in the frame.
+        let _ = value_of(mut p, "frames[0].onmousemove = null; onmousemove = e => { globalThis.up = [e.movementX, e.movementY].join(' ') }; 0")
+        for at in ["\"x\":150,\"y\":82", "\"x\":20,\"y\":20"] { mouse_command(mut c, mut p, std.json.Value.parse("{\"type\":\"mouseMoved\",$at}") ?? .Null)? }
+        went.push(value_of(mut p, "up"))
+        let _ = value_of(mut p, "onmousemove = null; 0")
         // A drag starts where the press was, not where the driver's pointer is by then.
         let _ = value_of(mut p, "frames[0].document.body.innerHTML = '<div draggable=true style=height:60px>x</div>'; frames[0].ondragstart = e => { e.preventDefault(); globalThis.got = [e.clientX, e.clientY, e.screenX, e.screenY].join(' ') }; 0")
         drive_page(mut c, mut p)
@@ -197,7 +206,7 @@ test "a controlled window of a Chrome profile reads as Chrome's own" {
         assert chrome[20] == "140,337 140,337 140,337 79,216 140,337 100,200"
         assert none[20] == "140,250 140,250 140,250 140,250 140,250 100,560"
         assert chrome[21] == "10 50 120 167" && none[21] == "10 50 110 70"
-        assert chrome[22] == "7 7 / 7 7 / 0 0 / 3 2" && none[22] == chrome[22]
+        assert chrome[22] == "7 7 / 7 7 / 0 0 / 3 2 / 0 0 / -130 -62" && none[22] == chrome[22]
     }
 }
 
@@ -269,7 +278,7 @@ priv fn zones(move io: net.Handle) -> Vec<str> needs { std.tasks.Tasks } {
     for name in ["", "chrome"] {
         take_profile(mut c, mut p, net.Identity { profile: base.own(name) })
         let _ = p.set_content("<p>", "about:blank")
-        for zone in ["US/Eastern", "GMT", "UTC+05:30", "posix/America/New_York", "???"] {
+        for zone in ["US/Eastern", "GMT", "UTC+05:30", "posix/America/New_York", "???", "", "+05:00", "gmt+530"] {
             try {
                 told(mut c, mut p, "Emulation.setTimezoneOverride", "{\"timezoneId\":\"$zone\"}")?
                 out.push(value_of(mut p, "(() => { let d = new Date('2026-07-01T12:00:00Z'), z; try { z = Intl.DateTimeFormat().resolvedOptions().timeZone } catch (e) { z = e.name }; return [z, d.getHours(), d.getTimezoneOffset()].join(' ') })()"))
@@ -286,7 +295,10 @@ test "a time zone override is Chrome's with a profile, and takes what it did wit
         assert seen[0] == "US/Eastern 8 240" && seen[1] == "GMT 12 0" && seen[2] == "+05:30 17 -330"
         // As before, `Intl` throws for a zone file's name that isn't a zone's.
         assert seen[3] == "RangeError 8 240" && seen[4] == "Invalid timezone ID: ???"
-        assert seen[5] == "America/New_York 8 240" && seen[6] == "+00:00 12 0"
-        for i in 7..10u64 { assert seen[i] == "Invalid timezone id" }
+        assert seen[6] == "+05:00 17 -300" && seen[7] == "Invalid timezone ID: gmt+530"
+        assert seen[8] == "America/New_York 8 240" && seen[9] == "+00:00 12 0"
+        // While an override is in effect Chrome answers ok to what it can't use; once cleared, it doesn't.
+        for i in 10..13u64 { assert seen[i] == "+00:00 12 0" }
+        assert seen[14] == "Invalid timezone id" && seen[15] == "+05:30 17 -330"
     }
 }

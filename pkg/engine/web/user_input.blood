@@ -6,6 +6,11 @@ namespace web
 /// A mouse button or movement. Buttons are numbered as in `MouseEvent.button`.
 pub struct Pointer {
     pub at: base.Point
+    /// The same point in the page's viewport, from a client that names it: in a frame `at` is rounded on the way there.
+    pub page: Option<base.Point> = .None
+    /// Where movement counts from, in the page's viewport, from a client that knows: Chrome counts it from where
+    /// the pointer was if it was over this document or a frame in it, else there is none.
+    pub came: Option<base.Point> = .None
     pub button: i16 = 0
     /// Every button held after this step, as in `MouseEvent.buttons`.
     pub buttons: u16 = 0
@@ -95,6 +100,8 @@ pub fn user_resized(mut rt: js.Runtime) { let _ = fire_event(mut rt, WINDOW, "re
 
 priv fn hold(mut rt: js.Runtime, p: Pointer) {
     rt.host.events.input.pen = p.pen
+    rt.host.events.input.came = p.came
+    rt.host.events.input.page = match p.page { .Some(page) => .Some((p.at, page)), _ => .None }
     rt.host.events.input.button = p.button
     rt.host.events.input.mask = p.buttons
     rt.host.events.input.mods = (if p.shift { 1u32 } else { 0 }) | (if p.ctrl { 2u32 } else { 0 }) | (if p.alt { 4u32 } else { 0 }) | (if p.meta { 8u32 } else { 0 })
@@ -118,8 +125,11 @@ pub fn user_move(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
         if dx * dx + dy * dy < 9.0 { return }
         rt.host.events.input.grabbed = base.NO_NODE
         rt.host.events.input.point = from
+        let now = rt.host.events.input.page
+        rt.host.events.input.page = rt.host.events.input.from_page
         let go = start_drag(mut rt, grabbed)
         rt.host.events.input.point = p.at
+        rt.host.events.input.page = now
         if go {
             rt.host.events.input.grabbed = grabbed
             if rt.host.tools.hold_drags {
@@ -257,6 +267,7 @@ pub fn user_down(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     rt.host.events.input.pressed = n
     if n.is_none() { return }
     rt.host.events.input.from = p.at
+    rt.host.events.input.from_page = rt.host.events.input.page
     rt.host.events.input.grabbed = if p.button == 0 { draggable(rt.host.doc, n) } else { base.NO_NODE }
     let (compat, go_on) = input_down(mut rt, n, p.count)
     rt.host.events.input.compat = compat

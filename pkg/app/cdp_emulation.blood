@@ -76,10 +76,14 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
         }
         "Emulation.setUserAgentOverride" => return network_command(mut c, mut p, session, method, v)?
         "Emulation.setTimezoneOverride" => {
-            let id = j_str(v, "timezoneId")
-            // Chrome takes no offset alone: BiDi sends it here as `GMT+05:30`.
+            let given = j_str(v, "timezoneId")
+            // Chrome takes no offset alone (BiDi sends it here as `GMT+05:30`), and while an override is in effect
+            // answers ok to an id it can't use, and keeps the one it has.
             let own = p.host.tools.browser
-            if own && (id.starts_with("+") || id.starts_with("-") || id.starts_with("UTC+") || id.starts_with("UTC-")) || !set_timezone(mut c, mut p, id, false) { fail cdp_fail(if own { "Invalid timezone id" } else { "Invalid timezone ID: $id" }) }
+            let id = if own && js.zone_identifier(given) is .None { custom_zone(given) ?? given } else { given }
+            if own && (id.starts_with("+") || id.starts_with("-") || id.starts_with("UTC+") || id.starts_with("UTC-")) || !set_timezone(mut c, mut p, id, false) {
+                if !own || c.zone == "" { fail cdp_fail(if own { "Invalid timezone id" } else { "Invalid timezone ID: $id" }) }
+            }
         }
         "Emulation.setLocaleOverride" => {
             let id = j_str(v, "locale")
@@ -194,6 +198,18 @@ priv fn set_online(mut c: Cdp, mut p: web.Page, on: bool) {
             p.close_heap(h)
         }
     }
+}
+
+/// An offset as Chrome also takes it, `GMT+5`, `gmt+530` or `GMT-05:30:00`, written `GMT+05:30`. Not seconds.
+priv fn custom_zone(id: str) -> Option<str> {
+    if id.len() < 5 || lower_ascii(base.own(id[..3])) != "gmt" || id.byte(3) != '+' && id.byte(3) != '-' { return .None }
+    let parts = base.own(id[4..]).split(":")
+    if parts.len() > 3 || parts.len() > 1 && (parts[0].len() > 2 || parts[1..].any({ x => x.len() != 2 })) || parts[0] == "" { return .None }
+    let digits = "${if parts[0].len() % 2 == 1 { "0" } else { "" }}${std.text.join(parts, "")}"
+    if digits.len() == 2 { digits = "${digits}00" }
+    if digits.len() == 6 && digits.ends_with("00") { digits = base.own(digits[..4]) }
+    if digits.len() != 4 { return .None }
+    .Some("GMT${if id.byte(3) == '+' { "+" } else { "-" }}${digits[..2]}:${digits[2..]}")
 }
 
 priv fn set_timezone(mut c: Cdp, mut p: web.Page, id: str, strict: bool) -> bool {
