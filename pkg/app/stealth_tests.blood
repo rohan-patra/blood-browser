@@ -9,7 +9,7 @@ priv const TIMING: str = "(w => { const e = w.performance.getEntriesByType('navi
 /// top document fetched late, whether the wait for the answer is after `requestStart`, and whether `loadEventEnd` is
 /// what it was at the last look.
 priv const ENTRY: str = "(w => { const p = w.performance, e = p.getEntriesByType('navigation'), n = e[0]; return n ? [e.length, n.name.split('/').pop(), n.type, p.navigation.type, n.redirectCount, n.redirectStart > 0 && n.redirectEnd - n.redirectStart > 50 && n.redirectEnd === n.fetchStart && p.timing.redirectStart > 0, w.parent === w && n.fetchStart > 50, n.responseStart - n.requestStart > 50, (w.was ??= n.loadEventEnd) === n.loadEventEnd].join(' ') : 'none' })"
-priv const WINDOW_AT: str = "[innerWidth, innerHeight, outerWidth, outerHeight, screenX, screenY, screen.width, screen.height].join(' ')"
+priv const WINDOW_AT: str = "[innerWidth, innerHeight, outerWidth, outerHeight, screenX, screenY, screen.width, screen.height, screen.availHeight].join(' ')"
 priv const LANGUAGES: str = "[navigator.language, navigator.languages.join('+'), Intl.NumberFormat().resolvedOptions().locale].join(' ')"
 
 /// Nothing a page hands to the console may run its code while a client listens.
@@ -172,11 +172,12 @@ test "a controlled window of a Chrome profile reads as Chrome's own" {
         let none = driven_as("")?
         assert chrome.len() == 23 && none.len() == 23
         // A window a client sizes and places is that size outside, around the toolbar.
-        assert chrome[15] == "1280 713 1280 800 40 50 1920 1080" && none[15] == "1280 800 1280 800 40 50 800 600"
+        // A profile's screen has a bottom panel, until a client emulates.
+        assert chrome[15] == "1280 713 1280 800 40 50 1920 1080 1040" && none[15] == "1280 800 1280 800 40 50 800 600 600"
         // A viewport too big for it has a window that holds it. Mobile emulation puts a profile's at 0,0.
-        assert chrome[16] == "1920 1080 1920 1167 40 50 2560 1440" && chrome[17] == chrome[15]
-        assert chrome[18].ends_with(" 390 844 0 0 390 844") && chrome[19] == chrome[15]
-        assert none[16] == "1920 1080 1280 800 40 50 800 600" && none[17] == none[15] && none[19] == none[15]
+        assert chrome[16] == "1920 1080 1920 1167 40 50 2560 1440 1440" && chrome[17] == chrome[15]
+        assert chrome[18].ends_with(" 390 844 0 0 390 844 844") && chrome[19] == chrome[15]
+        assert none[16] == "1920 1080 1280 800 40 50 800 600 600" && none[17] == none[15] && none[19] == none[15]
         assert chrome[0] == "false 1920 1080 0 87"
         assert chrome[1] == "10 97 1 true pointermove true false true 0"
         // Without one the window is the viewport, on a screen of its size.

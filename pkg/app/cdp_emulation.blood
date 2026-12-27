@@ -17,6 +17,8 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
             c.override_screen = sw > 0.0 && sh > 0.0
             let screen: Option<base.Size> = if c.override_screen { .Some(base.Size { w:sw.to_f32(), h:sh.to_f32() }) } else { c.actual_screen.clone() }
             set_desktop(mut c, mut p, screen)
+            // Chrome's emulation leaves no panel, with a screen size or without.
+            p.host.tools.panel = .Some(0.0)
             let turn = j_at(v, "screenOrientation")
             let old = p.host.tools.orientation_angle
             p.host.tools.orientation = match j_str(turn, "type") {
@@ -34,6 +36,7 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
             if c.override_screen { let screen = c.actual_screen.clone(); set_desktop(mut c, mut p, screen) }
             c.override_screen = false
             c.override_size = false
+            p.host.tools.panel = c.actual_panel
             if p.host.tools.mobile { p.host.tools.mobile = false; p.host.view.phone = .None; p.host.o.width = 0.0 }
             p.host.tools.orientation = ""
             p.host.tools.orientation_angle = 0

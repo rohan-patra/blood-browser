@@ -57,6 +57,7 @@ pub linear struct Tools {
     /// Virtual desktop supplied by a headless client window, if any.
     pub desktop: Option<base.Size> = .None
     pub outer_size: Option<base.Size> = .None
+    pub panel: Option<f32> = .None // the height a client's screen or emulation keeps for panels
     pub window_x: Option<i32> = .None
     pub window_y: Option<i32> = .None
     /// The window fills the screen: a desktop Chrome's then has no toolbar in it.

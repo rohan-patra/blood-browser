@@ -196,6 +196,7 @@ priv fn page_emulate(mut c: Cdp, mut p: web.Page, op: str, v: std.json.Value) ->
             c.override_screen = !size.is_null()
             let screen: Option<base.Size> = if size.is_null() { c.actual_screen.clone() } else { .Some(base.Size { w: j_num(size,"width",0.0).to_f32(), h: j_num(size,"height",0.0).to_f32() }) }
             set_desktop(mut c, mut p, screen)
+            p.host.tools.panel = if size.is_null() { c.actual_panel } else { .Some(0.0) }
         }
         "userAgentClientHints.setClientHintsOverride" => {
             p.host.tools.client_hints = j_at(v,"clientHints")

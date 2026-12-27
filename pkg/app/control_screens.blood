@@ -60,7 +60,8 @@ priv fn primary_display(f:Front) -> Display {
     let size = base.Size { w:std.num.max(win.width,1).to_f32(), h:std.num.max(win.height,1).to_f32() }
     // With a profile the screen is the one its pages see.
     if f.cfg.page.profile != "" { size = web.screen_holding(size) }
-    Display { id:"0",width:size.w.to_u32(),height:size.h.to_u32() }
+    let b = if f.cfg.page.profile != "" { web.PANEL.to_u32() } else { 0 }
+    Display { id:"0",width:size.w.to_u32(),height:size.h.to_u32(),b }
 }
 
 priv fn display_at(f:Front, home:u64, win:ClientWindow) -> Display {
@@ -117,7 +118,7 @@ priv fn sync_window(mut f:Front,t:u32) needs { std.sys.Poll, Sys } {
     let d = display_at(f,home,target.desktop_window)
     let w = placed(target.desktop_window,d)
     let hidden = !target.active_tab || w.state=="minimized"
-    let text = "{\"op\":\"desktop\",\"added\":${d.id != "0"},\"bounds\":${browser_bounds(w)},\"hidden\":$hidden,\"screenWidth\":${d.width},\"screenHeight\":${d.height}}"
+    let text = "{\"op\":\"desktop\",\"added\":${d.id != "0"},\"bounds\":${browser_bounds(w)},\"hidden\":$hidden,\"screenWidth\":${d.width},\"screenHeight\":${d.height},\"panel\":${d.t+d.b}}"
     control(mut f,t.to_u64(),text)
 }
 
@@ -229,6 +230,7 @@ priv fn seat_window(mut c:Cdp,mut p:web.Page,win:ClientWindow,added:bool) {
     let own = p.host.tools.browser
     c.actual_screen = if own && !added { .None } else { .Some(c.display) }
     if !c.override_screen { let screen = c.actual_screen.clone(); set_desktop(mut c, mut p, screen) }
+    if !c.override_screen && !c.override_size { p.host.tools.panel = c.actual_panel }
     let window = base.Size { w:win.width.to_f32(), h:win.height.to_f32() }
     let view = web.viewport_in(window,own,win.state)
     c.config.width = view.w.to_u32()
@@ -248,6 +250,8 @@ priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
     c.display = base.Size { w:j_num(v,"screenWidth",800.0).to_f32(), h:j_num(v,"screenHeight",600.0).to_f32() }
     let win = ClientWindow { t:0, state:j_str(w,"windowState"), x:j_num(w,"left",0.0).to_i32(), y:j_num(w,"top",0.0).to_i32(),
                              width:j_num(w,"width",800.0).to_u32(), height:j_num(w,"height",600.0).to_u32() }
+    // Its own screen has the panel any profile's has; one a client added has the insets it gave.
+    c.actual_panel = if j_bool(v,"added",false) { .Some(j_num(v,"panel",0.0).to_f32()) } else { .None }
     seat_window(mut c, mut p, win, j_bool(v,"added",false))
     if changed && p.host.view.scripts.realm != web.NO_SLOT && p.open_heap(p.top) is .Some(h) {
         let doc = p.runtimes[h.ix].host.doc.root

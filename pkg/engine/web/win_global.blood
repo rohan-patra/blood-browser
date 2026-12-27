@@ -99,7 +99,7 @@ pub fn Window_screen(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_SC
 pub fn Screen_width(rt: js.Runtime) -> i32 { screen_of(rt.host).w.to_i32() }
 pub fn Screen_height(rt: js.Runtime) -> i32 { screen_of(rt.host).h.to_i32() }
 pub fn Screen_avail_width(rt: js.Runtime) -> i32 { Screen_width(rt) }
-pub fn Screen_avail_height(rt: js.Runtime) -> i32 { Screen_height(rt) }
+pub fn Screen_avail_height(rt: js.Runtime) -> i32 { work_area(rt.host).h.to_i32() }
 pub fn Screen_color_depth() -> u32 { 24 }
 pub fn Screen_pixel_depth() -> u32 { 24 }
 pub fn Window_inner_width(mut rt: js.Runtime) -> i32 {
@@ -208,7 +208,7 @@ pub fn popup_rect(h: Host, x: f32, y: f32, w: f32, height: f32) -> base.Rect {
     let from = base.Point { x: (h.tools.window_x ?? CHROME_AT).to_f32(), y: (h.tools.window_y ?? CHROME_AT).to_f32() }
     let want = if sized { base.Rect { x: x.to_i32().to_f32(), y: y.to_i32().to_f32(), w: std.num.max(w.to_i32().to_f32(), 168.0), h: std.num.max(height.to_i32().to_f32(), 100.0) + 34.0 } }
         else { base.Rect { x: from.x + 10.0, y: from.y + 10.0, w: main.w, h: main.h + 34.0 } }
-    let screen = screen_of(h)
+    let screen = work_area(h)
     let (wide, high) = (std.num.min(want.w, screen.w), std.num.min(want.h, screen.h))
     base.Rect { x: std.f32.clamp(want.x, 0.0, screen.w - wide), y: std.f32.clamp(want.y, 0.0, screen.h - high), w: wide, h: high }
 }
@@ -274,19 +274,27 @@ pub fn Host.screen_point(mut h: Host, x: f64, y: f64) -> (f64, f64) {
     ((h.tools.window_x ?? CHROME_AT).to_f64() + x * scale, (h.tools.window_y ?? CHROME_AT).to_f64() + bars + y * scale)
 }
 
+/// The screen less its bottom panel. Cinnamon's default is 40 high: `panels-height` ['1:40'] in
+/// linuxmint/cinnamon, data/org.cinnamon.gschema.xml.
+pub fn work_area(h: Host) -> base.Size {
+    let s = screen_of(h)
+    base.Size { w: s.w, h: s.h - if desktop_chrome(h) { h.tools.panel ?? PANEL } else { 0.0 } }
+}
+pub const PANEL: f32 = 40.0
+
 /// The screen: what a driver set, else the smallest common monitor that holds the window.
 pub fn screen_of(h: Host) -> base.Size {
     if h.tools.desktop is .Some(size) { return size }
     if !desktop_chrome(h) { return base.Size { w: h.o.width, h: h.o.height } }
-    screen_holding(main_window(h))
+    screen_holding(base.Size { w: main_window(h).w, h: main_window(h).h - if h.tools.fullscreen { PANEL } else { 0.0 } })
 }
 
-/// The smallest common monitor that holds `window`.
+/// The smallest common monitor that holds `window` above its panel.
 pub fn screen_holding(window: base.Size) -> base.Size {
     for size in [base.Size { w: 1920.0, h: 1080.0 }, base.Size { w: 2560.0, h: 1440.0 }, base.Size { w: 3840.0, h: 2160.0 }] {
-        if window.w <= size.w && window.h <= size.h { return size }
+        if window.w <= size.w && window.h <= size.h - PANEL { return size }
     }
-    window
+    base.Size { w: window.w, h: window.h + PANEL }
 }
 
 /// Make `device-width` in style sheets speak of the screen scripts see.

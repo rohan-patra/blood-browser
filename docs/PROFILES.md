@@ -106,6 +106,8 @@ network identity: a change in one of them changes it for all.
   and BiDi, unless a client asks for it with
   `Emulation.setAutomationOverride`. A window nobody sized is 1280x900 at 10,10 on a 1920x1080 screen
   (a later window a CDP client creates is 10,10 on from the newest one open, as in Chrome)
+  (the screen keeps a 40-pixel bottom panel out of `availHeight`, until a client
+  names a screen or emulates one)
   (`eval`, `render` and the other commands give their page its 1280x813 inside),
   and a size a client names (`--window-size`, window bounds, a window rect) is
   the outer one, with Chrome's 87-pixel toolbar inside it unless it is

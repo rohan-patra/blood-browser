@@ -103,6 +103,8 @@ pub struct Cdp {
     told_title: str = ""
     /// What the emulation commands set.
     override_size: bool = false
+    /// The panel of the window's screen, for when emulation ends.
+    actual_panel: Option<f32> = .None
     override_screen: bool = false
     actual_screen: Option<base.Size> = .None
     /// The display the window is on, and the zone a client set, for a change of profile.
