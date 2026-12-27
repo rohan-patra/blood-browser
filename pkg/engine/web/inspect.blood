@@ -62,6 +62,8 @@ pub linear struct Tools {
     pub window_y: Option<i32> = .None
     /// The page is a popup of a profile's Chrome: where it is on the screen, and how big.
     pub popup_at: Option<base.Rect> = .None
+    /// The main window, told to a popup with a process of its own for the tabs it opens.
+    pub home: Option<base.Rect> = .None
     /// The window fills the screen: a desktop Chrome's then has no toolbar in it.
     pub fullscreen: bool = false
     pub minimized: bool = false

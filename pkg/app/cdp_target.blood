@@ -108,6 +108,7 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
         extra = ",\"inspected\":${q(inspected)}"
     }
     if win.popup { extra = "$extra,\"popup\":[${win.x},${win.y}]" }
+    if win.popup && tab_window(f, t.to_u32()) is .Some(w) { let r = placed(w, display_at(f, c, w)); extra = "$extra,\"home\":[${r.x},${r.y},${r.width},${r.height}]" }
     let stores: Vec<str> = []
     for s in stores_of(f, c, mine) { stores.push("[${q(s.0)},${s.1}]") }
     control(mut f, t, "{\"op\":\"open\"$extra,\"id\":\"$id\",\"context\":\"${f.contexts[c].id}\",\"url\":${q(url)},\"config\":${std.json.encode<CdpPageConfig>(page)},\"cookies\":${cookies_text(f, c, mine)},\"storage\":[${std.text.join(stores, ",")}],\"downloads\":${f.contexts[c].downloads},\"grants\":${f.contexts[c].grants}}")

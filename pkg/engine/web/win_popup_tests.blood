@@ -8,6 +8,20 @@ test "popups: a window at once, with its opener, name, origin and size" {
     assert p.evaluate("open('', 'one') === w && open('', 'two') !== w && w.innerWidth === 400 && w.Array !== Array && w.document.body instanceof w.HTMLElement")? == "true"
 }
 
+test "popups: a popup's own process gives a tab the main window's size from the start" {
+    let p = input_page("<a id=l target=side rel=opener href='about:blank'>l</a>")?
+    defer p.close()
+    p.host.tools.browser = true
+    p.host.tools.popup_at = .Some(base.Rect { x: 40.0, y: 50.0, w: 320.0, h: 274.0 })
+    p.host.o.width = 320.0
+    p.host.o.height = 239.0
+    p.host.view.size = base.Size { w: 320.0, h: 239.0 }
+    for script in ["var w = open('')", "l.click(); var w = open('', 'side')"] {
+        p.host.tools.home = .Some(base.Rect { x: 10.0, y: 10.0, w: 1280.0, h: 900.0 })
+        assert p.evaluate("$script; [w.innerWidth, w.innerHeight, w.outerWidth, w.outerHeight, w.screenX, innerWidth, outerWidth, screenX].join()")? == "\"1280,813,1280,900,10,320,320,40\""
+    }
+}
+
 test "popups: close, and what is left" {
     let p = input_page("")?
     defer p.close()
