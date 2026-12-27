@@ -220,6 +220,19 @@ test "a document nothing reaches is emptied at once, and one a script holds stay
     assert p.evaluate("kept.textContent")? == "\"x1\""
 }
 
+test "a heap a swept frame left serves the next one its parent enters" {
+    let p = input_page("")?
+    defer p.close()
+    let enter = "var f = document.createElement('iframe'); document.body.append(f); var seen = f.contentWindow.eval('typeof mark'); f.contentWindow.eval('var mark = 1'); f.remove(); seen"
+    for _ in 0..10 { let _ = p.evaluate(enter)? }
+    p.host.sweep_at = 0
+    let _ = p.evaluate("var ran = false; setTimeout(() => ran = true, 10); 1")?
+    p.wait(.Function("ran"), 500)?
+    let heaps = p.runtimes.len_linear()
+    assert p.evaluate(enter)? == "\"undefined\""
+    assert p.runtimes.len_linear() == heaps
+}
+
 test "HTML: an answer for a frame that is long gone doesn't find its lists empty" {
     let p = input_page("<iframe id=f></iframe>")?
     defer p.close()
