@@ -109,10 +109,11 @@ priv fn async_iterator_op(mut rt: Runtime, m: u32, id: u32, a: Args) -> Value fa
     rt.then(promise, unwrap, reject)
 }
 
-priv fn source_method(mut rt: Runtime, src: Value, key: Key, name: str) -> Value fails { Throw } {
+/// The iterator method of what `Array.from` or `Array.fromAsync` (`who`) was given.
+priv fn source_method(mut rt: Runtime, src: Value, key: Key, name: str, who: str = "Array.fromAsync") -> Value fails { Throw } {
     let method = rt.get(src, key)?
     if method.is_nullish() { return UNDEFINED }
-    if !rt.is_callable(method) { fail rt.type_error("Array.fromAsync requires that the property of the first argument, items[Symbol.$name], when exists, be a function") }
+    if !rt.is_callable(method) { fail rt.type_error("$who requires that the property of the first argument, items[Symbol.$name], when exists, be a function") }
     method
 }
 

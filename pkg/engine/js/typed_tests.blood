@@ -33,6 +33,17 @@ test "DataView endian reads and Float16Array alias a resizable buffer" {
     assert (try num_method(mut rt, dv, "getUint8", [])).is_err()
 }
 
+test "a detached DataView's getters give the standard's 0, Chrome's TypeError under its profile" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let src = "var b=new ArrayBuffer(8),d=new DataView(b);b.transfer();[()=>d.byteLength,()=>d.byteOffset,()=>d.getInt8(0),()=>d.setInt8(0,1)].map(f=>{try{return f()}catch(e){return e.message.split(' ')[2]}}).join()"
+    let plain = rt.eval_script(src, "test.js")?
+    assert rt.to_utf8(plain) == "0,0,DataView.prototype.getInt8,DataView.prototype.setInt8"
+    rt.host.tools.browser = true
+    let chrome = rt.eval_script(src, "test.js")?
+    assert rt.to_utf8(chrome) == "get,get,DataView.prototype.getInt8,DataView.prototype.setInt8"
+}
+
 test "typed array constructors, overlap and BigInt element conversion" {
     let rt = Runtime.new()?
     defer rt.close()

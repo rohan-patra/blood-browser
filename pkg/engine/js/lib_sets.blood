@@ -21,8 +21,14 @@ priv fn install_set_ops(mut rt: Runtime, m: u32) {
 }
 
 priv fn direct_iterator(mut rt: Runtime, v: Value) -> Iter fails { Throw } {
-    if !v.is_object() { fail rt.type_error("Result of the keys method is not an object") }
+    if !v.is_object() { fail rt.type_error("Iterator must be an object") }
     Iter { object: v, next: rt.get(v, js.sym.NEXT)? }
+}
+
+priv fn keys_iterator(mut rt: Runtime, keys: Value, other: Value) -> Iter fails { Throw } {
+    let obj = rt.call(keys, other, [])?
+    if !obj.is_object() { fail rt.type_error("Result of the keys method is not an object") }
+    direct_iterator(mut rt, obj)?
 }
 
 priv fn set_op(mut rt: Runtime, op: u32, o: Value, other: Value) -> Value fails { Throw } {
@@ -42,8 +48,7 @@ priv fn set_op(mut rt: Runtime, op: u32, o: Value, other: Value) -> Value fails 
     let it = Iter { object: UNDEFINED, next: UNDEFINED }
     // union and symmetricDifference obtain the keys iterator before copying.
     if op == SET_UNION || op == SET_SYMMETRIC {
-        let obj = rt.call(keys, other, [])?
-        it = direct_iterator(mut rt, obj)?
+        it = keys_iterator(mut rt, keys, other)?
     }
     if op == SET_UNION || op == SET_SYMMETRIC || op == SET_DIFFERENCE {
         let c = OrderedCursor {}
@@ -70,10 +75,7 @@ priv fn set_op(mut rt: Runtime, op: u32, o: Value, other: Value) -> Value fails 
         }
         return out
     }
-    if it.object.is_undefined() {
-        let obj = rt.call(keys, other, [])?
-        it = direct_iterator(mut rt, obj)?
-    }
+    if it.object.is_undefined() { it = keys_iterator(mut rt, keys, other)? }
     while rt.step(it)? is .Some(x) {
         let k = collection_key(x)
         if op == SET_DISJOINT || op == SET_SUPER {

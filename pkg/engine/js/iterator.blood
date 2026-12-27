@@ -21,22 +21,12 @@ pub fn Runtime.step(mut rt: Runtime, it: Iter) -> Option<Value> fails { Throw } 
     .Some(rt.get(o, js.sym.VALUE)?)
 }
 
-pub fn Runtime.close_iter(mut rt: Runtime, it: Iter) fails { Throw } {
-    let result = return_result(mut rt, it)?
-    if !result.is_object() { fail rt.type_error("return called on non-object") }
-}
-
-/// What V8 runs for `for`, destructuring and `yield*` words it as a result of the iterator.
-priv fn close_in_syntax(mut rt: Runtime, it: Iter) fails { Throw } {
-    let result = return_result(mut rt, it)?
-    if !result.is_object() { fail rt.not_result(result) }
-}
-
-/// What `return` gives, an object where there is none.
-priv fn return_result(mut rt: Runtime, it: Iter) -> Value fails { Throw } {
+/// `syntax` is `for`, destructuring and `yield*`, where V8 words it as a result of the iterator.
+pub fn Runtime.close_iter(mut rt: Runtime, it: Iter, syntax: bool = false) fails { Throw } {
     let f = rt.get_method(it.object, js.sym.RETURN)?
-    if f.is_undefined() { return it.object }
-    rt.call(f, it.object, [])?
+    if f.is_undefined() { return }
+    let result = rt.call(f, it.object, [])?
+    if !result.is_object() { fail if syntax { rt.not_result(result) } else { rt.type_error("return called on non-object") } }
 }
 
 pub fn Runtime.iterate_to_vec(mut rt: Runtime, v: Value) -> Vec<Value> fails { Throw } {

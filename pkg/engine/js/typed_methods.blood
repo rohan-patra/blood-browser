@@ -24,9 +24,10 @@ priv fn install_typed_methods(mut rt: Runtime, p: Value, m: u32) {
     rt.define_flags(p, js.sym.AT_ITERATOR, f, HIDDEN)
 }
 
+priv const OUTSIDE_SOURCE: str = "offset is out of bounds"
+
 priv fn typed_gone(mut rt: Runtime, a: Args, state: str = "detached or out-of-bounds") -> Throw {
-    let m = rt.method_name(a)
-    rt.type_error("Cannot perform %TypedArray%.prototype.$m on a $state ArrayBuffer")
+    buffer_gone(mut rt, "%TypedArray%.prototype.${rt.method_name(a)}", state)
 }
 
 priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
@@ -48,7 +49,7 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
         return typed_read(mut rt, v, i.to_u64())
     }
     if id == 81 {
-        let at = rt.index_of(y)?
+        let .Some(off) = rt.index_of(y)? else { fail rt.range_error(OUTSIDE_SOURCE) }
         if view_span(rt, v).is_none() { fail rt.type_error("Invalid target") }
         let available = typed_length(rt, v)
         let src = rt.to_object(x)?
@@ -57,8 +58,7 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
             fail rt.type_error("Invalid source")
         }
         let count = if typed { typed_length(rt, src) } else { rt.length_of(src)? }
-        let off = at ?? available + 1
-        if off + count > available { fail rt.range_error("offset is out of bounds") }
+        if off + count > available { fail rt.range_error(OUTSIDE_SOURCE) }
         if typed && copy_elements(mut rt, v, off, src, 0, count) { return UNDEFINED }
         let temp: Vec<Value> = []
         let overlap = typed && shared_owner(rt, rt.hidden(src, 0)) == shared_owner(rt, rt.hidden(v, 0))

@@ -205,9 +205,8 @@ priv fn buffer_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } 
         let .Some(n) = rt.index_of(x)? else { fail rt.range_error("Invalid array buffer length") }
         let options = rt.arg(a, 1)
         let limit = if options.is_object() { rt.get_str(options, "maxByteLength")? } else { UNDEFINED }
-        let bound = rt.index_of(limit)?
-        if bound is .None { fail rt.range_error("Invalid array buffer max length") }
-        let max = if limit.is_undefined() { UNDEFINED } else { Value.uint(bound ?? 0) }
+        let .Some(bound) = rt.index_of(limit)? else { fail rt.range_error("Invalid array buffer max length") }
+        let max = if limit.is_undefined() { UNDEFINED } else { Value.uint(bound) }
         if !max.is_undefined() && n.to_f64() > max.as_num() { fail rt.range_error("Length exceeds maximum") }
         let proto = rt.proto_from_new_target(P_ARRAY_BUFFER + id)?
         return new_buffer(mut rt, proto, n, max, id == 1)?
@@ -279,11 +278,10 @@ priv struct ByteSpan { index: u32, off: u64, bytes: u64 }
 /// `Kind.prototype.name`, or `get Kind.prototype.name`, as V8 names a built-in in a message.
 priv fn proto_method(mut rt: Runtime, kind: str, a: Args) -> str {
     let m = rt.method_name(a)
-    if m.starts_with("get ") { return "get $kind.prototype.${m[4..]}" }
-    "$kind.prototype.$m"
+    if m.starts_with("get ") { "get $kind.prototype.${m[4..]}" } else { "$kind.prototype.$m" }
 }
 
-priv fn buffer_gone(mut rt: Runtime, what: str) -> Throw { rt.type_error("Cannot perform $what on a detached ArrayBuffer") }
+priv fn buffer_gone(mut rt: Runtime, what: str, state: str = "detached") -> Throw { rt.type_error("Cannot perform $what on a $state ArrayBuffer") }
 
 priv fn view_span(rt: Runtime, v: Value) -> Option<ByteSpan> {
     let buffer = rt.hidden(v, 0)
@@ -311,8 +309,14 @@ priv fn new_view(mut rt: Runtime, proto: Value, buffer: Value, off: u64, bytes: 
 }
 
 priv fn outside_buffer(mut rt: Runtime, start: Value) -> Throw {
-    let s = rt.shown(start)
-    rt.range_error("Start offset $s is outside the bounds of the buffer")
+    rt.range_error("Start offset ${rt.shown(start)} is outside the bounds of the buffer")
+}
+
+priv const OUTSIDE_VIEW: str = "Offset is outside the bounds of the DataView"
+
+priv fn bad_length(mut rt: Runtime, n: Value, data: bool) -> Throw {
+    let s = rt.shown(n)
+    rt.range_error(if data { "Invalid DataView length $s" } else { "Invalid typed array length: $s" })
 }
 
 priv fn view_from_buffer(mut rt: Runtime, proto: Value, buffer: Value, a: Args, kind: u32, data: bool) -> Value fails { Throw } {
@@ -326,8 +330,8 @@ priv fn view_from_buffer(mut rt: Runtime, proto: Value, buffer: Value, a: Args, 
         if off > initial_size { fail outside_buffer(mut rt, start) }
     }
     let n = rt.arg(a, 2)
-    let count = rt.index_of(n)?
-    let explicit = if n.is_undefined() { UNDEFINED } else { Value.uint((count ?? 0) * width) }
+    let .Some(count) = rt.index_of(n)? else { fail bad_length(mut rt, n, data) }
+    let explicit = if n.is_undefined() { UNDEFINED } else { Value.uint(count * width) }
     if detached(rt, buffer) { fail buffer_gone(mut rt, if data { "DataView constructor" } else { "Construct" }) }
     let size = buffer_size(rt, buffer)
     if off > size { fail outside_buffer(mut rt, start) }
@@ -336,10 +340,7 @@ priv fn view_from_buffer(mut rt: Runtime, proto: Value, buffer: Value, a: Args, 
         if (size - off) % width != 0 { fail rt.range_error("byte length of ${TYPED_NAMES[kind]} should be a multiple of $width") }
         bytes = Value.uint(size - off)
     }
-    if count is .None || (!bytes.is_undefined() && bytes.as_num().to_u64() > (if data { initial_size } else { size }) - off) {
-        let s = rt.shown(n)
-        fail rt.range_error(if data { "Invalid DataView length $s" } else { "Invalid typed array length: $s" })
-    }
+    if !bytes.is_undefined() && bytes.as_num().to_u64() > (if data { initial_size } else { size }) - off { fail bad_length(mut rt, n, data) }
     let p = if data { rt.proto_from_new_target(P_DATA_VIEW)? } else { proto }
     new_view(mut rt, p, buffer, off, bytes, kind, data)?
 }
@@ -440,23 +441,18 @@ priv fn data_view_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw
     if rt.class_of(v) != CLASS_DATA_VIEW { fail rt.incompatible(proto_method(mut rt, "DataView", a), v) }
     if id == 21 { return rt.hidden(v, 0) }
     if id >= 36 && immutable_view(rt, v) { fail rt.type_error("Immutable buffer") }
-    // The pinned ECMA-262 revision reports zero for detached or
-    // out-of-bounds DataView metadata. Element accesses still throw.
-    if id <= 23 && view_span(rt, v).is_none() { return Value.int(0) }
-    let index = if id < 24 { Option.Some(0u64) } else { rt.index_of(x)? }
+    let .Some(pos) = (if id < 24 { Option.Some(0u64) } else { rt.index_of(x)? }) else { fail rt.range_error(OUTSIDE_VIEW) }
     let set = id >= 36
     let kind = if id < 24 { 0 } else if set { id - 36 } else { id - 24 }
     let raw = if set { encode_element(mut rt, kind, rt.arg(a, 1))? } else { 0 }
     let le = rt.truthy(rt.arg(a, if set { 2 } else { 1 }))
-    let .Some(span) = view_span(rt, v) else {
-        let m = proto_method(mut rt, "DataView", a)
-        fail rt.type_error("Cannot perform $m on a detached or out-of-bounds ArrayBuffer")
-    }
+    // The standard's 0 (ES2027) is newer than Chrome 159: this can go when Chrome follows.
+    if id <= 23 && !rt.host.tools.browser && view_span(rt, v).is_none() { return Value.int(0) }
+    let .Some(span) = view_span(rt, v) else { fail buffer_gone(mut rt, proto_method(mut rt, "DataView", a), "detached or out-of-bounds") }
     if id == 22 { return Value.uint(span.off) }
     if id == 23 { return Value.uint(span.bytes) }
     let width = WIDTHS[kind]
-    let pos = index ?? span.bytes
-    if pos + width > span.bytes { fail rt.range_error("Offset is outside the bounds of the DataView") }
+    if pos + width > span.bytes { fail rt.range_error(OUTSIDE_VIEW) }
     if set { write_bits(mut rt, span, pos, width, le, raw); return UNDEFINED }
     decode_element(mut rt, kind, read_bits(rt, span, pos, width, le))
 }

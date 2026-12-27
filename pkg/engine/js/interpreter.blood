@@ -1276,8 +1276,8 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             let it = Iter { object: rt.hidden(state, 1), next: rt.hidden(state, 2) }
             if op == CLOSE_ITER {
                 if rt.hidden(state, 3) != TRUE {
-                    if c != 0 && rt.stack[base + b] == FALSE { let _ = try close_in_syntax(mut rt, it) }
-                    else { close_in_syntax(mut rt, it)? }
+                    if c != 0 && rt.stack[base + b] == FALSE { let _ = try rt.close_iter(it, true) }
+                    else { rt.close_iter(it, true)? }
                 }
                 return
             }

@@ -167,10 +167,8 @@ pub fn callee_text(mut rt: Runtime, made: bool, at: Option<u32> = .None) -> str 
     let text = std.text.from_utf8_slice(b[from..end]) ?? return none
     let out = ""
     for c in text.chars() { if c > ' ' { out.push_scalar(0u32 + c) } }
-    if more { return "$none.$out" }
-    // Source that starts with one of these is a value, not a name.
-    if out == "function" || out == "class" || out == "await" || out == "void" || out == "yield" { return none }
-    out
+    // Source that starts with one of these words is a value, not a name.
+    if more { "$none.$out" } else if out is "function" | "class" | "await" | "void" | "yield" { none } else { out }
 }
 
 priv fn name_byte(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '#' || c >= 128 }
@@ -656,8 +654,7 @@ priv const ITER_LITERAL: u32 = 32
 /// A value that can't be iterated. Syntax names what it read, at the call position of the instruction.
 pub fn Runtime.not_iterable(mut rt: Runtime, v: Value, how: u32 = 0) -> Throw {
     if how == 0 {
-        let t = rt.typed_value(v)
-        return rt.type_error("$t is not iterable (cannot read property Symbol(Symbol.iterator))")
+        return rt.type_error("${rt.typed_value(v)} is not iterable (cannot read property Symbol(Symbol.iterator))")
     }
     if how & ITER_DELEGATE != 0 {
         return rt.type_error(if how & ITER_ASYNC != 0 { "undefined is not a function" } else { "yield* (intermediate value) is not iterable" })
@@ -670,10 +667,7 @@ pub fn Runtime.not_iterable(mut rt: Runtime, v: Value, how: u32 = 0) -> Throw {
         else { rt.shown(v) }
     let called = how & ITER_CALLED != 0
     if called && (argument || how & ITER_ASYNC != 0) { name = "$name(...)" }
-    if argument {
-        let what = if v.is_null() { "null" } else { "undefined" }
-        return rt.type_error("$name is not iterable (cannot read property $what)")
-    }
+    if argument { return rt.type_error("$name is not iterable (cannot read property ${rt.shown(v)})") }
     let kind = if how & ITER_ASYNC != 0 { "async iterable" } else { "iterable" }
     if called { return rt.type_error("$name is not a function or its return value is not $kind") }
     rt.type_error("$name is not $kind")
@@ -687,7 +681,6 @@ pub fn Runtime.incompatible(mut rt: Runtime, method: str, v: Value) -> Throw {
 /// DefineProperty said no.
 pub fn Runtime.define_failed(mut rt: Runtime, o: Value, key: Key) -> Throw {
     let name = rt.key_text(key)
-    let o = past_proxies(mut rt, o, "defineProperty")
     if rt.class_of(o) == CLASS_PROXY { return rt.type_error("'defineProperty' on proxy: trap returned falsish for property '$name'") }
     let fresh = (try rt.get_own(o.ix(), key)) is .Ok(.None)
     if fresh && (try rt.is_extensible(o.ix())) is .Ok(false) { return rt.type_error("Cannot define property $name, object is not extensible") }
@@ -707,10 +700,8 @@ pub fn Runtime.proto_refused(mut rt: Runtime, o: Value) -> Throw {
 /// A strict write that didn't take.
 pub fn Runtime.write_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
     let name = rt.key_text(key)
-    let o = past_proxies(mut rt, o, "set")
-    if o.is_object() && rt.class_of(o) == CLASS_PROXY { return rt.type_error("'set' on proxy: trap returned falsish for property '$name'") }
     let t = rt.shown(o)
-    if o.is_object() && (try rt.get_own(o.ix(), key)) is .Ok(.None) &&
+    if o.is_object() && rt.class_of(o) != CLASS_PROXY && (try rt.get_own(o.ix(), key)) is .Ok(.None) &&
         (try rt.is_extensible(o.ix())) is .Ok(false) {
         return rt.type_error("Cannot add property $name, object is not extensible")
     }
@@ -719,22 +710,8 @@ pub fn Runtime.write_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
 
 pub fn Runtime.delete_refused(mut rt: Runtime, o: Value, key: Key) -> Throw {
     let name = rt.key_text(key)
-    let o = past_proxies(mut rt, o, "deleteProperty")
-    if o.is_object() && rt.class_of(o) == CLASS_PROXY { return rt.type_error("'deleteProperty' on proxy: trap returned falsish for property '$name'") }
     let t = rt.shown(o)
     rt.type_error("Cannot delete property '$name' of $t")
-}
-
-/// A proxy without the trap passes a refusal on from its target, one with it said no itself.
-priv fn past_proxies(mut rt: Runtime, o: Value, trap: str) -> Value {
-    let key = rt.key(trap)
-    let v = o
-    while v.is_object() && rt.class_of(v) == CLASS_PROXY {
-        let handler = rt.hidden(v, 1)
-        if !handler.is_object() || rt.is_callable(stack_data(mut rt, handler, key)) { break }
-        v = rt.hidden(v, 0)
-    }
-    v
 }
 
 /// A binding used before its declaration ran.

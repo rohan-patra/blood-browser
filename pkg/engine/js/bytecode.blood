@@ -1220,9 +1220,7 @@ priv fn array_items(mut b: Builder, u: Unit, items: u32, dst: u32, how: u32) {
     let list = u.tree.list(items)
     let said = how
     // V8 has words of its own for a call's spread only when it is the one, at the end.
-    if how == ITER_ARGUMENT {
-        for i in 1..list.len() { if u.tree.nodes[list[i - 1]].op is .Spread { said = 0 } }
-    }
+    for i in 1..list.len() { if how == ITER_ARGUMENT && u.tree.nodes[list[i - 1]].op is .Spread { said = 0 } }
     for x in list {
         if x == NIL { b.load(r, EMPTY); b.emit(APPEND, dst, r, 0); continue }
         let item = u.tree.nodes[x]
