@@ -224,3 +224,10 @@ test "an Intl formatter keeps the zone and rules it was made with" {
     rt.date_zone = file.clone()
     assert text_of(mut rt,"g.format(at)") == "19:00"
 }
+
+test "getTimezoneOffset keeps the seconds of an offset from before standard time" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.date_zone = js.date.Zone.history("Europe/Paris",0,[],"PMT-0:09:21")
+    assert text_of(mut rt,"new Date(0).getTimezoneOffset()") == "-9.35"
+}

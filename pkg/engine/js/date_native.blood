@@ -154,7 +154,7 @@ priv fn date_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     }
     let local = id < 30 || (id >= 40 && id < 50)
     let wall = if local { js.date.local_time(t, rt.date_zone) } else { t }
-    if id == 14 { return Value.num(((t - wall) / 60000.0).trunc() + 0.0) }
+    if id == 14 { return Value.num((t - wall) / 60000.0 + 0.0) }
     if id != 18 && id < 40 {
         if t.is_nan() { return NAN }
         let parts = date_fields(wall)
