@@ -90,9 +90,11 @@ pub fn Decoding.feed(mut d: Decoding, bytes: [u8], mut out: Vec<u8>) fails { Dec
         d.held.push_bytes(bytes)
     }
     // Where the last flush marker that these bytes complete ends, or 0. It may start before them.
+    // A flush is an empty block, whose header and padding bits leave the byte before it under 32:
+    // other places with those four bytes are not worth a replay.
     let cut = d.held.len()
     let old = cut - std.num.min(bytes.len(), cut)
-    while cut > old && !d.held[..cut].ends_with(b"\x00\x00\xff\xff") { cut -= 1 }
+    while cut > old && !(cut > 4 && d.held[cut - 5] < 32 && d.held[..cut].ends_with(b"\x00\x00\xff\xff")) { cut -= 1 }
     if cut == old { cut = 0 }
     if d.gzip.is_empty() {
         if d.flushes { d.try_flush(cut, mut out)? }
