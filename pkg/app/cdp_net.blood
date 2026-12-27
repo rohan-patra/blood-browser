@@ -307,7 +307,7 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
                 log_failure(mut c, id.raw, kind, message, error, p.host.io.now_ms())
                 request_failed(mut c, id.raw, error, kind is .Aborted && error == "net::ERR_ABORTED", "$kind: $message")
                 if c.nav is .Some(n) && n.req == id.raw { nav_failed(mut c, mut p, error) }
-                else { finish_frame_request(mut c, mut p, id, if kind is .Aborted { .None } else { .Some(net.Head { status: 0, status_text: "", url: web.REFUSED_URL, redirected: false, headers: [], protocol: "" }) }) }
+                else { finish_frame_request(mut c, mut p, id, if error == "net::ERR_ABORTED" { .None } else { .Some(net.Head { status: 0, status_text: "", url: web.REFUSED_URL, redirected: false, headers: [], protocol: "" }) }) }
             }
         }
     }

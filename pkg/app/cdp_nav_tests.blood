@@ -40,6 +40,19 @@ test "a frame whose next page can't be fetched shows the error page" {
                         drive_page(mut c, mut p)
                         out = "$out ${value_of(mut p, "f.contentDocument === null")}"
                     }
+                    // A request the client calls aborted leaves the page. One it refuses doesn't.
+                    let _ = navigate(mut c, mut p, 1, "$site/b", "", 0, 0)?
+                    drive_page(mut c, mut p)
+                    c.sess.push(PageSess { ix: 1, sid: "s", network: true })
+                    let _ = fetch_command(mut c, mut p, 1, 0, "Fetch.enable", .Null)?
+                    for (job, reason) in [("1", "Aborted"), ("2", "Failed")] {
+                        let _ = navigate(mut c, mut p, 1, "$site/c", "", 0, 0)?
+                        drive_page(mut c, mut p)
+                        let why = "{\"requestId\":\"interception-job-$job.0\",\"errorReason\":\"$reason\"}"
+                        let _ = fetch_command(mut c, mut p, 1, 0, "Fetch.failRequest", std.json.Value.parse(why) ?? .Null)?
+                        drive_page(mut c, mut p)
+                        out = "$out ${value_of(mut p, "f.contentDocument === null")}"
+                    }
                 } catch { e => out = "failed: ${e.message}" }
                 p.close()
                 out
@@ -50,6 +63,6 @@ test "a frame whose next page can't be fetched shows the error page" {
             }
             let _ = std.tasks.Task.join(move server)
         }
-        assert seen == " false true"
+        assert seen == " false true false true"
     }
 }
