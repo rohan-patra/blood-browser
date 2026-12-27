@@ -365,7 +365,7 @@ test "a profile's popup sits and measures as Chrome 159's does" {
     let _ = p.set_content("<p>x", "https://a.test/page")
     let _ = p.evaluate("const at = f => { const w = open('', '', f), v = [w.screenX, w.screenY, w.outerWidth, w.outerHeight, w.innerHeight]; w.close(); return v.join() }")?
     assert p.evaluate("at('width=300,height=200')")? == "\"0,0,300,234,199\""
-    assert p.evaluate("at('screenX=40,left=60,top=5000,width=50,height=200')")? == "\"60,846,168,234,199\""
+    assert p.evaluate("at('screenX=40,left=60,top=5000,width=50,height=200')")? == "\"60,806,168,234,199\""
     // Without both a width and a height it is the browser window, 10 further on and a tab strip short.
     assert p.evaluate("at('width=500,left=60')")? == "\"20,20,1280,934,899\""
     assert p.evaluate("[screenX, outerWidth, outerHeight].join()")? == "\"10,1280,900\""

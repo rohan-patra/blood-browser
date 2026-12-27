@@ -174,7 +174,7 @@ fn screen_answer(profile: str) -> str needs { std.sys.Host, std.tasks.Tasks } {
 
 test "with a Chrome profile the window has a frame and the screen holds it" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        assert screen_answer("chrome") == "[1280,720,1280,807,1920,1080,1920,1080,\"continuous\",true,true,true,false]"
+        assert screen_answer("chrome") == "[1280,720,1280,807,1920,1080,1920,1040,\"continuous\",true,true,true,false]"
         assert screen_answer("") == "[1280,720,1280,720,1280,720,1280,720,\"\",false,false,false,false]"
     }
 }
