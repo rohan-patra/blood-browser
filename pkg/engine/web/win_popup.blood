@@ -57,13 +57,18 @@ pub fn Host.move_popup(mut h: Host, to: base.Rect, full: bool) -> bool {
     true
 }
 
-/// Whether a client has this document's window minimized. A popup here is minimized alone.
-pub fn Host.minimized(h: Host) -> bool { if h.own_popup() is .Some(i) { h.tops[i].minimized } else { h.tools.minimized } }
+/// A window here that's hidden alone: a popup, or a tab a popup's process holds for another window.
+priv fn hides_alone(h: Host) -> Option<u64> {
+    top_index(h, h.window_of(h.at)).filter({ i => h.tops[i].popup || (h.tools.popup_at.is_some() && h.tops[i].context != 0) })
+}
+
+/// Whether a client has this document's window minimized.
+pub fn Host.minimized(h: Host) -> bool { if hides_alone(h) is .Some(i) { h.tops[i].minimized } else { h.tools.minimized } }
 
 /// Says whether that's news.
 pub fn Host.set_minimized(mut h: Host, on: bool) -> bool {
     let news = h.minimized() != on
-    if h.own_popup() is .Some(i) { h.tops[i].minimized = on } else { h.tools.minimized = on }
+    if hides_alone(h) is .Some(i) { h.tops[i].minimized = on } else { h.tools.minimized = on }
     news
 }
 

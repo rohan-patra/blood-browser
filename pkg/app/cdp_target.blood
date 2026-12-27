@@ -628,6 +628,7 @@ priv fn window_came(mut f: Front, at: u64, win: u32, body: [u8]) needs { std.sys
         rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), host: .Some(at), win, profile: j_str(v, "profile")
     })
     // It's a tab of its opener's window, unless it's a popup: that has a window of its own.
+    let moved = false
     if f.targets.find_index({ x => x.live && x.id == f.targets[n].opener }) is .Some(by) {
         let desk = f.targets[by].desktop_window.clone()
         if desk.t != 0 && j_has(v, "popup") {
@@ -640,9 +641,12 @@ priv fn window_came(mut f: Front, at: u64, win: u32, body: [u8]) needs { std.sys
         } else if desk.popup && tab_window(f, n.to_u32()) is .Some(found) {
             // A popup takes no tabs: its links open in a window that does.
             desk = move found
+            moved = true
         }
         f.targets[n].desktop_window = move desk
         f.targets[n].display_owner = f.targets[by].display_owner.clone()
     }
+    // Its process is a popup's: it's told the window it really is in.
+    if moved { sync_window(mut f, n.to_u32()) }
     announce(mut f, n)
 }
