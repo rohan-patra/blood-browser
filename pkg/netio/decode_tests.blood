@@ -87,7 +87,15 @@ priv fn run_live(header: str, parts: [[u8]], limit: u64, open_ended: bool) -> Ve
 test "a stream a script reads is decoded as it is flushed, in gzip" {
     // As above. The decoder by itself keeps pieces this small until more follows.
     let seen = run_live("gzip", [b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xca\xcf\x4b\x55\x00\x00\x00\x00\xff\xff", b"\x2a\x29\xcf\x57\x00\x00\x00\x00\xff\xff"], 1000, true) catch { _ => [] }
-    assert seen.len() == 3 && seen[0] == "one " && seen[1] == "one two "
+    assert seen.len() == 3 && seen[0] == "one " && seen[1] == "one two " && seen[2] == "one two "
+    // A cut inside stored data that looks like a flush adds nothing to the body.
+    let .Some(d) = Decoding.from_header("gzip", 1000) else { return }
+    d.incremental(true)
+    let out: Vec<u8> = []
+    let _ = try d.feed(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x00\x08\x00\xf7\xffAA\x00\x00\xff\xff", mut out)
+    let _ = try d.feed(b"BB", mut out)
+    let _ = try d.finish(mut out)
+    assert out.len() == 8 && out[6] == 'B' && out[7] == 'B'
 }
 
 test "a stream a script reads is decoded as it is flushed, in Brotli and Zstandard" {
