@@ -513,7 +513,10 @@ test "a frame's object comes by value in the parent's context" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let said = net.with_io(net.Config {}, { move io =>
             let (c, p) = window_of_test(move io, CdpPageConfig {})
-            let _ = p.set_content("<iframe></iframe>", "about:blank")
+            let _ = p.set_content("<iframe></iframe><iframe sandbox></iframe>", "about:blank")
+            // Another origin's window shows nothing, and a proxy only what its indexes hold.
+            let how = std.json.Value.parse("{\"expression\":\"[frames[1], new Proxy({x: 1}, {get() { throw 4 }}), new Proxy({x: 1, 0: 2}, {})]\",\"returnByValue\":true}") ?? .Null
+            let hidden = page_command(mut c, mut p, 0, 4, "Runtime.evaluate", how) ?? .None
             let how = std.json.Value.parse("{\"expression\":\"new frames[0].Function('return { a: [1, {b: 2}] }')()\",\"returnByValue\":true}") ?? .Null
             let answer = page_command(mut c, mut p, 0, 1, "Runtime.evaluate", how) ?? .None
             // A getter that throws refuses the whole value, and the frame is left all the same.
@@ -523,9 +526,10 @@ test "a frame's object comes by value in the parent's context" {
             let how = std.json.Value.parse("{\"expression\":\"frames.length\"}") ?? .Null
             let after = page_command(mut c, mut p, 0, 3, "Runtime.evaluate", how) ?? .None
             p.close()
-            "${answer ?? "refused"} $refused ${after ?? ""}"
+            "${answer ?? "refused"} $refused ${after ?? ""} ${hidden ?? ""}"
         })
-        assert said.contains("{\"a\":[1,{\"b\":2}]}") && said.contains("Internal error") && !said.contains("\"value\":{\"b\":2}") && said.contains("\"value\":1,")
+        assert said.contains("{\"a\":[1,{\"b\":2}]}") && said.contains("Internal error") && !said.contains("\"value\":{\"b\":2}") && said.contains("\"value\":2,")
+        assert said.contains("[{},{},{\"0\":2}]")
     }
 }
 
