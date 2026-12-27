@@ -20,6 +20,8 @@ pub struct Top {
     pub loader: str = ""
     /// Opened with features that ask for a small window without bars.
     pub popup: bool = false
+    /// Where a profile's Chrome puts a popup on the screen, and how big.
+    pub at: Option<base.Rect> = .None
     /// Opened with a `javascript:` address: it stays without one, as nothing is ever committed.
     pub scripted: bool = false
     /// Clients have heard that its blank document is committed.
@@ -150,7 +152,7 @@ priv fn find_window(h: Host, name: str) -> u32 {
     NO_SLOT
 }
 
-priv struct Features { popup: Option<bool> = .None, any: bool = false, bars: bool = false, menu: bool = false, fixed: bool = false, scroll: bool = false, status: bool = false, apart: bool = false, quiet: bool = false, w: f32 = 0.0, h: f32 = 0.0 }
+priv struct Features { popup: Option<bool> = .None, any: bool = false, bars: bool = false, menu: bool = false, fixed: bool = false, scroll: bool = false, status: bool = false, apart: bool = false, quiet: bool = false, x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0 }
 
 priv fn feature_gap(c: u8) -> bool { c is ' ' | '\t' | '\n' | '\r' | 12 | '=' | ',' }
 
@@ -190,6 +192,8 @@ priv fn read_features(text: str) -> Features {
             "status" => if feature_on(value) { f.status = true }
             "noopener" => if feature_on(value) { f.apart = true }
             "noreferrer" => if feature_on(value) { f.apart = true; f.quiet = true }
+            "left" | "screenx" => f.x = (std.num.parse_f64(value) ?? 0.0).to_f32()
+            "top" | "screeny" => f.y = (std.num.parse_f64(value) ?? 0.0).to_f32()
             "width" | "innerwidth" => f.w = (std.num.parse_f64(value) ?? 0.0).to_f32()
             "height" | "innerheight" => f.h = (std.num.parse_f64(value) ?? 0.0).to_f32()
             _ => {}
@@ -232,9 +236,12 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     if rt.host.tops.len() >= MAX_WINDOWS { rt.host.note("window.open blocked: too many windows"); return js.NULL }
     let page = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
     let size = base.Size { w: if f.w > 0.0 { std.f32.clamp(f.w, 100.0, 16384.0) } else { page.w }, h: if f.h > 0.0 { std.f32.clamp(f.h, 100.0, 16384.0) } else { page.h } }
-    let context = open_top(mut rt.host, true, name, size)
     // Asking for anything but all of a normal window's bars makes a popup.
-    if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].popup = f.popup ?? (f.any && !(f.bars && f.menu && !f.fixed && f.scroll && f.status)) }
+    let popup = f.popup ?? (f.any && !(f.bars && f.menu && !f.fixed && f.scroll && f.status))
+    let at: Option<base.Rect> = if popup && desktop_chrome(rt.host) { .Some(popup_rect(rt.host, f.x, f.y, f.w, f.h)) } else { .None }
+    if at is .Some(r) { size = base.Size { w: r.w, h: r.h - POPUP_BARS } }
+    let context = open_top(mut rt.host, true, name, size)
+    if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].popup = popup; rt.host.tops[i].at = at }
     if is_script_url(to) {
         if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].scripted = true }
         send_script_url(mut rt.host, context, to)

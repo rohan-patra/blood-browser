@@ -195,7 +195,30 @@ pub const CHROME_HEIGHT: f32 = 900.0
 /// Chrome opens a window that nothing has placed at 10,10.
 pub const CHROME_AT: i32 = 10
 
-priv fn desktop_chrome(h: Host) -> bool { h.tools.browser && !h.tools.mobile }
+pub fn desktop_chrome(h: Host) -> bool { h.tools.browser && !h.tools.mobile }
+
+/// A popup has a title and an address line, no tabs.
+pub const POPUP_BARS: f32 = 35.0
+
+/// Where Chrome 159 puts a popup. With a width and a height: where asked, at 0 for what wasn't said.
+/// Else it is the browser window again, 10 further on and a tab strip short. Both stay on the screen.
+pub fn popup_rect(h: Host, x: f32, y: f32, w: f32, height: f32) -> base.Rect {
+    let main = main_window(h)
+    let sized = w >= 1.0 && height >= 1.0
+    let from = base.Point { x: (h.tools.window_x ?? CHROME_AT).to_f32(), y: (h.tools.window_y ?? CHROME_AT).to_f32() }
+    let want = if sized { base.Rect { x: x.to_i32().to_f32(), y: y.to_i32().to_f32(), w: std.num.max(w.to_i32().to_f32(), 168.0), h: std.num.max(height.to_i32().to_f32(), 100.0) + 34.0 } }
+        else { base.Rect { x: from.x + 10.0, y: from.y + 10.0, w: main.w, h: main.h + 34.0 } }
+    let screen = screen_of(h)
+    let (wide, high) = (std.num.min(want.w, screen.w), std.num.min(want.h, screen.h))
+    base.Rect { x: std.f32.clamp(want.x, 0.0, screen.w - wide), y: std.f32.clamp(want.y, 0.0, screen.h - high), w: wide, h: high }
+}
+
+/// The popup this document's window is, in a profile's Chrome.
+priv fn popup_at(h: Host) -> Option<base.Rect> {
+    let window = h.window_of(h.at)
+    for t in h.tops { if t.context == window { return if desktop_chrome(h) { t.at } else { .None } } }
+    .None
+}
 
 /// The viewport of a window this big: a profile's Chrome has its toolbar in it unless it fills the screen.
 pub fn viewport_in(window: base.Size, chrome: bool, state: str = "") -> base.Size {
@@ -207,6 +230,15 @@ pub fn viewport_in(window: base.Size, chrome: bool, state: str = "") -> base.Siz
 /// smaller than what is in it: an emulated viewport larger than the window grows the outer size. That
 /// is deliberate, as an outer size smaller than the inner one shows the emulation.
 pub fn outer_window(h: Host) -> base.Size {
+    if popup_at(h) is .Some(r) {
+        let view = frame_view(h, frame_top(h, h.at)).size
+        return base.Size { w: std.num.max(r.w, view.w), h: std.num.max(r.h, view.h + POPUP_BARS) }
+    }
+    main_window(h)
+}
+
+/// The browser's own window, which a popup doesn't change.
+priv fn main_window(h: Host) -> base.Size {
     let own = desktop_chrome(h)
     if !h.tools.mobile && h.tools.outer_size is .Some(size) && (!own || h.o.width <= size.w && h.o.height <= size.h) { return size }
     base.Size { w: h.o.width, h: h.o.height + if own { CHROME_BARS } else { 0.0 } }
@@ -216,6 +248,7 @@ pub fn outer_window(h: Host) -> base.Size {
 pub fn Host.window_at(h: Host) -> base.Point {
     // Chrome's mobile emulation has the window at 0,0, wherever it was put.
     if h.tools.browser && h.tools.mobile { return base.Point { x: 0.0, y: 0.0 } }
+    if popup_at(h) is .Some(r) { return base.Point { x: r.x, y: r.y } }
     let home = if desktop_chrome(h) { CHROME_AT } else { 0 }
     base.Point { x: (h.tools.window_x ?? home).to_f32(), y: (h.tools.window_y ?? home).to_f32() }
 }
@@ -235,6 +268,7 @@ pub fn Host.screen_point(mut h: Host, x: f64, y: f64) -> (f64, f64) {
         scale = h.shown_size().1.to_f64()
         h.enter(back)
     }
+    if popup_at(h) is .Some(r) { return (r.x.to_f64() + x, (r.y + POPUP_BARS).to_f64() + y) }
     let bars = if h.tools.fullscreen { 0.0 } else { CHROME_BARS.to_f64() }
     // A phone's `screenX` reads 0, but its events still tell where the window is.
     ((h.tools.window_x ?? CHROME_AT).to_f64() + x * scale, (h.tools.window_y ?? CHROME_AT).to_f64() + bars + y * scale)
@@ -244,7 +278,7 @@ pub fn Host.screen_point(mut h: Host, x: f64, y: f64) -> (f64, f64) {
 pub fn screen_of(h: Host) -> base.Size {
     if h.tools.desktop is .Some(size) { return size }
     if !desktop_chrome(h) { return base.Size { w: h.o.width, h: h.o.height } }
-    screen_holding(outer_window(h))
+    screen_holding(main_window(h))
 }
 
 /// The smallest common monitor that holds `window`.

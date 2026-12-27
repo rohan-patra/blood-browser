@@ -112,6 +112,9 @@ network identity: a change in one of them changes it for all.
   fullscreen; a viewport you set is exact, and the window reported around one
   that doesn't fit grows to hold it. Playwright sets 1280x720 itself unless told
   otherwise, so pass `viewport: null`, or a size of your own, to `newContext`.
+  A popup a page opens with a width and a height is where `left` and `top`
+  put it (0 for one left out); any other popup is the browser window again,
+  10,10 further on. Both stay on the screen.
   `TZ` names the time zone at startup, as in Chrome; unset or unknown is UTC.
 
 TLS and HTTP/2 come from
