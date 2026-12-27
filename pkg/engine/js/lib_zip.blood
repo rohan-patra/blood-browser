@@ -26,7 +26,7 @@ priv fn zip_close(mut rt: Runtime, s: u32) fails { Throw } {
 priv fn zip_push(mut rt: Runtime, mut s: u32, x: Value, key: Value) fails { Throw } {
     let n = rt.list_get(s, 1).ix()
     if n >= rt.max_stack { fail rt.range_error("Too many zip inputs") }
-    let it = flattenable(mut rt, x, false)?
+    let it = flattenable(mut rt, x, false, "")?
     let at = 2 + 4 * n
     if at + 4 > rt.list_cap(s) { s = rt.grow_list(s, at * 2 + 4) }
     rt.list_set(s, at, it.object)

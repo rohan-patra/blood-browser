@@ -137,7 +137,10 @@ priv fn unary(mut rt: Runtime, op: u32, x: Value) -> Value fails { Throw } {
 
 priv fn big_op(mut rt: Runtime, op: u32, x: Value, y: Value) -> Value fails { Throw } {
     if !x.is_bigint() || !y.is_bigint() {
-        if op < 16 { fail rt.type_error("Cannot mix BigInt and other types, use explicit conversions") }
+        if op < 16 {
+            if x.is_symbol() || y.is_symbol() { fail rt.type_error("Cannot convert a Symbol value to a number") }
+            fail rt.type_error("Cannot mix BigInt and other types, use explicit conversions")
+        }
         let a = runtime_big(rt, if x.is_bigint() { x } else { y })
         let b = if x.is_bigint() { y } else { x }
         let cmp = if b.is_string() {
@@ -153,7 +156,7 @@ priv fn big_op(mut rt: Runtime, op: u32, x: Value, y: Value) -> Value fails { Th
     let a = runtime_big(rt, x)
     let b = runtime_big(rt, y)
     if op >= 16 { return order_result(op, a.cmp(b)) }
-    if op == 5 && b.is_neg() { fail rt.range_error("Negative exponent") }
+    if op == 5 && b.is_neg() { fail rt.range_error("Exponent must be positive") }
     let r: Option<std.bigint.BigInt> = match op {
         0 => js.big.add(a, b)
         1 => js.big.sub(a, b)
@@ -166,8 +169,8 @@ priv fn big_op(mut rt: Runtime, op: u32, x: Value, y: Value) -> Value fails { Th
         9 => .Some(a.bit_and(b))
         10 => .Some(a.bit_or(b))
         11 => .Some(a.bit_xor(b))
-        _ => { fail rt.type_error("BigInt has no unsigned shift") }
+        _ => { fail rt.type_error("BigInts have no unsigned right shift, use >> instead") }
     }
-    let .Some(n) = r else { fail rt.range_error("Invalid BigInt operation") }
+    let .Some(n) = r else { fail rt.range_error(if op == 3 || op == 4 { "Division by zero" } else { "Maximum BigInt size exceeded" }) }
     store_big(mut rt, n)
 }

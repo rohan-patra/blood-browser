@@ -232,6 +232,8 @@ priv fn delegate_step(mut rt: Runtime, state: Value, input: Value, mode: Value) 
     let f = rt.get_method(obj, if mode == TRUE { js.sym.RETURN } else { js.sym.THROW })?
     if !f.is_undefined() { return rt.call(f, obj, [input])? }
     if mode == TRUE { return rt.iter_result(input, true) }
-    rt.close_iter(Iter { object: obj, next })?
-    fail rt.type_error("No throw method on delegated iterator")
+    rt.close_iter(Iter { object: obj, next }, true)?
+    fail rt.no_throw()
 }
+
+pub fn Runtime.no_throw(mut rt: Runtime) -> Throw { rt.type_error("The iterator does not provide a 'throw' method.") }

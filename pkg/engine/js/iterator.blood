@@ -4,13 +4,10 @@ namespace js
 @derive(Copy)
 pub struct Iter { pub object: Value, pub next: Value }
 
-/// `syntax` is `for of`, spread or an array pattern, which word a primitive without its type.
-pub fn Runtime.iterate(mut rt: Runtime, v: Value, syntax: bool = false) -> Iter fails { Throw } {
-    let f = if v.is_nullish() { UNDEFINED } else { rt.get_method(v, js.sym.AT_ITERATOR)? }
-    if f.is_undefined() {
-        if syntax && !v.is_object() && !v.is_string() { let s = rt.shown(v); fail rt.type_error("$s is not iterable") }
-        fail rt.not_iterable(v)
-    }
+/// `how` is for `not_iterable`.
+pub fn Runtime.iterate(mut rt: Runtime, v: Value, how: u32 = 0) -> Iter fails { Throw } {
+    let f = if v.is_nullish() { UNDEFINED } else { rt.get(v, js.sym.AT_ITERATOR)? }
+    if !rt.is_callable(f) { fail rt.not_iterable(v, how) }
     let object = rt.call(f, v, [])?
     if !object.is_object() { fail rt.type_error("Result of the Symbol.iterator method is not an object") }
     Iter { object, next: rt.get(object, js.sym.NEXT)? }
@@ -24,11 +21,12 @@ pub fn Runtime.step(mut rt: Runtime, it: Iter) -> Option<Value> fails { Throw } 
     .Some(rt.get(o, js.sym.VALUE)?)
 }
 
-pub fn Runtime.close_iter(mut rt: Runtime, it: Iter) fails { Throw } {
+/// `syntax` is `for`, destructuring and `yield*`, where V8 words it as a result of the iterator.
+pub fn Runtime.close_iter(mut rt: Runtime, it: Iter, syntax: bool = false) fails { Throw } {
     let f = rt.get_method(it.object, js.sym.RETURN)?
     if f.is_undefined() { return }
     let result = rt.call(f, it.object, [])?
-    if !result.is_object() { fail rt.type_error("Iterator return must produce an object") }
+    if !result.is_object() { fail if syntax { rt.not_result(result) } else { rt.type_error("return called on non-object") } }
 }
 
 pub fn Runtime.iterate_to_vec(mut rt: Runtime, v: Value) -> Vec<Value> fails { Throw } {

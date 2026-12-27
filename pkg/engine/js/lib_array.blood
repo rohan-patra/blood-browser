@@ -122,10 +122,12 @@ priv fn lib_array_of(mut rt: Runtime, ctor: Value, a: Args) -> Value fails { Thr
 
 priv fn lib_array_from(mut rt: Runtime, ctor: Value, src: Value, map: Value, this: Value) -> Value fails { Throw } {
     if !map.is_undefined() && !rt.is_callable(map) { fail rt.type_error("Invalid mapping function") }
-    let f = rt.get_method(src, js.sym.AT_ITERATOR)?
+    if src.is_nullish() { fail rt.not_iterable(src) }
+    let f = source_method(mut rt, src, js.sym.AT_ITERATOR, "iterator", "%Array%.from")?
     if !f.is_undefined() {
         let result = if rt.is_constructor(ctor) { rt.construct(ctor, [])? } else { rt.new_array([]) }
         let object = rt.call(f, src, [])?
+        if !object.is_object() { fail rt.type_error("Result of the Symbol.iterator method is not an object") }
         let it = direct_iterator(mut rt, object)?
         let i: u64 = 0
         for held in [result, it.object, it.next] { let _ = rt.push(held) }

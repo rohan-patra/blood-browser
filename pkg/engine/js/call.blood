@@ -407,8 +407,8 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
     result
 }
 
-pub fn Runtime.capture_stack(mut rt: Runtime, e: Value) {
-    let stack = stack_text(mut rt, e, UNDEFINED)
+pub fn Runtime.capture_stack(mut rt: Runtime, e: Value, skip: Value = UNDEFINED) {
+    let stack = stack_text(mut rt, e, skip)
     if rt.class_of(e) == CLASS_ERROR {
         rt.set_hidden(e, 0, stack)
     } else { rt.define_flags(e, js.sym.STACK, stack, HIDDEN) }

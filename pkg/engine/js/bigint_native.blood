@@ -99,11 +99,11 @@ priv fn big_symbol_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
     if (id == 20 || id == 30) && !rt.new_target.is_undefined() { fail rt.type_error("${rt.method_name(a)} is not a constructor") }
     if id == 20 { return to_big(mut rt, arg, true)? }
     if id == 21 || id == 22 {
-        let bits = rt.to_index(arg)?
+        let .Some(bits) = rt.index_of(arg)? else { fail rt.range_error("Invalid value ${rt.shown(arg)}: not (convertible to) a safe integer") }
         let v = to_big(mut rt, rt.arg(a, 1), false)?
         let n = runtime_big(rt, v)
         let result = if id == 21 { js.big.as_int_n(bits, n) } else { js.big.as_uint_n(bits, n) }
-        let .Some(x) = result else { fail rt.range_error("BigInt too large") }
+        let .Some(x) = result else { fail rt.range_error("Maximum BigInt size exceeded") }
         return store_big(mut rt, x)
     }
     if id < 30 {

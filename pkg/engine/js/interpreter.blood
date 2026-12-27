@@ -870,7 +870,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                         let slot = shared_this_slot(mut rt, frame)
                         if slot != 0 { v = rt.val(slot) }
                     }
-                    if v.is_empty() { fail rt.reference_error("Must call super constructor in derived class before accessing 'this' or returning from derived constructor") }
+                    if v.is_empty() { fail rt.no_this() }
                 }
                 if frame.flags & FRAME_RESUMED != 0 && rt.hidden(frame.new_target, G_ASYNC).is_undefined() {
                     let g = frame.new_target
@@ -974,8 +974,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             let list = rt.stack[base + c]
             let args = elements(mut rt, list)?
             if !f.is_object() { fail rt.type_error("Invalid super") }
-            let parent = rt.proto_of(f.ix())?
-            if !rt.is_constructor(parent) { fail rt.type_error("Invalid superclass") }
+            let parent = super_constructor(mut rt, f)?
             out = apply(mut rt, parent, UNDEFINED, args, target)?
             bind_super_this(mut rt, frame, out)?
         }
@@ -1013,8 +1012,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         OBJECT => { out = rt.new_object() }
         SPREAD => {
             let v = rt.stack[base + b]
-            if v.is_nullish() { fail rt.type_error("${callee_text(mut rt, false)} is not iterable") }
-            let it = rt.iterate(v, true)?
+            let it = rt.iterate(v, c)?
             while rt.step(it)? is .Some(item) { rt.array_push(x, item) }
             return
         }
@@ -1211,7 +1209,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             out = rt.modules.entries[id].meta
         }
         ASYNC_ITER => {
-            let it = rt.async_iterate(rt.stack[base + b])?
+            let it = rt.async_iterate(rt.stack[base + b], c)?
             out = rt.new_state_object(NULL, 0, [it.object, it.next])
         }
         ASYNC_NEXT | ASYNC_CLOSE => {
@@ -1222,7 +1220,11 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             else { out = rt.call(f, obj, [])? }
         }
         ASYNC_DELEGATE => { out = async_delegate(mut rt, rt.stack[base + b], x, base + c)? }
-        NO_THROW => { fail rt.type_error("Missing throw method") }
+        NO_THROW => {
+            // `x` is what closing the delegate gave.
+            if !x.is_object() { fail rt.not_result(x) }
+            fail rt.no_throw()
+        }
         CHECK_RESULT => {
             if !x.is_object() { fail rt.not_result(x) }
             return
@@ -1265,7 +1267,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         }
         ITER => {
             let src = rt.stack[base + b]
-            let it = rt.iterate(src, true)?
+            let it = rt.iterate(src, c)?
             out = rt.new_state_object(NULL, 0, [it.object, it.next, FALSE])
         }
         NEXT | CLOSE_ITER => {
@@ -1274,8 +1276,8 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             let it = Iter { object: rt.hidden(state, 1), next: rt.hidden(state, 2) }
             if op == CLOSE_ITER {
                 if rt.hidden(state, 3) != TRUE {
-                    if c != 0 && rt.stack[base + b] == FALSE { let _ = try rt.close_iter(it) }
-                    else { rt.close_iter(it)? }
+                    if c != 0 && rt.stack[base + b] == FALSE { let _ = try rt.close_iter(it, true) }
+                    else { rt.close_iter(it, true)? }
                 }
                 return
             }
@@ -1399,17 +1401,22 @@ priv fn enumerate(mut rt: Runtime, src: Value) -> Value fails { Throw } {
     result
 }
 
-/// `const {a} = null`, and `null.a += 1`. `b` is the pattern's first name (plus one) or, with `c`, the
-/// register holding the key that was about to be read.
+/// `const {a} = null`, and `null.a += 1`, where `c` is 1 and `b` the register of the key that was
+/// about to be read. For a pattern `b` is its first name (plus one), and `c` holds `COERCE_*`.
 priv fn destructured(mut rt: Runtime, frame: Frame, v: Value, b: u32, c: u32) -> Throw {
     let what = if v.is_null() { "null" } else { "undefined" }
-    if c != 0 {
+    if c == 1 {
         let k = rt.shown(rt.stack[frame.base + b])
         return rt.type_error("Cannot read properties of $what (reading '$k')")
     }
-    if b == 0 { return rt.type_error("Cannot destructure '$what' as it is $what.") }
+    let of = if c & COERCE_NAMED != 0 {
+        let s = callee_text(mut rt, false, .Some(c >> 5))
+        if c & COERCE_CALLED != 0 { "$s(...)" } else { s }
+    } else if v.is_null() && c & COERCE_PARAMETER != 0 { "object null".clone() } else { what.clone() }
+    if b == 0 { return rt.type_error("Cannot destructure '$of' as it is $what.") }
     let name = base.own(std.text.from_utf8_slice(rt.units[rt.funcs[frame.func].unit].tree.str(b - 1)) ?? "")
-    rt.type_error("Cannot destructure property '$name' of '$what' as it is $what.")
+    if c & COERCE_READS != 0 { return rt.type_error("Cannot read properties of $what (reading '$name')") }
+    rt.type_error("Cannot destructure property '$name' of '$of' as it is $what.")
 }
 
 pub fn Runtime.class_called(mut rt: Runtime, f: Value) -> Throw {

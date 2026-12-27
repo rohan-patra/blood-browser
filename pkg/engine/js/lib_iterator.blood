@@ -45,8 +45,12 @@ priv fn helper_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool 
     true
 }
 
-priv fn flattenable(mut rt: Runtime, x: Value, strings: bool) -> Iter fails { Throw } {
-    if !x.is_object() && !(strings && x.is_string()) { fail rt.type_error("Not an iterable object") }
+/// `who` is the built-in V8 names; none for Iterator.zip, which names the value.
+priv fn flattenable(mut rt: Runtime, x: Value, strings: bool, who: str) -> Iter fails { Throw } {
+    if !x.is_object() && !(strings && x.is_string()) {
+        let said = if who.is_empty() { "${rt.shown(x)} is not iterable" } else { "$who called on non-object" }
+        fail rt.type_error(said)
+    }
     let method = rt.get_method(x, js.sym.AT_ITERATOR)?
     let obj = if method.is_undefined() { x } else { rt.call(method, x, [])? }
     direct_iterator(mut rt, obj)?
@@ -72,7 +76,7 @@ priv fn iterator_helper(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
         return rt.new_object_with(p, CLASS_OBJECT, 0)
     }
     if id == 1 {
-        let it = flattenable(mut rt, x, true)?
+        let it = flattenable(mut rt, x, true, "Iterator.from")?
         if ordinary_instance(mut rt, rt.proto(F_ITERATOR_LIB), it.object)? == TRUE { return it.object }
         return rt.new_state_object(rt.proto(P_WRAP_ITERATOR), STATE_WRAP_ITERATOR, [it.object, it.next])
     }
@@ -244,7 +248,7 @@ priv fn helper_advance(mut rt: Runtime, o: Value, it: Iter) -> Option<Value> fai
             if id == 2 { return .Some(v) }
             if id == 3 && rt.truthy(v) { return .Some(x) }
             if id == 6 {
-                let record = flattenable(mut rt, v, false)?
+                let record = flattenable(mut rt, v, false, "Iterator.prototype.flatMap")?
                 rt.set_hidden(o, 6, record.object)
                 rt.set_hidden(o, 7, record.next)
             }

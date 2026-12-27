@@ -91,7 +91,7 @@ priv fn typed_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
         let v = rt.this(a)
         if rt.class_of(v) != CLASS_TYPED_ARRAY {
             if id == 77 { return UNDEFINED }
-            fail rt.type_error("Not a typed array")
+            fail rt.incompatible(proto_method(mut rt, "TypedArray", a), v)
         }
         if id == 73 { return rt.hidden(v, 0) }
         let kind = rt.hidden(v, 3).ix()
@@ -110,7 +110,7 @@ priv fn buffer_size(rt: Runtime, buffer: Value) -> u64 {
 }
 
 priv fn check_buffer_size(mut rt: Runtime, n: u64) fails { Throw } {
-    if n > 0x7fffffff || rt.buffer_bytes + n > rt.heap_limit { fail rt.range_error("Invalid buffer length") }
+    if n > 0x7fffffff || rt.buffer_bytes + n > rt.heap_limit { fail rt.range_error("Array buffer allocation failed") }
 }
 
 priv fn new_buffer(mut rt: Runtime, proto: Value, size: u64, max: Value, shared: bool) -> Value fails { Throw } {
@@ -202,16 +202,20 @@ priv fn buffer_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } 
     if id == 3 { return Value.bool(rt.class_of(x) is CLASS_TYPED_ARRAY | CLASS_DATA_VIEW) }
     if id < 2 {
         if rt.new_target.is_undefined() { fail rt.type_error("Buffer requires new") }
-        let n = rt.to_index(x)?
+        let .Some(n) = rt.index_of(x)? else { fail rt.range_error("Invalid array buffer length") }
         let options = rt.arg(a, 1)
         let limit = if options.is_object() { rt.get_str(options, "maxByteLength")? } else { UNDEFINED }
-        let max = if limit.is_undefined() { UNDEFINED } else { Value.uint(rt.to_index(limit)?) }
+        let .Some(bound) = rt.index_of(limit)? else { fail rt.range_error("Invalid array buffer max length") }
+        let max = if limit.is_undefined() { UNDEFINED } else { Value.uint(bound) }
         if !max.is_undefined() && n.to_f64() > max.as_num() { fail rt.range_error("Length exceeds maximum") }
         let proto = rt.proto_from_new_target(P_ARRAY_BUFFER + id)?
         return new_buffer(mut rt, proto, n, max, id == 1)?
     }
     let shared = id >= 14 && id < 19
-    if rt.class_of(o) != CLASS_ARRAY_BUFFER || rt.hidden(o, 2) != Value.bool(shared) { fail rt.type_error("Incompatible buffer") }
+    if rt.class_of(o) != CLASS_ARRAY_BUFFER || rt.hidden(o, 2) != Value.bool(shared) {
+        let m = proto_method(mut rt, if shared { "SharedArrayBuffer" } else { "ArrayBuffer" }, a)
+        fail rt.incompatible(m, o)
+    }
     let len = buffer_size(rt, o)
     let max = rt.hidden(o, 1)
     let op = if shared { id - 10 } else { id }
@@ -223,9 +227,9 @@ priv fn buffer_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } 
     if op == 7 {
         if max.is_undefined() { fail rt.type_error("Fixed length buffer") }
         let n = rt.to_integer(x)?
-        if detached(rt, o) { fail rt.type_error("Detached buffer") }
+        if detached(rt, o) { fail buffer_gone(mut rt, proto_method(mut rt, "ArrayBuffer", a)) }
         let old = buffer_size(rt, o)
-        if n < 0.0 || n > max.as_num() || (shared && n < old.to_f64()) { fail rt.range_error("Invalid resize") }
+        if n < 0.0 || n > max.as_num() || (shared && n < old.to_f64()) { fail rt.range_error("ArrayBuffer.prototype.resize: Invalid length parameter") }
         let size = n.to_u64()
         let i = rt.hidden(o, 0).ix()
         if size <= old {
@@ -241,7 +245,7 @@ priv fn buffer_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } 
         return UNDEFINED
     }
     if op == 8 || op == 13 {
-        if detached(rt, o) { fail rt.type_error("Detached buffer") }
+        if detached(rt, o) { fail buffer_gone(mut rt, proto_method(mut rt, "ArrayBuffer", a)) }
         let start = rt.to_position(x, len, 0)?
         let end = rt.to_position(rt.arg(a, 1), len, len)?
         let proto = rt.proto(if shared { P_SHARED_ARRAY_BUFFER } else { P_ARRAY_BUFFER })
@@ -252,14 +256,14 @@ priv fn buffer_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } 
         if rt.class_of(result) != CLASS_ARRAY_BUFFER || rt.hidden(result, 2) != Value.bool(shared)
             || detached(rt, result) || immutable_buffer(rt, result) || shared_owner(rt, result) == shared_owner(rt, o)
             || buffer_size(rt, result) < n { fail rt.type_error("Invalid buffer species result") }
-        if detached(rt, o) { fail rt.type_error("Detached buffer") }
+        if detached(rt, o) { fail buffer_gone(mut rt, proto_method(mut rt, "ArrayBuffer", a)) }
         if op == 13 && end > buffer_size(rt, o) { fail rt.range_error("Buffer shrank during slice") }
         copy_buffer_prefix(mut rt, result, o, start, n)
         if op == 13 { rt.set_hidden(result, 3, TRUE) }
         return result
     }
     let size = if x.is_undefined() { len } else { rt.to_index(x)? }
-    if detached(rt, o) { fail rt.type_error("Detached buffer") }
+    if detached(rt, o) { fail buffer_gone(mut rt, proto_method(mut rt, "ArrayBuffer", a)) }
     if immutable_buffer(rt, o) || wasm_locked(rt, o) { fail rt.type_error("Buffer cannot be detached") }
     let result = new_buffer(mut rt, rt.proto(P_ARRAY_BUFFER), size, if op == 10 { max } else { UNDEFINED }, false)?
     copy_buffer(mut rt, result, o, 0)
@@ -270,6 +274,14 @@ priv fn buffer_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } 
 
 @derive(Copy)
 priv struct ByteSpan { index: u32, off: u64, bytes: u64 }
+
+/// `Kind.prototype.name`, or `get Kind.prototype.name`, as V8 names a built-in in a message.
+priv fn proto_method(mut rt: Runtime, kind: str, a: Args) -> str {
+    let m = rt.method_name(a)
+    if m.starts_with("get ") { "get $kind.prototype.${m[4..]}" } else { "$kind.prototype.$m" }
+}
+
+priv fn buffer_gone(mut rt: Runtime, what: str, state: str = "detached") -> Throw { rt.type_error("Cannot perform $what on a $state ArrayBuffer") }
 
 priv fn view_span(rt: Runtime, v: Value) -> Option<ByteSpan> {
     let buffer = rt.hidden(v, 0)
@@ -285,7 +297,7 @@ priv fn view_span(rt: Runtime, v: Value) -> Option<ByteSpan> {
 }
 
 priv fn new_view(mut rt: Runtime, proto: Value, buffer: Value, off: u64, bytes: Value, kind: u32, data: bool) -> Value fails { Throw } {
-    if detached(rt, buffer) { fail rt.type_error("Detached buffer") }
+    if detached(rt, buffer) { fail buffer_gone(mut rt, if data { "DataView constructor" } else { "Construct" }) }
     let size = buffer_size(rt, buffer)
     if off > size || (!bytes.is_undefined() && bytes.as_num().to_u64() > size - off) { fail rt.range_error("Invalid view length") }
     let v = rt.new_object_with(proto, if data { CLASS_DATA_VIEW } else { CLASS_TYPED_ARRAY }, 4)
@@ -296,26 +308,38 @@ priv fn new_view(mut rt: Runtime, proto: Value, buffer: Value, off: u64, bytes: 
     v
 }
 
+priv fn outside_buffer(mut rt: Runtime, start: Value) -> Throw {
+    rt.range_error("Start offset ${rt.shown(start)} is outside the bounds of the buffer")
+}
+
+priv const OUTSIDE_VIEW: str = "Offset is outside the bounds of the DataView"
+
+priv fn bad_length(mut rt: Runtime, n: Value, data: bool) -> Throw {
+    let s = rt.shown(n)
+    rt.range_error(if data { "Invalid DataView length $s" } else { "Invalid typed array length: $s" })
+}
+
 priv fn view_from_buffer(mut rt: Runtime, proto: Value, buffer: Value, a: Args, kind: u32, data: bool) -> Value fails { Throw } {
     let width = WIDTHS[kind]
-    let off = rt.to_index(rt.arg(a, 1))?
-    if off % width != 0 { fail rt.range_error("Unaligned offset") }
+    let start = rt.arg(a, 1)
+    let .Some(off) = rt.index_of(start)? else { fail outside_buffer(mut rt, start) }
+    if off % width != 0 { fail rt.range_error("start offset of ${TYPED_NAMES[kind]} should be a multiple of $width") }
     let initial_size = buffer_size(rt, buffer)
     if data {
-        if detached(rt, buffer) { fail rt.type_error("Detached buffer") }
-        if off > initial_size { fail rt.range_error("Invalid byte offset") }
+        if detached(rt, buffer) { fail buffer_gone(mut rt, "DataView constructor") }
+        if off > initial_size { fail outside_buffer(mut rt, start) }
     }
     let n = rt.arg(a, 2)
-    let explicit = if n.is_undefined() { UNDEFINED } else { Value.uint(rt.to_index(n)? * width) }
-    if detached(rt, buffer) { fail rt.type_error("Detached buffer") }
+    let .Some(count) = rt.index_of(n)? else { fail bad_length(mut rt, n, data) }
+    let bytes = if n.is_undefined() { UNDEFINED } else { Value.uint(count * width) }
+    if detached(rt, buffer) { fail buffer_gone(mut rt, if data { "DataView constructor" } else { "Construct" }) }
     let size = buffer_size(rt, buffer)
-    if off > size { fail rt.range_error("Invalid byte offset") }
-    let bytes = explicit
+    if off > size { fail outside_buffer(mut rt, start) }
     if n.is_undefined() && rt.hidden(buffer, 1).is_undefined() {
-        if (size - off) % width != 0 { fail rt.range_error("Unaligned length") }
+        if (size - off) % width != 0 { fail rt.range_error("byte length of ${TYPED_NAMES[kind]} should be a multiple of $width") }
         bytes = Value.uint(size - off)
     }
-    if data && !bytes.is_undefined() && bytes.as_num().to_u64() > initial_size - off { fail rt.range_error("Invalid byte length") }
+    if !bytes.is_undefined() && bytes.as_num().to_u64() > (if data { initial_size } else { size }) - off { fail bad_length(mut rt, n, data) }
     let p = if data { rt.proto_from_new_target(P_DATA_VIEW)? } else { proto }
     new_view(mut rt, p, buffer, off, bytes, kind, data)?
 }
@@ -409,26 +433,25 @@ priv fn data_view_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw
     let x = rt.arg(a, 0)
     if id == 20 {
         if !rt.new_target.is_undefined() && far_buffer(mut rt, x) { return far_view(mut rt, UNDEFINED, x, a, 0, true)? }
-        if rt.new_target.is_undefined() || rt.class_of(x) != CLASS_ARRAY_BUFFER { fail rt.type_error("Expected a buffer") }
+        if rt.new_target.is_undefined() || rt.class_of(x) != CLASS_ARRAY_BUFFER { fail rt.type_error("First argument to DataView constructor must be an ArrayBuffer") }
         return view_from_buffer(mut rt, UNDEFINED, x, a, 0, true)?
     }
     let v = rt.this(a)
-    if rt.class_of(v) != CLASS_DATA_VIEW { fail rt.type_error("Not a DataView") }
+    if rt.class_of(v) != CLASS_DATA_VIEW { fail rt.incompatible(proto_method(mut rt, "DataView", a), v) }
     if id == 21 { return rt.hidden(v, 0) }
     if id >= 36 && immutable_view(rt, v) { fail rt.type_error("Immutable buffer") }
-    // The pinned ECMA-262 revision reports zero for detached or
-    // out-of-bounds DataView metadata. Element accesses still throw.
-    if id <= 23 && view_span(rt, v).is_none() { return Value.int(0) }
-    let pos = if id < 24 { 0 } else { rt.to_index(x)? }
+    let .Some(pos) = (if id < 24 { Option.Some(0u64) } else { rt.index_of(x)? }) else { fail rt.range_error(OUTSIDE_VIEW) }
     let set = id >= 36
     let kind = if id < 24 { 0 } else if set { id - 36 } else { id - 24 }
     let raw = if set { encode_element(mut rt, kind, rt.arg(a, 1))? } else { 0 }
     let le = rt.truthy(rt.arg(a, if set { 2 } else { 1 }))
-    let .Some(span) = view_span(rt, v) else { fail rt.type_error("Invalid view") }
+    // The standard's 0 (ES2027) is newer than Chrome 159: this can go when Chrome follows.
+    if id <= 23 && !rt.host.tools.browser && view_span(rt, v).is_none() { return Value.int(0) }
+    let .Some(span) = view_span(rt, v) else { fail buffer_gone(mut rt, proto_method(mut rt, "DataView", a), "detached or out-of-bounds") }
     if id == 22 { return Value.uint(span.off) }
     if id == 23 { return Value.uint(span.bytes) }
     let width = WIDTHS[kind]
-    if pos + width > span.bytes { fail rt.range_error("Outside DataView") }
+    if pos + width > span.bytes { fail rt.range_error(OUTSIDE_VIEW) }
     if set { write_bits(mut rt, span, pos, width, le, raw); return UNDEFINED }
     decode_element(mut rt, kind, read_bits(rt, span, pos, width, le))
 }
@@ -482,7 +505,7 @@ priv fn typed_define(mut rt: Runtime, v: Value, index: u64, d: Desc) -> bool fai
 }
 
 priv fn typed_alloc(mut rt: Runtime, proto: Value, kind: u32, length: u64) -> Value fails { Throw } {
-    if length > 0x7fffffff { fail rt.range_error("Invalid typed array length") }
+    if length > 0x7fffffff { fail rt.range_error("Invalid typed array length: $length") }
     let bytes = length * WIDTHS[kind]
     let buffer = new_buffer(mut rt, rt.proto(P_ARRAY_BUFFER), bytes, UNDEFINED, false)?
     new_view(mut rt, proto, buffer, 0, Value.uint(bytes), kind, false)?
@@ -495,7 +518,7 @@ priv fn typed_ctor(mut rt: Runtime, kind: u32, a: Args) -> Value fails { Throw }
         let proto = rt.proto_from_new_target(P_INT8_ARRAY + kind)?
         return far_view(mut rt, proto, x, a, kind, false)?
     }
-    let length = if x.is_object() { 0 } else { rt.to_index(x)? }
+    let .Some(length) = (if x.is_object() { Option.Some(0u64) } else { rt.index_of(x)? }) else { fail rt.range_error("Invalid typed array length: ${rt.shown(x)}") }
     let proto = rt.proto_from_new_target(P_INT8_ARRAY + kind)?
     if rt.class_of(x) == CLASS_ARRAY_BUFFER { return view_from_buffer(mut rt, proto, x, a, kind, false)? }
     if !x.is_object() { return typed_alloc(mut rt, proto, kind, length)? }

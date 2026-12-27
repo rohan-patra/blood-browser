@@ -38,10 +38,10 @@ priv fn resume_async(mut rt: Runtime, g: Value, x: Value, rejected: bool) fails 
     if rt.hidden(g, G_ASYNC).is_undefined() {
         let _ = resume_frame(mut rt, g, mode, x)?
     } else {
-        if rt.hidden(g, G_RETURNING) == TRUE {
-            rt.set_hidden(g, G_RETURNING, FALSE)
-            if !rejected { mode = TRUE }
-        }
+        // NULL says for as long as it runs that this job came from such a wait.
+        let returning = rt.hidden(g, G_RETURNING) == TRUE
+        rt.set_hidden(g, G_RETURNING, if returning { NULL } else { FALSE })
+        if returning && !rejected { mode = TRUE }
         rt.no_gc += 1
         defer { rt.no_gc -= 1 }
         drain_generator(mut rt, g, true, mode, x)?
@@ -133,6 +133,6 @@ priv fn async_delegate(mut rt: Runtime, state: Value, input: Value, reg: u32) ->
     rt.stack[reg + 1] = mode
     if mode == TRUE { return input }
     let close = rt.get_method(obj, js.sym.RETURN)?
-    if close.is_undefined() { fail rt.type_error("Missing throw method") }
+    if close.is_undefined() { fail rt.no_throw() }
     rt.call(close, obj, [])?
 }

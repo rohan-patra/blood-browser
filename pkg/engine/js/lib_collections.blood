@@ -161,7 +161,10 @@ priv fn collection_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
         }
         return UNDEFINED
     }
-    if op >= 15 { return set_op(mut rt, op, this, x)? }
+    if op >= 15 {
+        if !x.is_object() { fail rt.type_error("Set.prototype.${rt.method_name(a)} argument must be an object") }
+        return set_op(mut rt, op, this, x)?
+    }
     if op >= 11 {
         let ip = rt.proto(if set { P_SET_ITERATOR } else { P_MAP_ITERATOR })
         return rt.new_state_object(ip, kind, [this, Value.raw(0), Value.raw(0), Value.raw(op.to_u64())])

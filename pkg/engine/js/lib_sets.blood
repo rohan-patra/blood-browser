@@ -25,17 +25,22 @@ priv fn direct_iterator(mut rt: Runtime, v: Value) -> Iter fails { Throw } {
     Iter { object: v, next: rt.get(v, js.sym.NEXT)? }
 }
 
+priv fn keys_iterator(mut rt: Runtime, keys: Value, other: Value) -> Iter fails { Throw } {
+    let obj = rt.call(keys, other, [])?
+    if !obj.is_object() { fail rt.type_error("Result of the keys method is not an object") }
+    direct_iterator(mut rt, obj)?
+}
+
 priv fn set_op(mut rt: Runtime, op: u32, o: Value, other: Value) -> Value fails { Throw } {
-    if !other.is_object() { fail rt.type_error("Expected a set-like object") }
     let raw = rt.get(other, js.sym.SIZE)?
     let number = rt.to_number(raw)?
-    if number != number { fail rt.type_error("Invalid set size") }
+    if number != number { fail rt.type_error("The .size property is NaN") }
     let size = js.num.to_integer(number)
-    if size < 0.0 { fail rt.range_error("Negative set size") }
+    if size < 0.0 { fail rt.range_error("'${rt.shown(Value.num(size))}' is an invalid size") }
     let has = rt.get(other, js.sym.HAS)?
-    if !rt.is_callable(has) { fail rt.type_error("Expected a has method") }
+    if !rt.is_callable(has) { fail rt.type_error("string \"has\" is not a function") }
     let keys = rt.get(other, js.sym.KEYS)?
-    if !rt.is_callable(keys) { fail rt.type_error("Expected a keys method") }
+    if !rt.is_callable(keys) { fail rt.type_error("string \"keys\" is not a function") }
     let own = ordered_size(rt, o).to_f64()
     if (op == SET_SUB && own > size) || (op == SET_SUPER && own < size) { return FALSE }
     let out = if op >= SET_SUB { TRUE } else { ordered_new(mut rt, rt.proto(P_SET), CLASS_SET) }
@@ -43,8 +48,7 @@ priv fn set_op(mut rt: Runtime, op: u32, o: Value, other: Value) -> Value fails 
     let it = Iter { object: UNDEFINED, next: UNDEFINED }
     // union and symmetricDifference obtain the keys iterator before copying.
     if op == SET_UNION || op == SET_SYMMETRIC {
-        let obj = rt.call(keys, other, [])?
-        it = direct_iterator(mut rt, obj)?
+        it = keys_iterator(mut rt, keys, other)?
     }
     if op == SET_UNION || op == SET_SYMMETRIC || op == SET_DIFFERENCE {
         let c = OrderedCursor {}
@@ -71,10 +75,7 @@ priv fn set_op(mut rt: Runtime, op: u32, o: Value, other: Value) -> Value fails 
         }
         return out
     }
-    if it.object.is_undefined() {
-        let obj = rt.call(keys, other, [])?
-        it = direct_iterator(mut rt, obj)?
-    }
+    if it.object.is_undefined() { it = keys_iterator(mut rt, keys, other)? }
     while rt.step(it)? is .Some(x) {
         let k = collection_key(x)
         if op == SET_DISJOINT || op == SET_SUPER {
@@ -95,7 +96,8 @@ priv fn set_op(mut rt: Runtime, op: u32, o: Value, other: Value) -> Value fails 
 }
 
 priv fn group_items(mut rt: Runtime, items: Value, cb: Value, map: bool) -> Value fails { Throw } {
-    if items.is_nullish() || !rt.is_callable(cb) { fail rt.type_error("Expected iterable and callback") }
+    if items.is_nullish() { fail rt.type_error("${if map { "Map" } else { "Object" }}.groupBy called on null or undefined") }
+    if !rt.is_callable(cb) { fail rt.type_error("${rt.shown(cb)} is not a function") }
     let it = rt.iterate(items)?
     let out = if map { ordered_new(mut rt, rt.proto(P_MAP), CLASS_MAP) } else { rt.new_object_with(NULL, CLASS_OBJECT, 0) }
     let i: u64 = 0
