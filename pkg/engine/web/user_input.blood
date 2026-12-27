@@ -320,6 +320,7 @@ pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     rt.host.events.input.sizing = .None
     if n.is_none() && from.is_none() { return }
     let compat = rt.host.events.input.compat
+    if p.buttons == 0 { rt.host.events.input.compat = true }
     if rt.host.events.input.dragging {
         end_drag(mut rt, n, true)
         rt.host.events.input.down = false

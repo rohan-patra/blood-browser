@@ -33,7 +33,7 @@ priv struct InputState {
     mask: u16 = 0
     mods: u32 = 0
     pressed: base.NodeId = base.NO_NODE
-    compat: bool = false
+    compat: bool = true
     /// A press may become a drag: where it was, what would be dragged, and the drag's state.
     from: base.Point = base.Point { x: 0.0, y: 0.0 }
     grabbed: base.NodeId = base.NO_NODE
