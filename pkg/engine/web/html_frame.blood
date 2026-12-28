@@ -131,7 +131,7 @@ pub fn Window_top(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
 pub fn Window_frame_element(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
     let owner = rt.host.view.owner
     let id = rt.host.view.parent
-    if id == NO_SLOT || owner.is_none() || !frame_access(rt.host, rt.host.at, id) { return js.NULL }
+    if rt.host.view.retired || id == NO_SLOT || owner.is_none() || !frame_access(rt.host, rt.host.at, id) { return js.NULL }
     let back = peer_enter(mut rt, id)?
     let node = wrap_node(mut rt, owner)
     let ref = peer_export(mut rt, node)

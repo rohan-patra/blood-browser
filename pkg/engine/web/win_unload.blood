@@ -80,7 +80,8 @@ priv fn tell_leaving(mut p: Page) {
             for d in family(p.host, l.0) { if d != l.0 { end_document(mut p.host, d) } }
         }
     }
-    p.host.leaving.clear()
+    // Too many that took out others: these don't hear of it, but what's in them ends all the same.
+    for l in std.mem.take(mut p.host.leaving) { for d in family(p.host, l.0) { end_document(mut p.host, d) } }
     p.host.telling = false
     // After the unload handlers, which may still read their canvases.
     cv_discard_gone(mut p)
