@@ -408,7 +408,8 @@ pub fn new_wrapper(mut rt: js.Runtime, cls: u16, ix: u32) -> u32 {
     let p = web.prototype(mut rt, cls)
     let flags = web.IFACES[cls].flags
     let kind = if cls == web.CLS_HTML_ALL_COLLECTION { js.CLASS_HOST_ALL } else if flags & (web.INDEXED | web.NAMED) != 0 { js.CLASS_HOST_EXOTIC } else { js.CLASS_HOST }
-    let o = rt.new_object_with(p, kind, 2)
+    // One slot more gives documents shapes of their own: what is remembered of other objects doesn't hold for them.
+    let o = rt.new_object_with(p, kind, if cls >= web.CLS_DOCUMENT && cls <= web.CLS_DOCUMENT_END { 3 } else { 2 })
     rt.set_hidden(o, 0, ref)
     let k = cls
     let simple = true

@@ -21,7 +21,8 @@ priv fn handle_property(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.
     let r = web.unwrap(rt, js.Value.object(o))
     let c = r.cls
     if c >= web.CLS_DOCUMENT && c <= web.CLS_DOCUMENT_END {
-        if op != js.EXOTIC_GET || !key.is_string() { return false }
+        // Chrome has the names in the page's own world only.
+        if op != js.EXOTIC_GET || key.is_symbol() || rt.host.bindings.world != 0 { return false }
         let name = rt.to_text(rt.key_value(key))?
         let found = web.document_named(mut rt, r.as_node(), name)?
         if found.is_empty() { return false }

@@ -51,6 +51,9 @@ test "document[name] finds forms, pictures, embeds, frames and objects as Chrome
     assert run(mut rt, "document.twice.length===2 && document.twice[1].tagName==='IMG'") == "true"
     // A place in the code that found nothing before must look again.
     assert run(mut rt, "let seen=[];for(const n of ['none','login','none','pic'])seen.push(typeof document[n]);for(let i=0;i<4;i++){if(i===2)document.forms[1].name='soon';seen.push(typeof document.soon)}seen.join()") == "undefined,object,undefined,object,undefined,undefined,object,object"
+    // Nor does it take another object's word for it.
+    assert run(mut rt, "let fake=document.createElement('div');Object.setPrototypeOf(fake,Object.getPrototypeOf(document));Object.defineProperties(fake,Object.getOwnPropertyDescriptors(document));const read=x=>x.login;[read(fake),read(fake),read(document)===document.forms[0]].join()") == ",,true"
+    assert run(mut rt, "document.forms[1].name='7';document[7]===document.forms[1] && document['7']===document[7] && 7 in document") == "true"
     assert run(mut rt, "let f=document.login;f.remove();document.login===undefined && !('login' in document)") == "true"
     assert run(mut rt, "document.body.append(f);f.name='later';document.later===f && document.login===undefined") == "true"
 }
