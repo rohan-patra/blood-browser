@@ -145,3 +145,60 @@ test "frames: wait_for_data drains observer callbacks without polling a decorati
     assert !hydration_task(p.host, now())
     assert p.evaluate("count + box.textContent")? == "\"1ready\""
 }
+
+test "animation requests in a late frame keep the next refresh deadline" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><body>ok", "https://example.test/")
+    p.wait(.Load, 2000)?
+    p.execute("""
+        var calls = [], stamps = [];
+        requestAnimationFrame(t => {
+            calls.push("outer");
+            stamps.push(t);
+            let late;
+            setTimeout(() => { calls.push("timer"); cancelAnimationFrame(late) }, 0);
+            late = requestAnimationFrame(() => calls.push("too early"));
+            requestAnimationFrame(u => { calls.push("a"); stamps.push(u) });
+            const skip = requestAnimationFrame(() => calls.push("cancelled"));
+            requestAnimationFrame(u => { calls.push("b"); stamps.push(u) });
+            cancelAnimationFrame(skip);
+        });
+        """)?
+    // Allow just the first refresh in this poll, with several more already
+    // elapsed by the time the callback requests its successors.
+    jump(mut p.host, FRAME_NS * 5)
+    let first = next_due(p.host, std.u64.MAX)
+    assert first < now()
+    assert next_task(mut p, first + 1) == 0
+    assert p.evaluate("calls.join()")? == "\"outer\""
+    let due = first + FRAME_NS
+    assert next_due(p.host, std.u64.MAX) == due
+    assert next_task(mut p, due) == due
+    assert next_task(mut p, deadline_in(1000)) == 0
+    // The timer predates the requests even though the tick is older still.
+    assert p.evaluate("calls.join()")? == "\"outer,timer\""
+    assert next_task(mut p, deadline_in(1000)) == 0
+    assert p.evaluate("calls.join()")? == "\"outer,timer,a,b\""
+    assert p.evaluate("stamps[1] === stamps[2] && stamps[1] - stamps[0] > 32")? == "true"
+}
+
+test "only the active document uses the animation frame deadline" {
+    let h = Host.offline()?
+    defer h.close()
+    let epoch = h.scheduler.epoch
+    h.scheduler.frame_doc = h.at + 1
+    h.scheduler.frame_due = epoch
+    h.schedule(.Animation, 1, 0, false)
+    assert h.scheduler.alarms[0].at > epoch
+    h.scheduler.frame_doc = h.at
+    h.schedule(.Timer, 2, 1, false)
+    assert h.scheduler.alarms[1].at >= epoch + 1_000_000
+    h.scheduler.turn = epoch
+    h.schedule(.Animation, 3, 0, false)
+    assert h.scheduler.alarms[2].at == epoch + FRAME_NS
+    h.scheduler.turn = 0
+    h.hurry = true
+    h.schedule(.Animation, 4, 0, false)
+    assert h.scheduler.alarms[3].at >= epoch + ADVANCE_FRAME_NS
+}

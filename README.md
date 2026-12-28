@@ -220,7 +220,7 @@ browser.quit()
 
 It's early, and it's moving fast. Not there yet:
 
-- **Audio and video** don't play. Web Audio graphs run under a Chrome profile, silently.
+- **Audio and video** don't play. Web Audio graphs render silently; a real-time `AudioContext` needs a Chrome profile.
 - **Some sites will still block it.** A profile makes the connection and page consistent with Chrome. It doesn't solve CAPTCHAs or challenges, and in our tests Cloudflare's full challenge pages did not let it through. Your IP address and how fast you ask matter too.
 - **It isn't Chrome.** A site that looks closely can tell. WebRTC, WebGPU, Media Source, AudioWorklet and WebCodecs are missing, canvas pictures and text widths differ from any real Chrome's, and graphics report a software renderer. The newest profile can also be some releases behind the current Chrome.
 - **Scrape responsibly.** Follow the law and the site's terms, and keep your request rate reasonable.

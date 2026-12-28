@@ -18,7 +18,10 @@ test "validate stack results and lazy register lowering" {
     let bytes: Vec<u8> = [0,97,115,109,1,0,0,0,1,6,1,96,1,127,1,127,3,2,1,0,10,9,1,7,0,32,0,65,1,106,11]
     let m = decode(bytes.clone())?
     assert m.funcs[0].body.code.is_empty()
-    assert translate(m,0,true)?.regs == 3
+    let body = translate(m,0,true)?
+    assert body.regs == 3 && body.code.len() == 2
+    let add = body.code[0]
+    assert add.op == 106 && add.a == 1 && add.b == 0 && add.c == NONE && add.imm == 1
     bytes[29] = 124
     assert (try decode(move bytes)).is_err()
 }
@@ -128,4 +131,50 @@ test "vector operations on whole halves agree with the ones that go lane by lane
             assert lane(mixed,i,8) == (if k < 16 { lane(a,k,8) } else { lane(b,k-16,8) })
         }
     } }
+}
+
+test "scalar local operands keep their order and never fold across a branch target" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    let value = rt.eval_script("""
+        (() => {
+            // Two i32 arguments, one i32 result. Keep the body small enough for one-byte lengths.
+            const fn = (...ops) => {
+                const body = [0,...ops,11];
+                const bytes = new Uint8Array([0,97,115,109,1,0,0,0,
+                    1,7,1,96,2,127,127,1,127, 3,2,1,0, 7,5,1,1,102,0,0,
+                    10,body.length+2,1,body.length,...body]);
+                return new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.f;
+            };
+            const sub = fn(32,1,32,0,107);
+            const join = fn(32,0,4,127,65,10,5,32,1,11,65,2,107);
+            const clz = fn(32,1,103);
+            const div = fn(32,0,65,0,109);
+            let trapped = false;
+            try { div(1,0); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }
+            return [sub(7,2),join(1,7),join(0,7),clz(2,1),trapped].join();
+        })()
+        """, "scalar")?
+    assert rt.to_text(value)? == "-5,8,5,31,true"
+}
+
+test "register dispatch yields at the fuel boundary and before a runtime operation" {
+    let code:Vec<Ins> = [
+        Ins { op:65, imm:9 }
+        Ins { op:32, a:1, b:0 }
+        Ins { op:15 }
+    ]
+    let slots:Vec<Slot> = [Slot {},Slot {},Slot {}]
+    let pc:u32 = 0
+    let fuel:u32 = 1
+    run_registers(code,1,mut pc,mut slots,mut fuel)?
+    assert pc == 1 && fuel == 0 && slots[1].lo == 9 && slots[2].lo == 0
+    fuel = 10
+    run_registers(code,1,mut pc,mut slots,mut fuel)?
+    assert pc == 2 && fuel == 9 && slots[2].lo == 9
+    // A register-only loop must still return to the caller for polling.
+    let branch:Vec<Ins> = [Ins { op:12, imm:0 }]
+    pc = 0
+    run_registers(branch,1,mut pc,mut slots,mut fuel)?
+    assert pc == 0 && fuel == 0
 }

@@ -19,6 +19,7 @@ jobs:
         run: |
           node --test packaging/publish.test.mjs
           node packaging/npm/test/windows.mjs
+          packaging/ci/test/provision-compiler-memory.test.sh
       - name: Test upstream sync tooling
         run: |
           python3 tools/upstream/rename_html_test.py

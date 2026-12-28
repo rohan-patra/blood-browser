@@ -35,6 +35,8 @@ pub struct Scripts {
     priv named: Vec<base.NodeId> = []
     pub items: Vec<Script> = []
     pub resources: Vec<(base.NodeId, bool)> = []
+    /// Media events belong to this document, never the currently-entered sibling frame.
+    pub media_events: Vec<(u32, u64, base.NodeId, str)> = []
     pub images: Map<u32, Vec<base.NodeId>> = Map.new()
     pub callbacks: Map<u32, Timer> = Map.new()
     /// Child-list records between parser yields. Empty on pages without
@@ -214,7 +216,8 @@ priv fn at_rest(p: Page, doc: u32) -> bool {
 priv fn quiet(v: View) -> bool {
     if v.retired || v.phase is .Failed | .Requested | .Empty { return true }
     v.phase is .Complete && v.scripts.loaded && v.refresh.is_none() && v.script_urls.is_empty() && v.scripts.due.is_none()
-        && v.scripts.parser_edits.is_empty() && v.scripts.resources.is_empty() && v.scripts.blocking == NO_SLOT
+        && v.scripts.parser_edits.is_empty() && v.scripts.resources.is_empty() && v.scripts.media_events.is_empty()
+        && v.scripts.blocking == NO_SLOT
         && v.scripts.items.all({ s => !s.importing && (s.ran || !(s.order is .Async | .Ordered)) })
 }
 
@@ -241,6 +244,15 @@ priv fn script_tasks(mut p: Page) -> bool {
         if due_scripts(mut p) { changed = true }
         if !p.host.unsettled && p.host.view.scripts.realm != NO_SLOT && resource_ready(p.host) {
             let _ = dispatch(mut p, .HtmlResources)
+            changed = true
+        }
+        let media_events = std.mem.take(mut p.host.view.scripts.media_events)
+        let opened = p.host.view.scripts.opens
+        for (ix, generation, n, kind) in media_events {
+            if p.host.view.scripts.opens != opened { break }
+            // A durationchange handler can start a different load before loadedmetadata.
+            if ix >= p.host.html_api.media.len() || p.host.html_api.media[ix].generation != generation { continue }
+            fire(mut p, kind, n)
             changed = true
         }
         let finished = std.mem.take(mut p.host.view.scripts.resources)

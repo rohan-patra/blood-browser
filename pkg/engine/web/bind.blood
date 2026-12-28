@@ -25,8 +25,8 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         let name = IFACES[i].name
         if i == CLS_MODEL_CONTEXT && !rt.host.platform.model_context { continue }
         if chrome_hides(rt.host, name) { continue }
-        // Web Audio is part of a Chrome profile. Its interfaces all come from one IDL file.
-        if !rt.host.tools.browser && IFACES[i].area == IFACES[CLS_AUDIO_NODE].area { continue }
+        // Real-time Web Audio is part of a Chrome profile; rendering offline is there without one.
+        if !rt.host.tools.browser && (i == CLS_AUDIO_CONTEXT || i == CLS_AUDIO_SINK_INFO || i == CLS_AUDIO_PLAYBACK_STATS) { continue }
         let key = rt.key(name)
         // Without names: there are over a thousand of these on every page, gone at the first use.
         let get = rt.new_native(m, 0x4000 | i.to_u32(), "", 0)

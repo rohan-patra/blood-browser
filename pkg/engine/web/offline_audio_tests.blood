@@ -1,0 +1,45 @@
+namespace web
+
+// Without a Chrome profile, and with Chrome's answers: a source plays the buffer's own samples.
+test "offline sources play their buffer's samples as scheduled, across edits and GC" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var ctx = new OfflineAudioContext(1,4,8000), result;
+        (function() {
+            const b = ctx.createBuffer(1,2,8000);
+            for (let i=0; i<2; i++) {
+                b.getChannelData(0).fill((i+1)/4);
+                const src = ctx.createBufferSource();
+                src.connect(ctx.destination);
+                if (i===0) src.buffer = b;
+                src.start(i*2/8000);
+                if (i===1) src.buffer = b;
+            }
+            b.getChannelData(0).fill(-1);
+        })()
+        """)?
+    rt.collect()
+    let _ = win_eval(mut rt, "ctx.startRendering().then(b=>result=Array.from(b.getChannelData(0)).join())")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "result==='-1,-1,-1,-1' && typeof AudioContext==='undefined'")? == js.TRUE
+}
+
+test "a detached channel leaves the others playing" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var ctx = new OfflineAudioContext(1,2,8000), result;
+        var b = ctx.createBuffer(2,2,8000);
+        b.getChannelData(0).fill(1);
+        b.getChannelData(1).buffer.transferToFixedLength();
+        var a = ctx.createBufferSource(), s = ctx.createBufferSource();
+        a.connect(ctx.destination); a.buffer=b; a.start();
+        s.connect(ctx.destination); s.start(); s.buffer=b;
+        ctx.startRendering().then(b=>result=Array.from(b.getChannelData(0)).join());
+        """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "result==='1,1'")? == js.TRUE
+}

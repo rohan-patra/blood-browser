@@ -11,7 +11,7 @@ pub fn run_inside(doc: dom.Document, parent: base.NodeId, styles: css.Styles, mu
     solve_tree(doc,parent,styles,mut db,replaced,o,[],false)
 }
 
-priv fn solve_tree(doc: dom.Document, parent: base.NodeId, styles: css.Styles, mut db: fonts.FontDb, replaced: Map<u32, Replaced>, o: Options, move previous: Vec<Tree>,local:bool) -> Tree {
+priv fn solve_tree(doc: dom.Document, parent: base.NodeId, styles: css.Styles, mut db: fonts.FontDb, replaced: Map<u32, Replaced>, o: Options, move previous: Vec<Tree>,local:bool,only:base.NodeId = base.NO_NODE) -> Tree {
     let v = base.Size { w: fmax(sane(o.viewport.w),0.0), h: fmax(sane(o.viewport.h),0.0) }
     let n = doc.nodes.len()
     // Allow room for anonymous wrappers and markers without doubling
@@ -36,7 +36,7 @@ priv fn solve_tree(doc: dom.Document, parent: base.NodeId, styles: css.Styles, m
     }
     c.ls.reserve(std.num.min(styles.pool.len() + styles.texts.len(), hint))
     let root = c.add_box(LBox { kind:.Viewport, style:NONE, w:v.w,h:v.h },0,W_ROOT)
-    let builder = Builder { scope:parent, texts:[], list_item:doc.atoms.find("list-item") ?? base.NO_ATOM }
+    let builder = Builder { scope:parent, only, texts:[], list_item:doc.atoms.find("list-item") ?? base.NO_ATOM }
     if parent == doc.root {
         // The reserved strip belongs to the initial containing block,
         // not to html padding. Fixed boxes use these same inner edges.

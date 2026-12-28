@@ -272,7 +272,30 @@ priv fn scalar(mut s: Check, op: u32) fails { Bad } {
     }
     let _ = pop(mut s,t)?
     if binary { let _ = pop(mut s,t)? }
-    emit(mut s,Ins { op, a: reg(s) })
+    // Scalar inputs normally occupy a and a+1. Read nearby locals directly
+    // and carry a right-hand constant in imm. Only consume a contiguous
+    // suffix above the last control-flow join. Comparisons already fold
+    // into branches, which still take their inputs from the stack.
+    let a = reg(s)
+    let ins = Ins { op, a, b: a, c: a+1 }
+    if op >= 103 && pc(s) > s.floor {
+        if binary {
+            let rhs = s.out.code[pc(s)-1]
+            if rhs.a == a+1 && (rhs.op == 32 || rhs.op == 65) {
+                ins.c = if rhs.op == 32 { rhs.b } else { NONE }
+                ins.imm = rhs.imm
+                s.out.code.truncate(s.out.code.len()-1)
+            }
+        }
+        if (!binary || ins.c != a+1) && pc(s) > s.floor {
+            let lhs = s.out.code[pc(s)-1]
+            if lhs.a == a && lhs.op == 32 {
+                ins.b = lhs.b
+                s.out.code.truncate(s.out.code.len()-1)
+            }
+        }
+    }
+    emit(mut s,ins)
     s.stack.push(result)
 }
 

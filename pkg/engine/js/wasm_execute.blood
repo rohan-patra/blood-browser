@@ -153,6 +153,45 @@ priv fn indirect(rt: js.Runtime, frame: Frame, ins: Ins, regs: [Slot]) -> Target
     target
 }
 
+/// Run register-only instructions with one borrowed code slice. Return
+/// before any host call, frame change or access to the runtime arenas.
+priv fn run_registers(code: [Ins], base: u32, mut pc: u32, mut r: Vec<Slot>, mut fuel: u32) fails { Trap } {
+    while fuel != 0 {
+        let ins = code[pc]
+        let op = ins.op & 32767
+        let a = base+ins.a
+        let b = ins.b
+        fuel -= 1
+        pc += 1
+        if op >= 69 && op <= 196 || op >= 256 && op < 264 {
+            let x = r[base+b].lo
+            let y = if ins.c == NONE { ins.imm } else { r[base+ins.c].lo }
+            let z = number(op,x,y)?
+            r[a].lo = z
+            continue
+        }
+        match op {
+            4 | 12 | 13 => {
+                if op != 12 {
+                    let cmp = ins.op >> 16
+                    let cond = if cmp == 0 { r[a].lo } else { compare(cmp,r[a].lo,r[a+1].lo) }
+                    if (cond == 0) != (op == 4) { continue }
+                }
+                for j in 0..ins.c { r[base+b+j] = r[a-ins.c+j] }
+                pc = ins.imm.to_u32()
+            }
+            14 => { pc += std.num.min(r[a].lo.to_u32(),b) }
+            27 => { if r[a+2].lo == 0 { r[a] = r[a+1] } }
+            32 => { r[a] = r[base+b] }
+            33 | 34 => { r[base+b] = r[a] }
+            65 => { r[a].lo = ins.imm }
+            208 => { r[a].lo = js.NULL.bits }
+            209 => { r[a].lo = bit(r[a].lo == js.NULL.bits) }
+            _ => { pc -= 1; fuel += 1; return }
+        }
+    }
+}
+
 priv fn execute(mut rt: js.Runtime, id: u32, func: u32, mut r: Vec<Slot>) fails { js.Throw } {
     let frame = Frame { id, m: rt.wasm.instances[id].module, f: func, base: 0 }
     let stack: Vec<Frame> = []
@@ -161,6 +200,8 @@ priv fn execute(mut rt: js.Runtime, id: u32, func: u32, mut r: Vec<Slot>) fails 
     let fuel: u32 = 0
     loop {
         if fuel == 0 { rt.poll()?; fuel = 4096 }
+        run_registers(rt.wasm.modules[frame.m].funcs[frame.f].body.code,frame.base,mut frame.pc,mut r,mut fuel) catch { Trap { msg } => fail trap(mut rt,msg) }
+        if fuel == 0 { continue }
         fuel -= 1
         let ins = rt.wasm.modules[frame.m].funcs[frame.f].body.code[frame.pc]
         frame.pc += 1
@@ -173,13 +214,6 @@ priv fn execute(mut rt: js.Runtime, id: u32, func: u32, mut r: Vec<Slot>) fails 
             simd_execute(mut rt,frame,ins,mut r,a) catch { Trap { msg } => fail trap(mut rt,msg) }
             continue
         }
-        if op >= 69 && op <= 196 || op >= 256 && op < 264 {
-            let x = r[a].lo
-            let y = r[a+1].lo
-            let z = number(op,x,y) catch { Trap { msg } => fail trap(mut rt,msg) }
-            r[a].lo = z
-            continue
-        }
         if op >= 40 && op <= 62 {
             let addr = if op < 54 { r[base+ins.c].lo } else { r[a].lo }
             let value = if ins.op & 32768 != 0 { r[base+ins.c].lo } else { r[a+1].lo }
@@ -190,16 +224,6 @@ priv fn execute(mut rt: js.Runtime, id: u32, func: u32, mut r: Vec<Slot>) fails 
         }
         match op {
             0 => fail trap(mut rt,"unreachable")
-            4 | 12 | 13 => {
-                if op != 12 {
-                    let cmp = ins.op >> 16
-                    let cond = if cmp == 0 { r[a].lo } else { compare(cmp,r[a].lo,r[a+1].lo) }
-                    if (cond == 0) != (op == 4) { continue }
-                }
-                for j in 0..ins.c { r[base+b+j] = r[a-ins.c+j] }
-                frame.pc = ins.imm.to_u32()
-            }
-            14 => { frame.pc += std.num.min(r[a].lo.to_u32(),b) }
             15 => {
                 for j in 0..ins.c { r[base+j] = r[a+j] }
                 if stack.is_empty() { return }
@@ -240,9 +264,6 @@ priv fn execute(mut rt: js.Runtime, id: u32, func: u32, mut r: Vec<Slot>) fails 
                     enter(mut rt,frame,mut r)?
                 }
             }
-            27 => { if r[a+2].lo == 0 { r[a] = r[a+1] } }
-            32 => { r[a] = r[base+b] }
-            33 | 34 => { r[base+b] = r[a] }
             35 => { r[a] = rt.wasm.globals[rt.wasm.instances[inst].globals[b]].value }
             36 => {
                 let g = rt.wasm.instances[inst].globals[b]
@@ -259,9 +280,6 @@ priv fn execute(mut rt: js.Runtime, id: u32, func: u32, mut r: Vec<Slot>) fails 
                 let n = if op == 63 { pages(rt,i) } else { grow(mut rt,i,r[a].lo) }
                 r[a].lo = if rt.wasm.mem[i].limits.addr == I32 { n.to_u32().to_u64() } else { n }
             }
-            65 => { r[a].lo = ins.imm }
-            208 => { r[a].lo = js.NULL.bits }
-            209 => { r[a].lo = bit(r[a].lo == js.NULL.bits) }
             210 => { r[a].lo = rt.wasm.instances[inst].funcs[b].bits }
             _ => { bulk_op(mut rt,inst,ins,mut r,a) catch { Trap { msg } => fail trap(mut rt,msg) } }
         }

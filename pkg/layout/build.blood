@@ -30,6 +30,7 @@ priv struct Counter { name: base.Atom, value: i32, level: u64, reversed:bool = f
 pub struct Builder {
     pub letters: bool = false
     pub scope: base.NodeId = base.NO_NODE
+    pub only: base.NodeId = base.NO_NODE
     priv counters: Vec<Counter> = []
     /// Increments of counters so far.
     priv counted: u64 = 0
@@ -150,7 +151,7 @@ pub fn Ctx.build(mut c: Ctx, mut b: Builder, doc: dom.Document, s: css.Styles, r
     let stack: Vec<Frame> = []
     let parent = if b.scope.is_none() { doc.root } else { b.scope }
     if parent.ix >= doc.nodes.len() { return }
-    let first = doc.at(parent).first
+    let first = if b.only.is_some() { b.only } else { doc.at(parent).first }
     stack.push(Frame { next: first, box: 0, made: 0, el: base.NO_NODE, style: NONE, cb_abs: 0, cb_fix: 0 })
     if parent == doc.root { b.body = find_body(doc) }
     for key in s.pseudos.keys_view() { if key.1 is .FirstLetter { b.letters = true; break } }
@@ -192,7 +193,7 @@ priv fn walk_nodes(mut c: Ctx, mut b: Builder, doc: dom.Document, s: css.Styles,
         if host.is_some() {
             while after.is_some() && !slotted(doc, after, stack[top].slot) { after = doc.at(after).next }
         }
-        stack[top].next = after
+        stack[top].next = if top == 0 && b.only.is_some() { base.NO_NODE } else { after }
         let k = doc.at(n).kind
         if k is .Element {
             if stack[top].skip_summary && doc.is_element(n,base.atom.SUMMARY) {

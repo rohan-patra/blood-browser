@@ -43,7 +43,7 @@ priv struct Alarm {
     kind: Callback
     handle: u32
     at: u64
-    // A replay order key, never the wake time. Zero uses the ordinary deadline.
+    // Order among ready tasks only. Zero uses the ordinary deadline.
     rank: u64 = 0
     interval: u64
     // How many timers deep it was set, as HTML counts them, up to 6.
@@ -61,6 +61,9 @@ pub struct Scheduler {
     priv frames: Map<u32,(u64,u64)> = Map.new()
     priv checking: bool = false
     priv turn: u64 = 0
+    /// Next refresh deadline for the document currently dispatching a frame.
+    priv frame_doc: u32 = 0
+    priv frame_due: u64 = 0
     priv network_burst: bool = false
     priv data_activity: u64 = 0
     priv dom_activity: u64 = 0
@@ -103,6 +106,9 @@ pub fn Host.schedule(mut h: Host, kind: Callback, handle: u32, delay_ms: u32, re
         // Requests in one task cannot be separated by a rendering
         // opportunity, even if a slow script spans a vsync boundary.
         .Animation if turn != 0 && !h.hurry => turn + FRAME_NS
+        // A callback may request the next frame after doing more than a frame of work.
+        // Keep the deadline of the next tick. The pump coalesces missed ticks.
+        .Animation if !h.hurry && h.scheduler.frame_due != 0 && h.scheduler.frame_doc == h.at => h.scheduler.frame_due
         .Animation => {
             // Advancing changes the cadence, not the shared frame clock.
             // Independent deadlines split callbacks from a single turn.
@@ -113,7 +119,13 @@ pub fn Host.schedule(mut h: Host, kind: Callback, handle: u32, delay_ms: u32, re
         _ => t + delay_ms.to_u64() * 1_000_000
     }
     let interval: u64 = if repeat && kind is .Timer { std.num.max(delay_ms, 1).to_u64() * 1_000_000 } else { 0 }
-    let rank = if turn != 0 && kind is .Timer { turn + delay_ms.to_u64() * 1_000_000 } else { 0 }
+    let rank = if turn != 0 && kind is .Timer {
+        turn + delay_ms.to_u64() * 1_000_000
+    } else if turn == 0 && kind is .Animation && at < t {
+        // A missed tick makes this request ready immediately, but work
+        // already due when it was registered must keep its place.
+        t
+    } else { 0 }
     h.scheduler.alarms.push(Alarm { doc: h.at, kind, handle, at, rank, interval, nest: std.num.min(h.scheduler.nest, 5) + 1 })
 }
 
@@ -276,9 +288,9 @@ priv fn fire(mut p: Page, name: str, target: base.NodeId) {
     let _ = dispatch(mut p, .Event { name: base.own(name), target })
 }
 
-// Do not make a timer ready early. Once two are ready, compare requested
-// delays relative to the task, not the cost of the JS between registrations.
-// Retain queue order on ties. Waiting and timeouts always use real deadlines.
+// Deadlines decide when to wake. Only compare ranks once both tasks
+// are ready. Replay timers rank by requested delay within a turn, late
+// animation requests by registration time. Keep queue order on ties.
 priv fn ready_before(a: Alarm, previous: Alarm, t: u64) -> bool {
     if a.at > t || previous.at > t { return a.at < previous.at }
     let left = if a.rank == 0 { a.at } else { a.rank }
@@ -304,8 +316,7 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         let a: view Alarm = p.host.scheduler.alarms[i]
         if a.kind is .Idle && a.at > t {
             if idle == n { idle = i }
-        } else if (!p.host.o.replay_tasks && a.at < wake) ||
-            (p.host.o.replay_tasks && a.at < limit && (pick == n || ready_before(a, p.host.scheduler.alarms[pick], t))) {
+        } else if a.at < limit && (pick == n || ready_before(a, p.host.scheduler.alarms[pick], t)) {
             pick = i
             wake = a.at
         }
@@ -326,10 +337,14 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
     // rendering opportunity is available now. Callbacks queued before
     // it must share a timestamp; don't synthesize missed frames.
     let stamp = t
+    let next_refresh: u64 = 0
     if a.kind is .Animation {
         let edge = std.num.min(t, until.saturating_sub(1))
         let epoch = p.host.scheduler.epoch
         let tick = edge - edge.saturating_sub(epoch) % FRAME_NS
+        // A throttled observer frame can fall between ticks. Keep the
+        // next callback on the document's existing refresh grid.
+        next_refresh = tick + FRAME_NS
         stamp = if p.host.hurry { a.at } else { std.num.max(a.at, tick) }
     }
     let kind = a.kind
@@ -355,7 +370,13 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
     let stamp_ms = (stamp - p.host.scheduler.epoch).to_f64() / 1_000_000.0
     if kind is .Animation {
         let handles = frame_handles(mut p.host, a_doc, stamp, handle)
+        let saved_doc = p.host.scheduler.frame_doc
+        let saved_due = p.host.scheduler.frame_due
+        p.host.scheduler.frame_doc = a_doc
+        p.host.scheduler.frame_due = next_refresh
         let _ = dispatch(mut p, .Frame { handles, stamp_ms })
+        p.host.scheduler.frame_doc = saved_doc
+        p.host.scheduler.frame_due = saved_due
         p.host.enter(back)
         return 0
     }

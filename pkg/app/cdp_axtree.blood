@@ -114,7 +114,8 @@ priv fn AxMaker.describe(mut m: AxMaker, h: web.Host, n: base.NodeId, role: str,
     let control = tag is "input" | "button" | "select" | "textarea" | "output" | "object" | "fieldset"
     // Text can be written into it.
     let written = ax_typed(d, n)
-    let unplayable = tag is "video" | "audio" && web.HTMLMediaElement_network_state(d, n) is 0 | 3
+    // Reading metadata does not provide a playback decoder.
+    let unplayable = tag is "video" | "audio"
     let given = ax_given(h, m.labels, n) != ""
     let off = (control && !(tag is "fieldset" | "output") || tag == "option") && web.is_off(d, n) || aria_text(h, n, "aria-disabled") == "true" && !(tag is "iframe" | "optgroup") || unplayable || tag is "object" | "embed" && attr_text(d, n, "src") == ""
     let field = m.controls.get_view(n.ix)

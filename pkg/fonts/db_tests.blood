@@ -51,7 +51,9 @@ test "an indexed file is asked for once a face needs it" {
     let f = db.select(Query { families: ["Fix Sans"] }, 'A')
     assert db.metrics(f, 10.0).ascent == 9.0
     assert db.shape("A", f, ShapeOptions { size: 10.0 }).width == 5.0
+    assert db.has_pending_fonts()
     assert db.missing() == ["/a.ttf"]
+    assert !db.has_pending_fonts()
     assert db.missing().is_empty()
     db.add_file("/a.ttf", fix(FIX_SIMPLE))
     assert db.shape("A", f, ShapeOptions { size: 10.0 }).width == 6.0
@@ -171,6 +173,36 @@ test "the index accepts a prefix without glyf data and opens the complete file o
     assert db.outline(f, 2).pts.len() == 4
 }
 
+test "a sampled collection needs every face directory in its head" {
+    let db = FontDb.new()
+    let second = off32(FIX_TTC, 16)
+    db.index_file("pair", FIX_TTC.len() + 4096, 0, FIX_TTC, second)
+    assert !db.has_file("pair")
+}
+
+test "the index can read names after a gap but never across it" {
+    let sample = fix(FIX_SIMPLE)
+    let name = read_tables(sample, 0).name
+    let tail = sample.slice(name.at, name.at + name.len)
+    let head = sample.len()
+    let at = head + 4096
+    for i in 0..off16(sample, 4) {
+        let r = 12 + i * 16
+        if rd32(sample, r) == tag4("name") { put32(mut sample, r + 8, at.to_u32()) }
+    }
+    let full = sample.clone()
+    full.resize_u8(at, 0)
+    for b in tail { full.push(b); sample.push(b) }
+    let db = FontDb.new()
+    // Drop the first byte of the name table. The path must remain available for a retry.
+    db.index_file("font", full.len(), 0, sample, head + 1)
+    assert !db.has_file("font")
+    db.index_file("font", full.len(), 0, sample, head)
+    let reference = FontDb.new()
+    reference.index_file("font", full.len(), 0, full)
+    assert db.has_file("font") && db.save_index() == reference.save_index()
+}
+
 test "rounding the descent down leaves the baseline alone" {
     let db = fix_db(FIX_SIMPLE)
     let f = db.select(Query { families: ["Fix Sans"] }, 'A')
@@ -180,8 +212,9 @@ test "rounding the descent down leaves the baseline alone" {
 }
 
 /// Chrome on Linux asks fontconfig for coverage only, then thickens what it gets: bold Thai has the regular
-/// font's widths. A family the page names still gives its real bold.
-test "script fallback is the regular face, thickened for bold text" {
+/// font's widths. On macOS the fallback order honours the requested weight (ensure_order), so bold Thai is the
+/// real bold face. A family the page names gives its real bold on both.
+test "script fallback follows platform bold selection" {
     let db = FontDb.new()
     db_add_entry(mut db,FaceInfo { families:["DejaVu Sans"],coverage:[32,126] },0,0)
     db_add_entry(mut db,FaceInfo { families:["Noto Sans"],coverage:[32,126] },0,0)
@@ -195,7 +228,11 @@ test "script fallback is the regular face, thickened for bold text" {
     assert db.info(thai).postscript == "Thai-Regular"
     q.weight = 700
     let heavy = db.select(q, 0xE01)
-    assert db.info(heavy).postscript == "Thai-Regular" && db.synth(heavy) == (true, false)
+    if std.os.target() is .MacOs {
+        assert db.info(heavy).postscript == "Thai-Bold" && db.synth(heavy) == (false, false)
+    } else {
+        assert db.info(heavy).postscript == "Thai-Regular" && db.synth(heavy) == (true, false)
+    }
     q.families = ["Noto Sans Thai"]
     let named = db.select(q, 0xE01)
     assert db.info(named).postscript == "Thai-Bold" && db.synth(named) == (false, false)

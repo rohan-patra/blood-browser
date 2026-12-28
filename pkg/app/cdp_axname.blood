@@ -228,7 +228,8 @@ priv fn ax_say(h: web.Host, l: AxLabels, n: base.NodeId, ask: AxAsk, mut seen: S
     if layout.alt_text(d, h.view.styles, n, .None) is .Some(t) && h.view.styles.pool[css.style_id(h.view.styles, n, .None)].content[0] is .Url(_) { return AxName { text: t, from: .Style } }
     let role = ax_role(h, l, n)
     if tag_of(d, n) == "slot" { return AxName { text: ax_content(h, l, n, ask, mut seen), from: .Text } }
-    if tag_of(d, n) is "video" | "audio" && web.HTMLMediaElement_network_state(d, n) is 0 | 3 { return AxName { text: "Unable to play media.", from: .Attribute } }
+    // Reading metadata does not provide a playback decoder.
+    if tag_of(d, n) is "video" | "audio" { return AxName { text: "Unable to play media.", from: .Attribute } }
     if ask.inside || ask.refer {
         let held = ax_held(h, l, n, role, ask, mut seen)
         if held != "" || tag_of(d, n) == "select" { return AxName { text: held, from: .Value } }
