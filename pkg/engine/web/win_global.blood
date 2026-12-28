@@ -17,7 +17,7 @@ pub fn Window_frames(rt: js.Runtime) -> js.Value { rt.global() }
 pub fn Window_length(rt: js.Runtime) -> u32 { rt.host.view.frames.len().to_u32() }
 pub fn Window_document(d: dom.Document) -> base.NodeId { d.root }
 pub fn Document_default_view(rt: js.Runtime, this: base.NodeId) -> js.Value {
-    if this == rt.host.doc.root { rt.global() } else { js.NULL }
+    if this == rt.host.doc.root && !rt.host.view.retired { rt.global() } else { js.NULL }
 }
 pub fn Window_status(rt: js.Runtime) -> str { rt.host.platform.realm.status.clone() }
 pub fn Window_set_status(mut rt: js.Runtime, move value: str) { rt.host.platform.realm.status = move value }

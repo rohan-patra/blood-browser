@@ -108,7 +108,9 @@ priv fn moved_dispatch(mut rt:js.Runtime,id:u32,base:u32,argc:u32) -> bool {
     while area < rt.host.bindings.modules.len() && rt.host.bindings.modules[area] != module { area += 1 }
     if area >= rt.host.bindings.modules.len() { return rt.threw(rt.type_error("Unknown frame binding").v) }
     let receiver = rt.this(a)
-    if rt.class_of(receiver) is js.CLASS_HOST | js.CLASS_HOST_EXOTIC &&
+    let cls = unwrap(rt,receiver).cls
+    // An observer here for one of another frame has an entry too (`far_twin`), but works here.
+    if cls >= CLS_NODE && cls <= CLS_NODE_END &&
         rt.host.html_api.bridge.wrappers.lookup(peer_key(rt.host.at,receiver.ix())) is .Some(ix) {
         let target = rt.host.html_api.bridge.refs[ix]
         let value = moved_call(mut rt,target,area,id,a) catch { js.Throw { v } => return rt.threw(v) }

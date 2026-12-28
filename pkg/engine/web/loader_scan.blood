@@ -562,7 +562,8 @@ priv fn note_sandbox(mut h: Host, doc: u32) {
 }
 
 priv fn add_frame(mut h: Host, n: base.NodeId) {
-    if !h.o.visuals && !h.o.scripts { return }
+    // A document that was left gets no more frames: nothing would end them.
+    if !h.o.visuals && !h.o.scripts || h.view.retired { return }
     if h.view.frames.contains(n.ix) || h.view.depth >= MAX_FRAME_DEPTH || h.crowded() { return }
     // A child can remove and reinsert its owner on every load. Reclaiming
     // old heaps must not let an unbounded chain delay the parent's load.

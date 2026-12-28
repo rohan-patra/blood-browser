@@ -319,11 +319,11 @@ priv fn sync_frames(mut c: Cdp, mut p: web.Page) {
         let url = p.host.doc.url.clone()
         let phase = p.host.view.phase
         p.host.enter(up)
-        let there = p.host.view.frames.lookup(owner.ix) == .Some(doc) && web.connected(p.host.doc, owner)
+        // The document above may have been swept, and its tree with it.
+        if p.host.view.frames.lookup(owner.ix) != .Some(doc) || !web.connected(p.host.doc, owner) { p.host.enter(p.top); continue }
         let name = base.own(web.attr_or_empty(p.host.doc, owner, base.atom.NAME))
         if name == "" { name = base.own(web.attr_or_empty(p.host.doc, owner, base.atom.ID)) }
         p.host.enter(p.top)
-        if !there { continue }
         let parent = c.frame_of_doc(up)
         if c.frames[parent].doc != up { continue }
         let id = c.fresh_id()

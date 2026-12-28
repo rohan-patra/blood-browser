@@ -64,3 +64,31 @@ test "tree operations reject nodes in a different document without detaching the
         local.parentNode === body
         """)? == "true"
 }
+
+test "a document whose nodes were moved out can still be observed" {
+    let p = input_page("<iframe id=f srcdoc='<body>one'></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+        var D = f.contentDocument, n = D.createElement('p'), seen = '';
+        document.body.append(n);
+        var o = new MutationObserver((r, me) => seen += r[0].attributeName + (me === o));
+        o.observe(D, { attributes: true, subtree: true });
+        D.body.setAttribute('a', 1);
+        n.setAttribute('b', 1);
+        n.ownerDocument === document && n.getAttribute('b')
+        """)? == "\"1\""
+    p.wait(.Function("seen !== ''"), 2000)?
+    assert p.evaluate("seen")? == "\"atrue\""
+}
+
+test "a removed document gets no frames" {
+    let p = input_page("<iframe id=f srcdoc='<body>one'></iframe>")?
+    defer p.close()
+    let _ = p.evaluate("var ran = 0, D = f.contentDocument; f.remove(); 1")?
+    p.wait(.Advance(20), 2000)?
+    let _ = p.evaluate("""
+        D.body.innerHTML = '<iframe srcdoc="<script>top.ran++</' + 'script>"></iframe>'; 1
+        """)?
+    p.wait(.Advance(100), 2000)?
+    assert p.evaluate("ran === 0 && D.querySelector('iframe').contentWindow === null && D.defaultView === null")? == "true"
+}
