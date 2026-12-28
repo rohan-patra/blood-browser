@@ -643,7 +643,7 @@ priv fn shared_syntax(rt: Runtime, i: u64) -> bool {
 
 /// Let go of all that belongs to passing units without a function that is `used`. They keep their numbers.
 priv fn free_units(mut rt: Runtime, mut used: Vec<bool>) {
-    if rt.host.view.debug_evals { return }
+    if rt.host.tools.keep_code { return }
     for f in rt.frames { used[rt.funcs[f.func].unit] = true }
     for i in 0..rt.units.len() {
         if used[i] || !rt.units[i].passing || shared_syntax(rt, i) { continue }
@@ -654,6 +654,7 @@ priv fn free_units(mut rt: Runtime, mut used: Vec<bool>) {
             nodes: [], lists: [], nums: [], refs: [], scopes: [], bindings: []
             body: js.ast.GONE, strict: false, is_module: false, has_top_await: false, requests: [], imports: [], exports: []
         }
+        rt.units[i].shared_params = Map.new()
         rt.units[i].names = []
         rt.units[i].keys = []
         rt.units[i].bindings = []
@@ -697,7 +698,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
         let c = rt.atoms[i]
         if c != 0 && rt.heap[c] & HF_MARK == 0 { rt.atoms[i] = DEAD_ATOM }
     }
-    let used = sweep(mut rt)
+    let used = sweep(mut rt, !partial)
     if !partial { free_units(mut rt, mut used) }
     rt.gc_count += 1
     rt.debt = 0
@@ -751,8 +752,8 @@ priv fn mark_roots(mut rt: Runtime) {
     for i in 1..rt.shapes.len() { mark_shape(mut rt, i.to_u32()) }
 }
 
-/// Returns which units have functions left.
-priv fn sweep(mut rt: Runtime) -> Vec<bool> {
+/// Returns which units have functions left, after a `full` collection.
+priv fn sweep(mut rt: Runtime, full: bool) -> Vec<bool> {
     let used = Vec.filled(rt.units.len(), false)
     for i in 0..rt.free_lists.len() { rt.free_lists[i] = 0 }
     rt.runs.clear()
@@ -768,7 +769,8 @@ priv fn sweep(mut rt: Runtime) -> Vec<bool> {
         if h & HF_MARK != 0 {
             rt.heap[at] = h & ~HF_MARK
             let kind = (h >> 32).to_u8()
-            if kind == CLASS_FUNCTION { used[rt.funcs[rt.hidden(Value.object(at), 0).ix()].unit] = true }
+            if !full {}
+            else if kind == CLASS_FUNCTION { used[rt.funcs[rt.hidden(Value.object(at), 0).ix()].unit] = true }
             else if kind == CLASS_NATIVE { if default_class(rt, Value.object(at)) is .Some(c) { used[c.0] = true } }
             if kind == KIND_STRING && h & HF_ROPE == 0 {
                 let e = (rt.heap[at + 1] << 32) | at.to_u64()

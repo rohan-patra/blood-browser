@@ -21,6 +21,13 @@ priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> 
     rt.eval_program(move tree, name, external && eligible(rt.host, source.len()))?
 }
 
+/// A script of a tool, under any name: its code goes once none of its functions is left.
+pub fn Runtime.eval_passing(mut rt: Runtime, source: str, name: str) -> Value fails { Throw } {
+    let at = rt.units.len()
+    defer { if at < rt.units.len() { rt.units[at].passing = true } }
+    rt.eval_script(source, name)?
+}
+
 pub fn Runtime.eval_program(mut rt: Runtime, move tree: js.ast.Program, name: str, reusable: bool = false) -> Value fails { Throw } {
     if tree.is_module {
         return rt.run_module_program(move tree, name, false)?
@@ -90,7 +97,7 @@ priv fn link_unit(mut rt: Runtime, move tree: js.ast.Program, name0: str) -> u32
     rt.origin_column = 0
     let origin = if made { eval_origin(mut rt) } else { "" }
     let actual:Option<str> = if name == name0 { .None } else { .Some(base.own(name0)) }
-    rt.units.push(Unit { passing: made || name0 is "" | "eval" | "wait", realm: rt.realm, tree: move tree, referrer:move actual, name: base.own(name), first, names: move names, keys: move keys, bindings: move bindings, row, column, origin })
+    rt.units.push(Unit { passing: made, realm: rt.realm, tree: move tree, referrer:move actual, name: base.own(name), first, names: move names, keys: move keys, bindings: move bindings, row, column, origin })
     if rt.units[unit].tree.is_module { link_names(mut rt, unit) }
     first
 }

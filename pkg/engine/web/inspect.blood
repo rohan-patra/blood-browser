@@ -49,6 +49,8 @@ pub struct PermissionOverride { pub origin: str, pub name: str, pub state: str }
 pub struct ToolDrag { pub doc: u32, pub items: Vec<(str, str)>, pub mask: u32 }
 
 pub linear struct Tools {
+    /// A debugger or a coverage run reads the code of every script, also of those that are over.
+    pub keep_code: bool = false
     pub bypass_service: bool = false
     /// Documents from now on have no Content Security Policy.
     pub no_policies: bool = false
@@ -507,7 +509,7 @@ priv fn tools_fresh(mut rt: js.Runtime) {
         let realm = open_world(mut rt, key) ?? continue
         let back = rt.realm
         rt.realm = realm
-        let _ = rt.eval_script(source, "") catch { js.Throw { v } => { tools_exception(mut rt, v, false); js.UNDEFINED } }
+        let _ = rt.eval_passing(source, "") catch { js.Throw { v } => { tools_exception(mut rt, v, false); js.UNDEFINED } }
         rt.realm = back
     }
 }

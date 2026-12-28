@@ -201,9 +201,9 @@ priv fn run_task(mut rt: js.Runtime) -> bool fails { js.Throw } {
         .Callback { kind, handle, stamp_ms } => run_callback(mut rt, kind, handle, stamp_ms)?
         .Input(action) => return perform_input(mut rt, move action)
         .Frame { handles, stamp_ms } => run_frame(mut rt, handles, stamp_ms)
-        .Execute(source) => { let _ = rt.eval_script(source, "action")? }
+        .Execute(source) => { let _ = rt.eval_passing(source, "action")? }
         .Evaluate(source) => {
-            let v = rt.eval_script(source, "eval")?
+            let v = rt.eval_passing(source, "eval")?
             if rt.class_of(v) == js.CLASS_PROMISE {
                 let q = rt.new_promise()
                 rt.resolve(q, v)
@@ -224,7 +224,7 @@ priv fn run_task(mut rt: js.Runtime) -> bool fails { js.Throw } {
             result_json(mut rt, v)?
         }
         .Predicate(source) => {
-            let v = rt.eval_script("($source)", "wait")?
+            let v = rt.eval_passing("($source)", "wait")?
             let result = if rt.is_callable(v) { rt.call(v, rt.global(), [])? } else { v }
             return rt.truthy(result)
         }

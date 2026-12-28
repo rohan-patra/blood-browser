@@ -64,9 +64,12 @@ test "code from eval goes with its last function, and what still has one goes on
         """, "page.js")?
     rt.collect()
     let before = rt.metadata_bytes
+    let source = rt.eval_script("text", "text.js")?
+    let tool = rt.to_utf8(source)
+    for _ in 0..50 { let _ = rt.eval_passing("$tool\n//# sourceURL=pptr:evaluate;x", "pptr:evaluate;x")? }
     let _ = rt.eval_script("for (let i = 0; i < 50; i++) { eval(text); new Function(text + '//' + i) }", "again.js")?
     rt.collect()
-    // The code of what ran stays; 100 programs of this size are over 10 MB.
-    assert rt.metadata_bytes < before + 1_500_000
+    // The bytecode of what ran stays, about 20 kB each; with their syntax 150 programs of this size are over 15 MB.
+    assert rt.metadata_bytes < before + 4_000_000
     assert rt.eval_script("kept(1) === 8 && kept.toString() === 'function f7(a){return a+7}' && made() === 2 && gen.next().value() === 'late' && eval('kept(2)') === 9 && Plain.toString() === 'class Plain { }' && Derived.toString() === 'class extends Plain { }' && new Derived() instanceof Plain", "still.js")? == TRUE
 }

@@ -63,6 +63,7 @@ priv fn refresh_debug(c: Cdp, mut p: web.Page) {
 
 /// Tell debuggers of scripts that are new since the last turn, and CSS clients of sheets.
 priv fn sync_coverage(mut c: Cdp, mut p: web.Page) {
+    p.host.tools.keep_code = !c.cover.debug.is_empty() || c.cover.precise
     if !c.cover.debug.is_empty() || c.cover.had_debug {
         refresh_debug(c, mut p)
         c.cover.had_debug = !c.cover.debug.is_empty()
@@ -76,6 +77,8 @@ priv fn sync_coverage(mut c: Cdp, mut p: web.Page) {
             let seen: u32 = 0
             for s in c.cover.scripts { if s.frame == f && s.loader == loader { seen = std.num.max(seen, s.unit + 1) } }
             for u in seen..p.runtimes[ix].units.len().to_u32() {
+                // Already over and let go before anybody asked.
+                if p.runtimes[ix].units[u].tree.funcs.is_empty() { continue }
                 c.cover.next += 1
                 let url = p.runtimes[ix].units[u].name.clone()
                 if url is "<eval>" | "eval" { url = "" }

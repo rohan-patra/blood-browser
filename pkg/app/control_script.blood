@@ -345,7 +345,7 @@ priv fn script_result(mut c: Cdp, mut rt: js.Runtime, mode: ScriptMode, value: j
 }
 
 priv fn script_eval(mut c: Cdp, mut rt: js.Runtime, mode: ScriptMode, op: str, v: std.json.Value) -> Result<js.Value, js.Value> fails { DriverError } {
-    if op == "script.evaluate" { let expr = wd_string(v, "expression")?; return match try rt.eval_script(expr, source_name(expr)) { .Ok(x) => .Ok(x), .Err(e) => .Err(e.v) } }
+    if op == "script.evaluate" { let expr = wd_string(v, "expression")?; return match try rt.eval_passing(expr, source_name(expr)) { .Ok(x) => .Ok(x), .Err(e) => .Err(e.v) } }
     let source = if mode.bidi { wd_string(v, "functionDeclaration")? } else {
         let body = wd_string(v, "script")?
         if op == "POST execute/async" { "function(...args){ return new Promise((resolve,reject)=>{(function(){\n$body\n}).apply(window,args.concat([resolve]))}) }" }
@@ -359,7 +359,7 @@ priv fn script_eval(mut c: Cdp, mut rt: js.Runtime, mode: ScriptMode, op: str, v
         if args.at_view(i) is .Some(x) { values.push(script_arg(c, mut rt, mode, x, 0)?) }
     }
     let this = if !mode.bidi { rt.global() } else if j_has(v, "this") { script_arg(c, mut rt, mode, j_at(v, "this"), 0)? } else { js.UNDEFINED }
-    let func = rt.eval_script("($source\n)", source_name(source)) catch { e => return .Err(e.v) }
+    let func = rt.eval_passing("($source\n)", source_name(source)) catch { e => return .Err(e.v) }
     match try rt.call(func, this, values) { .Ok(x) => .Ok(x), .Err(e) => .Err(e.v) }
 }
 
