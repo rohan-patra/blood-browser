@@ -71,6 +71,7 @@ const PR_SET_PDEATHSIG: i32 = 1
 const PR_SET_DUMPABLE: i32 = 4
 const PR_SET_NO_NEW_PRIVS: i32 = 38
 const RLIMIT_DATA: i32 = 2
+const RLIMIT_STACK: i32 = 3
 const RLIMIT_CORE: i32 = 4
 
 /// Fills `into` from descriptor 0. False at end of input or on an error.
@@ -157,6 +158,7 @@ pub fn worker_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, 
         let out = try {
             let text = std.bytes.Bytes.into_str(move frame)?
             let job = Job.decode(text)?
+            job.native_depth = native_depth()
             render_worker(job, mut fonts)
         } catch { std.Malformed { .. } | BadFrame {} => Output.failed(.BadJob, "the job didn't decode") }
         if out.body.len() > max_output {
@@ -186,6 +188,7 @@ priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool,t
                 Job.decode(text)?
             }
             let out = if move parsed is .Some(job) {
+                job.native_depth = native_depth()
                 let zone = if job.timezone.is_empty() { timezone.clone() } else { job.timezone.clone() }
                 let (o,next) = render_pooled(job,zone,move io,mut fonts)
                 io = move next

@@ -170,6 +170,8 @@ priv struct CdpPageConfig {
     allow_origins: Vec<str> = []
     /// Trusted local operator setting, parsed only by `serve --cdp`; never from DevTools.
     memory_limit: u64 = js.PAGE_LIMIT
+    /// The page's process sets it, by the stack it gets.
+    native_depth: u32 = NATIVE_DEPTH
 }
 
 priv struct Front {

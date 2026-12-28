@@ -246,7 +246,8 @@ priv fn serve_assignment(q: Crew, out: std.sync.Sink<Vec<u8>>, mut line: Line, m
     let v = std.json.decode_value_bytes(first.view_range(5, n), 64) ?? return 0
     if !(j_str(v, "op") is "open" | "install") { return 0 }
     let config = std.json.decode<CdpPageConfig>(j_at(v, "config").encode()) ?? return 0
-    let job = Job { native_depth: NATIVE_DEPTH, profile: config.profile.clone(), allow_private: config.private_networks, allow_file: config.files }
+    config.native_depth = native_depth()
+    let job = Job { profile: config.profile.clone(), allow_private: config.private_networks, allow_file: config.files }
     set_network(mut job, config)
     let settings = net_config(job) ?? return 0
     settings.block_requests = config.block_requests.clone()
