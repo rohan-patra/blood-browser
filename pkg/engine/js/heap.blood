@@ -635,12 +635,41 @@ priv fn heap_pressure(rt: Runtime) -> bool {
 /// Syntax beyond this goes with a full collection. Whatever runs later is parsed again on its own.
 priv const SYNTAX_KEPT: u64 = 16_777_216
 
+/// Whether frames share the syntax of a unit, which isn't all here then.
+priv fn shared_syntax(rt: Runtime, i: u64) -> bool {
+    let b: view web.FrameBridge = rt.host.html_api.bridge
+    rt.units[i].syntax_loan || rt.units[i].frame_program != NIL || b.publishing_heap == rt.serial && b.publishing_unit == i.to_u32()
+}
+
+/// Let go of all that belongs to passing units without a function that is `used`. They keep their numbers.
+priv fn free_units(mut rt: Runtime, mut used: Vec<bool>) {
+    if rt.host.view.debug_evals { return }
+    for f in rt.frames { used[rt.funcs[f.func].unit] = true }
+    for i in 0..rt.units.len() {
+        if used[i] || !rt.units[i].passing || shared_syntax(rt, i) { continue }
+        let freed = syntax_bytes(rt.units[i].tree)
+        rt.units[i].passing = false
+        rt.units[i].tree = js.ast.Program {
+            source: Vec.filled(js.ast.PADDING, 0u8), strs: [], extra: [], funcs: [], classes: [], members: []
+            nodes: [], lists: [], nums: [], refs: [], scopes: [], bindings: []
+            body: js.ast.GONE, strict: false, is_module: false, has_top_await: false, requests: [], imports: [], exports: []
+        }
+        rt.units[i].names = []
+        rt.units[i].keys = []
+        rt.units[i].bindings = []
+        rt.units[i].lines = []
+        rt.units[i].columns = []
+        let _ = rt.modules.referrers.remove(i.to_u32())
+        release_syntax(mut rt, freed)
+    }
+    rt.shed_at = rt.metadata_bytes + SYNTAX_KEPT
+}
+
 priv fn shed_syntax(mut rt: Runtime) {
     if rt.metadata_bytes < SYNTAX_KEPT && !rt.gc_stress { return }
     for i in 0..rt.units.len() {
-        // The top level is never parsed again, and what frames share isn't here.
-        if rt.funcs[rt.units[i].first].start == NIL || rt.units[i].syntax_loan || rt.units[i].frame_program != NIL { continue }
-        if rt.host.html_api.bridge.publishing_heap == rt.serial && rt.host.html_api.bridge.publishing_unit == i.to_u32() { continue }
+        // The top level is never parsed again.
+        if rt.funcs[rt.units[i].first].start == NIL || shared_syntax(rt, i) { continue }
         let freed = js.parse.shed(mut rt.units[i].tree)
         if freed == 0 { continue }
         rt.units[i].reusable = false
@@ -668,7 +697,8 @@ priv fn collection(mut rt: Runtime, partial: bool) {
         let c = rt.atoms[i]
         if c != 0 && rt.heap[c] & HF_MARK == 0 { rt.atoms[i] = DEAD_ATOM }
     }
-    sweep(mut rt)
+    let used = sweep(mut rt)
+    if !partial { free_units(mut rt, mut used) }
     rt.gc_count += 1
     rt.debt = 0
     rt.gc_due = false
@@ -721,7 +751,9 @@ priv fn mark_roots(mut rt: Runtime) {
     for i in 1..rt.shapes.len() { mark_shape(mut rt, i.to_u32()) }
 }
 
-priv fn sweep(mut rt: Runtime) {
+/// Returns which units have functions left.
+priv fn sweep(mut rt: Runtime) -> Vec<bool> {
+    let used = Vec.filled(rt.units.len(), false)
     for i in 0..rt.free_lists.len() { rt.free_lists[i] = 0 }
     rt.runs.clear()
     rt.live_chars.clear()
@@ -735,6 +767,7 @@ priv fn sweep(mut rt: Runtime) {
         let n = cell_words(h)
         if h & HF_MARK != 0 {
             rt.heap[at] = h & ~HF_MARK
+            if (h >> 32).to_u8() == CLASS_FUNCTION { used[rt.funcs[rt.hidden(Value.object(at), 0).ix()].unit] = true }
             if (h >> 32).to_u8() == KIND_STRING && h & HF_ROPE == 0 {
                 let e = (rt.heap[at + 1] << 32) | at.to_u64()
                 if h & HF_WIDE != 0 { rt.live_wide.push(e) } else { rt.live_chars.push(e) }
@@ -758,6 +791,7 @@ priv fn sweep(mut rt: Runtime) {
     let before = rt.latin.len() + rt.wide.len() * 2
     if before > 1_048_576 || before > rt.heap_limit / 4 { compact_text(mut rt) }
     rt.live_bytes = live * 8 + rt.latin.len() + rt.wide.len() * 2 + rt.buffer_bytes + rt.metadata_bytes
+    move used
 }
 
 /// Every object there is after a full collection, by address, for tools that look at the whole heap.

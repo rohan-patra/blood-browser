@@ -52,3 +52,20 @@ test "throw after script entry keeps an escaped lazy closure" {
     assert !rt.units[0].tree.nodes.is_empty()
     assert rt.eval_script("escaped()", "later")? == Value.int(42)
 }
+
+test "code from eval goes with its last function, and what still has one goes on" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let _ = rt.eval_script("""
+        var text = '(function(){' + Array.from({length: 500}, (_, i) => 'function f' + i + '(a){return a+' + i + '}').join(';') + ';return f7})()'
+        var kept = eval(text), made = new Function('a', 'return () => a + 1')(1), gen = eval('(function*(){ yield 1; yield () => "late" })()')
+        gen.next()
+        """, "page.js")?
+    rt.collect()
+    let before = rt.metadata_bytes
+    let _ = rt.eval_script("for (let i = 0; i < 50; i++) { eval(text); new Function(text + '//' + i) }", "again.js")?
+    rt.collect()
+    // The code of what ran stays; 100 programs of this size are over 10 MB.
+    assert rt.metadata_bytes < before + 1_500_000
+    assert rt.eval_script("kept(1) === 8 && kept.toString() === 'function f7(a){return a+7}' && made() === 2 && gen.next().value() === 'late' && eval('kept(2)') === 9", "still.js")? == TRUE
+}

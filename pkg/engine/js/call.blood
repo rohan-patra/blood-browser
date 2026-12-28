@@ -21,6 +21,8 @@ pub struct Func {
 }
 pub struct Unit {
     pub reusable: bool = false
+    /// Of `eval`, `Function` or a tool: nothing asks for it again once its functions are gone (`free_units`).
+    pub passing: bool = false
     pub compiled: u32 = 0
     pub frame_program: u32 = NIL
     /// Parameter names of compiled functions whose `arguments` share variables with them.

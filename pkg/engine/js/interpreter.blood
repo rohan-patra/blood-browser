@@ -47,13 +47,21 @@ pub fn Runtime.eval_program(mut rt: Runtime, move tree: js.ast.Program, name: st
     }
 }
 
+/// What a linked program is charged for, with its functions.
+priv fn syntax_bytes(t: js.ast.Program) -> u64 {
+    t.nodes.len() * 24 + t.source.len() + t.extra.len() + t.lists.len() * 4 + t.refs.len() * 20 + t.nums.len() * 8
+        + t.strs.len() * 40 + t.funcs.len() * 116 + t.bindings.len() * 20
+        + t.scopes.len() * 24 + t.classes.len() * 44 + t.members.len() * 16 + t.spans.len() * 60
+}
+
 priv fn link_unit(mut rt: Runtime, move tree: js.ast.Program, name0: str) -> u32 {
     let first = rt.funcs.len().to_u32()
     let unit = rt.units.len().to_u32()
     let given = source_url(tree.text())
     let name: str = if given == "" { name0.clone() } else { given }
     // What `eval` and `Function` make may escape and import later, after the caller is gone.
-    if (name0 == "<eval>" || name0 == "<Function>") && !rt.frames.is_empty() {
+    let made = name0 is "<eval>" | "<Function>"
+    if made && !rt.frames.is_empty() {
         let caller = rt.funcs[rt.frames[rt.frames.len() - 1].func].unit
         let referrer = rt.modules.referrers.get(caller) ?? caller
         rt.modules.referrers.insert(unit, referrer)
@@ -75,17 +83,14 @@ priv fn link_unit(mut rt: Runtime, move tree: js.ast.Program, name0: str) -> u32
             kind: f.kind, generator: f.is_generator, async_fn: f.is_async
         })
     }
-    charge_syntax(mut rt, 384 + tree.nodes.len() * 24 + tree.source.len() + tree.extra.len()
-        + tree.lists.len() * 4 + tree.refs.len() * 20 + tree.nums.len() * 8
-        + tree.strs.len() * 40 + tree.funcs.len() * 116 + tree.bindings.len() * 20
-        + tree.scopes.len() * 24 + tree.classes.len() * 44 + tree.members.len() * 16 + tree.spans.len() * 60)
+    charge_syntax(mut rt, 384 + syntax_bytes(tree))
     let row = rt.origin_row
     let column = rt.origin_column
     rt.origin_row = 0
     rt.origin_column = 0
-    let origin = if name0 == "<eval>" || name0 == "<Function>" { eval_origin(mut rt) } else { "" }
+    let origin = if made { eval_origin(mut rt) } else { "" }
     let actual:Option<str> = if name == name0 { .None } else { .Some(base.own(name0)) }
-    rt.units.push(Unit { realm: rt.realm, tree: move tree, referrer:move actual, name: base.own(name), first, names: move names, keys: move keys, bindings: move bindings, row, column, origin })
+    rt.units.push(Unit { passing: made || name0 is "" | "eval" | "wait", realm: rt.realm, tree: move tree, referrer:move actual, name: base.own(name), first, names: move names, keys: move keys, bindings: move bindings, row, column, origin })
     if rt.units[unit].tree.is_module { link_names(mut rt, unit) }
     first
 }
