@@ -171,12 +171,16 @@ priv fn service_result(mut rt:js.Runtime, id:u64, op:u32, v:js.Value, handled:js
             let ref = unwrap(rt,v)
             if ref.cls != CLS_RESPONSE { fail rt.type_error("Expected a Response") }
             let h = Handle {ix:ref.ix}
-            if Response_type(rt,h) is .Opaque | .Opaqueredirect | .Error { fail rt.type_error("Invalid response type") }
+            let kind = Response_type(rt,h)
+            if kind is .Opaqueredirect | .Error { fail rt.type_error("Invalid response type") }
+            let .Some(asked) = rt.host.services.fetches.get_view(id) else { return }
+            if kind is .Opaque && !(asked.req.mode is .NoCors && rt.host.slots.response.at[h.ix].inner.is_object()) { fail rt.type_error("Invalid response type") }
+            ref.ix = real_response(rt,h).ix
             let body = Body_body(rt,ref)
             if body_unusable(rt,body) { fail rt.type_error("Response body already used") }
             let .Some(rec) = rt.host.services.fetches.get_view(id) else { return }
             if body.is_object() && rec.req.stream && !rec.external && rec.req.method != "HEAD" && rec.req.dest is .Fetch | .Xhr | .Media {
-                service_stream_start(mut rt,id,ref)?
+                service_stream_start(mut rt,id,h)?
                 rt.resolve(handled,js.UNDEFINED)
                 return
             }
@@ -251,8 +255,8 @@ priv fn service_answer(mut rt:js.Runtime, raw:u64, move answer:Option<SavedRespo
     }
     match move answer {
         .Some(r) => {
-            let SavedResponse {status,text,fields,bytes,..} = move r
-            let head = net.Head {status,status_text:move text,url:move url,headers:move fields,redirected:false,protocol:"serviceworker"}
+            let SavedResponse {status,text,kind,fields,bytes,..} = move r
+            let head = net.Head {status,status_text:move text,url:move url,headers:move fields,redirected:false,protocol:"serviceworker",opaque:kind is .Opaque}
             if move next is .Some(req) { service_follow(mut rt.host,id,f,move head,move req); return }
             rt.host.service_emit(.Head {id,head:move head})
             if f.req.method == "HEAD" { rt.host.service_emit(.Done {id,bytes:[]}) }
@@ -273,17 +277,17 @@ pub fn Host.service_emit(mut h:Host, move ev:net.Event) {
 /// Stream asynchronous client fetches one pull per page task. A provisional
 /// navigation still needs a snapshot: committing it destroys the old heaps.
 /// The only JS root retained in the page map belongs to the worker realm.
-priv fn service_stream_start(mut rt:js.Runtime,raw:u64,ref:Ref) fails { js.Throw } {
-    let v = Body_body(rt,ref)
+priv fn service_stream_start(mut rt:js.Runtime,raw:u64,h:Handle) fails { js.Throw } {
+    let v = rt.host.slots.response.at[real_response(rt,h).ix].body
     let stream = value_handle(rt,v)
     let _ = acquire_reader(mut rt,stream,false)?
     let reg = service_current(rt.host)
     let root = rt.root(v)
     let .Some(f) = rt.host.services.fetches.remove(raw) else { rt.unroot(root); return }
     let id = net.ReqId {raw}
-    let saved = saved_response(rt,Handle {ix:ref.ix})
+    let saved = saved_response(rt,h)
     let head = net.Head {status:saved.status,status_text:saved.text.clone(),url:strip_fragment(f.req.url),
-        headers:saved.fields.clone(),redirected:saved.redirected,protocol:"serviceworker"}
+        headers:saved.fields.clone(),redirected:saved.redirected,protocol:"serviceworker",opaque:saved.kind is .Opaque}
     if rt.host.io.tap.mode != .Off {
         let at = rt.host.io.now_ms()
         rt.host.io.tap.notes.push(.Start {id,req:f.req.clone(),held:false,at})

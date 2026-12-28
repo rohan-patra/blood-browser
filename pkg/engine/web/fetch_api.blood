@@ -49,8 +49,10 @@ pub struct Response {
     pub kind: ResponseType = .Default
     pub headers: js.Value = js.UNDEFINED
     pub body: js.Value = js.NULL
+    /// The answer behind an opaque one, as a `Response` that scripts never get: a service worker passes it on.
+    pub inner: js.Value = js.UNDEFINED
 }
-pub fn Response.trace(r: Response, mut m: Trace) { m.value(r.headers); m.value(r.body) }
+pub fn Response.trace(r: Response, mut m: Trace) { m.value(r.headers); m.value(r.body); m.value(r.inner) }
 
 priv fn request_url(mut rt: js.Runtime, raw: str) -> str fails { js.Throw } {
     // On its way to the network a URL is there several times, resolved, parsed and in the request.
@@ -258,5 +260,9 @@ pub fn Response_clone(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Thr
     }
     let guard = rt.host.slots.headers.at[value_handle(rt,r.headers).ix].guard.clone()
     r.headers = copy_headers(mut rt,r.headers,guard,false)
+    if r.inner.is_object() {
+        let inner = Response_clone(mut rt,value_handle(rt,r.inner))?
+        r.inner = wrap_response(mut rt,inner)
+    }
     add_response(mut rt,move r)
 }

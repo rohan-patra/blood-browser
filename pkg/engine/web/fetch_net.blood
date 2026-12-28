@@ -198,13 +198,22 @@ priv fn response_headers(list: Vec<net.Header>) -> Vec<net.Header> {
     out
 }
 
+/// What a script gets for `inner`, which it may not read.
+priv fn opaque_response(mut rt: js.Runtime, inner: js.Value) -> js.Value {
+    let fields = add_headers(mut rt,Headers { guard:"immutable" })
+    let headers = wrap_headers(mut rt,fields)
+    let r = add_response(mut rt,Response { status:0,kind:.Opaque,headers,inner })
+    wrap_response(mut rt,r)
+}
+
 priv fn fetch_head(mut rt: js.Runtime, h: Handle, head: net.Head) {
     let manual = Request_redirect(rt,h) is .Manual && head.status is 301 | 302 | 303 | 307 | 308
     let opaque = manual || head.opaque
     let r = Response { status:0,kind:if manual { .Opaqueredirect } else { .Opaque } }
     let headers = Headers { guard:"immutable" }
     if manual { r.url = strip_fragment(head.url) }
-    if !opaque {
+    let behind = opaque && !manual && service_current(rt.host) != NO_SLOT
+    if !opaque || behind {
         r.status = head.status
         r.text = head.status_text.clone()
         r.url = strip_fragment(head.url)
@@ -222,6 +231,7 @@ priv fn fetch_head(mut rt: js.Runtime, h: Handle, head: net.Head) {
     r.headers = wrap_headers(mut rt,fields)
     let res = add_response(mut rt,move r)
     let v = wrap_response(mut rt,res)
+    if behind { v = opaque_response(mut rt,v) }
     let p = rt.host.slots.request.at[h.ix].promise
     rt.resolve(p,v)
 }

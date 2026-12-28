@@ -78,6 +78,39 @@ test "a service worker is told what media are for, and passes on their Range" {
     assert p.host.io.tap.held.len() == 2 && p.host.io.tap.held[0].1.headers.any({ h => h.name == "range" })
 }
 
+test "a service worker passes on and keeps what another origin answers without being able to read it" {
+    let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<p>x","https://a.test/p")
+    let _ = p.evaluate("var ready=false, seen=[]; navigator.serviceWorker.onmessage=e=>seen.push(e.data); navigator.serviceWorker.register('/sw.js');navigator.serviceWorker.ready.then(()=>ready=true);void 0")?
+    serve_script(mut p,"""
+        self.onactivate=e=>e.waitUntil(clients.claim());
+        const say=async x=>(await clients.matchAll())[0].postMessage(x);
+        self.onfetch=e=>e.respondWith(caches.open('c').then(async c=>{
+          const old=await c.match(e.request); if(old) return old;
+          const r=await fetch(e.request), k=r.clone();
+          await say([r.type,r.status,r.url,r.body,[...r.headers].length,await r.clone().text()].join());
+          await c.put(e.request,k); return r;
+        }));
+        """)
+    assert worker_wait(mut p,"ready && navigator.serviceWorker.controller")
+    p.host.io.tap.mode = .Hold
+    let add = "{const s=document.createElement('script'); s.src='https://b.test/x.js'; s.onload=()=>seen.push('load'+n); s.onerror=()=>seen.push('error'); document.head.append(s)} void 0"
+    let _ = p.evaluate("var n=0; $add")?
+    for _ in 0..200 { if p.host.io.tap.held.is_empty() { p.pump(now() + 20_000_000) } }
+    let id = p.host.io.tap.held[0].0
+    p.host.on_event(.Head {id,head:net.Head {url:"https://b.test/x.js",status:200,status_text:"OK",protocol:"h2",redirected:false,opaque:true,
+        headers:[net.Header {name:"content-type",value:"text/javascript"}]}})
+    p.host.on_event(.Data {id,bytes:std.bytes.of_str("n++")})
+    p.host.on_event(.Done {id,bytes:[]})
+    assert worker_wait(mut p,"seen.length === 2")
+    let _ = p.evaluate(add)?
+    assert worker_wait(mut p,"seen.length === 3")
+    assert p.evaluate("seen.sort().join(' ')")? == "\"load1 load2 opaque,0,,,0,\""
+    assert p.host.io.tap.held.len() == 1
+}
+
 test "service worker responds on a later navigation and survives reinstalling the realm" {
     let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
     defer p.close()

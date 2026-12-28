@@ -30,11 +30,18 @@ priv struct SavedResponse {
     bytes: Vec<u8> = []
 }
 
-priv fn saved_response(rt: js.Runtime, h: Handle) -> SavedResponse {
+/// The response whose status, headers and body are those of `h`: another one where scripts may not read them.
+priv fn real_response(rt: js.Runtime, h: Handle) -> Handle {
+    let inner = rt.host.slots.response.at[h.ix].inner
+    if inner.is_object() { value_handle(rt,inner) } else { h }
+}
+
+priv fn saved_response(rt: js.Runtime, outer: Handle) -> SavedResponse {
+    let h = real_response(rt,outer)
     let r: view Response = rt.host.slots.response.at[h.ix]
     let fields = rt.host.slots.headers.at[value_handle(rt,r.headers).ix].list.clone()
     SavedResponse { status:r.status,text:r.text.clone(),url:r.url.clone(),redirected:r.redirected,
-        kind:r.kind,fields:move fields,present:r.body.is_object() }
+        kind:rt.host.slots.response.at[outer.ix].kind,fields:move fields,present:r.body.is_object() }
 }
 priv fn restore_response(mut rt: js.Runtime, move x: SavedResponse) -> js.Value fails { js.Throw } {
     let SavedResponse {status,text,url,redirected,kind,fields,present,bytes} = move x
@@ -45,7 +52,8 @@ priv fn restore_response(mut rt: js.Runtime, move x: SavedResponse) -> js.Value 
         wrap_readable_stream(mut rt,s)
     } else { js.NULL }
     let r = add_response(mut rt,Response {status,text:move text,url:move url,redirected,kind,headers,body})
-    wrap_response(mut rt,r)
+    let v = wrap_response(mut rt,r)
+    if kind is .Opaque { opaque_response(mut rt,v) } else { v }
 }
 
 pub fn WindowOrWorkerGlobalScope_caches(mut rt: js.Runtime) -> js.Value { win_object(mut rt,CLS_CACHE_STORAGE) }
@@ -232,7 +240,7 @@ pub fn Cache_put(mut rt: js.Runtime, this: Handle, request: RequestInfo, respons
     }
     let saved = saved_response(rt,response)
     let vary:Vec<str> = []
-    if fetch_header(saved.fields,"vary") is .Some(list) {
+    if !(saved.kind is .Opaque) && fetch_header(saved.fields,"vary") is .Some(list) {
         for part in list.split(",") {
             let name = std.text.ascii_lower_str(part.trim())
             if name == "*" { fail rt.type_error("Vary cannot include *") }
@@ -240,7 +248,7 @@ pub fn Cache_put(mut rt: js.Runtime, this: Handle, request: RequestInfo, respons
         }
     }
     let item = CacheItem { url:move url,request:move headers,vary:move vary,response:move saved }
-    let p = consume_body(mut rt,Ref {cls:CLS_RESPONSE,ix:response.ix},2)?
+    let p = consume_body(mut rt,Ref {cls:CLS_RESPONSE,ix:real_response(rt,response).ix},2)?
     let temp = add_cache(mut rt,Cache { staging:[move item] })
     let snapshot = wrap_cache(mut rt,temp)
     let target = wrap_cache(mut rt,this)
