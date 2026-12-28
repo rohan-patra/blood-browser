@@ -6,16 +6,20 @@ priv fn span(base: u64, offset: u64, n: u64, len: u64) -> u64 fails { Trap } {
 }
 
 priv fn read(data: [u8], at: u64, n: u64) -> u64 {
-    let v: u64 = 0
-    for i in 0..n { v |= data[at+i].to_u64() << (i*8) }
-    v
+    match n {
+        1 => data[at].to_u64()
+        2 => std.bytes.load_u16_le(data,at).to_u64()
+        4 => std.bytes.load_u32_le(data,at).to_u64()
+        _ => std.bytes.load_u64_le(data,at)
+    }
 }
 
-priv fn write(mut data: Vec<u8>, at: u64, n: u64, v: u64) {
+priv fn write(mut data: [u8], at: u64, n: u64, v: u64) {
+    if n == 4 { std.bytes.store_u32_le_slice(mut data,at,v.to_u32()); return }
     for i in 0..n { data[at+i] = (v >> (i*8)).to_u8() }
 }
 
-priv fn access(mut bytes: Vec<u8>, op: u32, address: u64, offset: u64, value: u64) -> u64 fails { Trap } {
+priv fn access(mut bytes: [u8], op: u32, address: u64, offset: u64, value: u64) -> u64 fails { Trap } {
     let n: u64 = 1u64 << WIDTHS[op-40].to_u64()
     let at = span(address,offset,n,bytes.len())?
     if op >= 54 { write(mut bytes,at,n,value); return 0 }
@@ -153,9 +157,14 @@ priv fn indirect(rt: js.Runtime, frame: Frame, ins: Ins, regs: [Slot]) -> Target
     target
 }
 
-/// Run register-only instructions with one borrowed code slice. Return
+/// The second operand: a constant that was folded in, or a register.
+priv fn right(r: [Slot], base: u32, ins: Ins) -> u64 { if ins.c == NONE { ins.imm } else { r[base+ins.c].lo } }
+
+/// Run instructions on registers, globals and memory 0, `mem`, with one borrowed code slice. Return
 /// before any host call, frame change or access to the runtime arenas.
-priv fn run_registers(code: [Ins], base: u32, mut pc: u32, mut r: Vec<Slot>, mut fuel: u32) fails { Trap } {
+@overflow(wrap)
+priv fn run_registers(code: [Ins], base: u32, mut pc: u32, mut r: [Slot], mut mem: [u8],
+    mut cells: Vec<Cell>, globals: [u32], mut fuel: u32) fails { Trap } {
     while fuel != 0 {
         let ins = code[pc]
         let op = ins.op & 32767
@@ -163,14 +172,20 @@ priv fn run_registers(code: [Ins], base: u32, mut pc: u32, mut r: Vec<Slot>, mut
         let b = ins.b
         fuel -= 1
         pc += 1
-        if op >= 69 && op <= 196 || op >= 256 && op < 264 {
-            let x = r[base+b].lo
-            let y = if ins.c == NONE { ins.imm } else { r[base+ins.c].lo }
-            let z = number(op,x,y)?
-            r[a].lo = z
-            continue
-        }
         match op {
+            // The commonest ones by themselves; `number` has them all.
+            106 => { r[a].lo = (r[base+b].lo.to_u32()+right(r,base,ins).to_u32()).to_u64() }
+            107 => { r[a].lo = (r[base+b].lo.to_u32()-right(r,base,ins).to_u32()).to_u64() }
+            113 => { r[a].lo = (r[base+b].lo & right(r,base,ins)).to_u32().to_u64() }
+            114 => { r[a].lo = (r[base+b].lo | right(r,base,ins)).to_u32().to_u64() }
+            o if o >= 40 && o <= 62 => {
+                if b != 0 { pc -= 1; fuel += 1; return }
+                let addr = if op < 54 { r[base+ins.c].lo } else { r[a].lo }
+                let value = if ins.op & 32768 != 0 { r[base+ins.c].lo } else if op < 54 { 0 } else { r[a+1].lo }
+                let got = access(mut mem,op,addr,ins.imm,value)?
+                if op < 54 { r[a].lo = got }
+            }
+            o if o >= 69 && o <= 196 || o >= 256 && o < 264 => { let z = number(op,r[base+b].lo,right(r,base,ins))?; r[a].lo = z }
             4 | 12 | 13 => {
                 if op != 12 {
                     let cmp = ins.op >> 16
@@ -184,6 +199,8 @@ priv fn run_registers(code: [Ins], base: u32, mut pc: u32, mut r: Vec<Slot>, mut
             27 => { if r[a+2].lo == 0 { r[a] = r[a+1] } }
             32 => { r[a] = r[base+b] }
             33 | 34 => { r[base+b] = r[a] }
+            35 => { r[a] = cells[globals[b]].value }
+            36 => { cells[globals[b]].value = r[a] }
             65 => { r[a].lo = ins.imm }
             208 => { r[a].lo = js.NULL.bits }
             209 => { r[a].lo = bit(r[a].lo == js.NULL.bits) }
@@ -200,7 +217,13 @@ priv fn execute(mut rt: js.Runtime, id: u32, func: u32, mut r: Vec<Slot>) fails 
     let fuel: u32 = 0
     loop {
         if fuel == 0 { rt.poll()?; fuel = 4096 }
-        run_registers(rt.wasm.modules[frame.m].funcs[frame.f].body.code,frame.base,mut frame.pc,mut r,mut fuel) catch { Trap { msg } => fail trap(mut rt,msg) }
+        // Lent to the loop, which never reaches the runtime.
+        let lent = if rt.wasm.instances[frame.id].memory.is_empty() { NONE } else { mem_index(rt,frame.id,0) }
+        let mem = if lent == NONE { Vec.new<u8>() } else { std.mem.take(mut rt.buffers[lent]) }
+        let ran = try run_registers(rt.wasm.modules[frame.m].funcs[frame.f].body.code,frame.base,mut frame.pc,mut r,mut mem,
+            mut rt.wasm.globals,rt.wasm.instances[frame.id].globals,mut fuel)
+        if lent != NONE { rt.buffers[lent] = move mem }
+        if ran is .Err(t) { fail trap(mut rt,t.msg) }
         if fuel == 0 { continue }
         fuel -= 1
         let ins = rt.wasm.modules[frame.m].funcs[frame.f].body.code[frame.pc]
@@ -263,11 +286,6 @@ priv fn execute(mut rt: js.Runtime, id: u32, func: u32, mut r: Vec<Slot>) fails 
                     frame = next
                     enter(mut rt,frame,mut r)?
                 }
-            }
-            35 => { r[a] = rt.wasm.globals[rt.wasm.instances[inst].globals[b]].value }
-            36 => {
-                let g = rt.wasm.instances[inst].globals[b]
-                rt.wasm.globals[g].value = r[a]
             }
             37 | 38 => {
                 let t = rt.wasm.instances[inst].tables[b]

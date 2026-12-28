@@ -204,7 +204,19 @@ priv fn variable(mut r: Reader, mut s: Check, m: Module, op: u8) fails { Bad } {
     }
     if op == 33 || op == 34 || op == 36 || op == 38 { let _ = pop(mut s,t)? }
     if op >= 37 { let _ = pop(mut s,m.tables[ix].addr)? }
-    emit(mut s,Ins { op: op.to_u32(), a: reg(s), b: ix })
+    let ins = Ins { op: op.to_u32(), a: reg(s), b: ix }
+    // What was just computed goes to the local at once. A tee then reads it back, which its user may fold.
+    let direct = (op == 33 || op == 34) && pc(s) > s.floor && {
+        let prev = s.out.code[pc(s)-1]
+        let one = prev.op is 32 | 35 | 65 || prev.op & 32767 >= 40 && prev.op & 32767 <= 53 || prev.op >= 69 && prev.op <= 196 || prev.op >= 256 && prev.op < 264
+        one && prev.a == ins.a
+    }
+    if direct {
+        let last = pc(s)-1
+        s.out.code[last].a = ix
+        ins.op = 32
+    }
+    if !direct || op == 34 { emit(mut s,ins) }
     if op == 32 || op == 34 || op == 35 || op == 37 { s.stack.push(t) }
 }
 
