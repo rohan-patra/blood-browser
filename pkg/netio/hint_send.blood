@@ -69,13 +69,15 @@ fn chromium_order(i: HeaderInput, who: Browser, secure: bool, set: u64) -> str {
 
 /// Chrome's renderer keeps a request's headers in a hash table, filled with the author's, `Origin` where
 /// CORS names it, the hints and `User-Agent`, and writes them as they lie there. The rest follows.
+/// The `Range` of media has its place in the table but is written after it, and their `Origin` is added later.
 priv fn hash_order(i: HeaderInput, set: u64) -> str {
     let names: Vec<str> = []
+    let media = i.req.dest is .Media
     for h in i.req.headers {
         let name = net.lower(h.name)
         if header_ok(h) && !header_reserved(name) && !names.contains(name) { names.push(move name) }
     }
-    let named = i.req.mode == .Cors && !(i.req.dest is .Fetch | .Xhr)
+    let named = i.req.mode == .Cors && !(i.req.dest is .Fetch | .Xhr | .Media)
     if named && !i.origin.is_empty() { names.push("origin") }
     for k in 0..27u32 { if (set & (1u64 << k)) != 0 { names.push(net.own(HINTS[k.to_u64()])) } }
     if !names.contains("user-agent") { names.push("user-agent") }
@@ -83,10 +85,10 @@ priv fn hash_order(i: HeaderInput, set: u64) -> str {
     if i.req.passed.is_some() && set != 0 { names.sort() }
     let out: Vec<str> = []
     for name in ["content-length", "pragma", "cache-control"] { if !names.contains(name) { out.push(net.own(name)) } }
-    for name in table_order(names) { out.push(name.clone()) }
+    for name in table_order(names) { if !media || name != "range" { out.push(name.clone()) } }
     out.push("*")
     for name in ["accept", "sec-gpc", "origin", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "referer", "accept-encoding", "accept-language", "cookie", "range", "if-none-match", "if-modified-since", "priority"] {
-        if !names.contains(name) { out.push(net.own(name)) }
+        if !names.contains(name) || media && name == "range" { out.push(net.own(name)) }
     }
     std.text.join(out, " ")
 }

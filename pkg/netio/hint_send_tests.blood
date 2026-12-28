@@ -53,3 +53,29 @@ test "no hints without a profile, under another User-Agent, insecure origins and
     let worker = Request { url: "https://a.test/w.js", dest: .Worker, mode: .SameOrigin }
     assert !order_of(hinted("chrome_154", worker, ALL)).contains("sec-ch-")
 }
+
+test "media asks for a range without compression, and its Range and Origin come after the hints" {
+    let range: Vec<Header> = [Header { name: "range", value: "bytes=0-" }]
+    let set = HINT_DEFAULTS
+    let values: Vec<Header> = []
+    for i in 0..25u32 {
+        let name = HINTS[i.to_u64()]
+        if name is "sec-ch-ua-arch" | "sec-ch-ua-model" | "sec-ch-viewport-width" {
+            set = set | (1u64 << i)
+            values.push(Header { name: base.own(name), value: "1" })
+        }
+    }
+    let asked = Hints { values: move values, enabled: set, origin: "https://a.test" }
+    let req = Request { url: "https://a.test/s.wav", mode: .NoCors, dest: .Media, fetch_dest: "audio", headers: range.clone(), hints: .Some(move asked) }
+    let rest = "accept sec-fetch-site sec-fetch-mode sec-fetch-dest referer accept-encoding accept-language range priority"
+    let h = hinted("chrome_154", req, set)
+    assert order_of(h) == "sec-ch-ua-platform sec-ch-ua sec-ch-ua-model sec-ch-ua-mobile sec-ch-ua-arch user-agent sec-ch-viewport-width $rest"
+    assert h.any({ x => x.name == "sec-fetch-dest" && x.value == "audio" }) && h.any({ x => x.name == "accept-encoding" && x.value == "identity" })
+    let url = std.url.parse("https://b.test/s.wav") ?? return
+    let config = Config { profile: "chrome_154" }
+    let extra: Vec<Header> = []
+    let page = (try std.url.parse("https://a.test/")).ok()
+    let far = Request { url: "https://b.test/s.wav", mode: .Cors, dest: .Media, headers: range.clone() }
+    let sent = request_headers(HeaderInput { url, req: far, method: "GET", config, page, rel: .Cross, origin: "https://a.test", cookie: "", h2: true, extra, stored: 0, hops: 0, restarted: false })
+    assert order_of(sent) == "sec-ch-ua-platform user-agent sec-ch-ua sec-ch-ua-mobile ${rest.replace("accept sec", "accept origin sec")}"
+}

@@ -80,7 +80,7 @@ fn Browser.priority(b: Browser, req: net.Request, h2: bool) -> str {
 
 /// A page or a frame, and anything from an origin that isn't secure.
 priv const CHROME_PAGE: str = "content-length pragma cache-control sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform upgrade-insecure-requests content-type * user-agent origin accept sec-gpc sec-fetch-site sec-fetch-mode sec-fetch-user sec-fetch-dest referer accept-encoding accept-language cookie range if-none-match if-modified-since priority"
-/// `fetch` and XHR.
+/// `fetch`, XHR and media.
 priv const CHROME_FETCH: str = "content-length pragma cache-control * sec-ch-ua-platform user-agent sec-ch-ua content-type sec-ch-ua-mobile accept sec-gpc origin sec-fetch-site sec-fetch-mode sec-fetch-dest referer accept-encoding accept-language cookie range if-none-match if-modified-since priority"
 /// What a page loads. With CORS, `Origin` leads.
 priv const CHROME_LOAD: str = "content-length origin pragma cache-control * sec-ch-ua-platform user-agent sec-ch-ua content-type sec-ch-ua-mobile accept sec-gpc sec-fetch-site sec-fetch-mode sec-fetch-dest referer accept-encoding accept-language cookie range if-none-match if-modified-since priority"
@@ -91,7 +91,7 @@ const CHROME_PREFLIGHT: str = "accept sec-gpc access-control-request-method acce
 fn chrome_order(req: net.Request, nav: bool, secure: bool) -> str {
     if nav || !secure { return CHROME_PAGE }
     match req.dest {
-        .Fetch | .Xhr => CHROME_FETCH
+        .Fetch | .Xhr | .Media => CHROME_FETCH
         .Worker => CHROME_WORKER
         _ => CHROME_LOAD
     }

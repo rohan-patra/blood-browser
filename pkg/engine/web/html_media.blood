@@ -340,6 +340,8 @@ priv fn next_media_source(mut h: Host, i: u32, generation: u64) {
         let credentials = lower(attr_or_empty(h.doc, n, base.atom.CROSSORIGIN)) == "use-credentials"
         let id = h.request(net.Request {
             url, dest: .Media, mode: if cors { .Cors } else { .NoCors },
+            fetch_dest: if h.doc.is_element(n, base.atom.AUDIO) { "audio" } else { "" }
+            headers: [net.Header { name: "range", value: "bytes=0-" }]
             credentials: if !cors || credentials { .Include } else { .SameOrigin },
             referrer: h.doc.url.clone()
         }, .Media { ix: i, generation })
