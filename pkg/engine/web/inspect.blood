@@ -307,7 +307,7 @@ pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, mo
     let gone: Vec<u64> = []
     p.host.loads.for_each { id, l => if l.doc == doc { gone.push(id) } }
     for id in gone {
-        p.host.io.cancel(net.ReqId { raw: id })
+        cancel_binding(mut p.host, net.ReqId { raw: id })
         let _ = p.host.loads.remove(id)
         if p.host.active > 0 { p.host.active -= 1 }
     }

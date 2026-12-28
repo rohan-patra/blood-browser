@@ -599,7 +599,7 @@ priv fn hollow(mut p: Page, d: u32) {
     let late: Vec<u64> = []
     p.host.loads.for_each { id, l => if l.doc == d && !(l.what is .FontFile(_) | .FontIndex) { late.push(id) } }
     for id in late {
-        p.host.io.cancel(net.ReqId { raw: id })
+        cancel_binding(mut p.host, net.ReqId { raw: id })
         let _ = p.host.loads.remove(id)
         if p.host.active > 0 { p.host.active -= 1 }
     }

@@ -18,10 +18,11 @@ pub fn document_open(mut rt: js.Runtime) {
 
 priv fn reopen(mut h: Host) {
     let doc = h.at
+    media_dropped(mut h)
     let gone: Vec<u64> = []
     h.loads.for_each { id, l => if l.doc == doc && !(l.what is .FontFile(_) | .FontIndex | .Bound { .. }) { gone.push(id) } }
     for id in gone {
-        h.io.cancel(net.ReqId { raw: id })
+        cancel_binding(mut h, net.ReqId { raw: id })
         let _ = h.loads.remove(id)
         if h.active > 0 { h.active -= 1 }
     }

@@ -601,7 +601,7 @@ priv fn stop_document(mut h: Host) {
     h.view.stopped = true
     h.view.phase = .Failed
     for id in ids {
-        h.io.cancel(net.ReqId { raw: id })
+        cancel_binding(mut h, net.ReqId { raw: id })
         let _ = finish_load(mut h, id)
     }
     if h.view.parent != NO_SLOT { left_frame(mut h) }

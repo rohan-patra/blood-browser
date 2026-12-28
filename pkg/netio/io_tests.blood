@@ -144,3 +144,42 @@ test "an HTTP/2 connection with no stream to spare gives the one an icon holds t
         std.sync.Channel.close_drain(move boot, { move b => b.release() })
     }
 }
+
+priv fn large_media(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let conn = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move conn) }
+    let got = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(conn, mut got, 4096)?
+    let answer = std.bytes.of_str("HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nContent-Length: 600000\r\nConnection: close\r\n\r\n")
+    for _ in 0..600000 { answer.push(120u8) }
+    std.sys.Net.send(conn, answer)?
+}
+
+test "an element gets no more of a kept media file than it reads" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let url = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+        let seen: (u64, u64) = (0, 0)
+        scope {
+            let server = fork { large_media(listener) catch { std.sys.IoError { .. } => () } }
+            seen = with_io(net.Config { timeout_ms: 3000 }, { move h =>
+                let got: (u64, u64) = (0, 0)
+                for media in [false, true] {
+                    let _ = h.start(net.Request { url: url.clone(), dest: if media { .Media } else { .Fetch }, stream: true, headers: [net.Header { name: "range", value: "bytes=0-" }] })
+                    for _ in 0..1000 {
+                        match move h.next(5000000000) {
+                            .Some(.Data { bytes, .. }) => if media { got.1 += bytes.len() } else { got.0 += bytes.len() }
+                            .Some(.Head { .. }) => {}
+                            _ => break
+                        }
+                    }
+                }
+                h.close()
+                got
+            })
+            std.tasks.Task.join_ok(move server)
+        }
+        assert seen.0 == 600000 && seen.1 == 262144
+    }
+}

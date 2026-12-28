@@ -67,7 +67,7 @@ pub struct HtmlMedia {
     pub tracks: Option<js.Root> = .None
     pub track: Option<js.Root> = .None
     pub node: base.NodeId = base.NO_NODE
-    pub candidates: Vec<(base.NodeId, str)> = []
+    /// The source last asked for.
     pub candidate: base.NodeId = base.NO_NODE
     pub generation: u64 = 0
     /// NETWORK_EMPTY, NETWORK_IDLE, NETWORK_LOADING, NETWORK_NO_SOURCE
@@ -77,6 +77,12 @@ pub struct HtmlMedia {
     /// The request under way, and what of the file has come so far.
     pub id: u64 = 0
     pub data: Vec<u8> = []
+    /// Where the answer under way ends, how much there is in all, and how often more was asked for.
+    pub end: u64 = 0
+    pub total: u64 = 0
+    pub asks: u32 = 0
+    /// All its `<source>` children failed.
+    pub waiting: bool = false
     /// Its own `src` couldn't be used.
     pub failed: bool = false
     /// The document's `load` waits for it.
@@ -308,13 +314,11 @@ pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
 /// Whether the first bytes are of a format that Chrome plays.
 priv fn known_media(b: [u8]) -> bool {
     if starts(b, b"ID3") || starts(b, b"OggS") || starts(b, b"fLaC") || starts(b, b"\x1A\x45\xDF\xA3") || starts(b, b"#EXTM3U") { return true }
-    if b.len() >= 12 && (b[4..8] == b"ftyp" || starts(b, b"RIFF") && b[8..12] == b"WAVE") { return true }
+    // A WAV that ends before its header could is broken, as one is that a server calls whole with `*`.
+    if b.len() >= 12 && b[4..8] == b"ftyp" || b.len() >= 44 && starts(b, b"RIFF") && b[8..12] == b"WAVE" { return true }
     // The header of an MPEG audio (layer II or III) or ADTS frame.
     b.len() >= 4 && b[0] == 0xFF && ((b[1] & 0xF6) == 0xF0 || (b[1] & 0xE0) == 0xE0 && ((b[1] & 0x06) == 0x02 || (b[1] & 0x06) == 0x04))
 }
-
-/// As far as this a `data` chunk is looked for.
-priv const MEDIA_HEADER: u64 = 262_144
 
 priv fn media_event(mut h: Host, i: u32, target: base.NodeId, move kind: str) {
     if h.o.scripts { h.view.scripts.media_events.push((i, h.html_api.media[i].generation, target, kind)) }
@@ -338,10 +342,30 @@ priv fn media_release(mut h: Host, i: u32) {
 priv fn media_stop(mut h: Host, i: u32) {
     let id = h.html_api.media[i].id
     if id == 0 { return }
-    h.html_api.media[i].id = 0
     h.html_api.media[i].data = []
+    h.html_api.media[i].asks = 0
+    media_cancel(mut h, i)
+}
+
+priv fn media_cancel(mut h: Host, i: u32) {
+    let id = h.html_api.media[i].id
+    h.html_api.media[i].id = 0
     cancel_binding(mut h, net.ReqId { raw: id })
     let _ = finish_load(mut h, id)
+}
+
+/// The document is written anew: what its media asked for is given up, and they hold its `load` no longer.
+priv fn media_dropped(mut h: Host) {
+    let mine: Vec<u32> = []
+    let doc = h.at
+    h.html_api.media_ix.for_each { key, i => if (key >> 32).to_u32() == doc { mine.push(i) } }
+    for i in mine {
+        // One that was on its way starts again should it come back.
+        if h.html_api.media[i].id != 0 || h.html_api.media[i].held { h.html_api.media[i].network = 0 }
+        media_stop(mut h, i)
+        h.html_api.media[i].held = false
+        h.html_api.media[i].waiting = false
+    }
 }
 
 /// An element was made, came into the document or got a `<source>`: one that has nothing yet starts by itself.
@@ -380,7 +404,7 @@ priv fn media_request(mut h: Host, n: base.NodeId) {
     h.html_api.media[i].network = 0
     h.html_api.media[i].failed = false
     h.html_api.media[i].deferred = false
-    h.html_api.media[i].candidates = []
+    h.html_api.media[i].waiting = false
     if h.tools.browser {
         if was is 1 | 2 { media_event(mut h, i, n, "abort") }
         if was != 0 { media_event(mut h, i, n, "emptied") }
@@ -401,23 +425,29 @@ priv fn media_request(mut h: Host, n: base.NodeId) {
 
 priv fn media_select(mut h: Host, i: u32) {
     let n = h.html_api.media[i].node
-    // Snapshot only direct source children, in reverse so pop() tries
-    // them in document order. A present src always takes precedence.
-    let candidates: Vec<(base.NodeId, str)> = []
-    if h.doc.has_attr(n, base.atom.SRC) {
-        candidates.push((n, base.own(attr_or_empty(h.doc, n, base.atom.SRC))))
-    } else {
-        let child = h.doc.at(n).last
-        while child.is_some() {
-            if h.doc.is_element(child, base.atom.SOURCE) {
-                candidates.push((child, base.own(attr_or_empty(h.doc, child, base.atom.SRC))))
-            }
-            child = h.doc.at(child).prev
+    h.html_api.media[i].candidate = base.NO_NODE
+    if h.tools.browser { media_event(mut h, i, n, "loadstart") }
+    // A present src always takes precedence over `<source>` children.
+    next_media_source(mut h, i, if h.doc.has_attr(n, base.atom.SRC) { n } else { h.doc.at(n).first })
+}
+
+/// A `<source>` was put into an element whose sources had all failed. As Chrome does, all are tried again,
+/// unless one was asked for and the new one stands behind it.
+pub fn Host.source_added(mut h: Host, n: base.NodeId, source: base.NodeId) {
+    if !h.doc.is_element(source, base.atom.SOURCE) || !(h.doc.is_element(n, base.atom.AUDIO) || h.doc.is_element(n, base.atom.VIDEO)) { return }
+    let i = media_ix(mut h, n)
+    if !h.html_api.media[i].waiting { return }
+    let at = h.html_api.media[i].candidate
+    if at.is_some() && h.doc.at(at).parent == n {
+        while at.is_some() {
+            if at == source { return }
+            at = h.doc.at(at).next
         }
     }
-    h.html_api.media[i].candidates = move candidates
-    if h.tools.browser { media_event(mut h, i, n, "loadstart") }
-    next_media_source(mut h, i)
+    h.html_api.media[i].waiting = false
+    h.html_api.media[i].network = 2
+    media_hold(mut h, i)
+    media_event(mut h, i, n, "")
 }
 
 priv fn source_failed(mut h: Host, i: u32, source: base.NodeId) {
@@ -432,10 +462,15 @@ priv fn source_usable(h: Host, source: base.NodeId) -> bool {
         (!has_html(h.doc, source, "media") || css.media_matches(media_of(h.o, h.view.size), ha(h.doc, source, "media")))
 }
 
-priv fn next_media_source(mut h: Host, i: u32) {
+/// Try `from`, which is the element itself for its `src`, or else the sources from there on.
+priv fn next_media_source(mut h: Host, i: u32, from: base.NodeId) {
     let n = h.html_api.media[i].node
-    while !h.html_api.media[i].candidates.is_empty() {
-        let (source, src) = h.html_api.media[i].candidates.pop() ?? (n, "")
+    let at = from
+    while at.is_some() {
+        let source = at
+        at = if source == n { base.NO_NODE } else { h.doc.at(source).next }
+        if source != n && !h.doc.is_element(source, base.atom.SOURCE) { continue }
+        let src: view str = attr_or_empty(h.doc, source, base.atom.SRC)
         if !src.is_empty() && (source == n || source_usable(h, source)) && h.resolve(src) is .Some(url) {
             h.html_api.media[i].candidate = source
             h.html_api.media[i].url = url.clone()
@@ -450,6 +485,7 @@ priv fn next_media_source(mut h: Host, i: u32) {
         source_failed(mut h, i, source)
     }
     h.html_api.media[i].network = 3
+    h.html_api.media[i].waiting = h.tools.browser && !h.html_api.media[i].failed
     media_release(mut h, i)
 }
 
@@ -459,10 +495,13 @@ priv fn media_fetch(mut h: Host, i: u32) {
     let cors = h.doc.has_attr(n, base.atom.CROSSORIGIN)
     let credentials = lower(attr_or_empty(h.doc, n, base.atom.CROSSORIGIN)) == "use-credentials"
     let generation = h.html_api.media[i].generation
+    h.html_api.media[i].end = std.u64.MAX
+    h.html_api.media[i].total = 0
+    let from = h.html_api.media[i].data.len()
     let id = h.request(net.Request {
         url: h.html_api.media[i].url.clone(), dest: .Media, mode: if cors { .Cors } else { .NoCors }, stream: true,
         fetch_dest: if h.doc.is_element(n, base.atom.AUDIO) { "audio" } else { "" }
-        headers: [net.Header { name: "range", value: "bytes=0-" }]
+        headers: [net.Header { name: "range", value: "bytes=$from-" }]
         credentials: if !cors || credentials { .Include } else { .SameOrigin },
         referrer: h.doc.url.clone()
     }, .Media { ix: i, generation })
@@ -478,27 +517,48 @@ priv fn media_failed(mut h: Host, i: u32, generation: u64) {
     media_stop(mut h, i)
     let source = h.html_api.media[i].candidate
     source_failed(mut h, i, source)
-    next_media_source(mut h, i)
+    next_media_source(mut h, i, if source == h.html_api.media[i].node { base.NO_NODE } else { h.doc.at(source).next })
 }
 
 priv fn media_head(mut h: Host, i: u32, generation: u64, head: net.Head) {
+    if media_stale(h, i, generation) { return }
     let ok = if h.tools.browser { head.status is 200 | 206 } else {
         head.status >= 200 && head.status < 300 && (essence(header(head, "content-type")) is "audio/wav" | "audio/x-wav" | "audio/wave")
     }
+    if !ok { media_failed(mut h, i, generation); return }
+    // The whole file, though only its rest was asked for, serves too.
+    if head.status == 200 { h.html_api.media[i].data = [] }
     // A worker's answer from another origin under CORS keeps `Content-Range` to itself.
     let hidden = head.protocol == "serviceworker" && h.doc.has_attr(h.html_api.media[i].node, base.atom.CROSSORIGIN) && header(head, "content-range").is_empty()
-    if !ok || head.status == 206 && !hidden && net.range_from_start(head.headers).is_none() { media_failed(mut h, i, generation) }
+    if head.status != 206 || hidden { return }
+    let .Some(range) = net.range_at(head.headers, h.html_api.media[i].data.len()) else { media_failed(mut h, i, generation); return }
+    h.html_api.media[i].end = range.0
+    h.html_api.media[i].total = range.1
+}
+
+/// The range ended before what tells about the file did: ask for what comes next, as Chrome does.
+priv fn media_more(mut h: Host, i: u32, generation: u64) {
+    // Not for ever, should the server give a few bytes at a time, or none.
+    if h.html_api.media[i].asks >= 64 { media_failed(mut h, i, generation); return }
+    h.html_api.media[i].asks += 1
+    media_cancel(mut h, i)
+    media_fetch(mut h, i)
 }
 
 /// Part of the file has come. No more than tells what it is gets read or kept.
 priv fn media_data(mut h: Host, i: u32, generation: u64, bytes: [u8], done: bool) {
     if media_stale(h, i, generation) { return }
+    // Chrome takes an answer that holds more than it says for broken.
+    if bytes.len() > h.html_api.media[i].end - h.html_api.media[i].data.len() { media_failed(mut h, i, generation); return }
     h.html_api.media[i].data.push_bytes(bytes)
     let data: view Vec<u8> = h.html_api.media[i].data
-    if data.len() < 12 && !done { return }
+    let spent = done || data.len() == h.html_api.media[i].end
+    if data.len() < 12 && !spent { return }
     let info = pcm_wav_metadata(data[..])
-    let wav = starts(data[..], b"RIFF")
-    if info.is_none() && wav && !done && data.len() < MEDIA_HEADER { return }
+    if info.is_none() && (data.len() < 12 || starts(data[..], b"RIFF") && data.len() < net.MEDIA_HEADER) {
+        if spent && data.len() < h.html_api.media[i].total { media_more(mut h, i, generation); return }
+        if !spent { return }
+    }
     let known = known_media(data[..])
     let empty = data.is_empty()
     let n = h.html_api.media[i].node
@@ -506,7 +566,6 @@ priv fn media_data(mut h: Host, i: u32, generation: u64, bytes: [u8], done: bool
         media_stop(mut h, i)
         h.html_api.media[i].duration = found.duration
         h.html_api.media[i].network = 1
-        h.html_api.media[i].candidates.clear()
         if h.tools.browser { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
         media_event(mut h, i, n, "durationchange")
         media_event(mut h, i, n, "loadedmetadata")

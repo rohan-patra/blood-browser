@@ -83,7 +83,7 @@ test "media events reach a loaded frame that the page isn't in" {
     p.wait(.Function("got === 1"), 2000)?
 }
 
-/// Answer the oldest media request under way; false when there is none.
+/// Answer the oldest media request under way, its head saying `range`; false when there is none.
 priv fn media_serve(mut p: Page, status: u16, range: str, move bytes: Vec<u8>) -> bool {
     let id = std.u64.MAX
     for k in p.host.loads.keys_view() { if k < id && p.host.loads.get_view(k) is .Some(r) && r.what is .Media { .. } { id = k } }
@@ -126,4 +126,58 @@ test "with a profile, media load by themselves, and no more of them than tells w
     assert !media_serve(mut p, 200, "", [])
     p.wait(.Function("L.includes('n:error')"), 1000)?
     assert p.evaluate("L.join() + [a.error, a.networkState, a.readyState, n.error.code]")? == "\"n:error,2,0,4\""
+}
+
+test "a range that ends before the header does is followed by the next, and nothing outside one is used" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("$MEDIA_LOG<audio id=a src=a></audio><audio id=b src=b></audio><audio id=c src=c></audio><script>W(a); W(b)</script>", "https://a.test/")
+    p.wait(.Function("L.includes('b:loadstart')"), 1000)?
+    let wav = wav_header(1, 2, 8000, 32000, 4, 64000)
+    assert media_serve(mut p, 206, "bytes 0-11/64044", wav[..12].to_vec())
+    p.host.io.tap.mode = .Hold
+    assert media_serve(mut p, 206, "bytes 0-11/64044", wav[..44].to_vec())
+    // `*` says that nothing follows, so this one is broken.
+    assert media_serve(mut p, 206, "bytes 0-11/*", wav[..12].to_vec())
+    // `b` said more than its range: an error. `a` asks for what comes next.
+    assert p.host.io.tap.held.len() == 0
+    assert media_serve(mut p, 206, "bytes 12-43/64044", wav[12..44].to_vec())
+    p.wait(.Load, 1000)?
+    assert p.evaluate("[a.duration, a.networkState, b.duration, b.error.code, c.error.code].join()")? == "\"2,1,NaN,4,4\""
+}
+
+test "as in Chrome, a source put into an element whose sources all failed starts it again, but not behind one that was asked for" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("$MEDIA_LOG<audio id=a><source id=s src=x type=audio/nope></audio><audio id=b><source id=t src=y></audio><audio id=c src=z></audio><script>W(a); W(b); W(c); W(s); W(t)</script>", "https://a.test/")
+    p.wait(.Function("L.includes('b:loadstart') && L.includes('s:error')"), 1000)?
+    assert media_serve(mut p, 404, "", [])
+    assert media_serve(mut p, 404, "", [])
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate("L = []; var add = (e, m) => { const s = document.createElement('source'); s.src = 'n'; m ? e.prepend(s) : e.append(s) }; add(b); add(c); void 0")?
+    assert !media_serve(mut p, 200, "", [])
+    let _ = p.evaluate("add(a); void 0")?
+    p.wait(.Function("L.includes('s:error')"), 1000)?
+    assert p.evaluate("L.join() + a.networkState")? == "\"a:loadstart,s:error2\""
+    assert media_serve(mut p, 404, "", [])
+    let _ = p.evaluate("L = []; add(b, true); void 0")?
+    p.wait(.Function("L.includes('b:loadstart')"), 1000)?
+    assert media_serve(mut p, 404, "", [])
+}
+
+test "a document written anew keeps no hold of the old one's media" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("$MEDIA_LOG<audio id=a src=a></audio><script>W(a)</script>", "https://a.test/")
+    p.wait(.Function("L.includes('a:loadstart')"), 1000)?
+    let _ = p.evaluate("var keep = a; L = []; document.open(); onload = () => L.push('LOAD'); keep.src = 'o'; document.write('<audio id=b src=b></audio>'); document.close(); void 0")?
+    let _ = try p.wait(.Function("L.includes('LOAD')"), 100)
+    assert media_serve(mut p, 200, "", wav_header(1, 1, 8000, 16000, 2, 2))
+    let _ = try p.wait(.Function("L.includes('LOAD')"), 100)
+    assert p.evaluate("L.includes('LOAD')")? == "false"
+    assert media_serve(mut p, 200, "", wav_header(1, 1, 8000, 16000, 2, 2))
+    p.wait(.Function("L.includes('LOAD')"), 1000)?
 }

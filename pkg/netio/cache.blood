@@ -106,17 +106,24 @@ priv fn cache_range(raw: str, length:u64) -> Option<(u64,u64)> {
     if a < b { .Some((a,b)) } else { .None }
 }
 
-/// The length of a partial answer that holds a resource from its start, as its headers tell it: `bytes 0-E/T`,
-/// and a `Content-Length`, where there is one, that agrees.
-pub fn range_from_start(headers: Vec<Header>) -> Option<u64> {
+/// As much of a media file as an element reads to learn what it is.
+pub const MEDIA_HEADER: u64 = 262_144
+
+/// Where a partial answer that begins at `from` ends, and how much there is in all, as its headers tell it:
+/// `bytes F-E/T`, and a `Content-Length`, where there is one, that agrees. To Chrome `*` means that there is
+/// nothing more.
+pub fn range_at(headers: Vec<Header>, from: u64) -> Option<(u64,u64)> {
     let raw = header_all(headers,"content-range")
     let slash = raw.find("/") ?? 0
-    if !raw.starts_with("bytes 0-") || slash < 9 { return .None }
-    let last = std.num.parse_u64(raw[8..slash]) ?? std.u64.MAX
-    let total: str = net.own(raw[slash+1..])
-    if last == std.u64.MAX || total != "*" && (std.num.parse_u64(total) ?? 0) <= last { return .None }
-    if has_header(headers,"content-length") && (std.num.parse_u64(header_all(headers,"content-length")) ?? 0) != last + 1 { return .None }
-    .Some(last + 1)
+    let start = "bytes $from-"
+    if !raw.starts_with(start) || slash <= start.len() { return .None }
+    let last = std.num.parse_u64(raw[start.len()..slash]) ?? std.u64.MAX
+    let size: str = net.own(raw[slash+1..])
+    if last < from || last == std.u64.MAX { return .None }
+    let total = if size == "*" { last + 1 } else { std.num.parse_u64(size) ?? 0 }
+    if total <= last { return .None }
+    if has_header(headers,"content-length") && (std.num.parse_u64(header_all(headers,"content-length")) ?? 0) != last - from + 1 { return .None }
+    .Some((last + 1, total))
 }
 
 priv fn matches_vary(meta: Metadata, h: Vec<Header>) -> bool {
@@ -311,15 +318,17 @@ priv fn Io.cache_answer(mut io: Io, j: u32, move k: CacheKeep, write: bool) need
     mut_headers.retain { h => h.name != "age" }
     mut_headers.push(Header { name:"age",value:"$age" })
     let range = header_all(io.jobs[ji].req.headers,"range")
+    // An element reads only the start of a media file, however large the one that is kept.
+    let most = if io.jobs[ji].req.stream && io.jobs[ji].req.dest is .Media { MEDIA_HEADER } else { std.u64.MAX }
     let bytes = if k.meta.status == 200 && cache_range(range,k.bytes.len()) is .Some(pair) {
         mut_headers.retain { h => h.name != "content-length" && h.name != "content-range" }
         mut_headers.push(Header { name:"content-length",value:"${pair.1-pair.0}" })
         mut_headers.push(Header { name:"content-range",value:"bytes ${pair.0}-${pair.1-1}/${k.bytes.len()}" })
         io.emit_head(ji,206,"Partial Content",mut_headers,if protocol == "" { "cache" } else { protocol })
-        k.bytes.slice(pair.0,pair.1)
+        k.bytes.slice(pair.0,std.num.min(pair.1,pair.0.saturating_add(most)))
     } else {
         io.emit_head(ji,k.meta.status,k.meta.reason,mut_headers,if protocol == "" { "cache" } else { protocol })
-        k.bytes.clone()
+        k.bytes.slice(0,std.num.min(k.bytes.len(),most))
     }
     let id = io.jobs[ji].id
     if io.jobs[ji].method == "HEAD" || io.jobs[ji].hollow { io.emit(.Done { id,bytes:[] }) }
@@ -411,7 +420,7 @@ pub fn Io.cache_body(mut io: Io, j: u64, bytes: [u8]) {
 pub fn Io.cache_end(mut io: Io, j: u64) needs { std.sys.Fs } {
     let .Ok(k) = move (try io.jobs[j].keep.pop()) else { return }
     // A part of a media file that isn't what it says is worth nothing.
-    if k.meta.status == 206 && (io.jobs[j].req.passed ?? io.jobs[j].req.dest) is .Media && !(range_from_start(k.meta.headers) is .Some(n) && n == k.bytes.len()) { return }
+    if k.meta.status == 206 && (io.jobs[j].req.passed ?? io.jobs[j].req.dest) is .Media && !(range_at(k.meta.headers,0) is .Some(r) && r.0 == k.bytes.len()) { return }
     io.cache.save(move k, true)
 }
 

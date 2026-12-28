@@ -111,6 +111,24 @@ test "a service worker passes on and keeps what another origin answers without b
     assert p.host.io.tap.held.len() == 1
 }
 
+test "a document written anew stops the service worker's stream for its media" {
+    let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<p>x","https://a.test/p")
+    let _ = p.evaluate("var ready=false, seen=[]; navigator.serviceWorker.onmessage=e=>seen.push(e.data); navigator.serviceWorker.register('/sw.js');navigator.serviceWorker.ready.then(()=>ready=true);void 0")?
+    serve_script(mut p,"""
+        self.onactivate=e=>e.waitUntil(clients.claim());
+        const say=async x=>(await clients.matchAll())[0].postMessage(x);
+        self.onfetch=e=>e.respondWith(new Response(new ReadableStream({pull(){say('read');return new Promise(()=>{})},cancel(){say('cancelled')}})));
+        """)
+    assert worker_wait(mut p,"ready && navigator.serviceWorker.controller")
+    let _ = p.evaluate("new Audio('/a'); void 0")?
+    assert worker_wait(mut p,"seen.includes('read')")
+    let _ = p.evaluate("document.open(); document.close(); void 0")?
+    assert worker_wait(mut p,"seen.includes('cancelled')")
+}
+
 test "service worker responds on a later navigation and survives reinstalling the realm" {
     let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
     defer p.close()
