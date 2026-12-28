@@ -1,0 +1,15 @@
+namespace web
+
+test "a custom element hears of a style write before the script goes on, also of one without effect" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    let _ = p.set_content("<body><script>var L=[];class X extends HTMLElement{static observedAttributes=['style'];attributeChangedCallback(a,b,c){L.push(b+'>'+c)}};customElements.define('x-x',X);const e=document.createElement('x-x');e.style.top='1px';L.push('a');e.style.top='1px';L.push('b');e.style.top='zz';L.push('c');e.style.removeProperty('left');L.push('d');e.style.setProperty('nope','1');L.push('e')</script>", "https://a.test/")
+    assert p.evaluate("L.join()")? == "\"null>top: 1px;,a,top: 1px;>top: 1px;,b,top: 1px;>top: 1px;,c,top: 1px;>top: 1px;,d,e\""
+}
+
+test "an element which writes a changed style back does not go round in circles" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    let _ = p.set_content("<body><script>var n=0;class X extends HTMLElement{static observedAttributes=['style'];attributeChangedCallback(a,b,c){n++;if(b!==c&&n<50)this.style=c}};customElements.define('x-x',X);const e=document.createElement('x-x');e.style.transform='none';e.style.opacity='.3';e.style.opacity=''</script>", "https://a.test/")
+    assert p.evaluate("n+e.getAttribute('style')")? == "\"6transform: none;\""
+}

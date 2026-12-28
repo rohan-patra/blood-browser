@@ -895,7 +895,7 @@ priv fn put_values(mut rt: js.Runtime, this: Handle, name: str, values: [js.Valu
     let all = std.text.join(parts, sep)
     if !css.supports_value(name, all) { fail rt.type_error("Invalid value for '$name'") }
     let s = map_style(rt, this)
-    style_set(mut rt, s.ix, name, all, false)?
+    style_set(mut rt, s.ix, name, all, false, true)?
 }
 pub fn StylePropertyMap_set(mut rt: js.Runtime, this: Handle, property: str, values: Vec<js.Value>) fails { js.Throw } {
     let name = typed_name(mut rt, property)?

@@ -93,6 +93,13 @@ priv fn store(mut rt: js.Runtime, ix: u32) {
         _ => {}
     }
 }
+/// Chrome calls `attributeChangedCallback` for a write which leaves the declarations as they were, too.
+priv fn unchanged(mut rt: js.Runtime, ix: u32) {
+    if !rt.host.dom.custom.active() { return }
+    let .Inline(n) = rt.host.slots.css_style_declaration.at[ix].of else { return }
+    let now: Option<str> = if rt.host.doc.attr(n, base.atom.STYLE) is .Some(t) { .Some(base.own(t)) } else { .None }
+    custom_attr(mut rt, n, base.atom.STYLE, dom.Namespace { ns: .None }, now.clone(), now)
+}
 priv fn writable(mut rt: js.Runtime, ix: u32) fails { js.Throw } {
     if rt.host.slots.css_style_declaration.at[ix].of is .Computed { .. } | .Nothing {
         fail dom_error(mut rt, "NoModificationAllowedError", "These styles are computed, and therefore the property is read-only.")
@@ -111,7 +118,7 @@ pub fn style_get(mut h: Host, ix: u32, p: u16) -> str {
     }
 }
 /// Set a property as `style.name = value` does.
-pub fn style_set(mut rt: js.Runtime, ix: u32, name: str, value: str, important: bool) fails { js.Throw } {
+pub fn style_set(mut rt: js.Runtime, ix: u32, name: str, value: str, important: bool, always: bool = false) fails { js.Throw } {
     writable(mut rt, ix)?
     fresh(mut rt.host, ix)
     let changed = if value.is_empty() {
@@ -119,7 +126,7 @@ pub fn style_set(mut rt: js.Runtime, ix: u32, name: str, value: str, important: 
     } else {
         rt.host.slots.css_style_declaration.at[ix].decls.set(name, value, important)
     }
-    if changed { store(mut rt, ix) }
+    if changed || always { store(mut rt, ix) } else { unchanged(mut rt, ix) }
 }
 
 pub fn CSSStyleDeclaration_css_text(mut rt: js.Runtime, this: Handle) -> str {
@@ -229,6 +236,7 @@ pub fn CSSStyleDeclaration_remove_property(mut rt: js.Runtime, this: Handle, pro
     else if paged_name(rt, this.ix, property) is .Some(name) { descriptor_set(mut rt, this.ix, name, "")? }
     fresh(mut rt.host, this.ix)
     if rt.host.slots.css_style_declaration.at[this.ix].decls.remove(property) { store(mut rt, this.ix) }
+    else if css.prop_find(property) != 0 || property.starts_with("--") { unchanged(mut rt, this.ix) }
     old
 }
 pub fn CSSStyleDeclaration_parent_rule(mut rt: js.Runtime, this: Handle) -> Handle {
@@ -326,6 +334,10 @@ pub fn style_exotic(mut rt: js.Runtime, op: u32, ix: u32, key: js.Key, v: js.Val
     }
     if rt.desc.is_accessor() { rt.ret = js.FALSE; return true }
     let text = if v == js.NULL { "" } else { rt.to_text(v)? }
+    writable(mut rt, ix)?
+    // Custom elements hear of it before the script goes on, as from other setters.
+    let ce = web.bind.ce_enter(mut rt)
+    defer { web.bind.ce_leave(mut rt, ce) }
     style_set(mut rt, ix, css.PROP_NAMES[p], text, false)?
     rt.ret = js.TRUE
     true
