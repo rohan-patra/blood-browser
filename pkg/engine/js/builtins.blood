@@ -177,6 +177,11 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     }
 }
 
+priv fn known_text(mut rt: Runtime, text: str) -> Value {
+    let k = rt.key(text)
+    rt.key_value(k)
+}
+
 priv fn object_string(mut rt: Runtime, this: Value) -> Value fails { Throw } {
     if this.is_null() { return rt.str("[object Null]") }
     if this.is_undefined() { return rt.str("[object Undefined]") }
@@ -184,7 +189,7 @@ priv fn object_string(mut rt: Runtime, this: Value) -> Value fails { Throw } {
     let array = rt.is_array(o)?
     let tag = rt.get(o, js.sym.AT_TO_STRING_TAG)?
     if tag.is_string() {
-        let start = rt.str("[object ")
+        let start = known_text(mut rt, "[object ")
         let left = rt.concat(start, tag)?
         return rt.concat(left, rt.str_unit(93))?
     }
@@ -198,7 +203,8 @@ priv fn object_string(mut rt: Runtime, this: Value) -> Value fails { Throw } {
         CLASS_ERROR => "Error"
         _ => "Object"
     } }
-    rt.str("[object $name]")
+    // One text for each answer: some scripts ask millions of times and keep what they get.
+    known_text(mut rt, "[object $name]")
 }
 
 priv fn object_list(mut rt: Runtime, o: Value, id: u32) -> Value fails { Throw } {
