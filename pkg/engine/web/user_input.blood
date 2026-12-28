@@ -516,14 +516,12 @@ pub fn Page.take_navigation(mut p: Page, doc: u32) -> Option<net.Request> {
         let form = std.mem.take(mut p.host.html_api.navigation)
         if form is .Some(r) { return .Some(r.clone()) }
     }
-    let back = p.host.at
-    p.host.enter(doc)
-    let ix = p.host.view.scripts.realm
-    let from = p.host.doc.url.clone()
-    p.host.enter(back)
+    let here = doc == p.host.at
+    let ix = if here { p.host.view.scripts.realm } else { p.host.parked[doc].view.scripts.realm }
     if ix == NO_SLOT || ix >= p.runtimes.len_linear() { return .None }
     let nav = std.mem.replace(mut p.runtimes[ix].host.events.navigation, .None)
     let .Some(pair) = nav else { return .None }
+    let from = if here { p.host.doc.url.clone() } else { p.host.parked[doc].doc.url.clone() }
     let req = net.Request { url: pair.0.clone(), dest: .Document, mode: .Navigate, stream: true, referrer: from }
     if pair.1 is .Some(post) {
         req.method = "POST"

@@ -288,11 +288,9 @@ pub fn Page.close_heap(mut p: Page, h: Heap) {
 
 /// Where a script asked the document `doc` to go, and forget it. A `<meta>` refresh waits its time.
 pub fn Page.take_refresh(mut p: Page, doc: u32) -> Option<(f64, str)> {
-    let back = p.host.at
-    p.host.enter(doc)
-    let r = std.mem.replace(mut p.host.view.refresh, Option<(f64, str)>.None)
-    p.host.enter(back)
-    r
+    // Asked of every frame after every step: entering each one was a twentieth of a busy page's time.
+    if doc == p.host.at { return std.mem.take(mut p.host.view.refresh) }
+    std.mem.take(mut p.host.parked[doc].view.refresh)
 }
 
 /// Whether the page around frame document `doc` last sent it somewhere: the request then names that page.
