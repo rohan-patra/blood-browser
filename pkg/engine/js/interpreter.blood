@@ -256,6 +256,11 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
         match result {
             .Ok(v) => { return v }
             .Err(e) => {
+                if rt.raising || rt.raised != e.v {
+                    rt.raising = false
+                    rt.raised = e.v
+                    rt.raised_in = rt.funcs[rt.frames[rt.frames.len() - 1].func].unit
+                }
                 if rt.terminated || rt.handlers.len() <= handler { fail e }
                 let last = rt.handlers.len() - 1
                 let h = rt.handlers[last]
@@ -910,6 +915,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let v = rt.stack[dst]
                 // An error knows from its stack where it's from.
                 if rt.class_of(v) != CLASS_ERROR { let at = rt.caller_location(); rt.thrown = v; rt.thrown_at = move at }
+                rt.raising = true
                 fail Throw { v: rt.stack[dst] }
             }
             TRY | FINALLY => {

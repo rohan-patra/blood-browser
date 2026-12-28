@@ -19,6 +19,8 @@ pub struct SheetNode {
     pub base_url: str = ""
     /// Of a constructed sheet, whose text and flat form have no slot to live in.
     pub made: bool = false
+    /// Its rules are hidden from scripts, though it has no slot any more to tell why.
+    pub hidden: bool = false
     pub flat: Option<css.Sheet> = .None
     pub replacing: bool = false
     pub obj: Handle = NO_HANDLE
@@ -251,7 +253,8 @@ priv fn forget_slots(mut h: Host) {
     for i in 0..h.view.sheets.len().to_u32() {
         let key = (h.at, i)
         let .Some(id) = h.cssom.by_slot.lookup(key) else { continue }
-        read_rules(mut h, id)
+        h.cssom.sheets[id].hidden = !readable(h, i)
+        if !h.cssom.sheets[id].hidden { read_rules(mut h, id) }
         h.cssom.sheets[id].slot = NO_SLOT
         h.cssom.sheets[id].stale = false
         let _ = h.cssom.by_slot.remove(key)
@@ -390,16 +393,19 @@ pub fn CSSStyleSheet_owner_rule(mut rt: js.Runtime, this: Handle) -> Handle {
 /// The rules of a sheet from another origin stay hidden unless it was loaded with CORS.
 priv fn may_read(mut rt: js.Runtime, id: u32) fails { js.Throw } {
     let s = rt.host.cssom.sheets[id].slot
-    if s == NO_SLOT || rt.host.view.sheets[s].url.is_empty() { return }
-    if (try std.url.parse(rt.host.view.sheets[s].url)) is .Ok(u) {
+    if if s == NO_SLOT { rt.host.cssom.sheets[id].hidden } else { !readable(rt.host, s) } { fail unreadable(mut rt) }
+}
+priv fn readable(h: Host, slot: u32) -> bool {
+    let s: view SheetSlot = h.view.sheets[slot]
+    if s.url.is_empty() { return true }
+    if s.opaque { return false }
+    if (try std.url.parse(s.url)) is .Ok(u) {
         // Every file is an origin of its own.
-        if u.scheme == "file" { fail unreadable(mut rt) }
+        if u.scheme == "file" { return false }
         // The document's origin, not its address: a frame without one has its maker's.
-        if u.scheme == "data" || u.scheme == "blob" || fetch_origin(u.text) == frame_origin(rt.host, rt.host.at) { return }
+        if u.scheme == "data" || u.scheme == "blob" || fetch_origin(u.text) == frame_origin(h, h.at) { return true }
     }
-    let key = rt.host.doc.atoms.intern("crossorigin")
-    if rt.host.doc.has_attr(rt.host.view.sheets[s].owner, key) && !(rt.host.view.sheets[s].state is .Failed) { return }
-    fail unreadable(mut rt)
+    h.doc.has_attr(s.owner, base.atom.CROSSORIGIN) && !(s.state is .Failed)
 }
 priv fn unreadable(mut rt: js.Runtime) -> js.Throw { dom_error(mut rt, "SecurityError", "Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules") }
 pub fn CSSStyleSheet_css_rules(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw } {

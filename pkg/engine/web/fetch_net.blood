@@ -231,7 +231,10 @@ priv fn fetch_head(mut rt: js.Runtime, h: Handle, head: net.Head) {
     r.headers = wrap_headers(mut rt,fields)
     let res = add_response(mut rt,move r)
     let v = wrap_response(mut rt,res)
-    if behind { v = opaque_response(mut rt,v) }
+    if behind {
+        rt.host.slots.response.at[res.ix].pad = size_pad(rt.host,head.url)
+        v = opaque_response(mut rt,v)
+    }
     let p = rt.host.slots.request.at[h.ix].promise
     rt.resolve(p,v)
 }

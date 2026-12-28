@@ -775,6 +775,7 @@ priv fn mark_roots(mut rt: Runtime) {
     for i in 0..rt.frames.len() { rt.mark(rt.frames[i].new_target) }
     rt.mark(rt.ret)
     rt.mark(rt.exc)
+    rt.mark(rt.raised)
     rt.mark(rt.new_target)
     // Shapes in inline caches and in the table of root shapes stay: caches are not told of deaths.
     for i in 1..rt.shapes.len() { mark_shape(mut rt, i.to_u32()) }

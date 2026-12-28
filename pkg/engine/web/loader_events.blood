@@ -244,6 +244,7 @@ priv fn sheet_and_twins(h: Host, ix: u32) -> Vec<u32> {
 
 priv fn sheet_came(mut h: Host, ix: u32, head: Option<net.Head>, kind: str, status: u16, bytes: [u8]) {
     let e = essence(kind)
+    h.view.sheets[ix].opaque = head is .Some(hd) && hd.opaque
     let strict = head is .Some(hd) && (lower(header(hd, "x-content-type-options")) == "nosniff" || opaque_text(hd, e, bytes))
     let kept = h.view.sheets[ix].depth > 0 || as_promised(mut h, h.view.sheets[ix].owner, head, bytes)
     let good = kept && status < 400 && (e == "text/css" || (!strict && (e.is_empty() || !e.contains("/") || h.doc.quirks is .Yes)))

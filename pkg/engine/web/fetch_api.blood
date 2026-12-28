@@ -51,6 +51,10 @@ pub struct Response {
     pub body: js.Value = js.NULL
     /// The answer behind an opaque one, as a `Response` that scripts never get: a service worker passes it on.
     pub inner: js.Value = js.UNDEFINED
+    /// An opaque one was stored or passed on. It says so with or without a body, which scripts may not know.
+    pub spent: bool = false
+    /// Of the one behind: added to its size in the cache's count for the limit, which would tell it otherwise.
+    pub pad: u64 = 0
 }
 pub fn Response.trace(r: Response, mut m: Trace) { m.value(r.headers); m.value(r.body); m.value(r.inner) }
 
@@ -251,7 +255,7 @@ pub fn Response_status_text(rt: js.Runtime, this: Handle) -> str { rt.host.slots
 pub fn Response_headers(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.response.at[this.ix].headers }
 pub fn Response_clone(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw } {
     let r = rt.host.slots.response.at[this.ix].clone()
-    if body_unusable(rt,r.body) { fail rt.type_error("Body already used") }
+    if r.spent || body_unusable(rt,r.body) { fail rt.type_error("Body already used") }
     if r.body.is_object() {
         let h = value_handle(rt,r.body)
         let pair = stream_fork(mut rt,h,true,true)?
