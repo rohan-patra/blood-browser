@@ -41,6 +41,8 @@ pub struct ShotOptions {
 /// Refreshes followed by `goto`: a `<meta http-equiv=refresh>` with no more than this many seconds.
 const REFRESH_SECONDS: f64 = 1.0
 const MAX_REFRESHES: u32 = 10
+/// Tasks that took this long let the replies which came meanwhile go first.
+const TURN_NS: u64 = 4_000_000
 const IDLE_NS: u64 = 500_000_000
 /// No bitmap bigger than this many pixels: 1 GiB of RGBA.
 const MAX_SHOT_PIXELS: f64 = 268_435_456.0
@@ -115,12 +117,13 @@ priv fn pump_one(mut p: Page, until: u64) -> bool {
     // A synchronous font or resource lookup may leave a whole stack of
     // completed requests queued. Don't postpone every DOM-ready callback
     // until after window load. Only take tasks that were already due, never
-    // the ones they schedule themselves. Then give the queued I/O a turn.
+    // the ones they schedule themselves. Then give the queued I/O a turn,
+    // soon: each request takes several, and timers may always be due.
     if p.host.view.scripts.dom_ready && p.host.view.phase is .Interactive && !p.host.backlog.is_empty() &&
         (p.host.o.replay_io || !p.host.scheduler.network_burst) {
         let at = now()
         for _ in 0..64 {
-            if now() >= until || next_task(mut p,at) != 0 { break }
+            if now() >= until || now() - at >= TURN_NS || next_task(mut p,at) != 0 { break }
             if pending_navigation(mut p) || p.host.unsettled { return true }
         }
     }
@@ -144,7 +147,7 @@ priv fn pump_one(mut p: Page, until: u64) -> bool {
             // A slow frame can rearm itself already overdue. Give replies
             // that arrived during it a bounded turn before the next frame,
             // otherwise each header, chunk and completion costs a full draw.
-            if !p.host.tools.on && now() - started >= FRAME_NS {
+            if now() - started >= TURN_NS {
                 collect_ready(mut p.host)
                 p.host.scheduler.network_burst = !p.host.backlog.is_empty()
             } else if move p.host.io.next(0) is .Some(ev) { p.host.backlog.push(move ev) }
