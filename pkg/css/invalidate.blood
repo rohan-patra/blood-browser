@@ -214,8 +214,8 @@ priv fn placed(s:Selector, mut above:Vec<(u32,bool)>) -> u8 {
     }
     out
 }
-priv fn note_reads(mut reads:Map<u32,Subjects>, mut places:Subjects, mut place_reads:Map<u32,Subjects>, mut place_under:Map<u32,Subjects>, mut by_list:bool, s:Selector, scopes:Vec<Scope>) {
-    if scopes.is_empty() && s.parts.len() == 1 && s.parts[0].tests.is_empty() { return }
+priv fn note_reads(mut reads:Map<u32,Subjects>, mut places:Subjects, mut place_reads:Map<u32,Subjects>, mut place_under:Map<u32,Subjects>, mut by_list:bool, s:Selector, scopes:Vec<Scope>)-> bool {
+    if scopes.is_empty() && s.parts.len() == 1 && s.parts[0].tests.is_empty() { return false }
     let subjects = subjects_of(s)
     let names:Vec<(u32,u8)> = []
     other_names(mut names,s,true,BESIDE)
@@ -236,6 +236,7 @@ priv fn note_reads(mut reads:Map<u32,Subjects>, mut places:Subjects, mut place_r
         by_list = true
     }
     for item in names { read_more(mut reads,item.0,subjects,item.1) }
+    place != 0 || s.parts.any({ p => p.comb is '+' | '~' })
 }
 priv fn read_more(mut reads:Map<u32,Subjects>, name:u32, subjects:[u32], place:u8) {
     let i = reads.ensure_default(name)
@@ -764,6 +765,19 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
         if own.is_some() && unseen(d,styled,added,own) { continue }
         // All that a list of children says is the same for the next child that comes or goes there.
         let kids = match changes[i] { .Children { target,.. } => target, .Text { target,.. } => d.at(target).parent, _ => base.NO_NODE }
+        let slotting = match changes[i] {
+            .Children { target,added,removed,.. } => {
+                // Another slot takes other children of the host.
+                let host = d.at(d.root_of(target)).host
+                let slots = host.is_some() && (d.is_element(target,base.atom.SLOT) || added.any({ x => holds_slot(d,x) }) || removed.any({ x => holds_slot(d,x) }))
+                if slots { plan.deep.insert(host.ix) }
+                slots || d.at(target).shadow.is_some()
+            }
+            .Attr { target,name,.. } => name == base.atom.SLOT || name == base.atom.NAME && d.is_element(target,base.atom.SLOT)
+            _ => false
+        }
+        // What has the focus can be inside of others then, however far up.
+        if slotting && !d.focused.is_empty() { plan.all = true; plan.everywhere = true }
         if kids.is_some() && (told.contains(kids.ix) || changes[i] is .Text { .. } && worded.contains(kids.ix)) {
             plan.why |= if changes[i] is .Text { .. } { 4 } else { 8 }
             if changes[i] is .Children { added,.. } { for x in added { plan.deep.insert(x.ix); if e.explaining && d.at(x).first.is_some() { plan.why |= W_ADDED } } }
@@ -798,17 +812,12 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
                 names.insert(hash_lower(STATE))
             }
             .Text { target,.. } => { here = d.at(target).parent; structural = true }
-            .Children { target,added,removed,.. } => {
+            .Children { target,added,.. } => {
                 here = target
                 structural = true
                 // Slots: who is in which is no business of selectors.
                 if d.at(target).shadow.is_some() { plan.deep.insert(target.ix); plan.why |= W_HOST }
-                if d.at(d.root_of(target)).host.is_some() {
-                    plan.why |= W_HOST
-                    // Another slot takes other children of the host. Else only this list is another one.
-                    let slots = d.is_element(target,base.atom.SLOT) || added.any({ x => holds_slot(d,x) }) || removed.any({ x => holds_slot(d,x) })
-                    plan.deep.insert(if slots { d.at(d.root_of(target)).host.ix } else { target.ix })
-                }
+                if d.at(d.root_of(target)).host.is_some() { plan.deep.insert(target.ix); plan.why |= W_HOST }
                 for x in added { plan.deep.insert(x.ix); if e.explaining && d.at(x).first.is_some() { plan.why |= W_ADDED } }
             }
         }
@@ -821,6 +830,7 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
         }
         if structural {
             // Another list of children.
+            if e.slots_placed && host.is_some() { plan.deep.insert(host.ix) }
             plan.forced.insert(here.ix)
             for name in e.places.names { plan.only.insert(name) }
             let up = if e.escapes.child_state { d.at(here).parent } else { here }

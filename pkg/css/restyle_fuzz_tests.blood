@@ -70,7 +70,7 @@ priv fn rand_sheet(mut r: Dice, shadow: bool) -> str {
     for _k in 0..4 + r.roll(8) {
         let sel = rand_selector(mut r, 0)
         if shadow && r.roll(3) == 0 {
-            sel = r.pick([":host(.a)", ":host", ":host(.b) i", ":host-context(.d) b", "::slotted(.a)", "::slotted(i)", "slot:has-slotted", ".a::slotted(*)", ":host(:focus-within) i", ":host(:has(.b)) i"])
+            sel = r.pick([":host(.a)", ":host", ":host(.b) i", ":host-context(.d) b", "::slotted(.a)", "::slotted(i)", "slot:has-slotted", ".a::slotted(*)", "slot:first-child::slotted(*)", "i + slot::slotted(*)", ":empty ~ slot::slotted(i)", ".a slot::slotted(*)", "x-y:last-child::part(z)", "b ~ i::part(z)", ":host(:focus-within) i", ":host(:has(.b)) i"])
         }
         if r.roll(6) == 0 { sel.push(r.pick(["::before", "::after", "::part(z)"])) }
         let block = rand_block(mut r)

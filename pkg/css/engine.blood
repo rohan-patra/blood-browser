@@ -67,6 +67,8 @@ pub struct Engine {
     priv places:Subjects = Subjects {}
     /// Some look at the places in their own list.
     priv by_list:bool = false
+    /// A `::slotted` or `::part` rule asks for the place of the slot or host.
+    priv slots_placed:bool = false
     /// Somebody will ask for `explain`.
     pub explaining:bool = false
     priv last_why:u32 = 0
@@ -334,6 +336,7 @@ priv fn reindex(mut e: Engine) {
     e.reads.clear()
     e.places = Subjects {}
     e.by_list = false
+    e.slots_placed = false
     e.place_reads.clear()
     e.place_under.clear()
     e.asks_containers = false
@@ -423,7 +426,7 @@ priv fn reindex(mut e: Engine) {
             for k in 0..rule.selectors.items.len() {
                 let sel = rule.selectors.items[k]
                 reach_of(mut e,sel)
-                note_reads(mut e.reads,mut e.places,mut e.place_reads,mut e.place_under,mut e.by_list,sel,rule.scopes)
+                let by_place = note_reads(mut e.reads,mut e.places,mut e.place_reads,mut e.place_under,mut e.by_list,sel,rule.scopes)
                 let c = sel.parts[sel.parts.len() - 1]
                 if !(sel.pseudo is .None) { e.pseudo_rules.insert(sel.pseudo) }
                 let key = RuleKey { origin, block_id, sheet:i.to_u32(), rule:j.to_u32(), sel:k.to_u32(), layer_id,
@@ -448,6 +451,7 @@ priv fn reindex(mut e: Engine) {
                     direct:!conditional && bucket_match(sel,c), bloom:required(sel,false), subject:subject_mask(c) }
                 if crosses(c, kw.SLOTTED) || crosses(c, kw.PART) {
                     r.projected = true
+                    if by_place { e.slots_placed = true }
                     r.bloom = Needs {}; r.subject = 0
                     index_other(mut idx,r)
                 } else if c.id != "" { index_named(mut idx.ids,if e.quirks { to_lower(c.id) } else { c.id.clone() }, r) }

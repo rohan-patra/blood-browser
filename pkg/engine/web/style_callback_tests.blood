@@ -7,6 +7,13 @@ test "a custom element hears of a style write before the script goes on, also of
     assert p.evaluate("L.join()")? == "\"null>top: 1px;,a,top: 1px;>top: 1px;,b,top: 1px;>top: 1px;,c,top: 1px;>top: 1px;,d,e\""
 }
 
+test "a style write succeeds whatever the callback of the element does" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    let _ = p.set_content("<body><script>const l=document.querySelectorAll('body');class X extends HTMLElement{static observedAttributes=['style']};X.prototype.attributeChangedCallback=function(){delete l[0]};customElements.define('x-x',X);const e=document.createElement('x-x');var ok=Reflect.set(e.style,'top','1px')</script>", "https://a.test/")
+    assert p.evaluate("ok+e.style.top")? == "\"true1px\""
+}
+
 test "an element which writes a changed style back does not go round in circles" {
     let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
     defer p.close()

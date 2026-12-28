@@ -68,6 +68,8 @@ priv struct Work {
     /// The tree that `has` is about, or none to keep nothing. It holds while the document stands still.
     tree:base.NodeId = base.NO_NODE
     has:Map<u64,Answers> = Map.new()
+    /// What has the focus and everything around it, once `:focus-within` asked.
+    around_focus:Vec<base.NodeId> = []
 }
 /// Where one argument of `:has()` is true. Made when looking below every asker has cost as much as
 /// looking through the tree once.
@@ -196,7 +198,7 @@ priv fn test_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId,
         kw.ACTIVE => el.flags & dom.F_ACTIVE != 0
         kw.FOCUS => el.flags & dom.F_FOCUS != 0
         kw.FOCUS_VISIBLE => el.flags & (dom.F_FOCUS | dom.F_NO_RING) == dom.F_FOCUS
-        kw.FOCUS_WITHIN => has_focus(d,n)
+        kw.FOCUS_WITHIN => has_focus(d,n,mut budget)
         kw.REQUIRED | kw.OPTIONAL => input && has(d, n, "required") == (k == kw.REQUIRED)
         kw.ENABLED | kw.DISABLED => control && disabled(d, n) == (k == kw.DISABLED)
         kw.OPEN => has(d, n, "open")

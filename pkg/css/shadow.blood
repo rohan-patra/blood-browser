@@ -179,20 +179,23 @@ priv fn projected(d: dom.Document, n: base.NodeId, tree: base.NodeId, from: Rule
 
 /// Whether what has the focus is `n` or below it in the flat tree: not from a child of a host that no
 /// slot takes, nor from what a slot shows only without such children.
-priv fn has_focus(d:dom.Document, n:base.NodeId) -> bool {
-    for x in d.focused {
-        let at = x
-        while at.is_some() && at != n {
-            let up = d.at(at).parent
-            if up.is_none() { at = up }
-            else if d.at(up).flags & dom.F_SHADOW_ROOT != 0 { at = d.at(up).host }
-            else if d.at(up).shadow.is_some() { at = assigned_slot(d,at) }
-            else if d.is_element(up,base.atom.SLOT) && takes_children(d,up) { at = base.NO_NODE }
-            else { at = up }
+priv fn has_focus(d:dom.Document, n:base.NodeId, mut work:Work) -> bool {
+    if d.focused.is_empty() { return false }
+    if work.around_focus.is_empty() {
+        for x in d.focused {
+            let at = x
+            while at.is_some() {
+                work.around_focus.push(at)
+                let up = d.at(at).parent
+                if up.is_none() { at = up }
+                else if d.at(up).flags & dom.F_SHADOW_ROOT != 0 { at = d.at(up).host }
+                else if d.at(up).shadow.is_some() { at = assigned_slot(d,at) }
+                else if d.is_element(up,base.atom.SLOT) && takes_children(d,up) { at = base.NO_NODE }
+                else { at = up }
+            }
         }
-        if at == n { return true }
     }
-    false
+    work.around_focus.contains(n)
 }
 priv fn takes_children(d:dom.Document, slot:base.NodeId) -> bool {
     let host = d.at(d.root_of(slot)).host

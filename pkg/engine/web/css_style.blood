@@ -336,9 +336,11 @@ pub fn style_exotic(mut rt: js.Runtime, op: u32, ix: u32, key: js.Key, v: js.Val
     let text = if v == js.NULL { "" } else { rt.to_text(v)? }
     writable(mut rt, ix)?
     // Custom elements hear of it before the script goes on, as from other setters.
-    let ce = web.bind.ce_enter(mut rt)
-    defer { web.bind.ce_leave(mut rt, ce) }
-    style_set(mut rt, ix, css.PROP_NAMES[p], text, false)?
+    {
+        let ce = web.bind.ce_enter(mut rt)
+        defer { web.bind.ce_leave(mut rt, ce) }
+        style_set(mut rt, ix, css.PROP_NAMES[p], text, false)?
+    }
     rt.ret = js.TRUE
     true
 }
