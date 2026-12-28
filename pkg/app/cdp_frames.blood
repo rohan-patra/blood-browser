@@ -256,6 +256,13 @@ priv fn frame_for_clients(c: Cdp, frame: u32) -> u32 {
     f
 }
 
+/// The document in the frame element `owner` of document `up`, while that is in the tree.
+priv fn framed_by(h: web.Host, up: u32, owner: base.NodeId) -> u32 {
+    h.peek(up, { d, v => if in_document(d, owner) { v.frames.lookup(owner.ix) ?? web.NO_SLOT } else { web.NO_SLOT } })
+}
+
+priv fn framed(h: web.Host, doc: u32) -> bool { h.peek(doc, { _d, v => v.parent != web.NO_SLOT && !v.retired }) }
+
 /// Compare the frames clients know with the documents the page has.
 priv fn sync_frames(mut c: Cdp, mut p: web.Page) {
     // Gone first. A document stays parked when its frame leaves the tree, so ask the parent.
@@ -266,11 +273,8 @@ priv fn sync_frames(mut c: Cdp, mut p: web.Page) {
         if !gone {
             let up = c.frames[c.frames[i].parent].doc
             let owner = c.frames[i].owner
-            let there = false
-            p.host.enter(up)
-            let child = p.host.view.frames.lookup(owner.ix) ?? web.NO_SLOT
-            there = child < p.host.documents() && in_document(p.host.doc, owner)
-            p.host.enter(p.top)
+            let child = framed_by(p.host, up, owner)
+            let there = child < p.host.documents()
             gone = !there || !c.frames[c.frames[i].parent].live
             if !gone && child != doc {
                 // A src/srcdoc mutation navigates the existing browsing context.
@@ -306,12 +310,12 @@ priv fn sync_frames(mut c: Cdp, mut p: web.Page) {
     }
     for doc in 0..p.host.documents() {
         if c.frames.any({ f => f.live && f.doc == doc }) || p.host.window_of(doc) != c.window { continue }
+        if !framed(p.host, doc) { continue }
         p.host.enter(doc)
         let up = p.host.view.parent
         let owner = p.host.view.owner
         let url = p.host.doc.url.clone()
         let phase = p.host.view.phase
-        if up == web.NO_SLOT || p.host.view.retired { p.host.enter(p.top); continue }
         p.host.enter(up)
         let there = p.host.view.frames.lookup(owner.ix) == .Some(doc) && web.connected(p.host.doc, owner)
         let name = base.own(web.attr_or_empty(p.host.doc, owner, base.atom.NAME))

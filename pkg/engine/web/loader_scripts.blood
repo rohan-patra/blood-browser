@@ -203,6 +203,20 @@ priv fn run_script(mut p: Page, ix: u32) {
     if p.host.view.scripts.opens == opens { load_ended(mut p.host) }
 }
 
+/// Whether `script_tasks` would find nothing to do in document `doc`, as in most frames that have loaded.
+priv fn at_rest(p: Page, doc: u32) -> bool {
+    if !p.host.peek(doc, { _d, v => quiet(v) }) || p.host.html_api.nav_doc == doc || p.host.html_api.decodes.any({ w => w.doc == doc }) { return false }
+    let ix = p.host.peek(doc, { _d, v => v.scripts.realm })
+    ix >= p.runtimes.len_linear().to_u32() || p.runtimes[ix].host.events.navigation.is_none()
+}
+
+priv fn quiet(v: View) -> bool {
+    if v.retired || v.phase is .Failed | .Requested | .Empty { return true }
+    v.phase is .Complete && v.scripts.loaded && v.refresh.is_none() && v.script_urls.is_empty() && v.scripts.due.is_none()
+        && v.scripts.parser_edits.is_empty() && v.scripts.resources.is_empty() && v.scripts.blocking == NO_SLOT
+        && v.scripts.items.all({ s => !s.importing && (s.ran || !(s.order is .Async | .Ordered)) })
+}
+
 /// Parser blockers and deferred scripts wait for styles; async scripts do not.
 priv fn script_tasks(mut p: Page) -> bool {
     if p.host.unsettled { p.host.bound.clear() }
@@ -218,6 +232,7 @@ priv fn script_tasks(mut p: Page) -> bool {
     let stop = p.host.documents().saturating_add(MAX_FRAME_DEPTH)
     while doc < p.host.documents() && doc < stop {
         if p.host.documents() >= p.host.sweep_at { sweep_documents(mut p) }
+        if doc != p.host.at && at_rest(p, doc) { doc += 1; continue }
         p.host.enter(doc)
         doc += 1
         if p.host.view.retired || p.host.view.phase is .Failed | .Requested | .Empty { continue }

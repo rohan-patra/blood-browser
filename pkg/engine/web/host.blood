@@ -551,6 +551,12 @@ pub fn Host.view_at(mut h: Host, ix: u32, f: (mut View) -> ()) {
     if ix == h.at { f(mut h.view) } else { f(mut h.parked[ix].view) }
 }
 
+/// What `f` says of document `ix`, without entering it. Entering copies some 100 kB, too much for a question that is
+/// asked of every frame after every step.
+pub fn Host.peek<T>(h: Host, ix: u32, f: (dom.Document, View) -> T) -> T {
+    if ix == h.at { f(h.doc, h.view) } else { f(h.parked[ix].doc, h.parked[ix].view) }
+}
+
 /// A new empty document, not entered. Its index stays valid as long as the page.
 pub fn Host.add_document(mut h: Host, move view: View) -> u32 {
     // Only frames need a spare slot. Avoid building a second UA cascade
