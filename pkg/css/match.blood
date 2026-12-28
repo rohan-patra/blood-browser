@@ -327,16 +327,22 @@ priv fn share(left: u64) -> u32 {
     std.num.min(EACH.to_u64(), std.num.max(left.saturating_sub(EXTRA), LEAST)).to_u32()
 }
 
-priv fn scoped(d: dom.Document, n: base.NodeId, list: SelectorList, scope: base.NodeId) -> bool {
-    let budget = Work { left:EACH }
-    any_sel(d, n, list, scope, 0, mut budget)
+priv fn scoped(d: dom.Document, n: base.NodeId, list: SelectorList, scope: base.NodeId, mut around_focus: Vec<base.NodeId>) -> bool {
+    let budget = Work { left:EACH, around_focus:std.mem.take(mut around_focus) }
+    let hit = any_sel(d, n, list, scope, 0, mut budget)
+    around_focus = std.mem.take(mut budget.around_focus)
+    hit
 }
-pub fn matches(doc: dom.Document, n: base.NodeId, list: SelectorList) -> bool { scoped(doc, n, list, n) }
+pub fn matches(doc: dom.Document, n: base.NodeId, list: SelectorList) -> bool {
+    let around_focus: Vec<base.NodeId> = []
+    scoped(doc, n, list, n, mut around_focus)
+}
 
 pub fn closest(doc: dom.Document, n: base.NodeId, list: SelectorList) -> base.NodeId {
     let i = n
+    let around_focus: Vec<base.NodeId> = []
     while i.is_some() {
-        if scoped(doc, i, list, n) { return i }
+        if scoped(doc, i, list, n, mut around_focus) { return i }
         i = doc.at(i).parent
     }
     base.NO_NODE

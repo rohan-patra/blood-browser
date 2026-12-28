@@ -237,6 +237,13 @@ priv fn restyle_case(seed: u64) -> str {
                 d.append(root, slot)
                 let text = d.create_text("x")
                 d.append(host, text)
+                if r.roll(2) == 0 {
+                    // One of the tree around, whose children go on into this one.
+                    let on = d.create_element("slot")
+                    d.set_attr(on, base.atom.SLOT, "s")
+                    made.push(on)
+                    d.append(host, on)
+                }
             }
             inner = rand_sheet(mut r, true)
             if slotted { inner.push("slot:has-slotted { ${r.pick(["width:41px", "height:42px", "order:43"])} }\n") }

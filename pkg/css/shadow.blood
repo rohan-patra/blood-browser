@@ -124,7 +124,7 @@ priv fn projected(d: dom.Document, n: base.NodeId, tree: base.NodeId, from: Rule
     for t in sel.parts[ix].tests {
         if t.k == kw.SLOTTED {
             if d.is_element(n,base.atom.SLOT) && d.at(tree).host.is_some() { return false }
-            if from.slot.is_none() || !scoped(d, n, t.sub, n) { return false }
+            if from.slot.is_none() || !scoped(d, n, t.sub, n, mut budget.around_focus) { return false }
             encapsulation = LOCAL_TREE + 1 + from.hops
             subject = from.slot
         }

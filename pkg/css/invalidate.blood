@@ -592,6 +592,16 @@ priv fn auto_from(d:dom.Document, n:base.NodeId) -> base.NodeId {
 
 /// The element of the document's own tree that has `n` inside its shadow trees, or `n`. NO_NODE when
 /// it isn't connected.
+/// Everything in `host`, and in those around it whose children come to it through a slot.
+priv fn deepen(d:dom.Document, mut plan:Plan, host:base.NodeId) {
+    let at = host
+    while at.is_some() {
+        plan.deep.insert(at.ix)
+        let child = d.at(at).first
+        while child.is_some() && !d.is_element(child,base.atom.SLOT) { child = d.at(child).next }
+        at = if child.is_some() { d.at(d.root_of(at)).host } else { child }
+    }
+}
 priv fn holds_slot(d:dom.Document, n:base.NodeId) -> bool {
     let at = n
     while at.is_some() {
@@ -760,6 +770,11 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
     // Lists where children came or went, and those where only text changed: that says less, for slots.
     let told:Set<u32> = Set.new()
     let worded:Set<u32> = Set.new()
+    // What was taken out may have lost its slots since.
+    let lost = false
+    for c in changes {
+        if c is .Children { target,removed,.. } && removed.any({ x => holds_slot(d,x) }) && !d.is_connected(target) { lost = true }
+    }
     for i in 0..changes.len() {
         let own = match changes[i] { .Attr { target,.. } => target, .State { target,.. } => target, _ => base.NO_NODE }
         if own.is_some() && unseen(d,styled,added,own) { continue }
@@ -769,8 +784,8 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
             .Children { target,added,removed,.. } => {
                 // Another slot takes other children of the host.
                 let host = d.at(d.root_of(target)).host
-                let slots = host.is_some() && (d.is_element(target,base.atom.SLOT) || added.any({ x => holds_slot(d,x) }) || removed.any({ x => holds_slot(d,x) }))
-                if slots { plan.deep.insert(host.ix) }
+                let slots = host.is_some() && (d.is_element(target,base.atom.SLOT) || added.any({ x => holds_slot(d,x) }) || removed.any({ x => holds_slot(d,x) }) || lost && !removed.is_empty())
+                if slots { deepen(d,mut plan,host) }
                 slots || d.at(target).shadow.is_some()
             }
             .Attr { target,name,.. } => name == base.atom.SLOT || name == base.atom.NAME && d.is_element(target,base.atom.SLOT)
@@ -826,11 +841,11 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
         let vague = if !deep && here.is_some() && (!w.vague_down.is_empty() || !w.vague_side.is_empty()) { if host.is_some() { host } else { vague_from(e,d,here,structural,w) } } else { base.NO_NODE }
         if vague.is_some() {
             plan.why |= W_UNNAMED
-            if vague == d.root { deep = true } else { plan.deep.insert(vague.ix) }
+            if vague == d.root { deep = true } else if vague == host { deepen(d,mut plan,host) } else { plan.deep.insert(vague.ix) }
         }
         if structural {
             // Another list of children.
-            if e.slots_placed && host.is_some() { plan.deep.insert(host.ix) }
+            if e.slots_placed { deepen(d,mut plan,host) }
             plan.forced.insert(here.ix)
             for name in e.places.names { plan.only.insert(name) }
             let up = if e.escapes.child_state { d.at(here).parent } else { here }
@@ -881,7 +896,7 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
             if s.beside {
                 plan.why |= W_BESIDE
                 let up = d.at(here).parent
-                if host.is_some() { plan.deep.insert(host.ix) } else if up.is_none() || up == d.root { deep = true } else { plan.deep.insert(up.ix) }
+                if host.is_some() { deepen(d,mut plan,host) } else if up.is_none() || up == d.root { deep = true } else { plan.deep.insert(up.ix) }
             }
         }
         if !(d.at(n).kind is .Element) {
