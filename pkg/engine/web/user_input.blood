@@ -333,6 +333,13 @@ pub fn user_down(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
             let i = field_ix(mut rt.host, n)
             let at = field_place(mut rt, n, p.at)
             rt.host.events.input.press = .Some((Bound { node: n, at: rt.host.html_api.data[i].start }, Bound { node: n, at: rt.host.html_api.data[i].end }))
+        } else if preserve_selection {
+            rt.host.events.input.styles.clear()
+            let h = selected(rt)
+            if h.is_some() {
+                let range = range_at(rt, h)
+                rt.host.events.input.press = .Some((range.start, range.end))
+            } else { rt.host.events.input.press = .None }
         } else { press_select(mut rt, n, p) }
     }
     if p.button == 2 { let _ = mouse_notify(mut rt, n, "contextmenu", 0, base.NO_NODE) }
@@ -509,6 +516,39 @@ pub fn user_key_up(mut rt: js.Runtime, k: Key) {
 }
 
 /// Text that no key makes, as an input method or a paste would put it in.
+/// Whether a control has its value picked, not typed: a date, a time, a slider or a color.
+pub fn user_picks(d: dom.Document, n: base.NodeId) -> bool {
+    if html_tag(d, n) != "input" { return false }
+    let t = input_type(d, n)
+    temporal(t) || t is "range" | "color"
+}
+
+/// Whether an input can hold `value` as it's given, and not something else or nothing in its place.
+pub fn user_takes(d: dom.Document, n: base.NodeId, value: str) -> bool {
+    if html_tag(d, n) != "input" { return true }
+    let t = input_type(d, n)
+    if t == "color" {
+        let color = cv_color(value) ?? return false
+        return color.a == 255 || has_html(d, n, "alpha")
+    }
+    if t == "range" { return input_num(value).is_finite() && input_num(range_value(d, n, value)) == input_num(value) }
+    !(temporal(t) || t == "number") || value == "" || input_parse(t, value).is_finite()
+}
+
+/// Pick a value `user_takes` allows. A picker tells `input` and `change` at once.
+pub fn user_pick(mut rt: js.Runtime, n: base.NodeId, value: str) -> bool {
+    user_focus(mut rt, n)
+    // A focus listener may have taken the control away or made another of it.
+    if !connected(rt.host.doc, n) || !user_picks(rt.host.doc, n) { return false }
+    if control_disabled(rt.host.doc, n) || has_html(rt.host.doc, n, "readonly") { return false }
+    if !user_takes(rt.host.doc, n, value) { return false }
+    HTMLInputElement_set_value(mut rt, n, value) catch { js.Throw { .. } => return false }
+    let target = node_target(rt.host.doc, n)
+    let _ = fire_event(mut rt, target, "input", true, false, true)
+    let _ = fire_event(mut rt, target, "change", true, false, false)
+    true
+}
+
 pub fn user_text(mut rt: js.Runtime, text: str) {
     if text.is_empty() { return }
     let n = edit_place(rt)

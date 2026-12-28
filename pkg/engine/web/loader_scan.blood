@@ -49,6 +49,9 @@ pub fn Host.inserted(mut h: Host, top: base.NodeId) {
                 if !h.view.csp.is_empty() && h.doc.has_attr(at, base.atom.STYLE) { csp_style_attribute(mut h, at) }
                 image_connected(mut h, at, top)
             } else { discover(mut h, at) }
+            if h.doc.is_element(at, base.atom.DETAILS) && h.view.scripts.template_details.remove(at.ix) {
+                note_unfolded(mut h, at)
+            }
             queue_autofocus(mut h, at)
             if is_script(h.doc, at) { queue_script(mut h, at, false) }
         }

@@ -114,6 +114,28 @@ test "HTML: form named controls, external owner, radio lists and labels" {
     check_html(mut rt, "group.value='b'; group[1].checked && !group[0].checked && f.g.value==='b'")?
 }
 
+test "HTML: live labels follow id winners, type, wrapping and tree order" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<label id=a for=x>A</label><label id=b>B<input id=x><input id=y></label><label id=c for=x>C</label>")
+    check_html(mut rt, "var xs=x.labels, ys=y.labels; xs.length===3 && xs[0]===a && xs.item(1)===b && xs[2]===c && ys.length===0")?
+    check_html(mut rt, "a.htmlFor='y'; ys[0]===a && ys.length===1 && xs.length===2 && xs[0]===b")?
+    check_html(mut rt, "x.type='hidden'; x.labels===null && ys.length===2 && ys[1]===b && xs.length===0")?
+    check_html(mut rt, "x.type='text'; var dup=document.createElement('span'); dup.id='x'; document.body.prepend(dup); xs.length===1 && xs[0]===b && c.control===null")?
+    check_html(mut rt, "dup.remove(); b.before(c); xs[0]===c && xs[1]===b && ys.length===1")?
+    check_html(mut rt, "x.id='other'; xs.length===1 && xs[0]===b && c.control===null")?
+    check_html(mut rt, "b.prepend(y); xs.length===0 && ys.length===2 && ys[1]===b")?
+}
+
+test "HTML: labels stay in the control's tree across shadow and detached roots" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<div id=box></div><label id=l for=x>Outside</label><input id=x>")
+    check_html(mut rt, "var outer=x.labels, shadow=box.attachShadow({mode:'open'}); shadow.innerHTML='<label for=x>Inside</label><input id=x>'; var inner=shadow.lastChild.labels; inner[0]===shadow.firstChild && outer.item(0)===l && inner.length===1 && outer.length===1")?
+    check_html(mut rt, "var wrap=document.createElement('label'); wrap.append(x); outer[0]===wrap && outer.length===1 && inner[0]===shadow.firstChild")?
+    check_html(mut rt, "document.body.append(wrap); outer.length===2 && outer[0]===l && outer[1]===wrap && inner.length===1")?
+}
+
 test "HTML: live validity, pattern, required and disabled fieldsets" {
     let rt = js.Runtime.new()?
     defer rt.close()

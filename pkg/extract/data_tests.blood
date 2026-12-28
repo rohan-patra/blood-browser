@@ -12,6 +12,22 @@ test "selector fields are scoped to each match, with captures and replacements" 
     assert select(d, spec) == "{\"rows\":[{\"id\":1,\"label\":\"Buy\",\"url\":\"https://example.org/b\",\"price\":23},{\"id\":2,\"label\":null,\"url\":null,\"price\":40}],\"prices\":[\"23\",\"40\"],\"missing\":null}"
 }
 
+test "text fields keep their own visibility and styles across nested rows" {
+    let d = page(r#"<article><b class=up>one</b><i>2</i></article>
+        <article class=sr-only><b>skip</b><i>3</i></article>
+        <article><b>four<span hidden>skip</span></b><i class=gone>5</i></article>"#)
+    let spec = r#"{"rows":{"selector":"article","all":true,"fields":{"name":"b","amount":{"selector":"i","type":"number"}}}}"#
+    let st = styled(mut d, ".up{text-transform:uppercase}.gone{display:none}")
+    assert select_styled(d, .Some(st), spec) == r#"{"rows":[{"name":"ONE","amount":2},{"name":"","amount":null},{"name":"four","amount":null}]}"#
+    assert select(d, spec) == r#"{"rows":[{"name":"one","amount":2},{"name":"","amount":null},{"name":"four","amount":5}]}"#
+}
+
+test "repeated field patterns keep captures and replacements local to each value" {
+    let d = page("<p>abc 12</p><p>missing</p><p>xyz 34</p>")
+    let spec = r#"{"n":{"selector":"p","all":true,"regex":"([a-z]+) ([0-9]+)","group":2,"type":"number"},"flip":{"selector":"p","all":true,"regex":"([a-z]+) ([0-9]+)","replace":"$2 $1"},"bad":{"selector":"p","all":true,"regex":"["},"last":{"selector":"p","regex":"[a-z]+"}}"#
+    assert select(d, spec) == r#"{"n":[12,null,34],"flip":["12 abc","missing","34 xyz"],"bad":[null,null,null],"last":"abc"}"#
+}
+
 test "HTML, markdown, missing attributes and invalid specs" {
     let d = page("<p><em>X</em></p>")
     assert select(d, "{\"inner\":{\"selector\":\"p\",\"type\":\"html\"},\"md\":{\"selector\":\"p\",\"type\":\"markdown\"},\"missing\":{\"selector\":\"p\",\"attr\":\"title\"},\"bad\":\"[\"}") == "{\"inner\":\"<em>X</em>\",\"md\":\"*X*\\n\",\"missing\":null,\"bad\":null}"

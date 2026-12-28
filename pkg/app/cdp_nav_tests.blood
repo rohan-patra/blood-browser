@@ -173,6 +173,28 @@ test "same-document fragment navigation does not consume a form POST" {
     c.form = .Some(net.Request { url: "http://127.0.0.1:8080/p#result", method: "POST", body: std.bytes.of_str("a=1") })
     let blocked = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#result", "", 0, 0)?
     assert blocked == .Some("{\"frameId\":\"target\",\"errorText\":\"net::ERR_ABORTED\"}") && c.nav.is_none()
+
+    // An attached CDP page session dismisses beforeunload during a tool goto.
+    c.form = .None
+    tool_enter(mut c, mut p, std.json.Value.parse("{\"seq\":1,\"name\":\"goto\",\"url\":\"http://127.0.0.1:8080/next\"}")?)
+    p.host.tools.sessions.push(web.ToolSession { window: c.window, ix: 1, sid: "page", page: true })
+    let reply = std.bytes.Bytes.new()
+    reply.push_byte(1)
+    reply.push_u32_le(1)
+    reply.push_str("{\"method\":\"Page.handleJavaScriptDialog\",\"params\":{\"accept\":false}}")
+    let tx = p.host.io.rx.sink()
+    let _ = tx.send(.WsMessage { id: net.WIRE, text: false, bytes: reply.into_vec() })
+    tx.release()
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(result) = tool_step(mut c, mut p)? else { assert false }
+        assert result.failed && result.text.contains("net::ERR_ABORTED")
+        assert !c.tools.acted && c.nav.is_none()
+    }
+
+    // MCP/agent/run tools have no dialog prompt tool, so goto leaves a page with beforeunload.
+    p.host.tools.sessions.clear()
+    let allowed = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/next", "", 0, 0)?
+    assert allowed.is_none() && c.nav.is_some()
 }
 
 

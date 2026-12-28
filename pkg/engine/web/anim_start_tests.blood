@@ -105,6 +105,31 @@ test "a zero-duration CSS animation finishes before its CSS events" {
     run_frame(mut rt, due, 200.0)
     run_frame(mut rt, [], 300.0)
     assert run(mut rt, "log.join()") == "promise,finish,start,end"
+    // Also when a script starts it between two frames.
+    let _ = run(mut rt, """
+        log=[]; a.style.animation='none'; a.getAnimations(); a.style.animation='k 0s both';
+        m=a.getAnimations()[0]; m.onfinish=()=>log.push('finish'); m.finished.then(()=>log.push('promise')); 1
+        """)
+    run_frame(mut rt, [], 400.0)
+    run_frame(mut rt, [], 500.0)
+    assert run(mut rt, "log.join()") == "promise,finish,start,end"
+}
+
+test "a zero-duration animation keeps a second finish after a ready callback cancels it" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><style>@keyframes k { from { opacity:0 } }</style><div id=a></div>")
+    run_frame(mut rt, [], 100.0)
+    let _ = run(mut rt, """
+        var log=[];
+        a.style.animation='k 0s both';
+        var m=a.getAnimations()[0];
+        m.onfinish=m.oncancel=e=>log.push(e.type);
+        m.ready.then(()=>{ m.cancel(); m.finish() }); 1
+        """)
+    run_frame(mut rt, [], 200.0)
+    run_frame(mut rt, [], 300.0)
+    assert run(mut rt, "log.join()") == "finish,cancel,finish"
 }
 
 test "an animation that is replaced says so before the one in its place starts" {

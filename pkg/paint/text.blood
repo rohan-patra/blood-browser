@@ -518,7 +518,8 @@ priv fn paint_words(mut p:Painter,mut db:fonts.FontDb,v:View,f:u32,l:u32,block:u
                         }
                         text.push("…")
                     } else { text = std.text.from_utf8_lossy(bytes) }
-                    p.c.ops.push(.Label(move label,move text,x,y,color))
+                    let owner = if !p.in_foreign && box.pseudo is .None { box.node } else { base.NO_NODE }
+                    p.c.ops.push(.Label(move label,move text,x,y,color,owner))
                 }
             } else { p.c.ops.push(.Text(f, x, y, color)) }
             // A colour strike is not part of a monochrome outline subset.
@@ -895,6 +896,6 @@ priv fn elide(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32, line: layou
 priv fn draw_label(mut p: Painter, mut db: fonts.FontDb, run: fonts.Run, text: str, x: f32, y: f32, color: base.Color) {
     if !p.c.record { draw_run(mut p,mut db,run,x,y,color); return }
     if sees(p,rect(x,y-run.size*0.35,run.width,0.001)) {
-        p.c.ops.push(.Label(run.clone(),base.own(text),x,y,color))
+        p.c.ops.push(.Label(run.clone(),base.own(text),x,y,color,base.NO_NODE))
     }
 }

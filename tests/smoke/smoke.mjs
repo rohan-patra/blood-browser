@@ -126,6 +126,8 @@ if (process.argv.includes('--js')) {
   check('js: timer before networkidle', (await run('markdown', `${base}/js`, '--wait-until', 'networkidle')).out.toString().includes('from a timer'));
   const v = await run('eval', `${base}/js`, '--script', 'document.title + document.querySelectorAll("li").length');
   check('js: eval', v.out.toString().trim() === '"After3"', v.out + v.err);
+  const leaf = await run('eval', `${base}/js`, '--script', `let add=(a,b)=>a+b, sub=(a,b)=>a-b; [add(2,3),sub(2,3),add(2147483647,1),sub(-2147483648,1),add(1.5,2),add('x',2),[1,2147483647,1.5,'x'].map(x=>x+1).join(','),[-2147483648,1].map(x=>x-1).join(',')].join('|')`);
+  check('js: numeric leaf add/sub, overflow, doubles and fallback', leaf.out.toString().trim() === '"5|-1|2147483648|-2147483649|3.5|x2|2,2147483648,2.5,x1|-2147483649,0"', leaf.out + leaf.err);
   const h = (await run('text', `${base}/hung`, '--timeout-ms', '1500')).out.toString();
 check('js: a text page wraps its lines whatever policy came with it', (await run('eval', `${base}/text`, '--script', 'getComputedStyle(document.querySelector("pre")).whiteSpace+(document.documentElement.scrollWidth<=innerWidth)')).out.toString().trim() === '"pre-wraptrue"');
   check('js: the character set of a script, and one that an observer switches off', (await run('eval', `${base}/kinds`, '--script', 'r.join()')).out.toString().trim() === '"1,2,2,end"');

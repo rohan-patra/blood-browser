@@ -159,5 +159,8 @@ priv fn control_leave(c: Cdp, mut p: web.Page, root: u32) -> bool {
     if !p.host.o.scripts || p.host.tools.scripts_off { return true }
     // It asks the frames inside too.
     if root >= c.frames.len() || p.may_leave(c.frames[root].doc) || !c.touched { return true }
+    // MCP, agent and saved scripts have no dialog tool; accept beforeunload
+    // when no CDP page session is attached to answer JavaScript dialogs.
+    if c.tools.seq != 0 && !p.host.tools.sessions.any({ s => s.page && s.window == c.window }) { return true }
     web.ask_dialog(mut p.host,"beforeunload","","").accepted
 }

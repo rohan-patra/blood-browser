@@ -275,3 +275,16 @@ test "a long task of a page that a client drives ends alone, and the page's time
     while now() < stop && p.evaluate("done && n > 3")? != "true" { let _ = p.pump(now() + 20_000_000) }
     assert !p.host.unsettled && now() < stop
 }
+
+test "settle: a page that stopped its own load is done, not started anew" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    p.host.o.settle_ms = 5000
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<!doctype html><p id=a>0</p><img src=/held.png><script>setTimeout(() => { stop(); setTimeout(() => a.textContent = 1, 20) }, 20)</script>", "https://example.test/")
+    let t = now()
+    p.wait(.Settled, 20000)?
+    assert p.host.view.phase is .Failed
+    assert !p.host.unsettled && now() - t < 3_000_000_000
+    assert p.evaluate("a.textContent")? == "\"1\""
+}

@@ -49,4 +49,19 @@ blood-browser eval --script 'document.querySelectorAll("li").length' \
 The result is the JSON number `2`. See [commands](/docs/commands) and
 [flags](/docs/flags) for other outputs.
 
+## Keep scripts and JSON in files
+
+`--script`, `--spec` and `--actions` read a file if the value starts with
+`@`. So do the script or specification you give `eval` or `extract` as the
+last argument.
+
+```sh
+printf '%s\n' '{"drinks":{"selector":"li","all":true}}' > menu.json
+blood-browser extract --spec @menu.json --html '<ul><li>Tea<li>Coffee</ul>'
+```
+
+The result is `{"drinks":["Tea","Coffee"]}`. Use `@-` for standard input, in
+one option only. Files must be UTF-8, at most 1 MiB and not empty. To pass a
+script that itself starts with `@`, put a space before it.
+
 Next, [scrape a local shop](/docs/guides/shop) with a real HTTP origin.

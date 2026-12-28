@@ -1,4 +1,5 @@
 // Both generations of the official TypeScript SDK. No AI or browser login.
+import {decode} from '../lab/png.mjs';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {Client as Legacy} from '@modelcontextprotocol/sdk/client/index.js';
@@ -33,6 +34,19 @@ for (const modern of [false,true]) {
     const browser=modern&&endpoint?result.content[0].text.match(/browser=([A-F0-9]+)/)[1]:undefined;
     const r=await client.callTool({name:'evaluate',arguments:{browser,expression:'answer'}});
     assert.match(r.content[0].text,/41/);
+    const shot=tools.find(t=>t.name==='screenshot');
+    assert.equal(shot.inputSchema.properties.transparent.type,'boolean');
+    // Keep an opaque patch next to the unpainted background.
+    await client.callTool({name:'evaluate',arguments:{browser,
+      expression:`document.body.innerHTML='<div style="position:fixed;left:0;top:0;width:8px;height:8px;background:red"></div>'`}});
+    for(const [options,alpha] of [[{transparent:true},0],[{},255],[{transparent:false},255]]) {
+      const png=await client.callTool({name:'screenshot',arguments:{browser,...options}});
+      assert.equal(png.isError,false);
+      const image=png.content.find(c=>c.type==='image');
+      const {data}=decode(Buffer.from(image.data,'base64'));
+      assert.deepEqual([...data.subarray(0,4)],[255,0,0,255]);
+      assert.equal(data.at(-1),alpha);
+    }
     const bad=await client.callTool({name:'click',arguments:{selector:'#missing'}});
     assert.equal(bad.isError,true);
     if(modern) assert.equal(client.getNegotiatedProtocolVersion(),'2026-07-28');

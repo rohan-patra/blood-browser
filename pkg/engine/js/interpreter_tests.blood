@@ -38,6 +38,49 @@ test "errors unwind across calls" {
     verify_script("try {throw 42} catch(x){x+1} finally {7}", "43")?
 }
 
+test "object patterns collect excluded keys only for rest" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    assert rt.eval_script("""
+        function plain({a,b}) { return a+b }
+        function rest({a,b,...r}) { return a+b+r.c }
+        let source={a:5,b:7,c:18};
+        plain(source)+rest(source)
+        """, "patterns")? == Value.int(42)
+    for i in 1u32..3 {
+        let f = rt.funcs[i]
+        let pc = f.start
+        let arrays: u32 = 0
+        let appends: u32 = 0
+        while pc < f.end {
+            let ins = rt.code[pc]
+            if ins & 127 == ARRAY { arrays += 1 }
+            if ins & 127 == APPEND { appends += 1 }
+            pc += if ins & 128 == 0 { 1 } else { 4 }
+        }
+        assert arrays == i - 1
+        assert appends == 2 * (i - 1)
+    }
+}
+
+test "object patterns preserve key conversion, defaults, holes and nested rest" {
+    verify_script("""
+        let log='', key={toString(){log+='k'; return 'a'}};
+        let obj=new Proxy(Object.create({b:7}), {
+            get(t,k){log+=k;return t[k]},
+            ownKeys(){throw 1}
+        });
+        let {[key]:x=(log+='d',2),b}=obj;
+        let y;
+        ({[key]:y=3}=obj);
+        try { let {}=null } catch(e) { if(e instanceof TypeError) log+='n' }
+        try { let [{[key]:z}]=[,] } catch(e) { if(e instanceof TypeError) log+='h' }
+        let s=Symbol(), {inner:{[s]:v,...r},p}={inner:{[s]:4,q:6},p:8};
+        let {inner:{u},...tail}={inner:{u:5},w:9};
+        [log,x,b,y,v,r.q,s in r,p,u,Object.keys(tail),tail.w].join('|')
+        """, "kadbkanh|2|7|3|4|6|false|8|5|w|9")?
+}
+
 test "loops, spread, destructuring and templates" {
     verify_script("let sum=0; for(let i=0;i<10;i++){ if(i===2) continue; sum+=i } sum", "43")?
     verify_script("let xs=[1,2,3]; let s=0; for(const x of xs){s+=x} s", "6")?
@@ -286,7 +329,8 @@ test "resource failures unwind all frames; only running out of stack can be caug
     assert rt.eval_script("2+2", "fresh")? == Value.int(4)
     rt.collect()
     rt.set_heap_limit(rt.live_bytes + 100000)
-    assert (try rt.eval_script("try {while(true)eval('1')}catch(e){42}", "heap")).is_err()
+    // Retain results explicitly. A primitive eval need not allocate a script.
+    assert (try rt.eval_script("let live=[];try {while(true)live.push(eval('1'))}catch(e){42}", "heap")).is_err()
     assert rt.terminated
 }
 
@@ -372,4 +416,63 @@ test "an object keyed by powers of two keeps no list up to the largest" {
     // Keys without large gaps still share one, in whatever steps they come.
     let near = rt.eval_script("var N = {}; for (let i = 0; i < 5000; i++) N[i * 3] = i; N", "test.js")?
     assert rt.list_cap(rt.elems(near.ix())) >= 14998
+}
+
+test "direct eval of immediate primitives does not retain code" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let units = rt.units.len()
+    let funcs = rt.funcs.len()
+    let v = rt.eval_script("let sum=0;for(let i=0;i<128;i++)sum+=eval('1');sum", "direct")?
+    assert v == Value.int(128)
+    assert rt.units.len() == units + 1
+    assert rt.funcs.len() == funcs + 1
+    let mixed = rt.eval_script("[eval('\"hi\"'),eval('true'),eval('false'),eval('null')===null].join()", "mixed")?
+    assert rt.to_utf8(mixed) == "hi,true,false,true"
+    assert rt.units.len() == units + 2
+}
+
+test "direct eval of immediate primitives keeps observable scripts" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let units = rt.units.len()
+    rt.host.view.debug_evals = true
+    assert rt.eval_script("eval('1')", "debug")? == Value.int(1)
+    rt.host.view.debug_evals = false
+    rt.host.tools.recording_coverage = true
+    assert rt.eval_script("eval('2')", "coverage")? == Value.int(2)
+    rt.host.tools.recording_coverage = false
+    assert rt.eval_script("eval('3//# sourceURL=visible.js')", "source")? == Value.int(3)
+    assert rt.eval_script("(0,eval)('4')", "indirect")? == Value.int(4)
+    assert rt.units.len() == units + 8
+    assert (try rt.eval_script("eval('let =')", "syntax")).is_err()
+    assert rt.eval_script("function local(x){'use strict';return eval('()=>x')}local(7)()", "capture")? == Value.int(7)
+    assert rt.eval_script("1/eval('-0')===-Infinity", "negative-zero")? == TRUE
+}
+
+test "direct eval counts the parsed source even for a small primitive result" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let env = rt.realms[rt.realm].lexical
+    let receiver = rt.global()
+    let padding = std.text.repeat(" ", 262144)
+    let source = "1$padding"
+    assert source.len() == 262145
+    // Supply the bytes to the direct eval parser, not to an enclosing script
+    // whose own compilation could exhaust the budget before reaching eval.
+    rt.set_heap_limit(rt.live_bytes + rt.debt + 65536)
+    assert evaluate_string(mut rt, "1", env, receiver, js.parse.Options { direct:true })? == Value.int(1)
+    let result = try evaluate_string(mut rt, source, env, receiver, js.parse.Options { direct:true })
+    assert result.is_err() && rt.terminated
+}
+
+test "a small unnamed primitive keeps its separate source and result budgets" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let padding = std.text.repeat("x", 8192)
+    let source = "1/*$padding*/"
+    rt.set_heap_limit(rt.live_bytes + rt.debt + 1024)
+    assert source.len() > 8192 && source.len() < rt.heap_limit
+    assert rt.eval_script(source, "")? == Value.int(1)
+    assert !rt.terminated
 }

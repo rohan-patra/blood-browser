@@ -355,6 +355,16 @@ test "events: error previews preserve data messages without invoking getters" {
     ""","true")?
 }
 
+test "events: an uncaught DOMException has its name and message in the event" {
+    verify_events("""
+    let log=[];
+    onerror=msg=>{log.push(msg);return true};
+    reportError(new DOMException('q','AbortError'));
+    reportError(new DOMException('','NotFoundError'));
+    log.join('|')==='Uncaught AbortError: q|Uncaught NotFoundError'
+    ""","true")?
+}
+
 test "events: what is around the target hears one whose related target is there too" {
     let p = input_page("<div id=g tabindex=0><div id=s tabindex=0><input id=h></div></div>")?
     defer p.close()

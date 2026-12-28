@@ -46,6 +46,50 @@ test "tool windows and grants do not leak the unmasked value" {
     assert tool_admit(mut rate,1_000_000_000)
 }
 
+test "fill sets dates, sliders and colors, and refuses what they can't hold" {
+    // The control, the value given, and what it holds after; "!" when the call is to fail.
+    let cases = [
+        ("type=date", "2027-01-15", "2027-01-15"), ("type=time", "09:30", "09:30"), ("type=datetime-local", "2027-01-15T09:30", "2027-01-15T09:30"),
+        ("type=month", "2027-01", "2027-01"), ("type=week", "2027-W03", "2027-W03"), ("type=date value=2020-02-02", "", ""),
+        ("type=range", "30", "30"), ("type=range min=0 max=1 step=0.1", "0.3", "0.3"), ("type=COLOR", "#C9523B", "#c9523b"),
+        ("type=number value=7", "12.99", "12.99"), ("type=text value=old", "new", "new"),
+        ("type=date value=2020-02-02", "15/01/2027", "!2020-02-02"), ("type=date value=2020-02-02", "2027-02-30", "!2020-02-02"),
+        ("type=time value=08:00", "9.30am", "!08:00"), ("type=range value=20", "200", "!20"), ("type=range value=20", "20.5", "!20"),
+        ("type=color value=#112233", "reddish", "!#112233"), ("type=number value=7", "abc", "!7"),
+        ("type=date value=2020-02-02 readonly", "2027-01-15", "!2020-02-02"), ("type=range value=20 disabled", "30", "!20"),
+        ("type=range value=5 max=100 onfocus='this.max=10'", "30", "!5"),
+        ("type=range value=5 onfocus='this.disabled=true'", "30", "!5"),
+        ("type=date value=2020-02-02 onfocus='this.readOnly=true'", "2027-01-15", "!2020-02-02"),
+        ("type=color value=#112233", "#ff000080", "!#112233"),
+        ("type=color value=#112233", "#ff0000ff", "#ff0000"),
+        ("type=color alpha", "#ff000080", "rgba(255, 0, 0, 0.5)")
+    ]
+    let wrong = ""
+    for t in cases {
+        let c = Cdp {
+            id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+            net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+            trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+        }
+        c.frames.push(FrameRec { doc: 0, id: "target", loader: "first" })
+        let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+        defer p.close()
+        let _ = p.set_content("<!doctype html><input id=x ${t.0}>", "https://fill.test/")
+        let _ = p.evaluate("var told='';for(const k of ['input','change'])x.addEventListener(k,e=>told+=k[0]+x.value+' ')")?
+        let args = std.json.Value.parse("{\"selector\":\"#x\",\"value\":${q(t.1)}}")?
+        let nodes = tool_nodes(c, mut p, args, true)?
+        let failed = (try tool_action(mut c, mut p, "fill", args, nodes[0])).is_err()
+        let mark = if failed { "!" } else { "" }
+        let value = p.evaluate("x.value")?.replace("\"", "")
+        let got = "$mark$value"
+        if got != t.2 { wrong.push("${t.0} given ${t.1}: wanted ${t.2}, got $got; ") }
+        let told = p.evaluate("told")?
+        if t.0 == "type=date" && told != "\"i2027-01-15 c2027-01-15 \"" { wrong.push("events: $told; ") }
+        if failed && told != "\"\"" { wrong.push("${t.0} was refused and still told $told; ") }
+    }
+    assert wrong == ""
+}
+
 test "tab continuations record a read without the previous tab binding" {
     let a = Agent { browser:ToolBrowser { context:"test" } }
     for args in [r#"{"action":"close","tab":"old","offset":20,"limit":10}"#,r#"{"action":"switch","tab":"old","offset":20,"limit":10}"#] {

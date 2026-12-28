@@ -86,7 +86,7 @@ priv fn note_anim(n: AnimNote) -> u32 {
     match n { .Ready(a) => a, .ReadyLost(a) => a, .Finished(a) => a, .FinishedNow(a) => a, .FinishedLost(a) => a, .Reopened(a) => a, .Cancelled(a) => a }
 }
 /// Settle promises and queue events for what happened to animations.
-pub fn flush_notes(mut rt: js.Runtime) {
+pub fn flush_notes(mut rt: js.Runtime, before_frame: bool = false) {
     let doc = rt.host.at
     let list = std.mem.take(mut rt.host.cssom.notes)
     for n in list {
@@ -107,7 +107,11 @@ pub fn flush_notes(mut rt: js.Runtime) {
                 rt.host.slots.animation.at[old.ix].ready = settled_with(mut rt, me)
                 rt.host.slots.animation.at[old.ix].ready_done = true
             }
-            .Finished(_) => finish_later(mut rt, id)
+            .Finished(_) => {
+                // Only this job may precede CSS events. A ready callback can cancel and finish the same animation again.
+                let early = before_frame && play_state(rt.host, id) is .Finished
+                finish_later(mut rt, id, early)
+            }
             .FinishedNow(_) => finish_now(mut rt, id)
             .FinishedLost(_) => {
                 let p = rt.host.slots.animation.at[old.ix].finished
@@ -141,18 +145,20 @@ priv fn lose(mut rt: js.Runtime, p: js.Value) {
     mark_handled(mut rt, p)
 }
 /// After the microtasks before it, if it is still finished then.
-priv fn finish_later(mut rt: js.Runtime, id: u32) {
+priv fn finish_later(mut rt: js.Runtime, id: u32, early: bool) {
     let m = rt.add_mod(js.NativeMod { f: finish_job })
-    let job = rt.new_native_with(m, 1, "", 0, [js.Value.raw(id.to_u64())])
+    let job = rt.new_native_with(m, 1, "", 0, [js.Value.raw(id.to_u64()), js.Value.bool(early)])
     rt.enqueue(job)
 }
 priv fn finish_job(mut rt: js.Runtime, _id: u32, base: u32, argc: u32) -> bool {
-    let id = rt.hidden(rt.callee(js.Args { base, argc }), 2).bits.to_u32()
-    if id < rt.host.cssom.anims.len() && play_state(rt.host, id) is .Finished { finish_now(mut rt, id) }
+    let job = rt.callee(js.Args { base, argc })
+    let id = rt.hidden(job, 2).bits.to_u32()
+    let early = rt.hidden(job, 3) == js.TRUE
+    if id < rt.host.cssom.anims.len() && play_state(rt.host, id) is .Finished { finish_now(mut rt, id, early) }
     rt.ret = js.UNDEFINED
     true
 }
-priv fn finish_now(mut rt: js.Runtime, id: u32) {
+priv fn finish_now(mut rt: js.Runtime, id: u32, early: bool = false) {
     let h = rt.host.cssom.anims[id].obj
     let me = wrap_animation(mut rt, h)
     let p = rt.host.slots.animation.at[h.ix].finished
@@ -163,18 +169,18 @@ priv fn finish_now(mut rt: js.Runtime, id: u32) {
     rt.resolve(p, me)
     rt.host.slots.animation.at[h.ix].finished_done = true
     let t = current_time(rt.host, id)
-    playback_event(mut rt, id, "finish", t)
+    playback_event(mut rt, id, "finish", t, early)
 }
 /// `finish`, `cancel` and `remove` go out with the next frame.
-priv fn playback_event(mut rt: js.Runtime, id: u32, name: str, at: Option<f64>) {
+priv fn playback_event(mut rt: js.Runtime, id: u32, name: str, at: Option<f64>, early: bool = false) {
     let doc = rt.host.at
     let clock = rt.host.cssom.clock
-    rt.host.cssom.playback.push(PlaybackNote { doc, anim: id, name: base.own(name), at, clock })
+    rt.host.cssom.playback.push(PlaybackNote { doc, anim: id, name: base.own(name), at, clock, early })
 }
-pub struct PlaybackNote { pub doc: u32, pub anim: u32, pub name: str, pub at: Option<f64>, pub clock: f64 }
+pub struct PlaybackNote { pub doc: u32, pub anim: u32, pub name: str, pub at: Option<f64>, pub clock: f64, pub early: bool }
 /// Sends what waits; what its listeners cause waits for the next frame. The first `asked` were there before this frame
-/// looked at its animations. What it found comes after the first `css` events of CSS: a short one starts before it
-/// finishes. Those after them came from promises.
+/// looked at its animations, and finishes already pending then go with them. What else it found comes after the
+/// first `css` events of CSS: a short one starts before it finishes. Those after them came from promises.
 priv fn send_events(mut rt: js.Runtime, asked: u64, css: u64) {
     let doc = rt.host.at
     let motion: Vec<MotionEvent> = []
@@ -190,7 +196,7 @@ priv fn send_events(mut rt: js.Runtime, asked: u64, css: u64) {
     let i: u64 = 0
     let notes = std.mem.take(mut rt.host.cssom.playback)
     for n in move notes {
-        if n.doc != doc { rt.host.cssom.playback.push(move n) } else if i < asked { first.push(move n) } else { last.push(move n) }
+        if n.doc != doc { rt.host.cssom.playback.push(move n) } else if i < asked || n.early { first.push(move n) } else { last.push(move n) }
         i += 1
     }
     send_playback_events(mut rt, move first)
@@ -228,7 +234,7 @@ pub fn AnimationPlaybackEvent_timeline_time(mut rt: js.Runtime, this: Handle) ->
 pub fn motion_step(mut rt: js.Runtime, stamp: f64) {
     if stamp > rt.host.cssom.clock { rt.host.cssom.clock = stamp }
     if rt.host.cssom.anims.is_empty() && rt.host.cssom.playback.is_empty() { return }
-    flush_notes(mut rt)
+    flush_notes(mut rt, true)
     let asked = rt.host.cssom.playback.len()
     // A script may await ready before reading any geometry. Discover the
     // scroll range on this frame, then let an inactive timeline sleep.

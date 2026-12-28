@@ -61,7 +61,7 @@ priv fn field_schema(name: str) -> str {
         "spec" => "{}"
         "profile" => r#"{"type":"string","description":"Chrome release the page is loaded as: chrome or a name from /v1/profiles. none is our own identity. Without it, what the server was started with."}"#
         "outputs" => r#"{"type":"array","minItems":1,"maxItems":5,"uniqueItems":true,"items":{"enum":["screenshot","markdown","html","text","data"]},"description":"For render only. Include script for data."}"#
-        "actions" => r#"{"type":"array","items":{"type":"object"}}"#
+        "actions" => r#"{"type":"array","items":{"type":"object"},"description":"Steps done in order after the initial wait. Each object is one of click, type (with text), fill (with value), press, select (with value), check (checked false unchecks), hover, scroll, wait_for, wait_function, delay_ms or evaluate."}"#
         "viewport" | "clip" | "headers" => r#"{"type":"object"}"#
         "wait_until" => r#"{"type":"string","default":"settled","enum":["settled","settled-virtual","load","domcontentloaded","networkidle","networkidle0","networkidle2"]}"#
         "animations" => r#"{"type":"string","enum":["run","finish","freeze"]}"#

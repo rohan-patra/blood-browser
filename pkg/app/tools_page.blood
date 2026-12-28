@@ -115,7 +115,11 @@ priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.ta
         let url = j_str(c.tools.message,"url")
         let .Ok(u) = try std.url.parse(url) else { fail invalid_arg("Use an absolute http:// or https:// URL.") }
         if !(u.scheme is "http" | "https") || !u.userinfo.is_empty() { fail invalid_arg("Only HTTP and HTTPS without embedded credentials are allowed.") }
-        let _ = navigate(mut c,mut p,0,url,"",0,0) ?? fail invalid_arg("Navigation failed. Check URL and network policy.")
+        let reply = navigate(mut c,mut p,0,url,"",0,0) catch { _ => fail invalid_arg("Navigation failed. Check URL and network policy.") }
+        if reply is .Some(body) {
+            let err = j_str(std.json.Value.parse(body) ?? .Null,"errorText")
+            if err != "" { return .Some(tool_bad("Navigation failed: $err.")) }
+        }
         c.tools.acted = true
         return .None
     }
@@ -125,7 +129,7 @@ priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.ta
         p.host.enter(p.top)
     }
     if name == "screenshot" {
-        let s = capture(mut c,mut p,.Null) ?? fail invalid_arg("Viewport capture failed. Try a smaller window.")
+        let s = capture_background(mut p,.Null,j_bool(args,"transparent",false)) ?? fail invalid_arg("Viewport capture failed. Try a smaller window.")
         if s.len() > 8388608 { fail invalid_arg("Screenshot exceeds 8 MiB. Reduce --window-size.") }
         let obj = std.json.Value.parse(s) ?? fail invalid_arg("Screenshot encoding failed.")
         return .Some(ToolResult { text:"Current viewport (PNG)",png:j_str(obj,"data") })

@@ -72,7 +72,7 @@ pub fn VTTCue_get_cue_as_html(mut rt: js.Runtime, this: Handle) -> base.NodeId f
     let text = VTTCue_text(rt, this)
     let root = rt.host.doc.root
     let context = body_context(mut rt, root)
-    parse_markup(mut rt, context, text, false)?
+    parse_markup(mut rt, context, text, false, false, true)?
 }
 
 priv fn cue_list(mut rt: js.Runtime, this: Handle) -> js.Value {

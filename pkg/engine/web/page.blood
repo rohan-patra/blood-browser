@@ -381,7 +381,11 @@ priv fn loaded_by(mut p: Page, until: u64) fails { LoadError } { p.wait_load(unt
 
 /// Go where a script or a refresh sends the page, and wait for that to load. True when it did: waiting starts anew.
 priv fn moved_on(mut p: Page, end: u64, limit: u64, sprint: bool) -> bool fails { LoadError } {
-    if !pending_navigation(mut p) && p.host.view.phase is .Complete { return false }
+    if !pending_navigation(mut p) {
+        if p.host.view.phase is .Complete { return false }
+        // `window.stop()` ends a load for good. There is nothing to wait for, and to start anew would never end.
+        if p.host.view.phase is .Failed { p.check()?; return false }
+    }
     p.host.scheduler.sprint = false
     p.wait_load(end)?
     let t = now()

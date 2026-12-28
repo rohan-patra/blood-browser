@@ -309,7 +309,11 @@ priv fn shows(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId
         if a == base.atom.ARIA_HIDDEN && attrs[i].value == "true" { aria = true }
         if a == base.atom.STYLE { sty = .Some(i) }
     }
-    if hidden { return .No }
+    // The UA sheet hides [hidden], but author CSS can override it.
+    if hidden {
+        let .Some(st) = styles else { return .No }
+        if n.ix.to_u64() >= st.of_node.len() || st.of_node[n.ix] == css.NO_STYLE { return .No }
+    }
     if aria && !(tag is .Block | .P | .Table | .Ul | .Ol | .Pre | .Quote | .Heading) {
         if !(tag is .Inline) || !wraps_block(doc,styles,n) {
             if styles.is_none() || decorative(doc, styles, n, known) { return .Mark }

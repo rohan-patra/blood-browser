@@ -52,8 +52,8 @@ priv struct Context {
     names: Map<str, str> = Map.new()
     grants: str = "[]"
     databases: Vec<web.DatabaseImage> = []
-    /// `localStorage`, by origin, as the pages last told it.
-    storage: Map<str, str>
+    /// Authoritative `localStorage` contents by origin, updated by page mutations.
+    storage: Map<str, Map<str,str>>
     /// Asked for with the context: `bloodProfile`. None takes what the server was started with.
     profile: Option<str> = .None
 }
@@ -687,7 +687,7 @@ priv fn page_said(mut f: Front, t: u64, session: u32, body: [u8]) needs { std.sy
 /// Whether a message of a page process is about what its context keeps.
 priv fn keeps_state(body: [u8]) -> bool {
     let v = std.json.decode_value_bytes(body, 32) catch { std.json.Bad { .. } => return false }
-    j_str(v, "op") is "cookies" | "storage" | "database"
+    j_str(v, "op") is "cookies" | "storage_change" | "database"
 }
 
 priv fn page_event(mut f: Front, t: u64, ev: std.sys.PollEvent) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {

@@ -49,8 +49,13 @@ priv fn may_eval(mut rt: Runtime) fails { Throw } {
 
 priv fn evaluate_string(mut rt: Runtime, source: [u8], env: Value, receiver: Value, move options: js.parse.Options, within: Option<js.ast.FuncKind> = .None) -> Value fails { Throw } {
     options.web_compat = rt.host.o.scripts
+    let direct = options.direct
     let tree = js.parse.parse(source, js.ast.Goal.Eval, move options) catch {
         js.ast.SyntaxError { message, .. } => { fail rt.text_error(message) }
+    }
+    if direct {
+        let v = immediate_primitive(mut rt, tree, true)?
+        if !v.is_empty() { return v }
     }
     if within is .Some(kind) {
         tree.in_function = true

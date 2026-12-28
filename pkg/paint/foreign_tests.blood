@@ -35,7 +35,7 @@ test "foreignObject text survives recording independently of outer fragment IDs"
     let label = false
     for op in list {
         assert !(op is .Text(_,_,_,_))
-        if op is .Label(_,s,_,_,_) && s == "Inside" { label = true }
+        if op is .Label(_,s,_,_,_,owner) && s == "Inside" { assert owner.is_none(); label = true }
     }
     assert label
 }
@@ -56,7 +56,8 @@ test "record elided runs with a visible prefix and the ellipsis cluster" {
     let ops = display_list(t,d,st,mut db,Images.new(),rect(0.0,0.0,240.0,120.0))
     let found = false
     for op in ops {
-        if op is .Label(run,label,_,_,_) && label.starts_with("vis") {
+        if op is .Label(run,label,_,_,_,owner) && label.starts_with("vis") {
+            assert owner == text
             assert label.ends_with("…") && !label.contains("hidden")
             assert run.glyphs[run.glyphs.len()-1].cluster == label.len()-3
             found = true

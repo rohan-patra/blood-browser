@@ -49,3 +49,25 @@ test "conic and variable alpha gradients use the sampled primitive path" {
     assert needs_pixels(gradient)
     assert varying_alpha([raster.Stop { at:0.0,color:base.TRANSPARENT },raster.Stop { at:1.0,color:base.BLACK }])
 }
+
+test "PDF Catalog emits HTML language only when present" {
+    for language in [" en-CA ", "", "   ", "en--US", "en) /Names"] {
+        let d = dom.Document.new()
+        let html = d.create_element("html")
+        if !language.is_empty() { d.set_attr(html,base.atom.LANG,language) }
+        d.append(d.root,html)
+        let paper = Paper {}
+        let size = paper.viewport()
+        let t = layout.Tree {
+            boxes:[layout.LBox { kind:.Viewport,style:0,w:size.w,h:size.h }],lines:[],frags:[],runs:[]
+            text:std.bytes.Bytes.new(),of_node:[layout.NONE,layout.NONE],viewport:size,page:size,version:0
+        }
+        let st = css.Styles { of_node:[layout.NONE,layout.NONE],pool:[],texts:[],pseudos:Map.new(),exprs:[],strings:[],version:0 }
+        let db = fonts.FontDb.new()
+        let bytes = pdf(mut t,d,mut st,mut db,paint.Images.new(),Options { paper,title:"" })?
+        let text = std.text.from_utf8_lossy(bytes)
+        assert text.contains("/Type /Catalog")
+        if language == " en-CA " { assert text.contains("/Lang <FEFF0065006E002D00430041>") }
+        else { assert !text.contains("/Lang") }
+    }
+}

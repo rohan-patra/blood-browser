@@ -99,6 +99,11 @@ pub fn Parser.new(options: Options) -> Parser {
 }
 
 /// The document reached `Options.max_nodes` and holds only the beginning of the input.
+/// Whether `n` has begun and not ended: more children may come.
+pub fn Parser.is_open(p: Parser, n: base.NodeId) -> bool {
+    for e in p.open { if e.node == n { return true } }
+    false
+}
 pub fn Parser.is_cut(p: Parser) -> bool { p.cut }
 
 /// Forget all input, so that the document ends here in the usual way.

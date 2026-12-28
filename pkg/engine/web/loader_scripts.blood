@@ -47,6 +47,14 @@ pub struct Scripts {
     /// child-list observers. Binding handles live in the parked script heap.
     pub watch_parser: bool = false
     pub parser_edits: Vec<dom.Change> = []
+    /// `<details open>` from markup, by node, until their `toggle` has been.
+    pub unfolded: Vec<u32> = []
+    /// Open details in template contents have no task until connected.
+    pub template_details: Set<u32> = Set.new()
+    /// `<svg>` elements inside others that the parser made, until their `load` has been.
+    pub drawings: Vec<base.NodeId> = []
+    /// The parser made some, and their first nodes haven't been told yet.
+    pub slots: bool = false
     /// SVG animations that wait for the document to load.
     pub timed: Vec<base.NodeId> = []
     /// Where those of a loaded document are: svg_events.blood.
@@ -315,6 +323,8 @@ priv fn script_tasks(mut p: Page) -> bool {
             changed = true
         }
         if p.host.view.scripts.opens != opens { continue }
+        if load_inner_drawings(mut p) { changed = true }
+        if p.host.view.scripts.opens != opens { continue }
         if p.host.view.phase is .Interactive && !p.host.view.scripts.dom_ready {
             let root = p.host.doc.root
             if !p.host.view.scripts.interactive {
@@ -330,6 +340,12 @@ priv fn script_tasks(mut p: Page) -> bool {
             }
             if p.host.view.scripts.opens != opens { changed = true; continue }
             if p.host.view.scripts.next == p.host.view.scripts.deferred.len() {
+                toggle_parsed(mut p)
+                if p.host.view.scripts.opens != opens { changed = true; continue }
+                if std.mem.take(mut p.host.view.scripts.slots) && (p.host.view.scripts.realm != NO_SLOT || p.host.doc.atoms.find("onslotchange").is_some()) {
+                    let _ = dispatch(mut p, .Slots)
+                    if p.host.view.scripts.opens != opens { changed = true; continue }
+                }
                 p.host.view.scripts.dom_ready = true
                 p.host.view.ready_at = now()
                 p.host.platform.realm.timing.content_start = milestone(p.host, p.host.platform.realm.timing.content_start)
@@ -355,6 +371,10 @@ priv fn script_tasks(mut p: Page) -> bool {
             reload_scroll(mut p.host)
             let root = p.host.doc.root
             fire(mut p, "readystatechange", root)
+            // A listener opened the document again: the new one loads by itself.
+            if p.host.view.scripts.opens != opens { changed = true; continue }
+            load_drawings(mut p)
+            if p.host.view.scripts.opens != opens { changed = true; continue }
             p.host.platform.realm.timing.load_start = milestone(p.host, p.host.platform.realm.timing.load_start)
             fire(mut p, "load", base.NO_NODE)
             if p.host.view.scripts.opens == opens {

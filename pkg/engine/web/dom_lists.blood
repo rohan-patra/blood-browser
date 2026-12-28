@@ -48,7 +48,7 @@ pub fn static_list(mut rt: js.Runtime, move items: Vec<base.NodeId>) -> Handle {
     add_node_list(mut rt, NodeList { f: Found { items: move items } })
 }
 
-priv fn refind(d: dom.Document, mut f: Found) {
+priv fn refind(d: dom.Document, mut labels: LabelIndex, mut f: Found) {
     if f.kind is .Fixed { return }
     let now = match f.kind {
         .Children => d.shape
@@ -60,7 +60,8 @@ priv fn refind(d: dom.Document, mut f: Found) {
     f.version = now
     f.items.clear()
     if f.kind is .Html {
-        f.items = html_list(d, f.root, f.html, f.text)
+        f.items = if f.html is .Labels { labels_for(d, mut labels, f.root) }
+            else { html_list(d, f.root, f.html, f.text) }
         return
     }
     if f.kind is .Children | .ElementChildren {
@@ -118,28 +119,28 @@ priv fn folded_class(d: dom.Document, e: dom.Node, c: base.Atom) -> bool {
     false
 }
 
-priv fn length_of(d: dom.Document, mut f: Found) -> u32 {
+priv fn length_of(d: dom.Document, mut labels: LabelIndex, mut f: Found) -> u32 {
     if f.kind is .Children { return d.child_count(f.root) }
-    refind(d, mut f)
+    refind(d, mut labels, mut f)
     f.items.len().to_u32()
 }
 
 /// Item `i`. The first and last few cost no walk of all siblings, which loops that take nodes away need.
-priv fn item_of(d: dom.Document, mut f: Found, i: u32) -> base.NodeId {
+priv fn item_of(d: dom.Document, mut labels: LabelIndex, mut f: Found, i: u32) -> base.NodeId {
     if f.kind is .Children && f.version != d.shape && (i < 32 || i.to_u64() + 32 > d.child_count(f.root)) { return d.child_at(f.root, i) }
-    refind(d, mut f)
+    refind(d, mut labels, mut f)
     if i < f.items.len() { f.items[i] } else { base.NO_NODE }
 }
 
-pub fn NodeList_length(mut rt: js.Runtime, this: Handle) -> u32 { length_of(rt.host.doc, mut rt.host.slots.node_list.at[this.ix].f) }
-pub fn NodeList_item(mut rt: js.Runtime, this: Handle, i: u32) -> base.NodeId { item_of(rt.host.doc, mut rt.host.slots.node_list.at[this.ix].f, i) }
+pub fn NodeList_length(mut rt: js.Runtime, this: Handle) -> u32 { length_of(rt.host.doc, mut rt.host.view.labels, mut rt.host.slots.node_list.at[this.ix].f) }
+pub fn NodeList_item(mut rt: js.Runtime, this: Handle, i: u32) -> base.NodeId { item_of(rt.host.doc, mut rt.host.view.labels, mut rt.host.slots.node_list.at[this.ix].f, i) }
 
-pub fn HTMLCollection_length(mut rt: js.Runtime, this: Handle) -> u32 { length_of(rt.host.doc, mut rt.host.slots.html_collection.at[this.ix].f) }
-pub fn HTMLCollection_item(mut rt: js.Runtime, this: Handle, i: u32) -> base.NodeId { item_of(rt.host.doc, mut rt.host.slots.html_collection.at[this.ix].f, i) }
+pub fn HTMLCollection_length(mut rt: js.Runtime, this: Handle) -> u32 { length_of(rt.host.doc, mut rt.host.view.labels, mut rt.host.slots.html_collection.at[this.ix].f) }
+pub fn HTMLCollection_item(mut rt: js.Runtime, this: Handle, i: u32) -> base.NodeId { item_of(rt.host.doc, mut rt.host.view.labels, mut rt.host.slots.html_collection.at[this.ix].f, i) }
 
 pub fn HTMLCollection_named_item(mut rt: js.Runtime, this: Handle, name: str) -> base.NodeId {
     if name.is_empty() { return base.NO_NODE }
-    refind(rt.host.doc, mut rt.host.slots.html_collection.at[this.ix].f)
+    refind(rt.host.doc, mut rt.host.view.labels, mut rt.host.slots.html_collection.at[this.ix].f)
     for n in rt.host.slots.html_collection.at[this.ix].f.items {
         let e: view dom.Node = rt.host.doc.nodes[n.ix]
         if e.id != base.NO_ATOM && rt.host.doc.atoms.text(e.id) == name { return n }
@@ -149,7 +150,7 @@ pub fn HTMLCollection_named_item(mut rt: js.Runtime, this: Handle, name: str) ->
 }
 
 pub fn HTMLCollection_named_keys(mut rt: js.Runtime, this: Handle) -> Vec<str> {
-    refind(rt.host.doc, mut rt.host.slots.html_collection.at[this.ix].f)
+    refind(rt.host.doc, mut rt.host.view.labels, mut rt.host.slots.html_collection.at[this.ix].f)
     let out: Vec<str> = []
     for n in rt.host.slots.html_collection.at[this.ix].f.items {
         let e: view dom.Node = rt.host.doc.nodes[n.ix]

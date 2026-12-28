@@ -46,6 +46,37 @@ pub fn HTMLLabelElement_control(d: dom.Document, this: base.NodeId) -> base.Node
     }
     base.NO_NODE
 }
+
+/// Looking up every control's labels used to walk the same tree once per control.
+/// Keep only the last tree asked about in this view. A shadow root or a detached
+/// subtree is its own search scope, even when it shares ids with the document.
+priv struct LabelIndex {
+    root: base.NodeId = base.NO_NODE
+    version: u64 = 0
+    by_control: Map<u32, Vec<base.NodeId>> = Map.new()
+}
+
+priv fn labels_for(d: dom.Document, mut index: LabelIndex, owner: base.NodeId) -> Vec<base.NodeId> {
+    let root = d.root_of(owner)
+    if index.version != d.version || index.root != root {
+        index = LabelIndex { root, version: d.version }
+        // Include the root: it may itself be a detached, wrapping label.
+        let n = root
+        while n.is_some() {
+            if d.is_element(n, base.atom.LABEL) {
+                let control = HTMLLabelElement_control(d, n)
+                if control.is_some() {
+                    if index.by_control.index_of_opt(control.ix) is .Some(i) {
+                        index.by_control.with_value_mut(i, { mut list => list.push(n) })
+                    } else { index.by_control.insert(control.ix, [n]) }
+                }
+            }
+            n = d.next_in(n, root)
+        }
+    }
+    index.by_control.get_cloned(owner.ix) ?? []
+}
+
 pub fn HTMLLabelElement_form(d: dom.Document, this: base.NodeId) -> base.NodeId {
     let c = HTMLLabelElement_control(d, this)
     if c.is_none() || html_tag(d, c) is "meter" | "progress" { return base.NO_NODE }
@@ -70,7 +101,7 @@ priv fn html_list(d: dom.Document, owner: base.NodeId, kind: HtmlList, name: str
         let .Some(a) = d.atoms.find(name) else { return [] }
         if !d.names.contains(a.ix) { return [] }
     }
-    let top = if kind is .Controls | .Radio | .NamedImages | .Labels { html_tree_root(d, owner) } else { owner }
+    let top = if kind is .Controls | .Radio | .NamedImages { html_tree_root(d, owner) } else { owner }
     let result: Vec<base.NodeId> = []
     let n = top
     // Every property read on a form comes here first (`form.addEventListener`). Comparing the name is
@@ -86,7 +117,6 @@ priv fn html_list(d: dom.Document, owner: base.NodeId, kind: HtmlList, name: str
             .Controls | .Radio => listed(d, n) && !(html_tag(d, n) == "input" && input_type(d, n) == "image") && form_owner(d, n) == owner && (kind != .Radio || ha(d, n, "name") == name || ha(d, n, "id") == name)
             .NamedImages => d.is_element(n, base.atom.IMG) && form_owner(d, n) == owner && (name == "" || ha(d, n, "name") == name || ha(d, n, "id") == name)
             .FieldSet => n != owner && listed(d, n)
-            .Labels => html_tag(d, n) == "label" && HTMLLabelElement_control(d, n) == owner
             .DataList => html_tag(d, n) == "option"
             .Areas => html_tag(d, n) == "area"
             .Bodies => d.at(n).parent == owner && html_tag(d, n) == "tbody"

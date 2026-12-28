@@ -11,7 +11,10 @@ priv struct StorageChange {
 /// with strings; never pass the sender's Storage wrapper or listener IDs.
 priv fn storage_changed(mut h: Host, area: u32, key: Option<str>, old: Option<str>, value: Option<str>) {
     storage_dirty(mut h, area)
-    storage_notice(mut h,area,key,old,value)
+    let noticed = storage_notice(mut h,area,key,old,value)
+    if h.tools.on && !h.platform.areas[area].session {
+        storage_mutation(mut h,area,key,value,noticed)
+    }
     if !h.o.scripts || h.documents() <= 1 { return }
     let sender = h.at
     let url = h.doc.url.clone()

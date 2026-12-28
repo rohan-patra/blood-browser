@@ -1,7 +1,7 @@
 /// `Selection`: one per page, over one live range and a direction.
 namespace web
 
-pub struct SelectionState { range: Handle = NO_HANDLE, root: Option<js.Root> = .None, backwards: bool = false, directed: bool = false, queued: bool = false }
+pub struct SelectionState { range: Handle = NO_HANDLE, root: Option<js.Root> = .None, backwards: bool = false, directed: bool = false, queued: bool = false, moves: u64 = 0 }
 pub struct Selection {}
 
 pub fn Document_get_selection(mut rt: js.Runtime, this: base.NodeId) -> js.Value { if this == dom.PAGE { the_selection(mut rt) } else { js.NULL } }
@@ -37,6 +37,9 @@ priv fn selection_range_changed(mut rt: js.Runtime, h: Handle) { if rt.host.dom.
 
 /// `selectionchange` comes in a task of its own, once for several changes.
 priv fn selection_changed(mut rt: js.Runtime) {
+    // Count Selection and Range API calls even when the event is already
+    // queued. Live ranges following DOM mutations do not pass through here.
+    rt.host.dom.selection.moves += 1
     if rt.host.dom.selection.queued { return }
     rt.host.dom.selection.queued = true
     let m = dom_module(mut rt)

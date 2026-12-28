@@ -254,19 +254,15 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
             share_cookies(mut f, ctx, .Some(t), who)
         }
         "database" => share_database(mut f, ctx, t, v)
-        "storage" => {
-            let origin = j_str(v, "origin")
-            keep_storage(mut f, ctx, j_str(v, "profile"), origin, j_at(v, "items").encode())
-            if ctx == 0 { f.unsaved = true }
-            let msg = std.text.from_utf8_slice(body) ?? return
-            let from = host_of(f, t)
-            for i in 0..f.targets.len() { if i != from && (f.targets[i].fd >= 0 || f.targets[i].waiting) && f.targets[i].ctx == f.contexts[ctx].id { to_page(mut f, i, FRAME_CTL, 0, msg) } }
-        }
         "storage_change" => {
-            let msg = std.text.from_utf8_slice(body) ?? return
+            let origin = j_str(v,"origin")
+            if origin.is_empty() || origin == "null" { return }
+            let old = keep_storage(mut f,ctx,v)
+            if ctx == 0 { f.unsaved = true }
             let from = host_of(f,t)
             for i in 0..f.targets.len() {
-                if i != from && (f.targets[i].fd >= 0 || f.targets[i].waiting) && f.targets[i].ctx == f.contexts[ctx].id {
+                if (f.targets[i].fd >= 0 || f.targets[i].waiting) && f.targets[i].ctx == f.contexts[ctx].id {
+                    let msg = storage_change_frame(origin,storage_change_value(j_at(v,"key")),old.clone(),storage_change_value(j_at(v,"value")),j_str(v,"url"),i != from,j_str(v,"profile"))
                     to_page(mut f,i,FRAME_CTL,0,msg)
                 }
             }

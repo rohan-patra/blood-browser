@@ -75,10 +75,16 @@ priv fn send_keys(mut rt: js.Runtime, text: str) {
 
 priv fn element_center(mut p: web.Page, a: NodeAt) -> base.Point fails { DriverError } {
     let boxes = node_rects(mut p, a)
-    if boxes.is_empty() { fail inactive() }
-    let r = boxes[0].intersect(base.Rect { x: 0.0, y: 0.0, w: p.host.o.width, h: p.host.o.height })
-    if r.is_empty() { fail inactive() }
-    base.Point { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }
+    // An inline split around a block can start with an empty continuation.
+    // Pick the first real fragment before clipping so offscreen targets
+    // still go through scrolling and covered targets through hit testing.
+    for fragment in boxes {
+        if fragment.is_empty() { continue }
+        let r = fragment.intersect(base.Rect { x: 0.0, y: 0.0, w: p.host.o.width, h: p.host.o.height })
+        if r.is_empty() { fail inactive() }
+        return base.Point { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }
+    }
+    fail inactive()
 }
 
 /// A pointer over a shadow descendant can click the host, too.

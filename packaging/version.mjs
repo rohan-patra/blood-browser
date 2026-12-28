@@ -30,14 +30,15 @@ export function stamp(version) {
     ['pkg/app/package.blood', '    version: "'],
     ['pkg/app/mcp.blood', String.raw`priv const MCP_INFO: str = "{\"name\":\"blood-browser\",\"version\":\"`],
   ];
-  for (const [file, prefix] of fields) {
+  const edits = fields.map(([file, prefix]) => {
     const source = readFileSync(file, 'utf8');
     const lines = source.split('\n').filter(line => line.startsWith(prefix));
     if (lines.length !== 1) throw new Error('Missing or ambiguous version in ' + file);
     const old = lines[0].slice(prefix.length).split('"')[0].replace(/\\$/, '');
     check(old);
-    writeFileSync(file, source.replace(prefix + old, prefix + version));
-  }
+    return [file, source.replace(prefix + old, prefix + version)];
+  });
+  for (const [file, source] of edits) writeFileSync(file, source);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

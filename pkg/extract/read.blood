@@ -178,8 +178,21 @@ pub fn text(doc: dom.Document, styles: Option<view css.Styles>, o: Options) -> s
 
 pub fn text_at(d: dom.Document, st: Option<view css.Styles>, o: Options, root: base.NodeId) -> str {
     if root.ix.to_u64() >= d.nodes.len() { return "" }
-    let tags = tag_table(d, st.is_some())
-    let known = class_flags(d)
+    let lookup = TextLookup {}
+    text_with_lookup(d, st, o, root, mut lookup)
+}
+
+// The atom IDs depend on the document, and noscript depends on the style mode.
+// A selector pass can reuse both tables, but not the visibility of a subtree.
+priv struct TextLookup { tags: Vec<Tag> = [], known: Vec<ClassFlag> = [] }
+
+priv fn text_with_lookup(d: dom.Document, st: Option<view css.Styles>, o: Options, root: base.NodeId, mut lookup: TextLookup) -> str {
+    if lookup.tags.is_empty() {
+        lookup.tags = tag_table(d, st.is_some())
+        lookup.known = class_flags(d)
+    }
+    let tags: [Tag] = lookup.tags
+    let known: [ClassFlag] = lookup.known
     if root != d.root && excluded(d, st, root, tags, known) { return "" }
     let top = if o.main_only { main_node(d, st, root, tags, known) } else { root }
     visible_text(d, st, top, tags, known, top != root, false)

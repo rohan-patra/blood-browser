@@ -212,14 +212,17 @@ priv fn work(mut page: web.Page, job: Job, timezone: str) -> Output needs { std.
         match action {
             .Click(selector) => page.click(selector)?
             .Type { selector, text } => page.type_text(selector, text)?
+            .Fill { selector, value } => page.fill(selector, value)?
             .Press(key) => page.press(key)?
             .Select { selector, value } => page.select_value(selector, value)?
+            .Check { selector, checked } => page.set_checked(selector, checked)?
             .Hover(selector) => page.hover(selector)?
             .Scroll { selector, x, y } => {
                 if selector.is_empty() { page.scroll(x.to_f32(), y.to_f32())? }
                 else { page.scroll_on(selector, x.to_f32(), y.to_f32())? }
             }
             .WaitFor(selector) => page.wait(.Selector(selector.clone()), left(until))?
+            .WaitFunction(source) => page.wait(.Function(source.clone()), left(until))?
             .Delay(ms) => page.wait(.Delay(ms), left(until))?
             .Evaluate(source) => page.execute(source)?
         }

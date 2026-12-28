@@ -191,7 +191,7 @@ interface CSSStyleProperties : CSSStyleDeclaration {
   [CEReactions] attribute [LegacyNullToEmptyString] CSSOMString cssFloat;
   // Every property under its script name and its CSS name, as Chrome has them: own properties of the object.
   getter CSSOMString (CSSOMString name);
-  setter undefined (CSSOMString name, [LegacyNullToEmptyString] CSSOMString value);
+  [CEReactions] setter undefined (CSSOMString name, [LegacyNullToEmptyString] CSSOMString value);
 };
 
 interface mixin ElementCSSInlineStyle {

@@ -5,6 +5,8 @@ namespace extract
 priv fn code_text(mut out: std.bytes.Bytes, doc: dom.Document, tags: [Tag], top: base.NodeId, styles: Option<view css.Styles>, known: [ClassFlag]) {
     let start = out.len()
     let stack: Vec<Kids> = []
+    // The last byte is a line feed for the end of a line that only styles make. One in the source right after it is the same.
+    let made = false
     let k = kids(doc, top, styles.is_some())
     let at = k.first
     let slot = k.slot
@@ -14,8 +16,13 @@ priv fn code_text(mut out: std.bytes.Bytes, doc: dom.Document, tags: [Tag], top:
             let f = stack[stack.len() - 1]
             stack.truncate(stack.len() - 1)
             let t = tag_of(tags, doc.nodes[f.first.ix])
-            if breaks_line(t) { end_line(mut out, start) }
-            if t is .Cell { out.push_byte(' ') }
+            let up = if stack.len() == 0 { top } else { stack[stack.len() - 1].first }
+            if own_line(styles, f.first, up, t) {
+                let had = out.len()
+                end_line(mut out, start)
+                if breaks_line(t) { made = false } else if out.len() > had { made = true }
+            }
+            if t is .Cell { out.push_byte(' '); made = false }
             slot = f.slot
             at = next_kid(doc, f.first, slot)
             continue
@@ -25,7 +32,12 @@ priv fn code_text(mut out: std.bytes.Bytes, doc: dom.Document, tags: [Tag], top:
             .Text | .CData => {
                 let b: [u8] = n.text
                 let from: u64 = 0
-                for i in 0..b.len() {
+                if made && b.len() > 0 {
+                    made = false
+                    if b[0] == '\r' { from = 1 }
+                    if from < b.len() && b[from] == '\n' { from += 1 }
+                }
+                for i in from..b.len() {
                     if b[i] == '\r' {
                         out.push_bytes(b[from..i])
                         from = i + 1
@@ -38,9 +50,11 @@ priv fn code_text(mut out: std.bytes.Bytes, doc: dom.Document, tags: [Tag], top:
                 let t = tag_of(tags, n)
                 if !(shows(doc, styles, at, t, known) is .Yes) { at = next_kid(doc, at, slot); continue }
                 if t is .Br {
-                    out.push_byte('\n')
+                    if !made { out.push_byte('\n') }
+                    made = false
                 } else if !(t is .Skip | .Script | .Svg | .Button) && !is_gutter(doc, at) {
-                    if breaks_line(t) { end_line(mut out, start) }
+                    let up = if stack.len() == 0 { top } else { stack[stack.len() - 1].first }
+                    if own_line(styles, at, up, t) { end_line(mut out, start); made = false }
                     stack.push(Kids { first: at, slot })
                     let c = kids(doc, at, styles.is_some())
                     at = c.first
@@ -56,6 +70,36 @@ priv fn code_text(mut out: std.bytes.Bytes, doc: dom.Document, tags: [Tag], top:
 
 @inline
 priv fn breaks_line(t: Tag) -> bool { t is .Block | .P | .Li | .Tr | .Pre | .Heading | .Ul | .Ol | .Table }
+
+/// Whether `n`, a child of `up`, stands on a line of its own in code. Its name says so, or its styles do; a name counts
+/// for nothing when styles put the element in the line.
+priv fn own_line(styles: Option<view css.Styles>, n: base.NodeId, up: base.NodeId, t: Tag) -> bool {
+    let named = breaks_line(t)
+    let .Some(st) = styles else { return named }
+    if n.ix.to_u64() >= st.of_node.len() || st.of_node[n.ix] == css.NO_STYLE { return named }
+    let c: view css.ComputedStyle = st.pool[st.of_node[n.ix]]
+    if c.display is .Inline { return false }
+    if named { return true }
+    if !(c.display is .Block | .FlowRoot | .Flex | .Grid | .ListItem | .Table | .TableRow) { return false }
+    // A line number is often set beside its line like this.
+    if !(c.float is .None) || c.position is .Absolute | .Fixed { return false }
+    up.ix.to_u64() >= st.of_node.len() || st.of_node[up.ix] == css.NO_STYLE || stacks(st.pool[st.of_node[up.ix]])
+}
+
+/// Whether the children of a box stand below each other. The items of a flex or grid container are all blocks, also the
+/// words of a line that is one.
+priv fn stacks(c: css.ComputedStyle) -> bool {
+    match c.display {
+        .Flex | .InlineFlex => c.flex_direction is .Column | .ColumnReverse
+        .Grid | .InlineGrid => {
+            let .Some(b) = c.grid else { return true }
+            if b.view().flow_column || b.view().columns.subgrid || b.view().columns.tracks.len() > 1 { return false }
+            if b.view().columns.tracks.len() == 1 && b.view().columns.tracks[0] is .AutoRepeat { .. } { return false }
+            b.view().areas.len() == 0 || b.view().areas[0].len() < 2
+        }
+        _ => true
+    }
+}
 
 priv fn end_line(mut out: std.bytes.Bytes, start: u64) {
     if out.len() > start && out.byte(out.len() - 1) != '\n' { out.push_byte('\n') }

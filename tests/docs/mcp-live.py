@@ -63,7 +63,8 @@ def tools(replies):
 def clients():
     # Codex keeps the command in a home of its own; nothing connects or asks a model. The page's check, and the
     # command Codex kept, both start the server.
-    register, check = examples('mcp', 'sh sh')
+    register, check, pi = examples('mcp', 'sh sh json')
+    assert json.loads(pi)['mcpServers']['blood-browser'] == {'command': '/absolute/path/to/blood-browser', 'args': ['mcp', '--tools', 'tabs,tree']}
     sh = lambda code: run('/bin/sh', '-ec', code)
     sh(register)
     out = run('codex', 'mcp', 'get', 'blood-browser', '--json')
@@ -79,7 +80,7 @@ def clients():
     assert tools(started.stdout) == ['tabs', 'tree']
     run('codex', 'mcp', 'remove', 'blood-browser')
     assert 'blood-browser' not in run('codex', 'mcp', 'list')
-    print('2/2 setup blocks: Codex kept the command, which starts the server with --profile chrome; the check lists tabs and tree')
+    print('3/3 setup blocks: Codex kept the command, which starts the server with --profile chrome; the check lists tabs and tree; Pi Roam JSON validated')
 
 
 def policy(port, token):

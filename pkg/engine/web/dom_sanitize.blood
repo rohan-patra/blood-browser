@@ -177,8 +177,9 @@ priv fn clean_attributes(mut rt: js.Runtime, n: base.NodeId, tag: SafeName, s: S
 priv fn set_safe_html(mut rt: js.Runtime, n: base.NodeId, text: str, options: SetHTMLOptions) fails { js.Throw } {
     let s = chosen_sanitizer(mut rt, options.sanitizer)?
     if name_of(rt.host.doc, n).name == "script" { return }
-    let f = parse_markup(mut rt, n, text, true)?
+    let f = parse_markup(mut rt, n, text, true, false, true)?
     sanitize(mut rt, f, s, 0)
+    sanitized_made(mut rt.host, f)
     let target = content_target(rt.host.doc, n)
     replace_all(mut rt, target, f)
 }

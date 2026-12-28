@@ -7,11 +7,12 @@ priv fn load_storage(mut p: web.Page, origin: str, items: std.json.Value, who: s
     p.host.set_local_storage(origin, all, who)
 }
 
-priv fn storage_change_frame(profile: str, origin: str, key: Option<str>, old: Option<str>, value: Option<str>, url: str) -> str {
+
+priv fn storage_change_frame(origin: str, key: Option<str>, old: Option<str>, value: Option<str>, url: str, notify: bool = true, profile: str = "") -> str {
     let key_json = if key is .Some(v) { q(v) } else { "null" }
     let old_json = if old is .Some(v) { q(v) } else { "null" }
     let value_json = if value is .Some(v) { q(v) } else { "null" }
-    "{\"op\":\"storage_change\",\"profile\":${q(profile)},\"origin\":${q(origin)},\"key\":$key_json,\"old\":$old_json,\"value\":$value_json,\"url\":${q(url)}}"
+    "{\"op\":\"storage_change\",\"profile\":${q(profile)},\"origin\":${q(origin)},\"key\":$key_json,\"old\":$old_json,\"value\":$value_json,\"url\":${q(url)},\"notify\":$notify}"
 }
 
 priv fn storage_change_value(v: std.json.Value) -> Option<str> { if v.is_null() { .None } else { .Some(v.as_str() ?? "") } }
@@ -139,10 +140,39 @@ priv fn share_database(mut f: Front, ctx: u64, from: u64, v: std.json.Value) nee
 /// Publish before replying to evaluate: a restore target may be closed
 /// as soon as the caller gets its promise result.
 priv fn publish_storage(mut c: Cdp, mut p: web.Page) {
-    let changed = std.mem.take(mut p.host.tools.storage_dirty)
-    for (o, profile) in changed {
-        let items: Vec<str> = []
-        for kv in p.host.local_storage(o, profile) { items.push("${q(kv.0)}:${q(kv.1)}") }
-        c.tell_front("{\"op\":\"storage\",\"profile\":${q(profile)},\"origin\":${q(o)},\"items\":{${std.text.join(items, ",")}}}")
+    for note in p.host.take_storage_mutations() {
+        if note.remove_first { c.tell_front(storage_change_frame(note.origin,note.key.clone(),.None,.None,note.url,true,note.profile)) }
+        c.tell_front(storage_change_frame(note.origin,note.key.clone(),.None,note.value.clone(),note.url,true,note.profile))
     }
+}
+
+priv fn storage_items_json(items: Map<str,str>) -> str {
+    let fields: Vec<str> = []
+    items.for_each { key,value => fields.push("${q(key)}:${q(value)}") }
+    "{${std.text.join(fields,",")}}"
+}
+
+priv fn storage_items_of(items: std.json.Value) -> Map<str,str> {
+    let out: Map<str,str> = Map.new()
+    for key in j_keys(items) { out.insert(key.clone(),j_str(items,key)) }
+    out
+}
+
+/// Apply one key in place. Encode an origin only when launching or saving.
+priv fn merge_storage_change(mut context: Context, v: std.json.Value) -> Option<str> {
+    let origin = j_str(v,"origin")
+    let key = storage_change_value(j_at(v,"key"))
+    let value = storage_change_value(j_at(v,"value"))
+    let old: Option<str> = .None
+    if context.storage.get_view(origin) is .Some(items) && key is .Some(k) { old = items.lookup(k) }
+    if context.storage.index_of_opt(origin).is_none() { context.storage.insert(origin.clone(),Map.new()) }
+    if context.storage.index_of_opt(origin) is .Some(i) {
+        context.storage.with_value_mut(i,{ mut items =>
+            if key is .Some(k) {
+                if value is .Some(text) { items.insert(k.clone(),text.clone()) }
+                else { let _ = items.shift_remove(k) }
+            } else { items = Map.new() }
+        })
+    }
+    old
 }

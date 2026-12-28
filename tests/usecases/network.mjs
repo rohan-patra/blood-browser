@@ -57,6 +57,19 @@ export function network({site,add,api,cli}) {
       no_proxy:[password?'*':'127.0.0.1']},reader));
   }
 
+  const script = site.page('/block-hosts.js','document.querySelector("p").textContent="Final"','text/javascript');
+  for (const [name,host,want] of [['listed','127.0.0.1','Draft'],['other','ads.example','Final']]) {
+    add('block-hosts/'+name,async()=>{
+      const c = await cli(['text','--block-hosts',host,'--html',`<p>Draft</p><script src="${script}"></script>`]);
+      assert.deepEqual([c.code,c.stdout.toString().trim()],[0,want],c.stderr);
+    });
+  }
+  add('block-hosts/page',async()=>{
+    const c = await cli(['text','--block-hosts','127.0.0.1',script]);
+    assert.equal(c.code,4);
+    assert(c.stderr.startsWith('blood-browser: page 1: blocked: 127.0.0.1 is blocked'),c.stderr);
+  });
+
   for (const [name,path,text] of [
     ['slow','/x/delay/80','waited 80'],['split','/x/slow-html','one\n\ntwo\n\nthree'],
     ['drip','/x/drip?bytes=5&ms=15','abcde'],['sniff','/x/no-type','sniff me']

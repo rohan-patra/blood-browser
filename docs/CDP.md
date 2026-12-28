@@ -11,6 +11,33 @@ await chromium.launch({ executablePath: '/path/to/blood-browser' })
 
 It connects by the bare `ws://` address, by HTTP discovery, by the full browser address, and by launch over a port or a pipe (`node tests/cdp/connect.mjs PATH` checks each). It listens on 127.0.0.1 unless `--host` says otherwise, and then it wants `--token` or `BLOOD_BROWSER_TOKEN`. It refuses browsers (`Origin`) and rebound host names. With `--remote-debugging-pipe` it opens no port, except when `--remote-debugging-port` is given too. Chrome's flags are accepted; the ones that mean something here are `--remote-debugging-port`, `--remote-debugging-pipe`, `--window-size`, `--user-agent`, `--profile`, `--lang`, `--proxy-server`, `--proxy-bypass-list`, `--ignore-certificate-errors`, `--user-data-dir` (`DevToolsActivePort`, and the default context's persistent cookies and `localStorage`) and `--no-startup-window`.
 
+## PDF headers and footers
+
+`Page.printToPDF` ignores the HTML in `headerTemplate` and `footerTemplate`. With `displayHeaderFooter: true`, Blood Browser uses the document title and page numbers instead, if the margins are large enough.
+
+For custom text and page counters, set `displayHeaderFooter` to `false` and use CSS margin boxes. This Puppeteer example leaves the header blank and prints `Page 1 of 1` at the bottom right:
+
+```js
+await page.setContent(`<!doctype html>
+  <title>Doc Title</title>
+  <style>
+    @page {
+      size: Letter;
+      margin: .5in .5in .6in;
+      @bottom-right {
+        content: "Page " counter(page) " of " counter(pages);
+        font-size: 9px;
+      }
+    }
+  </style>
+  <h1>Hello</h1>`);
+const pdf = await page.pdf({
+  format: 'Letter',
+  displayHeaderFooter: false,
+  preferCSSPageSize: true,
+});
+```
+
 ## How it works
 
 ```
@@ -22,6 +49,21 @@ client ── WebSocket or pipe ── front process ── socket pair ── p
 - **Traffic** is seen through `net.Tap`: a copy of every request and answer, in order, and the chance to hold a request or its response (`Fetch`). A script or layout that waits more than half a second while requests are held gets them let go, so interception can't deadlock a page.
 - **Engine hooks** are in `pkg/engine/web/inspect.blood` (heaps, console, exceptions, bindings, dialogs) and `user_input.blood` (single steps of mouse, keys and touch).
 - A page that traps or hangs takes nothing else with it. Its sessions get `Inspector.targetCrashed`, then detach. Closing the last target detaches the process immediately. An unresponsive process is killed, not reused.
+
+## CDP page memory
+
+If Playwright reports `RangeError: Page memory limit exceeded`, you can
+give each CDP page a larger budget. For example, start the server with:
+
+```sh
+blood-browser serve --cdp --port 9222 --page-memory-mb=1536
+```
+
+Connect with `chromium.connectOverCDP('http://127.0.0.1:9222')` instead
+of launching another browser. Only `serve --cdp` accepts this flag.
+The default is 768 MiB per page and the range is 768–1536 MiB. Allow
+for all the pages open at once. The render pool's `--memory-mb` setting
+does not change this limit.
 
 ## Page process lifetime
 
@@ -57,6 +99,30 @@ The last two arguments are the number of fresh contexts and a deterministic
 fuzz seed. This also checks alternating existing contexts on one PID,
 replacement and the opt-out. For split headers, large commands and the
 dialog-to-retirement write barrier run `python3 tests/cdp/page-wire.py BIN` on Linux.
+
+### Long-lived pages
+
+Blood keeps [DOM nodes](../pkg/dom/dom.blood) in an arena for the life of
+the document. Replacing a table with `innerHTML` over and over can hit the
+page memory limit even if the table stays the same size. Removing nodes
+or dropping JavaScript references doesn't free their slots.
+
+If batches are independent, give each one a fresh page. For example, with
+a Playwright browser context called `context`:
+
+```js
+for (const batch of batches) {
+  const page = await context.newPage()
+  try {
+    await processBatch(page, batch)
+  } finally {
+    await page.close()
+  }
+}
+```
+
+Closing the page discards its DOM and in-page JavaScript state. This
+doesn't help a single batch that already exceeds the limit.
 
 ## Files
 

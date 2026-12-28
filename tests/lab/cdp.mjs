@@ -43,7 +43,12 @@ export class Connection {
   send(method, params = {}, sessionId) {
     if (this.closed) return Promise.reject(new Error('connection closed'));
     const id = this.next++;
-    return new Promise((ok, no) => { this.waiting.set(id, { ok, no, method }); this.ws.send(JSON.stringify({ id, method, params, sessionId })); });
+    return new Promise((ok, no) => {
+      const message = JSON.stringify({ id, method, params, sessionId });
+      this.waiting.set(id, { ok, no, method });
+      try { this.ws.send(message); }
+      catch (error) { this.waiting.delete(id); no(error); }
+    });
   }
 }
 

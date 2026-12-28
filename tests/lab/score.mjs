@@ -36,7 +36,8 @@ export function visual(ref, got, exact=false, mask=null) {
   // Pictures of different sizes never pass (see `size`), but their score still says how much
   // agrees: what only one of them has counts as changed.
   if(A.w!==B.w || A.h!==B.h) {
-    const size=[[A.w,A.h],[B.w,B.h]], w=Math.min(A.w,B.w), h=Math.min(A.h,B.h), union=Math.max(A.w,B.w)*Math.max(A.h,B.h);
+    const size=[[A.w,A.h],[B.w,B.h]], w=Math.min(A.w,B.w), h=Math.min(A.h,B.h);
+    const union=A.w*A.h+B.w*B.h-w*h;
     const r=w && h?compare(cut(A,w,h),cut(B,w,h)):{changed:0,antialias:0}, changed=r.changed+union-w*h;
     return {visual:1-changed/union,changed,antialias:r.antialias,size};
   }

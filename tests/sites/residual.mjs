@@ -91,6 +91,8 @@ if(process.argv[1]===new URL(import.meta.url).pathname){
   const opt=args(),dir=root+'/'+opt._[0],rows=[];
   for(const r of readJson(dir+'/results.json')){
     if(r.visual==null||r.visual>=.99) continue;
+    // The region mask requires a shared pixel grid.
+    if(r.size){console.warn('Skipping viewport mismatch: '+r.id);continue;}
     const key=opt.geometry?readJson(root+'/'+opt.geometry+'/'+r.id+'/result.json',{}).key:r.key;
     const g=readJson(root+'/regions/'+key+'/geometry.json',null);
     if(!g)continue;

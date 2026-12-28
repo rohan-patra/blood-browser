@@ -1041,15 +1041,28 @@ priv fn note_refs(mut k: Walk, doc: dom.Document, sup: base.NodeId) -> bool {
     some
 }
 
+// Skip placeholders before picking a source. Match resolve's treatment of
+// space and scheme case without copying a potentially large data URL.
+priv fn image_candidate(s: [u8]) -> bool {
+    let i: u64 = 0
+    while i < s.len() && s[i] <= ' ' { i += 1 }
+    if i == s.len() { return false }
+    for c in b"data:" {
+        while i < s.len() && (s[i] == '\t' || s[i] == '\n' || s[i] == '\r') { i += 1 }
+        if i == s.len() || lower(s[i]) != c { return true }
+        i += 1
+    }
+    false
+}
+
 /// The best source an image names: `src`, or what lazy loaders keep until it's needed.
 priv fn image_src(doc: dom.Document, n: base.NodeId) -> str {
-    let src = base.own(attr_or(doc, n, base.atom.SRC))
-    let real = !src.is_empty() && !src.starts_with("data:")
-    if real { return src }
+    let src: view str = attr_or(doc, n, base.atom.SRC)
+    if image_candidate(src) { return base.own(src) }
     for name in ["data-src", "data-original", "data-lazy-src", "data-url", "data-lazy"] {
         if doc.atoms.find(name) is .Some(a) {
             let v: view str = attr_or(doc, n, a)
-            if !v.is_empty() && !v.starts_with("data:") { return base.own(v) }
+            if image_candidate(v) { return base.own(v) }
         }
     }
     let set = largest(attr_or(doc, n, base.atom.SRCSET))
@@ -1102,7 +1115,7 @@ priv fn largest(set: str) -> str {
             let k: u64 = if frac <= 1 { 1000 } else if frac == 2 { 100 } else { 10 }
             if v > 0 { size = v * k }
         }
-        if to > from && size > most && !b[from..to].starts_with(b"data:") {
+        if size > most && image_candidate(b[from..to]) {
             most = size
             best = (from, to)
         }

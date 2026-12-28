@@ -120,6 +120,7 @@ the CLI reports unsupported (exit 6) and HTTP returns 501. No substitute rendere
 is built into the release. A single URL runs directly; batches use the same
 worker pool as the service. In batches use --script/--spec explicitly, since
 in their absence the last positional operand after a URL is source/spec.
+`--urls-file` reads more URLs from a text file, one per line, or from stdin with `-`.
 The ordered JSON Lines output has one object per URL, even on failure. Use
 `--cookie-file` for Netscape files, JSON name/value objects, JSON arrays of
 cookie objects or simple name=value lines. Avoid putting secrets in argv.

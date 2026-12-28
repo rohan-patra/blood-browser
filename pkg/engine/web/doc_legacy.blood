@@ -47,12 +47,12 @@ pub fn Document_request_storage_access_for(mut rt: js.Runtime, requested_origin:
 // -- document.all: a list, a function, and to a script that asks what it is, nothing -------------
 pub struct HTMLAllCollection { f: Found = Found {} }
 pub fn Document_all(mut rt: js.Runtime, this: base.NodeId) -> Handle { add_html_all_collection(mut rt, HTMLAllCollection { f: Found { kind: .Tag, root: this, any_name: true } }) }
-pub fn HTMLAllCollection_length(mut rt: js.Runtime, this: Handle) -> u32 { length_of(rt.host.doc, mut rt.host.slots.html_all_collection.at[this.ix].f) }
-pub fn HTMLAllCollection_indexed_get(mut rt: js.Runtime, this: Handle, i: u32) -> base.NodeId { item_of(rt.host.doc, mut rt.host.slots.html_all_collection.at[this.ix].f, i) }
+pub fn HTMLAllCollection_length(mut rt: js.Runtime, this: Handle) -> u32 { length_of(rt.host.doc, mut rt.host.view.labels, mut rt.host.slots.html_all_collection.at[this.ix].f) }
+pub fn HTMLAllCollection_indexed_get(mut rt: js.Runtime, this: Handle, i: u32) -> base.NodeId { item_of(rt.host.doc, mut rt.host.view.labels, mut rt.host.slots.html_all_collection.at[this.ix].f, i) }
 priv fn all_named(mut rt: js.Runtime, this: Handle, name: str) -> Vec<base.NodeId> {
     let out: Vec<base.NodeId> = []
     if name.is_empty() { return out }
-    refind(rt.host.doc, mut rt.host.slots.html_all_collection.at[this.ix].f)
+    refind(rt.host.doc, mut rt.host.view.labels, mut rt.host.slots.html_all_collection.at[this.ix].f)
     for n in rt.host.slots.html_all_collection.at[this.ix].f.items {
         let e: view dom.Node = rt.host.doc.nodes[n.ix]
         if e.id != base.NO_ATOM && rt.host.doc.atoms.text(e.id) == name { out.push(n); continue }

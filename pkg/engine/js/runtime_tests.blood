@@ -444,3 +444,59 @@ test "bound reduce callbacks service pending collection after unwrapping" {
     assert rt.to_utf8(v) == "3500,6,3505"
     assert rt.gc_count > 0 && !rt.terminated
 }
+
+test "unnamed immediate primitive scripts do not retain units" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let start = rt.units.len()
+    assert rt.eval_script("1", "")? == Value.int(1)
+    assert rt.eval_script("-0", "")? != Value.int(0)
+    assert rt.eval_script("'text'", "")?.is_string()
+    assert rt.eval_script("true", "")? == TRUE
+    assert rt.eval_script("null", "")? == NULL
+    assert rt.units.len() == start + 1
+    rt.host.view.debug_evals = true
+    assert rt.eval_script("2", "")? == Value.int(2)
+    rt.host.view.debug_evals = false
+    rt.host.tools.recording_coverage = true
+    assert rt.eval_script("3", "")? == Value.int(3)
+    rt.host.tools.recording_coverage = false
+    rt.origin_row = 4
+    assert rt.eval_script("4", "")? == Value.int(4)
+    assert rt.eval_script("5//# sourceURL=visible.js", "")? == Value.int(5)
+    assert rt.units.len() == start + 5
+    assert (try rt.eval_script("let =", "")).is_err()
+    assert rt.eval_script("globalThis.side=(globalThis.side||0)+1", "")? == Value.int(1)
+    assert rt.eval_script("side", "")? == Value.int(1)
+    assert rt.units.len() == start + 7
+}
+
+test "unnamed immediate strings check heap limits after materializing" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let padding = std.text.repeat("x", 65536)
+    let input = "'$padding'"
+    // Parsing the source is permitted; the materialized result is not.
+    rt.set_heap_limit(rt.live_bytes + rt.debt + 1024)
+    assert input.len() < rt.heap_limit
+    let result = try rt.eval_script(input, "")
+    assert result.is_err() && rt.terminated
+}
+
+test "unnamed immediate literals check the deadline without forcing a second RSS sample" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    // Start between ordinary clock and RSS samples. A tiny literal should
+    // leave the countdown running, not start a new sampling interval.
+    rt.set_deadline(std.perf.now_ns() + 10_000_000_000)
+    rt.unweighed = 8
+    rt.weighed = std.perf.heap_bytes()
+    assert rt.eval_script("1", "")? == Value.int(1)
+    assert rt.unweighed < 8
+    // The entry poll skips the clock at 8. The result check may not.
+    rt.set_deadline(std.perf.now_ns() - 1)
+    rt.unweighed = 8
+    rt.weighed = std.perf.heap_bytes()
+    let result = try rt.eval_script("1", "")
+    assert result.is_err() && rt.terminated
+}

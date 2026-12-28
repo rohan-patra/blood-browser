@@ -90,8 +90,12 @@ pub linear struct Tools {
     pub cookies_dirty: bool = false
     /// Profiles whose cookies a request changed, which no window may show yet or ever.
     pub cookie_profiles: Vec<str> = []
-    /// Origins of `localStorage` that changed, each with its profile.
-    pub storage_dirty: Vec<(str, str)> = []
+    /// Local storage mutations awaiting publication to the browser context.
+    pub storage_changes: Vec<StorageMutation> = []
+    pub storage_change_bytes: u64 = 0
+    pub storage_overflow: Vec<StorageMutation> = []
+    pub storage_index: Map<(str,str,str),u64> = Map.new()
+    pub storage_sequence: u64 = 0
     pub databases: Vec<DatabaseImage> = []
     /// Stays with the live page across restores, including database deletions.
     pub database_revision: u64 = 0

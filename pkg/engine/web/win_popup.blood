@@ -634,6 +634,7 @@ priv fn hollow(mut p: Page, d: u32) {
         v.retired = true
         v.scripts = Scripts {}
         v.spec = Speculation {}
+        v.labels = LabelIndex {}
         v.parser.clear()
         v.body = std.bytes.Bytes.new()
         v.css.release()

@@ -71,7 +71,7 @@ export function summary(rows) {
   const median=k=>quantile(rows.filter(x=>x[k]!=null).map(x=>x[k]),.5);
   const ok=r=>!r.failure&&!r.soft&&!r.chromeTimeout&&!r.referenceFailure;
   return {total:rows.length,images:count(r=>r.visual!=null),equal:count(r=>ok(r)&&r.equal),similar:count(r=>ok(r)&&r.dice>=.99),
-    visual:count(r=>ok(r)&&r.visual>=.99),shell:count(r=>r.ref>=100&&r.got<r.ref*.1),
+    visual:count(r=>ok(r)&&!r.size&&r.visual>=.99),shell:count(r=>r.ref>=100&&r.got<r.ref*.1),
     errors:count(r=>r.errors),extra:count(r=>r.extra),timeout:count(r=>r.timeout),soft:count(r=>r.soft),failed:count(r=>r.failure&&!r.timeout),
     referenceFailed:count(r=>r.referenceFailure),chromeTimeout:count(r=>r.chromeTimeout),chromeErrors:count(r=>r.chromeErrors),
     ms:median('ms'),rss:median('rss'),chromeMs:median('chromeMs'),chromeRss:median('chromeRss'),agreement:median('visual')};

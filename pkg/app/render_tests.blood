@@ -536,6 +536,27 @@ test "render gives one snapshot after ordered select, wait and evaluate actions"
     }
 }
 
+test "fill, check and wait_function steps run in order" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what: .Evaluate, timeout_ms: 3000
+            html: .Some("<input id=q value=coffee><input type=checkbox id=a checked><script>var late='';q.oninput=()=>{setTimeout(()=>{window.ready=q.value==='tea'},20)}</script>")
+            actions: [.Fill { selector: "#q", value: "tea" }, .Check { selector: "#a", checked: false }, .WaitFunction("window.ready"), .Evaluate("late=q.value+a.checked")]
+            source: "late" })
+        assert o.ok() && std.text.from_utf8(o.body)? == "\"teafalse\""
+        let wrong = render(Job { what: .Evaluate, html: .Some("<p id=q>text</p>"), actions: [.Fill { selector: "#q", value: "tea" }], source: "1" })
+        assert wrong.fail is .Unsupported
+    }
+}
+
+test "a wait_function step has the limits of the wait before the steps" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let first = render(Job { what: .Evaluate, settle_ms: 100, timeout_ms: 3000, html: .Some("<p>x</p>"), wait_function: "false", source: "1" })
+        let step = render(Job { what: .Evaluate, settle_ms: 100, timeout_ms: 3000, html: .Some("<p>x</p>"), actions: [.WaitFunction("false"), .Evaluate("document.title='late'")], source: "1" })
+        assert step.ok() == first.ok() && step.notes.contains("page did not settle") == first.notes.contains("page did not settle")
+        assert step.title != "late"
+    }
+}
+
 test "viewport snapshot follows scroll action" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let o = render(Job { what: .Screenshot, html: .Some("<!doctype html><style>body{margin:0}div{height:100px}</style><div></div><div style='background:red'></div>"),

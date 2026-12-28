@@ -24,6 +24,22 @@ priv fn el(mut d: dom.Document, p: base.NodeId, name: str, s: str) -> base.NodeI
     n
 }
 
+test "blank and data image placeholders do not hide a lazy URL" {
+    for t in [
+        (r#"<img alt=x src=" " data-src="pear.jpg">"#, "pear.jpg"),
+        (r#"<img alt=x src="  DaTa:image/png;base64,AA==" data-src="apple.jpg">"#, "apple.jpg"),
+        (r#"<img alt=x data-src="&#9;" data-original="plum.jpg">"#, "plum.jpg"),
+        (r#"<img alt=x src="da&#10;ta:,x" data-srcset="lime.jpg 2x">"#, "lime.jpg"),
+        (r#"<img alt=x srcset="small.jpg 1x, DATA:image/png;base64,AA== 2x">"#, "small.jpg"),
+        (r#"<picture><source srcset="large.jpg 2x"><img alt=x src=" "></picture>"#, "large.jpg"),
+        (r#"<img alt=x src="data-photo.jpg" data-src="other.jpg">"#, "data-photo.jpg"),
+    ] {
+        let d = webhtml.parse(t.0, webhtml.Options { charset: "utf-8" })
+        d.url = "https://example.org/fruit/"
+        assert markdown(d, .None, Options {}) == "![x](https://example.org/fruit/${t.1})\n"
+    }
+}
+
 test "main, text, unique links and math" {
     let d = dom.Document.new()
     d.url = "https://a.org/"

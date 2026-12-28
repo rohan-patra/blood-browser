@@ -166,6 +166,21 @@ priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {
     rt.host.html_api.bridge.depth -= 1
 }
 
+/// Make `event` the `window.event` of the page that `listener` comes from. Returns its document, and what it was there.
+priv fn peer_event(mut rt: js.Runtime, listener: js.Value, event: js.Value) -> Option<(u32, js.Value)> {
+    let .Some(ix) = rt.host.html_api.bridge.wrappers.lookup(peer_key(rt.host.at, listener.ix())) else { return .None }
+    let r = rt.host.html_api.bridge.refs[ix]
+    let doc = if r.ix == 0 { frame_current(rt.host, r.doc) } else { r.doc }
+    if !frame_access(rt.host, rt.host.at, doc) { return .None }
+    let x = peer_export(mut rt, event)
+    let back = peer_enter(mut rt, doc) catch { js.Throw { .. } => return .None }
+    // Its own dispatch keeps it, as it does here.
+    let was = rt.host.events.current
+    rt.host.events.current = peer_import(mut rt, x) catch { js.Throw { .. } => js.UNDEFINED }
+    peer_leave(mut rt, back)
+    .Some((doc, was))
+}
+
 /// Runtime contains native function pointers; Blood's std.mem.swap requires
 /// Storable and consequently cannot exchange two heaps. Neither escapes.
 priv fn frame_exchange<T: ?Discard>(mut a: T, mut b: T) {

@@ -53,8 +53,11 @@ test('stamp the CLI, package and embedded MCP version in a disposable checkout',
   assert.ok(read('package').includes('version: "1.20.34"'));
   const info = read('mcp').match(/^priv const MCP_INFO: str = (.+)$/m)[1];
   assert.deepEqual(JSON.parse(JSON.parse(info)), { name: 'blood-browser', version: '1.20.34' });
+  const main = read('main'), pkg = read('package');
   writeFileSync('pkg/app/mcp.blood', '');
   assert.throws(() => stamp('1.20.35'), /Missing/);
+  assert.equal(read('main'), main);
+  assert.equal(read('package'), pkg);
 });
 
 test('stop on partial failure, resume in platform-first order, and never overwrite a version', async t => {

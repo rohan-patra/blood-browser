@@ -246,7 +246,7 @@ test "a context keeps each profile's cookies and storage apart" {
         f.targets.push(unstarted("two"))
         let says = [
             "{\"op\":\"cookies\",\"profile\":\"\",\"list\":${kept_cookie("plain")}}",
-            "{\"op\":\"storage\",\"profile\":\"\",\"origin\":\"https://a.test\",\"items\":{\"k\":\"plain\"}}",
+            storage_change_frame("https://a.test", .Some("k"), .None, .Some("plain"), "https://a.test/"),
             "{\"op\":\"profile\",\"name\":\"chrome_146\"}",
             "{\"op\":\"cookies\",\"profile\":\"chrome_146\",\"list\":${kept_cookie("other")}}",
         ]
@@ -264,7 +264,7 @@ test "a context keeps each profile's cookies and storage apart" {
         assert sent.contains("\"op\":\"cookies\",\"profile\":\"chrome_146\"")
         page_control(mut f, 0, std.bytes.of_str("{\"op\":\"profile\",\"name\":\"\"}"))
         assert f.contexts[0].cookies.contains("late")
-        assert f.contexts[0].storage.lookup("https://a.test") == .Some("{\"k\":\"plain\"}")
+        assert stores_of(f, 0, "") == [("https://a.test", "{\"k\":\"plain\"}")]
     }
 }
 
@@ -277,7 +277,7 @@ test "a saved user data directory keeps profiles apart and still loads without t
         f.contexts.push(Context { id: "c", storage: Map.new() })
         keep_cookies(mut f, 0, "", kept_cookie("plain"))
         keep_cookies(mut f, 0, "chrome_154", kept_cookie("other"))
-        keep_storage(mut f, 0, "chrome_154", "https://a.test", "{\"k\":\"other\"}")
+        let _ = keep_storage(mut f, 0, std.json.Value.parse(storage_change_frame("https://a.test", .Some("k"), .None, .Some("other"), "https://a.test/", true, "chrome_154"))?)
         profile_save(f, file)
         let again = Context { id: "d", storage: Map.new() }
         profile_load(mut again, file, "chrome_154")
@@ -580,7 +580,7 @@ test "what a window wrote as it closed reaches the context" {
         f.targets[1].win = 1
         f.targets[1].live = false
         page_said(mut f, 0, 1, std.bytes.of_str("{\"op\":\"cookies\",\"profile\":\"chrome_146\",\"list\":${kept_cookie("late")}}"))
-        page_said(mut f, 0, 1, std.bytes.of_str("{\"op\":\"storage\",\"profile\":\"chrome_146\",\"origin\":\"https://a.test\",\"items\":{\"k\":\"late\"}}"))
+        page_said(mut f, 0, 1, std.bytes.of_str(storage_change_frame("https://a.test", .Some("k"), .None, .Some("late"), "https://a.test/", true, "chrome_146")))
         assert cookies_text(f, 0, "chrome_146").contains("late")
         assert stores_of(f, 0, "chrome_146").len() == 1
     }

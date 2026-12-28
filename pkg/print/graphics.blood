@@ -2,6 +2,7 @@ namespace print
 
 priv struct Pdf {
     w: Writer
+    tags: Tags = Tags {}
     sampled: u64 = 0
     shadows: Vec<ShadowImage> = []
     until: u64 = std.u64.MAX

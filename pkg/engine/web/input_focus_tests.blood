@@ -74,6 +74,17 @@ test "a link inside an editing host only takes click focus when the link is not 
     assert p.evaluate("document.activeElement===x")? == "true"
 }
 
+test "the caret starts where text can go in an editor that gets the focus" {
+    let p = input_page("<div contenteditable><p><br></p></div><div contenteditable><p><input>b</p></div><div contenteditable><button>c</button></div><div contenteditable><img>d</div>")?
+    defer p.close()
+    for i in 0..4 {
+        let _ = p.evaluate("document.querySelectorAll('div')[$i].focus()")?
+        p.press("z")?
+    }
+    assert p.evaluate("[...document.querySelectorAll('div')].map(d=>d.innerHTML.trim()).join(' ')")? ==
+        "\"<p>z</p> <p>z<input>b</p> <button>zc</button> z<img>d\""
+}
+
 test "a frame that is blurred takes the focus from what has it inside, which can have it again" {
     let p = input_page("<iframe id=f srcdoc='<input id=i>'></iframe>")?
     defer p.close()

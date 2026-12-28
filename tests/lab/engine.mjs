@@ -76,6 +76,7 @@ function understand(answer,source,ms) {
     return {text:content,title};
   }
   if(source) {
+    if(answer.status>=400) throw new Failure('error','document HTTP '+answer.status,ms);
     if(!('data' in answer)) throw new Failure('error','Expected data from eval',ms);
     const value=typeof answer.data==='string'?JSON.parse(answer.data):answer.data;
     return {value,notes:answer.notes||[]};

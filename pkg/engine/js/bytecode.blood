@@ -389,6 +389,8 @@ priv const BIG: u32 = 132
 /// Jump to the case that is strictly equal to register a, or to b if there is none. A table of c + 1 pairs
 /// follows: number of the constant and address. For values that equality has to look into, go on behind it.
 priv const SWITCH: u32 = 133
+/// Use the extended opcode space to keep the ascending loop's fast path unchanged.
+priv const LOOP_GT: u32 = 134
 priv const SUPER_GET: u32 = 86
 priv const SUPER_SET: u32 = 87
 priv const PRIVATE_KEY: u32 = 88
@@ -876,9 +878,12 @@ priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool, source
         }
         .PatObject => {
             coercible(mut b, u, n, value, source, inner)
-            let used = b.reg()
-            b.emit(ARRAY, used, 0, 0)
-            for x in u.tree.list(n.a) {
+            // Only a trailing rest property needs the list of excluded keys.
+            let items = u.tree.list(n.a)
+            let rest = !items.is_empty() && (u.tree.nodes[items[items.len() - 1]].op is .PatRest)
+            let used = if rest { b.reg() } else { NIL }
+            if rest { b.emit(ARRAY, used, 0, 0) }
+            for x in items {
                 let item = u.tree.nodes[x]
                 let r = b.reg()
                 if item.op is .PatRest {
@@ -888,7 +893,7 @@ priv fn pattern(mut b: Builder, u: Unit, id: u32, value: u32, init: bool, source
                     let k = b.reg()
                     expr(mut b, u, item.a, k)
                     b.emit(TO_KEY, k, k, 0)
-                    b.emit(APPEND, used, k, 0)
+                    if rest { b.emit(APPEND, used, k, 0) }
                     let prop = u.tree.nodes[item.b]
                     let target = if prop.op is .PatDefault { prop.a } else { item.b }
                     if u.tree.nodes[target].op is .PatArray | .PatObject {
@@ -2233,18 +2238,21 @@ priv fn discarded(mut b: Builder, u: Unit, id: u32) -> bool {
 }
 
 priv const LOOP_LT: u32 = 117
-/// Keep the entry test (zero iterations), but fuse the common ++, jump
-/// and < test on subsequent iterations. Only when the original condition
-/// is exactly one instruction: no expression, TDZ check or load to replay.
+/// Keep the entry test (zero iterations), then fuse ++ with < or -- with >
+/// on the backedge. Only when the original condition is one instruction:
+/// no expression, TDZ check or load to replay.
 priv fn counted_loop(mut b: Builder, u: Unit, step: u32, start: u32, end: u32) -> bool {
     let i = start - b.origin
-    if end == NIL || end != i + 2 || b.code[i] != (JFCMP | (16 << 24) | 128) { return false }
+    if end == NIL || end != i + 2 { return false }
     let n = u.tree.nodes[step]
-    if !(n.op is .Update) || n.flags & js.ast.F_DEC != 0 { return false }
+    if !(n.op is .Update) { return false }
+    let dec = n.flags & js.ast.F_DEC != 0
+    let relation = if dec { 18 } else { 16 }
+    if b.code[i] != (JFCMP | (relation << 24) | 128) { return false }
     let r = mutable_local(b, u, u.tree.nodes[n.a])
     if r == NIL || r != b.code[i + 1] { return false }
     let rhs = b.code[i + 3]
-    b.emit(LOOP_LT, r, start + 4, rhs)
+    b.emit(if dec { LOOP_GT } else { LOOP_LT }, r, start + 4, rhs)
     true
 }
 

@@ -65,4 +65,25 @@ with webdriver.Chrome(service=Service(str(Path(sys.argv[1]).resolve())), options
     d.switch_to.frame(0)
     d.find_element(By.TAG_NAME, "button").click()
     assert d.execute_script("return window.pressed && document.querySelector('div').scrollTop > 0")
+    d.switch_to.default_content()
+    d.get("data:text/html," + quote("""
+        <!doctype html><body style="margin:0">
+        <a id="card" href="#open" onclick="window.count++"><div style="height:30px">Card</div></a>
+        <script>window.count = 0</script>
+    """))
+    card = d.find_element(By.ID, "card")
+    card.click()
+    assert d.execute_script("return [window.count, location.hash]") == [1, "#open"]
+    d.execute_script("""
+        const cover = document.createElement('div');
+        cover.style.cssText = 'position:fixed;inset:0;background:white';
+        document.body.append(cover)
+    """)
+    try:
+        card.click()
+    except ElementClickInterceptedException:
+        pass
+    else:
+        raise AssertionError("A covered card must not receive a click")
+    assert d.execute_script("return window.count") == 1
 print("classic element click checks passed")

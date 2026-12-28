@@ -8436,7 +8436,11 @@ pub fn named_set(mut rt: js.Runtime, cls: u16, ix: u32, name: str, v: js.Value) 
     match cls {
         CLS_CSS_STYLE_PROPERTIES => {
             let x: str = web.bind.to_text_or_empty(mut rt, v)?
-            web.CSSStyleProperties_named_set(mut rt, web.Handle { ix }, name, x)?
+            let ce = web.bind.ce_enter(mut rt)
+            let r = try web.CSSStyleProperties_named_set(mut rt, web.Handle { ix }, name, x)
+            web.bind.ce_leave(mut rt, ce)
+            r?
+            rt.ret = js.UNDEFINED
         }
         CLS_DOM_STRING_MAP => {
             let x: str = web.bind.to_text(mut rt, v)?

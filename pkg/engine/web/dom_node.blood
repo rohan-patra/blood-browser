@@ -183,7 +183,10 @@ pub fn Node_clone_node(mut rt: js.Runtime, this: base.NodeId, subtree: bool) -> 
 
 /// "Clone a node" for document `owner`.
 pub fn clone_into(mut rt: js.Runtime, n: base.NodeId, subtree: bool, owner: base.NodeId) -> base.NodeId {
-    clone_using(mut rt, n, subtree, owner, .None)
+    let made = rt.host.doc.nodes.len()
+    let copy = clone_using(mut rt, n, subtree, owner, .None)
+    let _ = markup_made(mut rt.host, made)
+    copy
 }
 
 priv fn clone_using(mut rt: js.Runtime, n: base.NodeId, subtree: bool, owner: base.NodeId, fallback: Option<u32>) -> base.NodeId {

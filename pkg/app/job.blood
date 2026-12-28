@@ -23,11 +23,14 @@ pub struct ClipRect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 pub enum Action {
     Click { selector: str }
     Type { selector: str, text: str }
+    Fill { selector: str, value: str }
     Press { key: str }
     Select { selector: str, value: str }
+    Check { selector: str, checked: bool }
     Hover { selector: str }
     Scroll { selector: str, x: f64, y: f64 }
     WaitFor { selector: str }
+    WaitFunction { source: str }
     Delay { ms: u64 }
     Evaluate { source: str }
 }

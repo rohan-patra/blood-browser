@@ -55,7 +55,7 @@ priv fn load_part(mut into:Shelf, v:std.json.Value, now:i64) {
         if s.at_view(0) is .Some(o) && s.at_view(1) is .Some(items) {
             let origin = o.as_str() ?? continue
             if !items.is_object() || origin_of(origin) != origin || origin == "://" { continue }
-            into.storage.insert(base.own(origin),items.to_owned().encode())
+            into.storage.insert(base.own(origin),storage_items_of(items.to_owned()))
         }
     }
 }

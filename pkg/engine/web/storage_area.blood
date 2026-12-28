@@ -5,6 +5,8 @@ priv const STORAGE_BYTES: u64 = 5 * 1024 * 1024
 /// One area per origin and kind. Never persist data in a process-wide cache.
 pub struct Storage { pub area: u32 = 0 }
 priv struct StorageData {
+    /// Upper bound on the prefix containing front-confirmed insertions.
+    priv confirmed: u64 = 0
     priv items: Map<str, str> = Map.new()
     priv bytes: u64 = 0
 }
@@ -97,17 +99,13 @@ pub fn Storage_clear(mut rt: js.Runtime, this: Handle) {
     storage_changed(mut rt.host, index, .None, .None, .None)
 }
 
-/// Pages of one browser context share `localStorage` though each is a process: note what to tell.
+/// Mark the area for optional profile persistence.
 priv fn storage_dirty(mut h: Host, area: u32) {
     h.platform.areas[area].dirty = true
-    if !h.tools.on || h.platform.areas[area].session { return }
-    let origin = h.platform.areas[area].origin.clone()
-    let profile = h.platform.areas[area].profile.clone()
-    if !h.tools.storage_dirty.any({ d => d.0 == origin && d.1 == profile }) { h.tools.storage_dirty.push((move origin, move profile)) }
 }
 
 /// The `localStorage` of an origin, and its replacement by what another page made of it.
-pub fn Host.local_storage(h: Host, origin: str, profile: str) -> Vec<(str, str)> {
+pub fn Host.local_storage(h: Host, origin: str, profile: str = "") -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for a in h.platform.areas {
         if !a.session && a.origin == origin && a.profile == profile { a.data.items.for_each { k, v => out.push((k.clone(), v.clone())) } }

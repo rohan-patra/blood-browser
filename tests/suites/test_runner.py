@@ -212,6 +212,8 @@ if not os.fork():
                 if len(calls) == 1:
                     print('{"id":"a::one","status":"running"}', file=f)
                     print('{"id":"b::two","status":"missing"}', file=f)
+                    # Killed in the middle of appending a result.
+                    f.write('{"id":"a::one","status":')
                     return 124
                 listing = cmd[cmd.index('--test-list') + 1]
                 self.assertEqual(listing.read_text(), 'b › two\n')
@@ -322,6 +324,16 @@ if not os.fork():
         data = combine(paths)
         self.assertEqual(data['areas']['TOTAL']['matched'], 2)
         self.assertEqual(data['blood']['seconds'], 6)
+
+        # Identical version strings do not establish identical reference builds.
+        for i, path in enumerate(paths):
+            shard = json.loads(path.read_text())
+            shard['chrome'].update(binary=f'/host{i}/chrome', sha256='same')
+            path.write_text(json.dumps(shard))
+        self.assertEqual(combine(paths)['areas']['TOTAL']['matched'], 2)
+        shard['chrome']['sha256'] = 'different'
+        paths[-1].write_text(json.dumps(shard))
+        self.assertRaises(ValueError, combine, paths)
 
 
 if __name__ == '__main__':

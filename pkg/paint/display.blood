@@ -13,7 +13,8 @@ pub enum Draw {
     /// Fragment index, baseline origin and colour.
     Text(u32, f32, f32, base.Color)
     /// Text shaped at paint time rather than by the layout engine.
-    Label(fonts.Run,str,f32,f32,base.Color)
+    /// Only an elided page fragment has an owning node in the printed document.
+    Label(fonts.Run,str,f32,f32,base.Color,base.NodeId)
     /// Picture index, destination, source as fractions of natural size, opacity.
     Picture(u32, base.Rect, base.Rect, f32)
     Pattern(raster.Path,raster.FillRule,raster.Bitmap,base.Affine,f32)

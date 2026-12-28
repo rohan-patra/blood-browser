@@ -290,6 +290,25 @@ test "a heap a swept frame left serves the next one its parent enters" {
     assert p.runtimes.len_linear() == heaps
 }
 
+test "HTML: hollowing a retired frame releases its label index, not its replacement's" {
+    let p = input_page("<iframe srcdoc='<label for=x>A</label><input id=x><label for=x>B</label>'></iframe>")?
+    defer p.close()
+    p.wait(.Load, 2000)?
+    assert p.evaluate("var f=document.querySelector('iframe'); f.contentDocument.querySelector('input').labels.length")? == "2"
+    assert p.host.parked[1].view.labels.by_control.len() == 1
+
+    let _ = p.evaluate("f.srcdoc='<label>C<input></label>'")?
+    p.wait(.Load, 2000)?
+    assert p.evaluate("var held=f.contentDocument.querySelector('input').labels; held.length")? == "1"
+    assert p.host.parked[1].view.retired && !p.host.parked[1].view.gone
+    hollow(mut p, 1)
+    assert p.host.parked[1].view.gone
+    assert p.host.parked[1].view.labels.by_control.is_empty()
+    assert p.host.parked[1].view.labels.root.is_none()
+    assert p.host.parked[2].view.labels.by_control.len() == 1
+    assert p.evaluate("held[0].textContent")? == "\"C\""
+}
+
 test "HTML: an answer for a frame that is long gone doesn't find its lists empty" {
     let p = input_page("<iframe id=f></iframe>")?
     defer p.close()

@@ -18,6 +18,10 @@ pub enum Task {
     Predicate(str)
     Network(BoundEvent)
     HtmlResources
+    /// Outermost `<svg>` elements of a document that has loaded: parser_events.blood.
+    Drawings(Vec<base.NodeId>)
+    /// The parser made slots: their first nodes are a change.
+    Slots
     Print
     /// Another entry of the same document's history.
     Traverse { url: str, state: Option<WireGraph> }
@@ -305,11 +309,12 @@ priv fn fire(mut p: Page, name: str, target: base.NodeId) {
     if !p.host.o.scripts || (target.is_some() && target.ix >= p.host.doc.nodes.len()) { return }
     // An onload or onerror attribute may itself be the first code on a page.
     if p.host.view.scripts.realm == NO_SLOT {
-        let .Some(attr) = p.host.doc.atoms.find("on$name") else { return }
+        let attr = p.host.doc.atoms.find("on$name") ?? base.NO_ATOM
         let n = target
         if n.is_none() { n = p.host.doc.find(p.host.doc.root, base.atom.BODY) }
         if n.is_none() { n = p.host.doc.find(p.host.doc.root, base.atom.FRAMESET) }
-        if n.is_none() || !p.host.doc.has_attr(n, attr) { return }
+        let moves = target.is_none() && name == "load" && hears_motion(p.host.doc)
+        if !moves && (n.is_none() || !p.host.doc.has_attr(n, attr)) { return }
     }
     let _ = dispatch(mut p, .Event { name: base.own(name), target })
 }
@@ -380,6 +385,13 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         p.host.scheduler.ticks.insert(a.doc, tick)
         // The first tick is the moment the document began, and many scripts take a time stamp of 0 for none.
         stamp = if p.host.hurry { a.at } else { std.num.max(a.at, if tick <= epoch { edge } else { tick }) }
+    }
+    if a.kind is .Details && p.host.view.scripts.realm == NO_SLOT && p.host.doc.atoms.find("ontoggle").is_none() {
+        // Nothing on this page could listen: don't start its scripts for that.
+        let done = a.handle
+        p.host.view.scripts.unfolded.retain { x => x != done }
+        p.host.enter(back)
+        return 0
     }
     let kind = a.kind
     let a_doc = a.doc

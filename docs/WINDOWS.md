@@ -36,9 +36,20 @@ The original Blood Browser's npm package, without the profiles, also works with 
 
 ## Scope
 
-Page commands include HTML, text, Markdown, JavaScript evaluation, screenshots and PDFs. Multiple URLs run sequentially. Each invocation shares a process, so a crash ends the batch. Only open trusted pages. The service, agent, saved scripts, MCP, CDP and WebDriver still need Unix worker support. Windows uses the system DNS resolver. A slow DNS lookup can block the I/O thread.
+Page commands include HTML, text, Markdown, JavaScript evaluation, screenshots and PDFs. Multiple URLs run sequentially. For more than fit on a command line, put them in a UTF-8 text file, one per line, and pass `--urls-file urls.txt`. Each invocation shares a process, so a crash ends the batch. Only open trusted pages. The service, agent, saved scripts, MCP, CDP and WebDriver still need Unix worker support. Windows uses the system DNS resolver. A slow DNS lookup can block the I/O thread.
 
 A fresh Windows installation may have only a few cached trusted roots. On an unknown issuer during a direct handshake, the CLI asks Windows to resolve the chain under its automatic root update policy. The browser then repeats its normal certificate checks against the updated store. If an organization restricts root updates, ask the administrator to provision the required trusted roots. Use `blood-browser doctor` to inspect the count.
+
+## Scripts and JSON from files
+
+Windows PowerShell 5.1 removes the double quotes inside an argument when it starts a program, which breaks JSON. Put the JSON or script in a UTF-8 file and pass its name after `@`. Keep the quotes around `@`, which has its own meaning in PowerShell.
+
+```powershell
+'{"about":"p"}' | Set-Content -Encoding utf8 about.json
+blood-browser extract example.com --spec '@about.json'
+```
+
+This works for `--spec`, `--actions` and `--script`. `'@-'` reads standard input. Don't create the file with `>` in Windows PowerShell 5.1: that writes UTF-16.
 
 ## Servers, MCP and agents through WSL
 

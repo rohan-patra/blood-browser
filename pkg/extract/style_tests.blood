@@ -179,3 +179,12 @@ test "computed hidden MathJax containers do not write formulas" {
     let s = styled(mut d, "mjx-container { visibility:hidden }")
     assert markdown(d, .Some(s), Options {}) == "AB\n"
 }
+
+test "author display can reveal a hidden element and its children" {
+    let d = page("<div hidden class=shown><span>Open</span></div><p hidden>Draft</p>")
+    let s = styled(mut d, ".shown { display:block }")
+    assert text(d, .Some(s), Options {}) == "Open"
+    assert markdown(d, .Some(s), Options {}) == "Open\n"
+    assert select_styled(d, .Some(s), r#"{"status":"span","draft":"p"}"#) == r#"{"status":"Open","draft":""}"#
+    assert text(d, .None, Options {}) == ""
+}

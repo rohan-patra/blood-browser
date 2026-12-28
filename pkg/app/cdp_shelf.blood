@@ -5,7 +5,7 @@ namespace app
 /// What a profile left in a context while another one is shown.
 priv struct Shelf {
     cookies: str = "[]"
-    storage: Map<str, str> = Map.new()
+    storage: Map<str, Map<str,str>> = Map.new()
 }
 
 /// The profile whose cookies and storage a context holds in hand: the one a page of it last took,
@@ -46,18 +46,23 @@ priv fn keep_cookies(mut f: Front, c: u64, who: str, move list: str) {
     f.contexts[c].shelf.insert(base.own(who), move shelf)
 }
 
-priv fn keep_storage(mut f: Front, c: u64, who: str, origin: str, move items: str) {
-    if who == shown_of(f, c) { f.contexts[c].storage.insert(base.own(origin), items); return }
+/// Apply a change of one key to what the profile it names has. The value before it.
+priv fn keep_storage(mut f: Front, c: u64, v: std.json.Value) -> Option<str> {
+    let who = j_str(v, "profile")
+    if who == shown_of(f, c) { return merge_storage_change(mut f.contexts[c], v) }
     let shelf = f.contexts[c].shelf.shift_remove(who) ?? Shelf {}
-    shelf.storage.insert(base.own(origin), items)
-    f.contexts[c].shelf.insert(base.own(who), move shelf)
+    std.mem.swap(mut f.contexts[c].storage, mut shelf.storage)
+    let old = merge_storage_change(mut f.contexts[c], v)
+    std.mem.swap(mut f.contexts[c].storage, mut shelf.storage)
+    f.contexts[c].shelf.insert(move who, move shelf)
+    old
 }
 
 /// Each origin's `localStorage` of `who`, as JSON objects.
 priv fn stores_of(f: Front, c: u64, who: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    if who == shown_of(f, c) { f.contexts[c].storage.for_each { origin, items => out.push((origin.clone(), items.clone())) } }
-    else if f.contexts[c].shelf.get_view(who) is .Some(s) { s.storage.for_each { origin, items => out.push((origin.clone(), items.clone())) } }
+    if who == shown_of(f, c) { f.contexts[c].storage.for_each { origin, items => out.push((origin.clone(), storage_items_json(items))) } }
+    else if f.contexts[c].shelf.get_view(who) is .Some(s) { s.storage.for_each { origin, items => out.push((origin.clone(), storage_items_json(items))) } }
     out
 }
 

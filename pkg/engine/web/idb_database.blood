@@ -22,6 +22,8 @@ pub struct IDBDatabase {
     priv stores: Vec<IdbStore> = []
     priv upgrade: js.Value = js.NULL
     priv closed: bool = false
+    priv image_chain: u64 = 0
+    priv image_revision: u64 = 0
 }
 
 priv struct IdbStore {
@@ -184,6 +186,7 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
     let version = rt.host.slots.idb_request.at[i].version
     if rt.host.platform.realm.databases.lookup(name) is .Some(root) {
         let db = unwrap(rt,rt.rooted(root)).ix
+        refresh_database(mut rt, db)
         if !rt.host.slots.idb_database.at[db].transactions.is_empty() &&
             (rt.host.slots.idb_request.at[i].deleting || version > rt.host.slots.idb_database.at[db].version ||
              rt.host.slots.idb_database.at[db].upgrade.is_object()) {
@@ -339,6 +342,7 @@ pub fn IDBDatabase_transaction(mut rt: js.Runtime, this: Handle, stores: js.Valu
         for item in items { names.push(rt.to_text(item)?) }
     } else { names.push(rt.to_text(stores)?) }
     if names.is_empty() { fail win_error(mut rt, "InvalidAccessError", "Empty transaction scope") }
+    refresh_database(mut rt, this.ix)
     let db: view IDBDatabase = rt.host.slots.idb_database.at[this.ix]
     if db.closed || db.upgrade.is_object() { fail win_error(mut rt, "InvalidStateError", "Database is not ready") }
     let available = store_names(db)

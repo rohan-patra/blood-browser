@@ -12,8 +12,8 @@ pub fn select_styled_at(d: dom.Document, styles: Option<view css.Styles>, spec: 
     let v = std.json.Value.parse(spec) ?? return "null"
     if !v.is_object() { return "null" }
     let out = std.bytes.Bytes.new()
-    let budget: u64 = 100_000
-    fields(d, styles, root, v, mut out, 0, mut budget)
+    let state = Selection {}
+    fields(d, styles, root, v, mut out, 0, mut state)
     out.into_str_lossy()
 }
 
@@ -27,8 +27,15 @@ priv fn enabled(v: std.json.Value, key: str) -> bool {
     false
 }
 
-priv fn fields(d: dom.Document, styles: Option<view css.Styles>, root: base.NodeId, obj: std.json.Value, mut out: std.bytes.Bytes, depth: u64, mut budget: u64) {
-    if depth > 24 || budget == 0 { out.push_str("null"); return }
+priv struct Selection {
+    budget: u64 = 100_000
+    text: TextLookup = TextLookup {}
+    pattern: str = ""
+    matcher: Option<regex.Matcher> = .None
+}
+
+priv fn fields(d: dom.Document, styles: Option<view css.Styles>, root: base.NodeId, obj: std.json.Value, mut out: std.bytes.Bytes, depth: u64, mut state: Selection) {
+    if depth > 24 || state.budget == 0 { out.push_str("null"); return }
     let .Object { keys, values } = obj else { out.push_str("null"); return }
     out.push_byte('{')
     for i in 0..keys.len() {
@@ -39,8 +46,8 @@ priv fn fields(d: dom.Document, styles: Option<view css.Styles>, root: base.Node
         let sel = v.as_str() ?? option(v, "selector")
         let all = enabled(v, "all") || enabled(v, "list")
         let hits: Vec<base.NodeId> = []
-        if budget > 0 {
-            budget -= 1
+        if state.budget > 0 {
+            state.budget -= 1
             if sel == ":scope" || (sel.is_empty() && v.is_object()) { hits.push(root) }
             else if (try css.parse_selector(sel)).ok() is .Some(q) { hits = css.query(d, root, q, !all) }
             else { out.push_str("null"); continue }
@@ -48,12 +55,12 @@ priv fn fields(d: dom.Document, styles: Option<view css.Styles>, root: base.Node
         if all { out.push_byte('[') } else if hits.len() == 0 { out.push_str("null") }
         for j in 0..hits.len() {
             if j > 0 { out.push_byte(',') }
-            if budget == 0 { out.push_str("null"); break }
-            budget -= 1
+            if state.budget == 0 { out.push_str("null"); break }
+            state.budget -= 1
             if v.get_view("fields") is .Some(sub) {
-                fields(d, styles, hits[j], sub, mut out, depth + 1, mut budget)
+                fields(d, styles, hits[j], sub, mut out, depth + 1, mut state)
             } else {
-                out.push_str(field_value(d, styles, hits[j], v))
+                out.push_str(field_value(d, styles, hits[j], v, mut state))
             }
         }
         if all { out.push_byte(']') }
@@ -62,8 +69,7 @@ priv fn fields(d: dom.Document, styles: Option<view css.Styles>, root: base.Node
 }
 
 /// Extract a capture, or replace matches, advancing on scalar boundaries even for empty matches.
-priv fn clean_field(value: str, pattern: str, v: std.json.Value) -> Option<str> {
-    let re = regex.Matcher.compile(pattern, regex.CompileOptions {}) ?? return .None
+priv fn clean_field(value: str, re: regex.Matcher, v: std.json.Value) -> Option<str> {
     if v.get_view("replace").is_none() {
         let c = re.captures(value) ?? return .None
         let group: u64 = if v.get_view("group") is .Some(g) { g.as_u64() ?? 0 } else { 0 }
@@ -92,7 +98,7 @@ priv fn clean_field(value: str, pattern: str, v: std.json.Value) -> Option<str> 
     .Some(buf.into_str_lossy())
 }
 
-priv fn field_value(d: dom.Document, styles: Option<view css.Styles>, n: base.NodeId, v: std.json.Value) -> str {
+priv fn field_value(d: dom.Document, styles: Option<view css.Styles>, n: base.NodeId, v: std.json.Value, mut state: Selection) -> str {
     let kind = option(v, "type")
     let key = option(v, "attr")
     let s: str = ""
@@ -118,11 +124,19 @@ priv fn field_value(d: dom.Document, styles: Option<view css.Styles>, n: base.No
         if node.kind is .Element && node.name == base.atom.TITLE {
             s = collapse(d.text_content(n))
         } else {
-            s = text_at(d, styles, Options {}, n)
+            s = text_with_lookup(d, styles, Options {}, n, mut state.text)
         }
     } else { return "null" }
     let pattern = option(v, "regex")
-    if !pattern.is_empty() { s = clean_field(s, pattern, v) ?? return "null" }
+    if !pattern.is_empty() {
+        // One entry also covers repeated subfields without retaining every pattern in the spec.
+        if state.pattern != pattern {
+            state.matcher = (try regex.Matcher.compile(pattern, regex.CompileOptions {})).ok()
+            state.pattern = move pattern
+        }
+        let .Some(re) = state.matcher else { return "null" }
+        s = clean_field(s, re, v) ?? return "null"
+    }
     if kind == "number" {
         let value = s.trim()
         if (try std.num.parse_i64(value)).ok() is .Some(i) { return std.json.encode(i) }

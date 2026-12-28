@@ -8,6 +8,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { certs } from './certs.mjs';
 import { args } from './util.mjs';
@@ -65,12 +66,23 @@ export async function proxies({ port = 0, log = [] } = {}) {
   const good = certs().server.good, out = {}, servers = [], cred = `${USER}:${encodeURIComponent(PASSWORD)}@`;
   const kinds = { http: [httpProxy, 'http', {}], httpAuth: [httpProxy, 'http', { auth: true }], https: [httpProxy, 'https', { tls: good }], httpsAuth: [httpProxy, 'https', { tls: good, auth: true }], socks5: [socksProxy, 'socks5', {}], socks5Auth: [socksProxy, 'socks5', { auth: true }], http502: [httpProxy, 'http', { mode: '502' }], httpHang: [httpProxy, 'http', { mode: 'hang' }], socks5Refuse: [socksProxy, 'socks5', { mode: 'refuse' }], socks5Hang: [socksProxy, 'socks5', { mode: 'hang' }] };
   let i = 0; const socks = new Set();
-  for (const [name, [f, scheme, o]] of Object.entries(kinds)) {
-    const s = f({ ...o, log, name }); s.on('connection', (k) => { socks.add(k); k.on('close', () => socks.delete(k)); }); s.on('tlsClientError', () => {});
-    await new Promise((ok) => s.listen(port ? port + i++ : 0, '127.0.0.1', ok)); servers.push(s);
-    out[name] = `${scheme}://${o.auth ? cred : ''}127.0.0.1:${s.address().port}`;
+  const close = () => {
+    for (const k of socks) k.destroy();
+    return Promise.all(servers.map(s => new Promise(resolve => s.close(resolve))));
+  };
+  try {
+    for (const [name, [f, scheme, o]] of Object.entries(kinds)) {
+      const s = f({ ...o, log, name }); s.on('connection', (k) => { socks.add(k); k.on('close', () => socks.delete(k)); }); s.on('tlsClientError', () => {});
+      s.listen(port ? port + i++ : 0, '127.0.0.1');
+      await once(s, 'listening');
+      servers.push(s);
+      out[name] = `${scheme}://${o.auth ? cred : ''}127.0.0.1:${s.address().port}`;
+    }
+  } catch (error) {
+    await close();
+    throw error;
   }
-  return { urls: out, log, close: () => { for (const k of socks) k.destroy(); return Promise.all(servers.map((s) => new Promise((r) => s.close(r)))); } };
+  return { urls: out, log, close };
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const log = []; log.push = (x) => { console.error(JSON.stringify(x)); return 0; };

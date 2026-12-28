@@ -22,6 +22,10 @@ priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> 
             fail e
         }
     }
+    if !external && !tree.is_module && name == "" {
+        let v = immediate_primitive(mut rt, tree, false)?
+        if !v.is_empty() { return v }
+    }
     rt.eval_program(move tree, name, external && eligible(rt.host, source.len()))?
 }
 
@@ -30,6 +34,34 @@ pub fn Runtime.eval_passing(mut rt: Runtime, source: str, name: str) -> Value fa
     let at = rt.units.len()
     defer { if at < rt.units.len() { rt.units[at].passing = true } }
     rt.eval_script(source, name)?
+}
+
+/// An unnamed primitive expression cannot capture bindings or install a
+/// function. Parse first, and still link any script visible to devtools.
+priv fn immediate_primitive(mut rt: Runtime, tree: js.ast.Program, direct: bool) -> Value fails { Throw } {
+    if tree.list(tree.body).len() != 1 || rt.host.view.debug_evals || rt.host.tools.recording_coverage
+        || rt.origin_row != 0 || rt.origin_column != 0 { return EMPTY }
+    let stmt = tree.nodes[tree.list(tree.body)[0]]
+    if !(stmt.op is .ExprStmt) { return EMPTY }
+    let item = tree.nodes[stmt.a]
+    if !(item.op is .Null | .True | .False | .Num | .Str) || !source_url(tree.text()).is_empty() { return EMPTY }
+    let value = match item.op {
+        .Null => NULL
+        .True => TRUE
+        .False => FALSE
+        .Num => Value.num(tree.nums[item.a])
+        .Str => rt.str_wtf8(tree.str(item.a))
+        _ => EMPTY
+    }
+    // Only direct eval used to link this expression. Unnamed script
+    // evaluation already had a fast path with a separate source limit.
+    // The parsed tree is about to be dropped, so count it for this poll
+    // without retaining it in metadata on either success or failure.
+    let syntax = if direct { 384 + syntax_bytes(tree) } else { 0u64 }
+    rt.live_bytes += syntax
+    defer { rt.live_bytes -= std.num.min(rt.live_bytes, syntax) }
+    rt.poll(true)?
+    value
 }
 
 pub fn Runtime.eval_program(mut rt: Runtime, move tree: js.ast.Program, name: str, reusable: bool = false) -> Value fails { Throw } {
@@ -539,6 +571,33 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail destructured(mut rt, frame, rt.stack[dst], b, c) }
             }
             RARE => {
+                // Mirror LOOP_LT without adding a direction check to every ascending step.
+                if (ins >> 8) & 255 == LOOP_GT {
+                    let x = rt.stack[dst]
+                    if x.is_int() && x.as_int() != -2147483648 {
+                        rt.stack[dst] = Value.int(x.as_int() - 1)
+                    } else {
+                        rt.frames[fi].pc = pc
+                        let v = step_slow(mut rt, x, 1)?
+                        rt.stack[dst] = v
+                    }
+                    rt.fuel -= 1
+                    if rt.fuel <= 0 {
+                        rt.frames[fi].pc = pc
+                        rt.safepoint()
+                        rt.poll()?
+                        rt.refuel()
+                    }
+                    let left = rt.stack[dst]
+                    let right = if c < 128 { rt.stack[base + c] } else if c < RHS_CONST { Value.int((c - 128).to_i32()) } else { operand(rt, base, c) }
+                    if left.is_int() && right.is_int() {
+                        if left.as_int() > right.as_int() { pc = b }
+                    } else {
+                        rt.frames[fi].pc = pc
+                        if binary(mut rt, 18, left, right)? == TRUE { pc = b }
+                    }
+                    continue
+                }
                 if (ins >> 8) & 255 == SWITCH {
                     let x = rt.stack[dst]
                     if x.is_double() || x.is_bigint() || (x.is_string() && rt.heap[x.ix()] & HF_ATOM == 0) { pc += (c + 1) * 2; continue }

@@ -71,3 +71,13 @@ test('a color mismatch in the overlapping area of different sizes counts with th
   assert.equal(visual(black,white).changed,2);
   assert.equal(visual(white,black).visual,0);
 });
+
+test('a wider and a taller screenshot share only their actual overlap',()=>{
+  const wide=encode({w:3,h:2,data:Buffer.alloc(24,255)});
+  const tall=encode({w:2,h:3,data:Buffer.alloc(24,255)});
+  for(const [a,b] of [[wide,tall],[tall,wide]]) {
+    const result=visual(a,b);
+    assert.equal(result.changed,4);
+    assert.equal(result.visual,0.5);
+  }
+});

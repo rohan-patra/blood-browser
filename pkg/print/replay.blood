@@ -1,7 +1,7 @@
 namespace print
 
 priv struct Layer { outer: str, alpha: f32, blend: raster.Blend }
-priv fn replay(mut p: Pdf, mut s: str, mut db: fonts.FontDb, tree: layout.Tree, images: paint.Images, ops: [paint.Draw]) {
+priv fn replay(mut p: Pdf, mut s: str, mut db: fonts.FontDb, tree: layout.Tree, d: dom.Document, images: paint.Images, ops: [paint.Draw]) {
     let layers: Vec<Layer> = []
     for op in ops {
         match op {
@@ -24,7 +24,13 @@ priv fn replay(mut p: Pdf, mut s: str, mut db: fonts.FontDb, tree: layout.Tree, 
             .Bitmap(bm,dst,a) => bitmap(mut p,mut s,bm,dst,a)
             .Pattern(q,rule,bm,m,a) => pattern(mut p,mut s,q,rule,bm,m,a)
             .Picture(ix,dst,part,a) => picture(mut p,mut s,images,ix,dst,part,a)
-            .Label(run,text,x,y,c) => show_run(mut p,mut s,mut db,run,text,x,y,c)
+            .Label(run,text,x,y,c,owner) => {
+                let marked = p.tags.page != 0 && layers.is_empty() && owner.is_some()
+                    && !run.glyphs.is_empty() && run.size > 0.001 && run.size < 100000.0 && c.a != 0
+                    && mark_text(mut p,mut s,d,tree,owner)
+                show_run(mut p,mut s,mut db,run,text,x,y,c)
+                if marked { s.push("EMC\n") }
+            }
             .Text(f,x,y,c) => {
                 if f >= tree.frags.len() { continue }
                 let fr = tree.frags[f]
@@ -33,7 +39,13 @@ priv fn replay(mut p: Pdf, mut s: str, mut db: fonts.FontDb, tree: layout.Tree, 
                     let run: view fonts.Run = tree.runs[fr.run]
                     let strike = run.face.ix < db.face_count() && db.info(run.face).color
                     if strike { s.push("q BT 3 Tr ET\n") }
+                    // A Form XObject has its own marked-content namespace.
+                    let marked = p.tags.page != 0 && layers.is_empty() && fr.box < tree.boxes.len()
+                        && tree.boxes[fr.box].pseudo is .None && !run.glyphs.is_empty()
+                        && run.size > 0.001 && run.size < 100000.0 && c.a != 0
+                        && mark_text(mut p,mut s,d,tree,tree.boxes[fr.box].node)
                     show_run(mut p,mut s,mut db,run,text,x,y,c)
+                    if marked { s.push("EMC\n") }
                     if strike { s.push("Q\n") }
                 }
             }

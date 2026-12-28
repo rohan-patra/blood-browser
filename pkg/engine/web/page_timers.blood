@@ -119,9 +119,11 @@ pub fn document_write(mut rt: js.Runtime, text: str) fails { js.Throw } {
     rt.host.view.scripts.write_depth += 1
     defer { rt.host.view.scripts.write_depth -= 1 }
     let first = rt.host.doc.changes.len()
+    let made = rt.host.doc.nodes.len()
     let step = rt.host.view.parser[0].write(mut rt.host.doc, text)
     loop {
         parser_edits(mut rt.host, first)
+        parser_made(mut rt.host, made)
         publish_parser_edits(mut rt)
         scan(mut rt.host, false)
         let .Script(n) = step else { return }
@@ -154,6 +156,7 @@ pub fn document_write(mut rt: js.Runtime, text: str) fails { js.Throw } {
         }
         if rt.host.view.parser.is_empty() { return }
         first = rt.host.doc.changes.len()
+        made = rt.host.doc.nodes.len()
         step = rt.host.view.parser[0].run(mut rt.host.doc)
     }
 }

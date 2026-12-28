@@ -245,11 +245,25 @@ priv fn read_cookie(name: str, v: std.json.Value) -> Pair fails { ApiError } {
     cookie_pair(c)?
 }
 
-/// `{"click": "#go"}`, `{"type": "#q", "text": "hi"}`, `{"press": "Enter"}`, `{"wait_for": ".done"}`,
+/// `{"click": "#go"}`, `{"type": "#q", "text": "hi"}`, `{"fill": "#q", "value": "hi"}`, `{"press": "Enter"}`,
+/// `{"check": "#agree", "checked": true}`, `{"wait_for": ".done"}`, `{"wait_function": "window.ready"}`,
 /// `{"delay_ms": 100}` or `{"evaluate": "..."}`.
 priv fn read_action(v: std.json.Value) -> Action fails { ApiError } {
     if v is .Object { keys, .. } && keys.len() > 0 {
         let k: str = keys[0].clone()
+        if v.get_view("fill") is .Some(sel) {
+            if keys.len() == 2 && v.get_view("value") is .Some(value) {
+                return .Fill { selector: want_str("fill", sel)?, value: want_str("value", value)? }
+            }
+            fail bad("fill requires a selector and value")
+        }
+        if v.get_view("check") is .Some(sel) {
+            if keys.len() == 1 { return .Check { selector: want_str("check", sel)?, checked: true } }
+            if keys.len() == 2 && v.get_view("checked") is .Some(on) {
+                return .Check { selector: want_str("check", sel)?, checked: want_bool("checked", on, false)? }
+            }
+            fail bad("check takes a selector and, to uncheck, \"checked\": false")
+        }
         if k == "select" || k == "value" {
             if keys.len() == 2 && v.get_view("select") is .Some(sel) && v.get_view("value") is .Some(value) {
                 return .Select { selector: want_str("select", sel)?, value: want_str("value", value)? }
@@ -266,13 +280,14 @@ priv fn read_action(v: std.json.Value) -> Action fails { ApiError } {
                 "click" => return .Click { selector: want_str(k, x)? }
                 "press" => return .Press { key: want_str(k, x)? }
                 "wait_for" | "wait-for" => return .WaitFor { selector: want_str(k, x)? }
+                "wait_function" | "wait-function" => return .WaitFunction { source: want_str(k, x)? }
                 "delay_ms" => return .Delay { ms: want_u64(k, x, false, 0, 600_000)? }
                 "evaluate" => return .Evaluate { source: want_str(k, x)? }
                 _ => ()
             }
         }
     }
-    fail bad("each action is an object with one of select, hover, scroll, \"click\", \"type\" and \"text\", \"press\", \"wait_for\", \"delay_ms\" or \"evaluate\"")
+    fail bad("each action is an object with one of select, hover, scroll, \"click\", \"type\" and \"text\", \"fill\" and \"value\", \"press\", \"check\", \"wait_for\", \"wait_function\", \"delay_ms\" or \"evaluate\"")
 }
 
 priv const BLOCKABLE: [str; 5] = ["image", "font", "style", "script", "media"]

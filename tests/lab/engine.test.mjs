@@ -25,6 +25,18 @@ esac
   assert.deepEqual(result.errors,['Uncaught TypeError: x']);
   assert.deepEqual(await invoke({bin},p,'http://localhost/',probe),{value:{ok:true},notes:['n']});
   assert.deepEqual(await invoke({bin},p,'http://localhost/',extractText),{title:'t',text:'x'});
+  // A successful eval command can still have loaded an HTTP error page.
+  const answer={status:404,data:'{"title":"missing"}'};
+  fs.writeFileSync(bin,`#!/bin/sh
+echo '${JSON.stringify(answer)}'
+`);
+  const service={post:async()=>({status:200,answer,ms:12})};
+  for(const adapter of [{bin},{service}]){
+    await assert.rejects(invoke(adapter,p,'http://localhost/missing',probe),
+      {kind:'error',message:'document HTTP 404'});
+  }
+  answer.status=200;
+  assert.deepEqual((await invoke({service},p,'http://localhost/',probe)).value,{title:'missing'});
   for(const [code,kind] of [[5,'timeout'],[101,'crash'],[2,'error']]) {
     fs.writeFileSync(bin,'#!/bin/sh\nexit '+code+'\n');
     await assert.rejects(invoke({bin},p,'http://localhost/'),{kind});

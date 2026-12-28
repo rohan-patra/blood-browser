@@ -162,6 +162,9 @@ priv fn focus_selection(mut rt: js.Runtime, n: base.NodeId) {
         point = n
         while rt.host.doc.at(point).first.is_some() { point = rt.host.doc.at(point).first }
         if ends(rt, true).node.is_some() && rt.host.doc.is_inclusive_ancestor(n, ends(rt, true).node) { return }
+        // These can't hold what is typed, so it goes before them.
+        let parent = rt.host.doc.at(point).parent
+        if html_tag(rt.host.doc, point) is "br" | "img" | "hr" | "input" && editing_host(rt.host.doc, parent) == n { point = parent }
     }
     if point.is_none() { return }
     let obj = the_selection(mut rt)

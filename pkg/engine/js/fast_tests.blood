@@ -60,6 +60,22 @@ test "global cache does not hide a later lexical declaration" {
     assert rt.eval_script("let x=7; read()", "two")? == Value.int(7)
 }
 
+test "descending counted backedge reloads the limit, polls and preserves conversions" {
+    verify_script("function f(lo){let s=0;for(let i=8;i>lo;--i){lo++;if(i===7)continue;s+=i}return s}f(0)", "19")?
+    verify_script("function f(){let s=0;for(let i=-2147483647;i>-2147483649;i--)s++;return s}f()", "2")?
+    verify_script("function f(){let s=0;for(let i=5;i>0;i--){if(i===5)i='3';s++}return s}f()", "3")?
+    verify_script("function f(){let x=2n;for(;x>0;x--){} return x-1n}f()", "-1")?
+    verify_script("function f(n){let s=0;for(let i=n;i>0;--i)s+=i;return s}f(0)+':'+f(3)", "0:6")?
+    verify_script("function f(){let n=0,b={valueOf(){return n++}};for(let i=4;i>b;--i){}return n}f()", "3")?
+    // The ascending form still uses the compact opcode.
+    verify_script("function f(){let s=0;for(let i=0;i<5;++i)s+=i;return s}f()", "10")?
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.set_deadline(std.perf.now_ns() + 10000000)
+    assert (try rt.eval_script("(function(){for(let i=2;i>0;--i){i=2}})()", "loop")).is_err()
+    assert rt.terminated
+}
+
 test "counted backedge reloads the limit, polls and preserves conversions" {
     verify_script("function f(n){let s=0; for(let i=0;i<n;++i){n--;if(i===2)continue;s+=i}return s}f(10)", "8")?
     verify_script("function f(){let s=0;for(let i=2147483646;i<2147483649;i++)s++;return s}f()", "3")?
@@ -358,6 +374,27 @@ test "function-local cache indexes survive lazy compilation and generator resump
     source.push("function* g(o){yield o.x;yield o.m(o.y)}let it=g(p);r+=it.next().value;p.x=4;r+=it.next().value;r")
     verify_script(source,"1459")?
     verify_script("let p={x:3,y:7,m(){return this.x+this.y}};p.m()+p.m()", "20")?
+}
+
+test "argument field projections use the current slot or fall back to a normal call" {
+    verify_script("""
+        let read = row => row.id, a = {id: 1}, out = [read(a)], calls = 0;
+        a.id = 2; out.push(read(a)); a.more = 3; out.push(read(a));
+        Object.defineProperty(a, "id", {get(){ calls++; return 4 }});
+        out.push(read(a), read(new Proxy({id: 5}, {get(o,k){calls++;return o[k]}})), calls);
+        for(let v of [3, {}, null]) try { out.push(String(read(v))) } catch(e) { out.push(e.name) }
+        out.join(":")
+        """, "1:2:2:4:5:2:undefined:undefined:TypeError")?
+    verify_script("""
+        function pick(a,b){return b.id}
+        let a = {id: 1}, b = {id: 2}, s = pick(a,b) + ":" + pick(b,a);
+        try { pick(a) } catch(e) { s += ":" + e.name }
+        s
+        """, "2:1:TypeError")?
+    verify_script("""
+        let calls = 0, o = {get touch(){calls++}, read(row){this.touch; return row.id}};
+        o.read({id: 1}); o.read({id: 2}); calls
+        """, "2")?
 }
 
 test "projection calls recheck shapes, array holes, length and getters" {

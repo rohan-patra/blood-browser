@@ -51,6 +51,9 @@ export function errors({site,add,api,cli,serviceURL}) {
   failure('duplicate','render',{html,outputs:['markdown','markdown']},400,bad,'duplicate output');
   failure('scroll-zero','text',{html,actions:[{scroll:{y:0}}]},400,bad,'scroll needs a nonzero delta');
   failure('select-value','text',{html,actions:[{select:'#lang'}]},400,bad,'select requires a selector and value');
+  failure('fill-value','text',{html,actions:[{fill:'#q'}]},400,bad,'fill requires a selector and value');
+  failure('fill-kind','text',{html,actions:[{fill:'p',value:'a'}]},501,'unsupported','Expected a text field');
+  failure('check-kind','text',{html,actions:[{check:'p'}]},501,'unsupported','Expected a checkbox or radio button');
   failure('missing','text',{},400,bad,'"url" or "html" is needed');
   failure('spec','extract',{html},400,bad,'"spec" is needed: what to extract');
   failure('script','evaluate',{html},400,bad,'"script" is needed: the JavaScript to evaluate');
@@ -86,6 +89,7 @@ export function errors({site,add,api,cli,serviceURL}) {
   for (const [id,args,status,message] of [
     ['usage',['text'],2,'"url" or "html" is needed (see --help)'],
     ['cookie-file',['text','--html',html,'--cookie-file','missing'],3,'I/O error: No such file or directory missing'],
+    ['urls-file',['text','--urls-file','missing'],3,'I/O error: No such file or directory missing'],
     ['load',['text',plain+'/x/raw/garbage'],4,'page 1: protocol_error: the server did not answer with HTTP'],
     ['timeout',['text','--delay-ms','5000','--timeout','150','--html',html],5,'page 1: timeout: gave up waiting for the requested delay'],
     ['selector',['text','--selector','#lost','--html',html],6,'page 1: no_such_element: nothing matches #lost'],

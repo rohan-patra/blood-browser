@@ -4,6 +4,7 @@ namespace web
 /// The place in the text of `n` nearest to a point of the viewport.
 priv fn place_at(mut h: Host, n: base.NodeId, p: base.Point) -> Option<Bound> {
     h.ensure_layout()
+    let editable = ElementContentEditable_is_content_editable(h.doc, n)
     let best: f32 = 1.0e30
     let found: Option<(u32, u64, base.Rect)> = .None
     let t: view layout.Tree = h.view.tree
@@ -17,6 +18,9 @@ priv fn place_at(mut h: Host, n: base.NodeId, p: base.Point) -> Option<Bound> {
                 let f = t.frags[j]
                 let node = t.boxes[f.box].node
                 if !(t.boxes[f.box].kind is .Text) || node.is_none() || !h.doc.is_inclusive_ancestor(n, node) { continue }
+                // Text painted by a non-editable descendant, such as a placeholder,
+                // isn't a valid insertion point inside the editing host.
+                if editable && !ElementContentEditable_is_content_editable(h.doc, node) { continue }
                 let r = map_bounds(m, base.Rect { x: f.x, y: f.y, w: f.w, h: f.h })
                 let dy = if p.y < row.y { row.y - p.y } else if p.y >= row.bottom() { p.y - row.bottom() + 0.01 } else { 0.0 }
                 let dx = if p.x < r.x { r.x - p.x } else if p.x > r.right() { p.x - r.right() } else { 0.0 }

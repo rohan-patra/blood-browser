@@ -70,3 +70,7 @@ assert.equal(inertMarkup('<script-custom>keep</script-custom><main>Visible</main
 assert.equal(inertMarkup('<SCRIPT data-note=">">const text = "😀";</SCRIPT attr="x"><main>Visible</main>'), ' <main>Visible</main>');
 assert.equal(inertMarkup('<div data-note="<!--">Visible</div><!-- hidden -->'), '<div data-note="<!--">Visible</div> ');
 assert.equal(inertMarkup('<script>ignored</script data-x=">"><main>Visible</main>'), ' <main>Visible</main>');
+// A literal less-than sign in text must not consume the following tag.
+assert.equal(inertMarkup('1 < 2<script>hidden()</script>3'), '1 < 2 3');
+assert.equal(inertMarkup('a <3<!-- hidden -->b'), 'a <3 b');
+assert.equal(inertMarkup('<<script>hidden()</script>'), '< ');

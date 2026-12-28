@@ -154,3 +154,23 @@ test "character references" {
     assert decoded("&;&#;&#x;&bogus;&", false) == "&;&#;&#x;&bogus;&"
     assert decoded("&NotEqualTilde;", false) == "\u{2242}\u{338}"
 }
+
+test "character references: numeric edge cases beyond the first test" {
+    assert decoded("&#x1F600;&#X41;&#x0a;", false) == "\u{1f600}A\n"
+    assert decoded("&#x3c;&#60;&#0000060;", false) == "<<<"
+    assert decoded("&#xD7FF;&#xE000;", false) == "\u{d7ff}\u{e000}"
+    assert decoded("&#x10FFFF;", false) == "\u{10ffff}"
+    assert decoded("&#129;&#141;&#143;&#144;&#157;", false) == "\u{81}\u{8d}\u{8f}\u{90}\u{9d}"
+    assert decoded("&#x;", false) == "&#x;"
+    assert decoded("&#xZ;", false) == "&#xZ;"
+}
+
+test "character references: named, ligatures and attribute rules" {
+    assert decoded("&frac12;&fjlig;", false) == "\u{bd}fj"
+    assert decoded("&amp", false) == "&"
+    assert decoded("&ampx", false) == "&x"
+    assert decoded("&ampx", true) == "&ampx"
+    assert decoded("&amp=1", true) == "&amp=1"
+    assert decoded("&NotEqualTilde;x", false) == "\u{2242}\u{338}x"
+    assert decoded("&;", false) == "&;"
+}

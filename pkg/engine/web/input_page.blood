@@ -71,7 +71,7 @@ pub struct Upload {
 }
 
 @derive(Copy, Eq)
-pub enum InputKind { Move, Click, Double, Drag, Wheel, Key, Text, Select, Upload }
+pub enum InputKind { Move, Click, Double, Drag, Wheel, Key, Text, Fill, Select, Upload }
 
 pub struct InputAction {
     pub kind: InputKind
@@ -91,6 +91,7 @@ priv fn perform_input(mut rt: js.Runtime, move a: InputAction) -> bool {
     if a.kind is .Click | .Double | .Drag { rt.host.events.input.button = 0 }
     match a.kind {
         .Key | .Text => return input_key(mut rt, a.node, a.text)
+        .Fill => return input_fill(mut rt, a.node, a.text)
         .Move => input_move(mut rt, a.node, a.at)
         .Click | .Double => {
             input_move(mut rt, a.node, a.at)
@@ -183,6 +184,9 @@ pub fn Page.scroll_on(mut p: Page, selector: str, dx: f32, dy: f32) fails { Load
     send_input(mut p, InputAction { kind: .Wheel, node, at, to: base.Point { x: dx, y: dy } })?
 }
 pub fn Page.set_checked(mut p: Page, selector: str, checked: bool) fails { LoadError } {
+    // What holds already, or never can, needs no wait until the control can be clicked.
+    let there = input_present(p, selector)?
+    if there.is_some() && input_checked(p.host.doc, there, checked)? { return }
     let (node, at) = input_ready(mut p, selector, INPUT_TIMEOUT)?
     input_check(mut p, node, at, checked)?
 }
@@ -190,12 +194,23 @@ pub fn Page.check_at(mut p: Page, x: f32, y: f32, checked: bool) fails { LoadErr
     let node = input_coordinate(mut p, x, y)?
     input_check(mut p, node, base.Point { x, y }, checked)?
 }
-priv fn input_check(mut p: Page, node: base.NodeId, at: base.Point, checked: bool) fails { LoadError } {
-    if !p.host.doc.is_element(node, base.atom.INPUT) || !(input_type(p.host.doc, node) is "checkbox" | "radio") {
+/// Whether the control is in that state already. Fails for what a click can't bring there.
+priv fn input_checked(d: dom.Document, node: base.NodeId, checked: bool) -> bool fails { LoadError } {
+    if !d.is_element(node, base.atom.INPUT) || !(input_type(d, node) is "checkbox" | "radio") {
         fail LoadError { kind: .Unsupported, message: "Expected a checkbox or radio button" }
     }
-    if HTMLInputElement_checked(p.host.doc, node) == checked { return }
+    if HTMLInputElement_checked(d, node) == checked { return true }
+    if !checked && input_type(d, node) == "radio" {
+        fail LoadError { kind: .Unsupported, message: "A radio button can't be unchecked. Check another one in its group" }
+    }
+    false
+}
+priv fn input_check(mut p: Page, node: base.NodeId, at: base.Point, checked: bool) fails { LoadError } {
+    if input_checked(p.host.doc, node, checked)? { return }
+    let hops = p.hops
     send_input(mut p, InputAction { kind: .Click, node, at })?
+    // The click led to another document, as with a filter that submits its form. The control is gone.
+    if p.hops != hops { return }
     if node.ix >= p.host.doc.nodes.len() || HTMLInputElement_checked(p.host.doc, node) != checked {
         fail LoadError { kind: .Unsupported, message: "The control did not change state" }
     }

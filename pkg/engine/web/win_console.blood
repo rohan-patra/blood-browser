@@ -19,7 +19,7 @@ priv fn preview(mut rt: js.Runtime, v: js.Value, depth: u32) -> str {
         return s
     }
     let kind = rt.class_of(v)
-    if kind == js.CLASS_ERROR { return rt.error_summary(v) }
+    if kind == js.CLASS_ERROR || unwrap(rt, v).cls == CLS_DOM_EXCEPTION { return rt.error_summary(v) }
     let array = kind == js.CLASS_ARRAY
     if rt.is_callable(v) { return "ƒ" }
     if !array && kind != js.CLASS_OBJECT { return "[object Object]" }

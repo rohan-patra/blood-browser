@@ -12,6 +12,7 @@ description: Options from the built-in help for each mode.
 | `-o, --output <OUTPUT>` | File, or - for stdout (default) |
 | `--sync` | Flush output files and parent directories for power-loss durability |
 | `-j, --concurrency <CONCURRENCY>` | Parallel pages, 1..64 (default 4) |
+| `--urls-file <URLS-FILE>` | More URLs from a text file, one per line, or - for stdin; lines starting with # are skipped |
 | `--html <HTML>` | Use literal HTML; URL sets the base |
 | `--viewport <VIEWPORT>` | WIDTHxHEIGHT in CSS pixels (1280x720) |
 | `--width <WIDTH>` | Viewport width |
@@ -53,10 +54,11 @@ description: Options from the built-in help for each mode.
 | `--insecure` | Skip TLS certificate verification |
 | `--no-javascript, --no-js` | Disable page scripts |
 | `--dark` | Prefer dark mode |
+| `--block-hosts <BLOCK-HOSTS>` | Hosts not to contact, subdomains included: ads.example,stats.example (repeatable) |
 | `--block <BLOCK>` | image,font,style,script,media (repeatable) |
-| `--script <SCRIPT>` | JavaScript source for eval |
-| `--spec <SPEC>` | Extraction specification as JSON |
-| `--actions <ACTIONS>` | Ordered actions as a JSON array |
+| `--script <SCRIPT>` | JavaScript source for eval, or @FILE (@- for stdin) |
+| `--spec <SPEC>` | Extraction specification as JSON, or @FILE (@- for stdin) |
+| `--actions <ACTIONS>` | Ordered actions as a JSON array, or @FILE (@- for stdin) |
 | `--outputs <OUTPUTS>` | render: comma-separated screenshot,markdown,html,text,data (data is what --script gives) |
 | `--cookie-jar <COOKIE-JAR>` | Read and update a JSON cookie jar (one URL) |
 | `--clock-ms <CLOCK-MS>` | The date pages see, in Unix milliseconds, for repeatable runs |

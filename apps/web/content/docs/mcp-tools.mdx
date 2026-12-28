@@ -54,7 +54,7 @@ Unknown fields are rejected.
 | `links` | List page links with resolved destinations. | None | `selector`, `offset`, `limit`, `frame` |
 | `markdown` | Read the rendered page or a CSS subtree as Markdown. | None | `selector`, `offset`, `limit`, `frame` |
 | `press` | Press a key such as Enter or Tab, optionally focusing a target first. | `key` | `ref`, `selector`, `role`, `name`, `text`, `frame` |
-| `screenshot` | Capture the visible viewport as a PNG image. | None | None |
+| `screenshot` | Capture the visible viewport as a PNG image. | None | `transparent` |
 | `scroll` | Scroll by x and y CSS pixels, down one viewport step by default. | None | `x`, `y` |
 | `search` | Navigate to web search results. The query goes to the configured search provider. | `query` | `profile` |
 | `select` | Choose an option by its exact value in a select control. | `value` | `ref`, `selector`, `role`, `name`, `text`, `frame` |
@@ -91,6 +91,7 @@ Unknown fields are rejected.
 | `tab` | `string` |
 | `text` | `string`; Visible text to locate, not the value to enter. |
 | `timeoutMs` | `integer`; minimum 1; maximum 60000 |
+| `transparent` | `boolean`; Keep the default background transparent for this screenshot. Defaults to false. |
 | `url` | `string` |
 | `value` | `string` |
 | `x` | `integer`; minimum -1000000; maximum 1000000 |
