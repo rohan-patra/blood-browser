@@ -422,13 +422,11 @@ priv fn lazy_images(mut h: Host) -> bool {
         let n = list[i]
         let b = if n.ix < h.view.tree.of_node.len() { h.view.tree.of_node[n.ix] } else { layout.NONE }
         let near = false
-        let visible = false
         if b != layout.NONE {
             // Where it shows, with the transforms and scrolling around it: a slider moves its pictures into view so.
             let r = map_bounds(box_matrix(h, b, layout.NONE), own_rect(h, b))
             let far = LAZY_MARGIN
             near = r.y < h.view.size.h + far && r.x < h.view.size.w + far && r.bottom() >= 0.0 - far && r.right() >= 0.0 - far
-            visible = r.y < h.view.size.h && r.x < h.view.size.w && r.bottom() >= 0.0 && r.right() >= 0.0
         }
         if near || h.o.load_lazy {
             if h.doc.is_element(n, base.atom.IFRAME) {
@@ -438,7 +436,8 @@ priv fn lazy_images(mut h: Host) -> bool {
             }
             let before = h.view.pending
             image_element(mut h, n)
-            if !visible && !h.o.load_lazy && h.view.pending > before {
+            // As in Chrome `load` doesn't wait for them, not even for those in view.
+            if !h.o.load_lazy && h.view.pending > before {
                 if h.view.images.lookup(n.ix) is .Some(use) && h.view.passive_images.insert(use.ix) {
                     h.view.pending -= 1
                 }

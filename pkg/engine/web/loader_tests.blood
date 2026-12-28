@@ -251,15 +251,17 @@ test "CSSOM owner sync does not reparse XHTML character data as raw CSS" {
     }
 }
 
-test "nearby lazy image is not a load blocker until an eager consumer needs it" {
-    let h = Host.offline()?
-    defer h.close()
-    h.o.visuals = true
-    h.set_content("<!doctype html><div style='height:1000px'></div><img loading=lazy style='display:block;width:40px;height:40px' src='test.png'>", "https://example.test/a")
-    let _ = h.start_late_loads()
-    assert h.active == 1 && h.view.pending == 0 && h.view.passive_images.len() == 1
-    let _ = h.want_image("https://example.test/test.png")
-    assert h.active == 1 && h.view.pending == 1 && h.view.passive_images.len() == 0
+test "a lazy image, in view or near, is not a load blocker until an eager consumer needs it" {
+    for above in ["0", "1000px"] {
+        let h = Host.offline()?
+        defer h.close()
+        h.o.visuals = true
+        h.set_content("<!doctype html><div style='height:$above'></div><img loading=lazy style='display:block;width:40px;height:40px' src='test.png'>", "https://example.test/a")
+        let _ = h.start_late_loads()
+        assert h.active == 1 && h.view.pending == 0 && h.view.passive_images.len() == 1
+        let _ = h.want_image("https://example.test/test.png")
+        assert h.active == 1 && h.view.pending == 1 && h.view.passive_images.len() == 0
+    }
 }
 
 test "settlement ignores idle documents, far timers and event sources" {
