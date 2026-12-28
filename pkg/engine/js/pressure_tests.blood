@@ -50,17 +50,29 @@ test "a name materialized before its key still makes an index key" {
     assert rt.unit_key(unit, id).is_index() && rt.metadata_bytes == before + bytes
 }
 
-test "page memory guard reclaims allocator scratch once and still refuses excess reservations" {
+test "page memory guard retries allocator trimming only after its cooldown" {
     let rt = Runtime.new()?
     defer rt.close()
     assert !claim_trim(mut rt, PAGE_LIMIT, 0)
     assert claim_trim(mut rt, PAGE_LIMIT + 1, 0)
-    assert !claim_trim(mut rt, PAGE_LIMIT + 1, 0)
-    assert !claim_trim(mut rt, PAGE_LIMIT - 1, WEIGH_STEP)
     assert !claim_trim(mut rt, PAGE_LIMIT / 2, 0)
-    assert claim_trim(mut rt, PAGE_LIMIT - 1, WEIGH_STEP)
+    assert !claim_trim(mut rt, PAGE_LIMIT - 1, WEIGH_STEP)
+    rt.host.scheduler.next_memory_trim = 0
+    assert claim_trim(mut rt, PAGE_LIMIT + 1, 0)
     assert (try rt.room(std.u64.MAX)).is_err()
     assert rt.gc_due
+}
+
+test "the reusable cell credit includes peers and is capped at a quarter of the budget" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.free_run_bytes = 10_000_000
+    rt.host.html_api.bridge.peer_free_run_bytes = 20_000_000
+    assert memory_in_use(rt, PAGE_LIMIT) == PAGE_LIMIT - 30_000_000
+    rt.host.html_api.bridge.peer_free_run_bytes = PAGE_LIMIT
+    let cap = PAGE_LIMIT + PAGE_LIMIT / 4
+    assert memory_in_use(rt, cap) == PAGE_LIMIT
+    assert memory_in_use(rt, cap + 1) == PAGE_LIMIT + 1
 }
 
 test "a collection is asked for once, and not for a limit that is raised or a process that was never weighed" {

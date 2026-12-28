@@ -255,6 +255,8 @@ pub linear struct Runtime {
     priv sifted_to: u64 = 0
     pub free_lists: Vec<u32>
     pub runs: Vec<u64>
+    /// Bytes listed in `runs`; free lists and the current bump area are not counted.
+    pub free_run_bytes: u64 = 0
     pub latin: Vec<u8>
     pub wide: Vec<u16>
     /// Contents of array buffers.
@@ -284,7 +286,6 @@ pub linear struct Runtime {
     priv unweighed: u32 = 0
     priv gc_size: u64 = 0
     priv over: bool = false
-    priv trimmed_pressure: bool = false
     /// The running script is the caller's (evaluate, a wait condition), not the page's.
     pub asked: bool = false
     /// Pinned while over budget, including across predicate retries.

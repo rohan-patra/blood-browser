@@ -64,3 +64,27 @@ test "arena reuses a large run beyond the bounded search" {
     assert rt.new_list(95) == big
     assert rt.heap.len() == before
 }
+
+test "scripts resume after collection makes resident cell runs reusable" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let a = rt.new_array_sized(1_048_576)
+    let first = rt.root(a)
+    let b = rt.new_array_sized(1_048_576)
+    let second = rt.root(b)
+    let rss = std.perf.rss_bytes() ?? 0
+    if rss < 4_194_304 { return }
+    rt.host.o.memory_limit = rss - std.num.min(rss / 8, 4_194_304)
+    // Exercise reuse of the cell arena, not the system allocator.
+    rt.host.scheduler.next_memory_trim = std.u64.MAX
+    rt.no_gc += 1
+    assert (try rt.poll()).is_err() && rt.terminated
+    rt.no_gc -= 1
+    rt.unroot(first)
+    rt.unroot(second)
+    rt.collect()
+    assert rt.free_run_bytes >= 16_777_216
+    rt.set_deadline(0)
+    rt.unweighed = 0
+    assert rt.eval_script("6*7", "after pressure")? == Value.int(42)
+}

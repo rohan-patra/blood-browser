@@ -53,6 +53,8 @@ priv struct Alarm {
 }
 
 pub struct Scheduler {
+    /// Real-time throttle for allocator trimming across all the page's heaps.
+    pub next_memory_trim: u64 = 0
     priv alarms: Vec<Alarm> = []
     priv micro: Vec<(u32, u32)> = []
     priv next: u32 = 0

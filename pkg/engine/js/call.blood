@@ -212,7 +212,7 @@ pub fn Runtime.tick(mut rt: Runtime) fails { Throw } {
     }
 }
 
-/// The page process must stay below this. The heap limit counts what scripts hold, but not the nodes,
+/// The page budget, with at most a quarter more for reusable cell runs. The heap limit counts what scripts hold, but not the nodes,
 /// streams, canvases, compiled code and styles they make through natives.
 /// Pictures and fonts count too: one real page in 35 passes 400 MB. Target: no page over 1 GB.
 pub const PAGE_LIMIT: u64 = 805_306_368
@@ -234,7 +234,7 @@ priv fn read_limit(used: u64, budget: u64, prior: u64) -> u64 {
 }
 pub fn Runtime.begin_read(mut rt: Runtime) {
     rt.read_heap = read_limit(rt.live_bytes + rt.debt,rt.heap_limit,rt.read_heap)
-    rt.read_rss = read_limit(std.perf.rss_bytes() ?? 0,page_limit(rt),rt.read_rss)
+    rt.read_rss = read_limit(memory_in_use(rt, std.perf.rss_bytes() ?? 0),page_limit(rt),rt.read_rss)
     rt.asked = true
     rt.unweighed = 0
 }
@@ -249,27 +249,31 @@ pub fn Runtime.spare(mut rt: Runtime) {
     if rt.out_of_memory && rt.live_bytes < PAGE_LIMIT { rt.set_heap_limit(std.num.max(rt.heap_limit, rt.live_bytes + READ_RESERVE)) }
 }
 
-/// A just-discarded layout tree can still be resident in the allocator.
-/// Trim at most once per pressure episode, never on every failed poll.
+/// Freeing native allocations after a failed poll need not reduce RSS. Retry
+/// the trim during sustained pressure, at most once per second across frames.
 priv fn claim_trim(mut rt: Runtime, rss: u64, pending: u64) -> bool {
-    if rss < page_limit(rt) - 4 * WEIGH_STEP {
-        rt.trimmed_pressure = false
-        return false
-    }
-    if rt.trimmed_pressure || pending > page_limit(rt) || rss.saturating_add(pending) <= page_limit(rt) { return false }
-    rt.trimmed_pressure = true
+    let limit = page_limit(rt)
+    if rss < limit.saturating_sub(4 * WEIGH_STEP) || pending > limit || rss.saturating_add(pending) <= limit { return false }
+    let now = std.perf.now_ns()
+    if now < rt.host.scheduler.next_memory_trim { return false }
+    rt.host.scheduler.next_memory_trim = now.saturating_add(1_000_000_000)
     true
+}
+
+/// Free runs can be reused without growing RSS, but do not exempt an
+/// unbounded amount of real memory. New native reservations count in full.
+priv fn memory_in_use(rt: Runtime, rss: u64) -> u64 {
+    let runs = rt.free_run_bytes + rt.host.html_api.bridge.peer_free_run_bytes
+    rss.saturating_sub(std.num.min(runs, page_limit(rt) / 4))
 }
 
 priv fn resident(mut rt: Runtime, pending: u64) -> u64 {
     let size = std.perf.rss_bytes() ?? 0
     if claim_trim(mut rt, size, pending) {
         let _ = std.mem.trim_heap()
-        // The budget is unchanged. An unavailable measurement or a trim
-        // that didn't release enough pages still goes through the guard.
-        return std.perf.rss_bytes() ?? size
+        return memory_in_use(rt, std.perf.rss_bytes() ?? size)
     }
-    size
+    memory_in_use(rt, size)
 }
 
 /// For a native about to use about `bytes` more in one go, more than `poll` can see coming: copies of

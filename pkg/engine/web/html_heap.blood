@@ -11,6 +11,8 @@ pub struct FrameBridge {
     priv syntax: FrameSyntax = FrameSyntax {}
     pub solo: bool = false
     pub positions: Vec<u32> = []
+    /// Free cell runs in the parked heaps, not in the currently executing heap.
+    pub peer_free_run_bytes: u64 = 0
     pub depth: u32 = 0
     pub exported: Map<u64, js.Root> = Map.new()
     pub imports: Map<(u32, u64), js.Value> = Map.new()
@@ -57,9 +59,12 @@ priv fn lend_peers(mut p: Page, ix: u32) -> bool {
     }
     p.runtimes[0].host.html_api.bridge.solo = count == 1
     p.runtimes[0].host.html_api.bridge.positions.clear()
+    let free: u64 = 0
     for i in 0u32..count {
         p.runtimes[0].host.html_api.bridge.positions.push(if i == ix { NO_SLOT } else { i })
+        if i != ix { free += p.runtimes[0].peer_heaps[i].free_run_bytes }
     }
+    p.runtimes[0].host.html_api.bridge.peer_free_run_bytes = free
     true
 }
 
@@ -85,6 +90,7 @@ priv fn peer_switch(mut rt: js.Runtime, doc: u32, pos: u32) {
     frame_exchange(mut peers, mut rt.peer_heaps)
     let from = rt.host.view.scripts.realm
     switch_syntax(mut rt,from)
+    rt.host.html_api.bridge.peer_free_run_bytes = rt.host.html_api.bridge.peer_free_run_bytes.saturating_sub(peers[pos].free_run_bytes) + rt.free_run_bytes
     rt.trade(mut peers[pos])
     frame_exchange(mut rt.host.bindings, mut peers[pos].host.bindings)
     rt.host.slots.trade(mut peers[pos].host.slots)
@@ -125,6 +131,7 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
         if id == next {
             let .Ok(child) = try js.Runtime.new() else { fail rt.range_error("Cannot initialize frame") }
             rt.host.html_api.bridge.positions.push(rt.peer_heaps.len_linear().to_u32())
+            rt.host.html_api.bridge.peer_free_run_bytes += child.free_run_bytes
             rt.peer_heaps.push_linear(move child)
         }
         rt.host.parked[target].view.scripts.realm = id

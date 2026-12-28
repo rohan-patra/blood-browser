@@ -70,6 +70,7 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.reused = source.reused
     rt.free_lists = source.free_lists.clone()
     rt.runs = source.runs.clone()
+    rt.free_run_bytes = source.free_run_bytes
     rt.latin = source.latin.clone()
     rt.wide = source.wide.clone()
     rt.buffers = source.buffers.clone()
@@ -90,7 +91,6 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.unweighed = source.unweighed
     rt.gc_size = source.gc_size
     rt.over = source.over
-    rt.trimmed_pressure = source.trimmed_pressure
     rt.asked = source.asked
     rt.read_heap = source.read_heap
     rt.read_rss = source.read_rss
