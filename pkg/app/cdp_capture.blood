@@ -130,6 +130,9 @@ priv fn print_pdf(mut c: Cdp, mut p: web.Page, v: std.json.Value, outline: bool 
     p.host.o.print = true
     media_changed(mut c, mut p)
     let until = std.perf.now_ns() + 5_000_000_000
+    // Waiting sets the page's own limit, which would stop its scripts once it has passed.
+    let limit = p.host.deadline
+    defer { p.host.deadline = limit }
     if p.host.start_late_loads() { p.wait(.Load, left(until)) catch { web.LoadError { message, .. } => p.host.note(message) } }
     let out = print_page(mut p, job, until, outline)
     // Back to the screen: another viewport, other styles.
