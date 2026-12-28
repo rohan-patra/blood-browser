@@ -66,10 +66,11 @@ priv fn request_method(mut rt: js.Runtime, method: str) -> str fails { js.Throw 
     if upper is "DELETE" | "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT" { return upper }
     base.own(method)
 }
-priv fn copy_headers(mut rt: js.Runtime, v: js.Value, guard: str) -> js.Value {
+/// `whole`: nothing is changed, so what only the browser may set stays, like the `Range` of media.
+priv fn copy_headers(mut rt: js.Runtime, v: js.Value, guard: str, whole: bool) -> js.Value {
     let h = value_handle(rt,v)
     let list: Vec<net.Header> = []
-    for field in rt.host.slots.headers.at[h.ix].list { header_change(mut list,guard,field.name,field.value,true) }
+    for field in rt.host.slots.headers.at[h.ix].list { if whole { list.push(field.clone()) } else { header_change(mut list,guard,field.name,field.value,true) } }
     let names = rt.host.slots.headers.at[h.ix].names.clone()
     let c = add_headers(mut rt,Headers { list:move list,guard:base.own(guard),names:move names })
     wrap_headers(mut rt,c)
@@ -151,7 +152,7 @@ pub fn Request_new(mut rt: js.Runtime, input: RequestInfo, init: RequestInit) ->
     if init.headers.is_some() || !r.headers.is_object() {
         let h = make_headers(mut rt,init.headers,guard)?
         r.headers = wrap_headers(mut rt,h)
-    } else { r.headers = copy_headers(mut rt,r.headers,guard) }
+    } else { r.headers = copy_headers(mut rt,r.headers,guard,init_empty(init)) }
     if (init.body.is_some() || r.body.is_object()) && r.method is "GET" | "HEAD" { fail rt.type_error("Request with GET/HEAD method cannot have body.") }
     if init.body is .Some(b) {
         r.streaming = b is .ReadableStream(_)
@@ -194,7 +195,7 @@ pub fn Request_clone(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Thro
         rt.host.slots.request.at[this.ix].body = pair.0
         r.body = pair.1
     }
-    r.headers = copy_headers(mut rt,r.headers,if r.mode is .NoCors { "request-no-cors" } else { "request" })
+    r.headers = copy_headers(mut rt,r.headers,if r.mode is .NoCors { "request-no-cors" } else { "request" },true)
     let parent = value_handle(rt,r.signal)
     r.signal = fetch_signal(mut rt,parent)
     add_request(mut rt,move r)
@@ -256,6 +257,6 @@ pub fn Response_clone(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Thr
         r.body = pair.1
     }
     let guard = rt.host.slots.headers.at[value_handle(rt,r.headers).ix].guard.clone()
-    r.headers = copy_headers(mut rt,r.headers,guard)
+    r.headers = copy_headers(mut rt,r.headers,guard,false)
     add_response(mut rt,move r)
 }

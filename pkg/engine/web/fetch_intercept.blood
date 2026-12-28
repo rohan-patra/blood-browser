@@ -98,7 +98,8 @@ priv fn service_fetch_event(mut rt:js.Runtime, reg:u32, id:u64) fails { js.Throw
     let mode:RequestMode = match req.mode { .NoCors=>.NoCors, .Cors=>.Cors, .Navigate=>.Navigate, .SameOrigin=>.SameOrigin }
     let credentials:RequestCredentials = match req.credentials { .Include=>.Include, .SameOrigin=>.SameOrigin, .Omit=>.Omit }
     let destination:RequestDestination = match req.dest {
-        .Document=>.Document, .Frame=>.Iframe, .Image=>.Image, .Script=>.Script, .Font=>.Font, .Style=>.Style, _=>.Empty
+        .Document=>.Document, .Frame=>.Iframe, .Image=>.Image, .Script=>.Script, .Font=>.Font, .Style=>.Style,
+        .Media=>if req.fetch_dest == "audio" { .Audio } else { .Video }, _=>.Empty
     }
     // Chrome shows a worker these among the request's own headers, and they travel with it.
     let shown = req.headers.clone()
@@ -174,7 +175,7 @@ priv fn service_result(mut rt:js.Runtime, id:u64, op:u32, v:js.Value, handled:js
             let body = Body_body(rt,ref)
             if body_unusable(rt,body) { fail rt.type_error("Response body already used") }
             let .Some(rec) = rt.host.services.fetches.get_view(id) else { return }
-            if body.is_object() && rec.req.stream && !rec.external && rec.req.method != "HEAD" && rec.req.dest is .Fetch | .Xhr {
+            if body.is_object() && rec.req.stream && !rec.external && rec.req.method != "HEAD" && rec.req.dest is .Fetch | .Xhr | .Media {
                 service_stream_start(mut rt,id,ref)?
                 rt.resolve(handled,js.UNDEFINED)
                 return

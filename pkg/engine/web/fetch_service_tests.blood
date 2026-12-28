@@ -63,6 +63,21 @@ test "install waits for shared cache commit and claim controls fetch" {
     assert p.evaluate("sw.controller.scriptURL")? == "\"https://a.test/sw.js\""
 }
 
+test "a service worker is told what media are for, and passes on their Range" {
+    let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<p>x","https://a.test/p")
+    let _ = p.evaluate("var ready=false, seen=[]; navigator.serviceWorker.onmessage=e=>seen.push(e.data); navigator.serviceWorker.register('/sw.js');navigator.serviceWorker.ready.then(()=>ready=true);void 0")?
+    serve_script(mut p,"self.onactivate=e=>e.waitUntil(clients.claim());self.onfetch=e=>{e.waitUntil(clients.matchAll().then(c=>c[0].postMessage(e.request.destination)));e.respondWith(fetch(e.request))}")
+    assert worker_wait(mut p,"ready && navigator.serviceWorker.controller")
+    p.host.io.tap.mode = .Hold
+    let _ = p.evaluate("new Audio('/a'); document.createElement('video').src='/v'; void 0")?
+    assert worker_wait(mut p,"seen.length === 2")
+    assert p.evaluate("seen.sort().join()")? == "\"audio,video\""
+    assert p.host.io.tap.held.len() == 2 && p.host.io.tap.held[0].1.headers.any({ h => h.name == "range" })
+}
+
 test "service worker responds on a later navigation and survives reinstalling the realm" {
     let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
     defer p.close()
