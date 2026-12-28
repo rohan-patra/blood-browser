@@ -390,7 +390,9 @@ pub fn Io.job_head(mut io: Io, j: u32, status: u16, reason: str, headers: Vec<ne
         if cors_refusal(headers, io.job_origin(ji), io.jobs[ji].req.credentials) is .Some(why) { io.job_fail(j, .Cors, why); return false }
     }
     io.jobs[ji].keep = []
-    if status != 204 && status != 304 && io.jobs[ji].method != "HEAD" && header_get(headers, "content-length") is .Some(n) {
+    // Media of any size is streamed, and given up once its start has been read.
+    let unbounded = io.jobs[ji].req.stream && io.jobs[ji].req.dest is .Media
+    if !unbounded && status != 204 && status != 304 && io.jobs[ji].method != "HEAD" && header_get(headers, "content-length") is .Some(n) {
         if (std.num.parse_u64(n) ?? 0) > io.config.max_body { io.job_fail(j, .TooLarge, "the answer is larger than allowed ($n bytes)"); return false }
     }
     if status != 204 && status != 304 && io.jobs[ji].method != "HEAD" && has_header(headers, "content-encoding") {
@@ -419,7 +421,8 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
     for h in headers {
         // Scripts never see cookies, and under CORS only what the server exposes.
         if script && (h.name == "set-cookie" || h.name == "set-cookie2") { continue }
-        if io.jobs[ji].cors && !every && !cors_safe_response(h.name) && !header_has(exposed, h.name) { continue }
+        // No script reads the headers of media, and the element needs `Content-Range`.
+        if io.jobs[ji].cors && io.jobs[ji].req.dest != .Media && !every && !cors_safe_response(h.name) && !header_has(exposed, h.name) { continue }
         list.push(net.Header { name: h.name.clone(), value: h.value.clone() })
     }
     let wire: Option<WireHeaders> = .None

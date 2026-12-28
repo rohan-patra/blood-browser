@@ -106,6 +106,19 @@ priv fn cache_range(raw: str, length:u64) -> Option<(u64,u64)> {
     if a < b { .Some((a,b)) } else { .None }
 }
 
+/// The length of a partial answer that holds a resource from its start, as its headers tell it: `bytes 0-E/T`,
+/// and a `Content-Length`, where there is one, that agrees.
+pub fn range_from_start(headers: Vec<Header>) -> Option<u64> {
+    let raw = header_all(headers,"content-range")
+    let slash = raw.find("/") ?? 0
+    if !raw.starts_with("bytes 0-") || slash < 9 { return .None }
+    let last = std.num.parse_u64(raw[8..slash]) ?? std.u64.MAX
+    let total: str = net.own(raw[slash+1..])
+    if last == std.u64.MAX || total != "*" && (std.num.parse_u64(total) ?? 0) <= last { return .None }
+    if has_header(headers,"content-length") && (std.num.parse_u64(header_all(headers,"content-length")) ?? 0) != last + 1 { return .None }
+    .Some(last + 1)
+}
+
 priv fn matches_vary(meta: Metadata, h: Vec<Header>) -> bool {
     for key in meta.absent { if has_header(h,key) { return false } }
     for v in meta.vary { if header_all(h, v.name) != v.value { return false } }
@@ -396,7 +409,10 @@ pub fn Io.cache_body(mut io: Io, j: u64, bytes: [u8]) {
 }
 
 pub fn Io.cache_end(mut io: Io, j: u64) needs { std.sys.Fs } {
-    if move (try io.jobs[j].keep.pop()) is .Ok(k) { io.cache.save(move k, true) }
+    let .Ok(k) = move (try io.jobs[j].keep.pop()) else { return }
+    // A part of a media file that isn't what it says is worth nothing.
+    if k.meta.status == 206 && (io.jobs[j].req.passed ?? io.jobs[j].req.dest) is .Media && !(range_from_start(k.meta.headers) is .Some(n) && n == k.bytes.len()) { return }
+    io.cache.save(move k, true)
 }
 
 /// Restore without writing to disk or bypassing eviction.

@@ -72,7 +72,7 @@ fn chromium_order(i: HeaderInput, who: Browser, secure: bool, set: u64) -> str {
 /// The `Range` of media has its place in the table but is written after it, and their `Origin` is added later.
 priv fn hash_order(i: HeaderInput, set: u64) -> str {
     let names: Vec<str> = []
-    let media = i.req.dest is .Media
+    let media = (i.req.passed ?? i.req.dest) is .Media
     for h in i.req.headers {
         let name = net.lower(h.name)
         if header_ok(h) && !header_reserved(name) && !names.contains(name) { names.push(move name) }

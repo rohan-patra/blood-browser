@@ -78,4 +78,7 @@ test "media asks for a range without compression, and its Range and Origin come 
     let far = Request { url: "https://b.test/s.wav", mode: .Cors, dest: .Media, headers: range.clone() }
     let sent = request_headers(HeaderInput { url, req: far, method: "GET", config, page, rel: .Cross, origin: "https://a.test", cookie: "", h2: true, extra, stored: 0, hops: 0, restarted: false })
     assert order_of(sent) == "sec-ch-ua-platform user-agent sec-ch-ua sec-ch-ua-mobile ${rest.replace("accept sec", "accept origin sec")}"
+    // One that a service worker passed on.
+    let passed = Request { url: "https://a.test/s.wav", mode: .NoCors, dest: .Fetch, passed: .Some(.Media), headers: range.clone(), hints: .Some(Hints {}) }
+    assert order_of(hinted("chrome_154", passed, set)).ends_with("accept-language range priority")
 }
