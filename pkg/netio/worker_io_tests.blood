@@ -23,7 +23,7 @@ test "page handoff drains old events, resets the jar and clock, and checks sessi
             h.send(.ParkPage(81))
             let second = next_page(mut h,cfg,81)
             let want = h.fresh_id()
-            h.send(.AllCookies(want))
+            h.send(.AllCookies { id: want })
             let clean = h.next(3000000000) is .Some(.CookieList {id:got,cookies}) && got == want && cookies.is_empty()
             let clock = h.epoch_ms
             let fresh = h.seed != seed && h.offline == initial

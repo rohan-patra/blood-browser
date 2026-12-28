@@ -146,13 +146,3 @@ pub fn Host.profiles_shown(h: Host) -> Vec<str> {
     for w in h.platform.workers { if !w.stopped && !out.contains(w.profile) { out.push(w.profile.clone()) } }
     out
 }
-
-/// The jar a request of `who` goes with: a navigation's may be of another profile than the one shown.
-pub fn Page.cookies_of_request(mut p: Page, who: Option<net.Identity>) -> Vec<net.Cookie> {
-    let .Some(w) = who else { return p.all_cookies() }
-    if w.profile == p.host.tools.profile { return p.all_cookies() }
-    p.host.io.set_profile(w.profile, p.host.identities.sent)
-    let jar = p.all_cookies()
-    p.host.io.set_profile(p.host.tools.profile, p.host.identities.sent)
-    jar
-}

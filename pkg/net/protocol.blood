@@ -228,7 +228,7 @@ pub enum Cmd {
     PutCookies(Vec<(str, str)>)
     /// A `Set-Cookie` of an answer a client made up for a request: for the profile that asked.
     AnsweredCookie { who: Option<Identity>, url: str, line: str }
-    AllCookies(ReqId)
+    AllCookies { id: ReqId, profile: Option<str> = .None }
     /// Private worker protocol. The service passes a bounded HTTP cache
     /// between successful jobs in one session, independently of disk caching.
     RestoreHttp(str)

@@ -316,7 +316,7 @@ priv fn refuse_all(cmds: std.sync.Channel<net.Cmd>, events: std.sync.Sink<net.Ev
             .Cookie { id, .. } => { let _ = events.send(.Cookies { id, text: "" }) }
             .BeginPage {id,..} => { let _ = events.send(.Done {id,bytes:[]}) }
             .SnapshotHttp(id) => { let _ = events.send(.Done { id, bytes: [] }) }
-            .AllCookies(id) => { let _ = events.send(.CookieList { id, cookies: [] }) }
+            .AllCookies { id, .. } => { let _ = events.send(.CookieList { id, cookies: [] }) }
             .LoadCache { id, .. } => { let _ = events.send(.Done { id, bytes: [] }) }
             .ListFonts(id) | .CheckFonts { id, .. } => { let _ = events.send(.Fonts { id, files: [] }) }
             _ => {}
@@ -515,8 +515,8 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             let bytes = snapshot_session(io)
             io.emit(.Done { id, bytes: move bytes })
         }
-        .AllCookies(id) => {
-            let k = io.current_jar()
+        .AllCookies { id, profile } => {
+            let k = if profile is .Some(name) { io.jar_of(name) } else { io.current_jar() }
             let all = io.jars[k].jar.all(io.unix)
             io.emit(.CookieList { id, cookies: move all })
         }

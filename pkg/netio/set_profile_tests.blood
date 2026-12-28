@@ -204,9 +204,9 @@ priv fn cookie_server(listener: std.os.Fd, n: u64) needs { std.sys.Net } fails {
     }
 }
 
-priv fn jar_values(mut h: Handle) -> str {
+priv fn jar_values(mut h: Handle, move profile: Option<str> = .None) -> str {
     let id = h.fresh_id()
-    h.send(.AllCookies(id))
+    h.send(.AllCookies { id, profile })
     for _ in 0..4 {
         if h.next(3000000000) is .Some(.CookieList { cookies }) {
             return std.text.join(cookies.map({ c => "${c.name}=${c.value}" }), ",")
@@ -242,6 +242,9 @@ test "each profile has cookies of its own, and switching back finds them" {
                 out.push(jar_values(mut h))
                 h.set_profile("chrome_154", "")
                 out.push(jar_values(mut h))
+                // Asking for another profile's by name doesn't switch to it.
+                out.push(jar_values(mut h, .Some("chrome_146")))
+                out.push(jar_values(mut h))
                 h.close()
                 out
             })
@@ -250,7 +253,7 @@ test "each profile has cookies of its own, and switching back finds them" {
             }
             let _ = std.tasks.Task.join(move server)
         }
-        assert seen == ["k=b", "k=b", "held=1", "held=1", "own=1", "", "held=1"]
+        assert seen == ["k=b", "k=b", "held=1", "held=1", "own=1", "", "held=1", "k=b", "held=1"]
     }
 }
 

@@ -4,7 +4,7 @@ namespace app
 /// them are needed by the caller. A missing reply leaves the previous jar untouched.
 priv fn snapshot_jar(mut io: net.Handle) -> Option<Vec<net.Cookie>> {
     let want = io.fresh_id()
-    io.send(.AllCookies(want))
+    io.send(.AllCookies { id: want })
     let until = std.perf.now_ns() + 1_000_000_000
     loop {
         let .Some(event) = io.next_until(until) else { return .None }

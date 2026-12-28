@@ -444,9 +444,9 @@ priv fn user_unload(mut rt: js.Runtime) -> bool {
 }
 
 /// Every cookie the page's jar holds. Other events that come first wait in the backlog.
-pub fn Page.all_cookies(mut p: Page) -> Vec<net.Cookie> {
+pub fn Page.all_cookies(mut p: Page, move profile: Option<str> = .None) -> Vec<net.Cookie> {
     let id = p.host.io.fresh_id()
-    p.host.io.send(.AllCookies(id))
+    p.host.io.send(.AllCookies { id, profile })
     let until = now() + 2_000_000_000
     while now() < until {
         let t = now()

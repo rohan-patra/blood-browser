@@ -481,7 +481,7 @@ priv fn share_page_storage(mut c:Cdp,mut p:web.Page) {
         let names = p.host.profiles_shown()
         for name in std.mem.take(mut p.host.tools.cookie_profiles) { if !names.contains(name) { names.push(name.clone()) } }
         for name in names {
-            let all = p.cookies_of_request(.Some(net.Identity { profile: name.clone(), user_agent: "" }))
+            let all = p.all_cookies(.Some(name.clone()))
             c.tell_front("{\"op\":\"cookies\",\"profile\":${q(name)},\"list\":${cookies_json(all)}}")
         }
     }
