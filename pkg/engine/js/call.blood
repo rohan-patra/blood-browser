@@ -1,6 +1,6 @@
 namespace js
 
-priv const NIL: u32 = 0xFFFF_FFFF
+pub const NIL: u32 = 0xFFFF_FFFF
 @derive(Copy)
 pub struct Func {
     pub unit: u32, pub index: u32, pub start: u32, pub regs: u32, pub end: u32
@@ -448,6 +448,11 @@ pub fn Runtime.format_uncaught(mut rt: Runtime, v: Value) -> str {
     if rt.terminated {
         let saved = if rt.class_of(v) == CLASS_ERROR { rt.hidden(v, 0) } else { UNDEFINED }
         return if saved.is_string() { rt.to_utf8(saved) } else { rt.describe(v) }
+    }
+    if rt.class_of(v) == CLASS_ERROR {
+        // Not even a getter of the page's: it may be another origin's error.
+        let s = rt.inner_stack(v)
+        return if s.is_string() { rt.to_utf8(s) } else { rt.error_summary(v) }
     }
     if v.is_object() {
         let s = rt.get(v, js.sym.STACK) ?? UNDEFINED

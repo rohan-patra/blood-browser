@@ -339,7 +339,7 @@ pub linear struct Runtime {
     /// What was thrown last without a stack to tell where, and where that was: file, line and column from 1.
     pub thrown: Value = UNDEFINED
     pub thrown_at: Option<(str, u32, u32)> = .None
-    /// The last exception, and the unit whose code raised it: not one that it passed through.
+    /// The last exception of this task, and the script whose code raised it: not one that it passed through.
     pub raised: Value = UNDEFINED
     pub raised_in: u32 = NIL
     /// A `throw` is on its way, which counts as new though the value may not be.
@@ -814,11 +814,14 @@ pub fn Runtime.unlazy(mut rt: Runtime, o: u32) {
 
 /// An error object of the kind whose prototype is intrinsic `which`, with `message` and `stack`.
 pub fn Runtime.new_error(mut rt: Runtime, which: u32, message: str) -> Value {
-    let e = rt.new_object_with(rt.proto(which), CLASS_ERROR, 1)
+    let e = rt.new_object_with(rt.proto(which), CLASS_ERROR, 2)
     rt.stack_slot(e)
     let m = rt.str(message)
     rt.define_flags(e, js.sym.MESSAGE, m, HIDDEN)
     rt.capture_stack(e)
+    // What the script itself did wrong is known to be its own without a stack too, unlike what a built-in throws.
+    let deep = rt.frames.len()
+    if deep > 0 && (rt.natives.is_empty() || (rt.natives[rt.natives.len() - 1] >> 32) & 0x3FFF_FFFF < deep) { rt.set_error_maker(e, web.running_script(rt)) }
     rt.made = e
     rt.made_at = rt.frames.len()
     e

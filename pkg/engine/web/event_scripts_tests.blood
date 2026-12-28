@@ -27,8 +27,9 @@ test "events: muted cross-origin scripts do not expose rejected values, even in 
     rt.host.view.scripts.items.push(Script { node: n, order: .Blocking, state: .Done, module: false, external: true, src: "", url: "https://cdn.test/script.js" })
     eval_classic_script(mut rt, "function later(){Promise.reject(23)};later()", "https://cdn.test/script.js", 0)?
     let _ = rt.eval_script("later();Promise.reject(10)", "local")?
-    assert rt.unhandled.len() == 1
-    assert rt.hidden(rt.unhandled[0], 1) == js.Value.int(10)
+    // Null: the page isn't told.
+    assert rt.unhandled.len() == 3
+    for i in 0..3 { assert (rt.hidden(rt.unhandled[i], 4) == js.NULL) == (rt.hidden(rt.unhandled[i], 1) == js.Value.int(23)) }
 }
 
 test "events: unqualified worker methods bind to the worker, including rejection reports" {
@@ -64,9 +65,30 @@ test "events: an error is muted by whose code threw it, however late and whoever
     let id = p.host.io.tap.held[0].0
     p.host.on_event(.Head {id,head:net.Head {url:"https://b.test/far.js",status:200,status_text:"OK",protocol:"h2",redirected:false,opaque:true,
         headers:[net.Header {name:"content-type",value:"text/javascript"}]}})
-    p.host.on_event(.Done {id,bytes:std.bytes.of_str("onzap=()=>{throw Error('s1')}; addEventListener('zap',onzap); function far(){throw 's2'} function run(f){f()} function made(){eval('null.s3')}")})
+    p.host.on_event(.Done {id,bytes:std.bytes.of_str("onzap=()=>{throw Error('s1')}; addEventListener('zap',onzap); function far(){throw 's2'} function run(f){f()} function made(){eval('null.s3')} function parse(x){JSON.parse(x)} function native(){Promise.resolve('{s6').then(JSON.parse)} function pick(){document.querySelector('!!')} function hear(s){new Promise((_,no)=>s.addEventListener('abort',()=>no(s.reason)))} function plain(x){if(x)Promise.reject({a:1});else throw {a:1}} function refuse(x){Promise.reject(x)} function turned(){return Promise.reject(Error('s5'))}")})
     for _ in 0..50 { p.pump(now() + 20_000_000) }
     let _ = p.evaluate("dispatchEvent(new Event('zap')); setTimeout(far); setTimeout(made); setTimeout(run,0,()=>{throw 'mine'}); setTimeout(()=>{try{far()}catch(e){throw e}}); void 0")?
     for _ in 0..50 { p.pump(now() + 20_000_000) }
     assert p.evaluate("said.join('|')")? == "\"Script error.|Script error.|Script error.|Uncaught mine|Uncaught s2\""
+    // Nobody hears of the errors it made, from callbacks that have ended or through promises that pass them on.
+    let _ = p.evaluate("""
+        said=[]; onunhandledrejection=e=>{said.push(String(e.reason)); e.preventDefault()};
+        Promise.resolve().then(made); Promise.resolve({then:made}); (async()=>{await turned()})(); refuse('s7'); Promise.resolve().then(pick); Promise.resolve('{s4').then(parse); native(); turned().then(()=>1); turned().finally(()=>1);
+        Promise.resolve().then(()=>{throw 'mine'}); void 0
+        """)?
+    for _ in 0..50 { p.pump(now() + 20_000_000) }
+    assert p.evaluate("said.join('|')")? == "\"mine\""
+    // Other values are of whoever runs: the page's own isn't lost for being equal to one thrown there.
+    let _ = p.evaluate("""
+        said=[]; Error.prototype.toString=()=>{said.push('seen'); return ''}; onunhandledrejection=e=>{said.push(e.reason.name??e.reason); e.preventDefault()};
+        try{far()}catch{} Promise.reject('s2'); Promise.resolve().then(made);
+        let c=new AbortController(); hear(c.signal); c.abort(); Promise.resolve('(').then(RegExp); void 0
+        """)?
+    for _ in 0..50 { p.pump(now() + 20_000_000) }
+    assert p.evaluate("said.join('|')")? == "\"s2|AbortError|SyntaxError\""
+    // Nor does telling tools hand them to the page.
+    p.host.tools.on = true
+    let _ = p.evaluate("said=[]; Object.defineProperty(Object.prototype,'stack',{get(){said.push('got')},configurable:true}); setTimeout(plain); plain(1); Error.stackTraceLimit='x'; Promise.resolve().then(parse); Promise.resolve('{').then(x=>JSON.parse(x)); void 0")?
+    for _ in 0..50 { p.pump(now() + 20_000_000) }
+    assert p.evaluate("said.join('|')")? == "\"Script error.|SyntaxError\""
 }

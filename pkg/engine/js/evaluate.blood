@@ -50,7 +50,7 @@ priv fn may_eval(mut rt: Runtime) fails { Throw } {
 priv fn evaluate_string(mut rt: Runtime, source: [u8], env: Value, receiver: Value, move options: js.parse.Options, within: Option<js.ast.FuncKind> = .None) -> Value fails { Throw } {
     options.web_compat = rt.host.o.scripts
     let tree = js.parse.parse(source, js.ast.Goal.Eval, move options) catch {
-        js.ast.SyntaxError { message, .. } => { fail rt.syntax_error(message) }
+        js.ast.SyntaxError { message, .. } => { fail rt.text_error(message) }
     }
     if within is .Some(kind) {
         tree.in_function = true

@@ -46,7 +46,12 @@ pub struct DomState {
 
 // Exceptions
 
-pub struct DOMException { pub name: str = "Error", pub message: str = "" }
+pub struct DOMException {
+    pub name: str = "Error"
+    pub message: str = ""
+    /// The script that ran when the browser threw it: `NIL` for one made with `new`.
+    pub maker: u32 = js.NIL
+}
 
 pub fn DOMException_new(mut rt: js.Runtime, message: str, name: str) -> Handle {
     let h = add_dom_exception(mut rt, DOMException { name: base.own(name), message: base.own(message) })
@@ -79,6 +84,7 @@ pub fn DOMException_code(rt: js.Runtime, this: Handle) -> u16 {
 /// What to `fail` with for a named DOM error: `fail dom_error(mut rt, "NotFoundError", "...")`.
 pub fn dom_error(mut rt: js.Runtime, name: str, message: str) -> js.Throw {
     let h = DOMException_new(mut rt, message, name)
+    rt.host.slots.dom_exception.at[h.ix].maker = running_script(rt)
     js.Throw { v: wrap_dom_exception(mut rt, h) }
 }
 

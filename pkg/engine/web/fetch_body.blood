@@ -20,7 +20,7 @@ priv fn body_value(mut rt: js.Runtime, kind: u32, mime: str, move b: Vec<u8>) ->
         0 => rt.str(fetch_utf8(b))
         1 => rt.read_json_bytes(b) catch { js.Throw { v } => {
             let said = error_message(mut rt, v)
-            fail rt.syntax_error("Failed to execute 'json' on 'Response': $said")
+            fail rt.text_error("Failed to execute 'json' on 'Response': $said")
         } }
         2 | 3 => rt.bytes_object(move b,kind == 3)?
         4 => {

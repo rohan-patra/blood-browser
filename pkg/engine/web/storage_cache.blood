@@ -236,9 +236,9 @@ priv fn cache_commit(mut rt: js.Runtime, dest: Handle, move batch: Vec<CacheItem
     }
     let size:u64 = 0
     // Of this origin: another's would tell it how much that one keeps.
-    let own = rt.host.services.caches[id].origin.clone()
+    let own = (rt.host.services.caches[id].origin.clone(), rt.host.services.caches[id].profile.clone())
     for cache in rt.host.services.caches {
-        if cache.origin != own { continue }
+        if !cache.live || cache.origin != own.0 || cache.profile != own.1 { continue }
         for e in cache.entries { size += e.response.bytes.len()+e.response.pad+e.url.len()+256 }
     }
     for e in batch { size += e.response.bytes.len()+e.response.pad+e.url.len()+256 }

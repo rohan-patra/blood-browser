@@ -319,7 +319,7 @@ priv fn Io.cache_answer(mut io: Io, j: u32, move k: CacheKeep, write: bool) need
     mut_headers.push(Header { name:"age",value:"$age" })
     let range = header_all(io.jobs[ji].req.headers,"range")
     // An element reads only the start of a media file, however large the one that is kept.
-    let most = if io.jobs[ji].req.stream && io.jobs[ji].req.dest is .Media { MEDIA_HEADER } else { std.u64.MAX }
+    let most = if io.jobs[ji].req.stream && (io.jobs[ji].req.passed ?? io.jobs[ji].req.dest) is .Media { MEDIA_HEADER } else { std.u64.MAX }
     let bytes = if k.meta.status == 200 && cache_range(range,k.bytes.len()) is .Some(pair) {
         mut_headers.retain { h => h.name != "content-length" && h.name != "content-range" }
         mut_headers.push(Header { name:"content-length",value:"${pair.1-pair.0}" })

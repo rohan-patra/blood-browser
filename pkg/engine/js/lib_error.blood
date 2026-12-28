@@ -52,7 +52,7 @@ priv fn error_builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw 
         return UNDEFINED
     }
     let p = rt.proto_from_new_target(id)?
-    let e = rt.new_object_with(p, CLASS_ERROR, 1)
+    let e = rt.new_object_with(p, CLASS_ERROR, 2)
     rt.stack_slot(e)
     let offset: u32 = if id == P_SUPPRESSED_ERROR { 2 } else if id == P_AGGREGATE_ERROR { 1 } else { 0 }
     let msg = rt.arg(a, offset)
@@ -530,6 +530,26 @@ priv fn async_frames(mut rt: Runtime, mut text: str, room: u32) {
     }
 }
 
+/// The unit of the script whose code made error `e`. Undefined without a stack or with no script in it, true for
+/// `text_error` then.
+pub fn Runtime.error_maker(rt: Runtime, e: Value) -> Value { rt.hidden(e, 1) }
+
+/// A SyntaxError in a text that isn't a script's file. Chrome takes it for another origin's when no script runs.
+pub fn Runtime.text_error(mut rt: Runtime, message: str) -> Throw {
+    let e = rt.syntax_error(message)
+    text_maker(mut rt, e.v)
+    e
+}
+
+priv fn text_maker(mut rt: Runtime, e: Value) {
+    if rt.frames.is_empty() { rt.set_hidden(e, 1, TRUE) } else { rt.set_error_maker(e, web.running_script(rt)) }
+}
+
+/// For an error that comes of what script `unit` asked for earlier.
+pub fn Runtime.set_error_maker(mut rt: Runtime, e: Value, unit: u32) {
+    if unit != NIL && rt.class_of(e) == CLASS_ERROR && rt.hidden(e, 1).is_undefined() { rt.set_hidden(e, 1, Value.int(unit.to_i32())) }
+}
+
 priv fn stack_text(mut rt: Runtime, e: Value, skip: Value) -> Value {
     let key = rt.key("stackTraceLimit")
     let limit = stack_data(mut rt, rt.proto(F_STACK_ERROR), key)
@@ -537,6 +557,7 @@ priv fn stack_text(mut rt: Runtime, e: Value, skip: Value) -> Value {
     let text = rt.error_summary(e)
     let left = std.num.min(limit.as_num().to_u32(), 256)
     let skipping = rt.is_callable(skip)
+    let maker = UNDEFINED
     let native = rt.natives.len()
     let at = rt.frames.len()
     // Innermost first: the built-ins above each script frame, then the frame.
@@ -569,12 +590,14 @@ priv fn stack_text(mut rt: Runtime, e: Value, skip: Value) -> Value {
         // An arrow's own slot doesn't hold what it was called on; the caller's arguments still do.
         let arrow = rt.funcs[frame.func].kind is .Arrow && frame.flags & FRAME_RESUMED == 0
         let this = rt.stack[if arrow { frame.args - 1 } else { frame.base + 2 }]
+        if maker.is_undefined() { maker = Value.int(rt.script_unit(rt.funcs[frame.func].unit).to_i32()) }
         let line = script_frame(mut rt, frame.func.to_u64(), frame.pc, func, this, frame.flags & FRAME_CONSTRUCT != 0)
         text.push("\n    at ")
         text.push(line)
         left -= 1
     }
     if !skipping { async_frames(mut rt, mut text, left) }
+    if rt.class_of(e) == CLASS_ERROR && rt.hidden(e, 1).is_undefined() { rt.set_hidden(e, 1, maker) }
     rt.str(text)
 }
 

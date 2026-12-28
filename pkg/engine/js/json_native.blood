@@ -25,10 +25,10 @@ priv fn json_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     if id == 3 { return Value.bool(rt.is_state(arg, RAW_JSON)) }
     let text = rt.to_string(arg)?
     let b = rt.to_wtf8(text)
-    js.json.validate(b) catch { js.json.Bad { .. } => { let said = json_message(b); fail rt.syntax_error(said) } }
+    js.json.validate(b) catch { js.json.Bad { .. } => { let said = json_message(b); fail rt.text_error(said) } }
     if id == 2 {
         let t = json_token(mut rt, b, 0)?
-        if t.start != 0 || t.end != b.len() || t.kind is .Object | .Array { fail rt.syntax_error("Expected a JSON primitive") }
+        if t.start != 0 || t.end != b.len() || t.kind is .Object | .Array { fail rt.text_error("Expected a JSON primitive") }
         let raw = rt.new_state_object(NULL, RAW_JSON, [text])
         let k = rt.key("rawJSON")
         rt.define_flags(raw, k, text, ENUMERABLE)
@@ -39,7 +39,7 @@ priv fn json_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
 }
 
 priv fn json_token(mut rt: Runtime, b: [u8], at: u64) -> js.json.Token fails { Throw } {
-    js.json.scan(b, at) catch { js.json.Bad { .. } => fail rt.syntax_error("Invalid JSON") }
+    js.json.scan(b, at) catch { js.json.Bad { .. } => fail rt.text_error("Invalid JSON") }
 }
 
 @derive(Copy, Eq, Hash)
@@ -74,7 +74,7 @@ priv fn json_parse(mut rt: Runtime, b: [u8], reviver: Value) -> Value fails { Th
             .String => {
                 if !t.escaped { rt.str_wtf8(b[t.start + 1..t.end - 1]) } else {
                     scratch.clear()
-                    js.json.unquote(b[t.start..t.end], mut scratch) catch { js.json.Bad { .. } => fail rt.syntax_error("Invalid string") }
+                    js.json.unquote(b[t.start..t.end], mut scratch) catch { js.json.Bad { .. } => fail rt.text_error("Invalid string") }
                     rt.str_utf16(scratch)
                 }
             }

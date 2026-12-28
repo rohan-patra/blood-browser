@@ -11,7 +11,7 @@ pub enum ToolEvent {
     /// `console.log` and its family. The arguments stay rooted in the heap of document `doc`.
     Console { doc: u32, world: str, kind: str, args: Vec<js.Root>, stack: str, at: f64 }
     /// Nobody caught `value`. `promise` is set when it was a rejection.
-    Exception { doc: u32, world: str, value: js.Root, text: str, promise: bool, at: f64 }
+    Exception { doc: u32, world: str, value: js.Root, promise: bool, at: f64 }
     /// A function made by `Tools.bindings` was called.
     Binding { doc: u32, world: str, name: str, payload: str }
     /// A click opened the file chooser of an input.
@@ -475,12 +475,11 @@ priv fn tools_jobs(mut rt: js.Runtime) {
 /// Tell clients of an exception that nobody caught and no script prevented.
 pub fn tools_exception(mut rt: js.Runtime, v: js.Value, promise: bool) {
     if !rt.host.tools.on { return }
-    let text = rt.format_uncaught(v)
     let value = rt.root(v)
     let at = rt.host.io.now_ms()
     let doc = rt.host.at
     let world = world_key(rt)
-    rt.host.tools.events.push(.Exception { doc, world, value, text: move text, promise, at })
+    rt.host.tools.events.push(.Exception { doc, world, value, promise, at })
 }
 
 /// The calls that led here, as an error made now would have them.

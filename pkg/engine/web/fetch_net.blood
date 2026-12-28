@@ -170,6 +170,7 @@ pub fn WindowOrWorkerGlobalScope_fetch(mut rt: js.Runtime, input: RequestInfo, i
     }
     let p = rt.new_promise()
     rt.host.slots.request.at[h.ix].promise = p
+    rt.host.slots.request.at[h.ix].asker = running_script(rt)
     let abort = stream_native(mut rt,10,[req])
     rt.host.slots.request.at[h.ix].listener = abort
     EventTarget_add_event_listener(mut rt,signal,"abort",abort,js.UNDEFINED)?
@@ -239,6 +240,13 @@ priv fn fetch_head(mut rt: js.Runtime, h: Handle, head: net.Head) {
     rt.resolve(p,v)
 }
 
+/// Until there is an answer it is the asking script's error, as in Chrome. One while reading that is nobody's.
+priv fn fetch_refused(mut rt: js.Runtime, h: Handle) -> js.Throw {
+    let e = rt.type_error("Failed to fetch")
+    if !rt.host.slots.request.at[h.ix].received.is_object() { rt.set_error_maker(e.v,rt.host.slots.request.at[h.ix].asker) }
+    e
+}
+
 priv fn fetch_event(mut rt: js.Runtime, h: Handle, move ev: net.Event) fails { js.Throw } {
     let sig = value_handle(rt,Request_signal(rt,h))
     if AbortSignal_aborted(rt,sig) { return }
@@ -266,7 +274,7 @@ priv fn fetch_event(mut rt: js.Runtime, h: Handle, move ev: net.Event) fails { j
             if head.status == 401 && rt.host.slots.request.at[h.ix].streaming {
                 let id = net.ReqId { raw:rt.host.slots.request.at[h.ix].id }
                 cancel_binding(mut rt.host,id)
-                fail rt.type_error("Failed to fetch")
+                fail fetch_refused(mut rt,h)
             }
             if !rt.host.slots.request.at[h.ix].uploading && rt.host.slots.request.at[h.ix].integrity.is_empty() { fetch_head(mut rt,h,head) }
             else { rt.host.slots.request.at[h.ix].held_head = .Some(move head) }
@@ -283,7 +291,7 @@ priv fn fetch_event(mut rt: js.Runtime, h: Handle, move ev: net.Event) fails { j
                 data = std.mem.replace(mut rt.host.slots.request.at[h.ix].held_data,[])
                 if meta.opaque || !integrity_matches(rt.host.slots.request.at[h.ix].integrity,data) {
                     rt.host.note("Failed to verify the response integrity digest")
-                    fail rt.type_error("Failed to fetch")
+                    fail fetch_refused(mut rt,h)
                 }
                 fetch_head(mut rt,h,meta)
             }
@@ -307,7 +315,7 @@ priv fn fetch_event(mut rt: js.Runtime, h: Handle, move ev: net.Event) fails { j
                 let from = frame_origin(rt.host, rt.host.at)
                 rt.host.note("Access to fetch at '$url' from origin '$from' has been blocked by CORS policy: $message")
             } else { rt.host.note("Failed to fetch $url: $message") }
-            let err = rt.type_error("Failed to fetch")
+            let err = fetch_refused(mut rt,h)
             fetch_failure(mut rt,h,err.v)
         }
         _ => {}

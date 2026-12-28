@@ -39,8 +39,28 @@ priv fn eval_classic_script(mut rt: js.Runtime, source: str, url: str, index: u3
     }
 }
 
+/// The script whose code runs, `NIL` for none.
+pub fn running_script(rt: js.Runtime) -> u32 {
+    if rt.frames.is_empty() { return js.NIL }
+    rt.script_unit(rt.funcs[rt.frames[rt.frames.len()-1].func].unit)
+}
+
 pub fn muted_script(rt: js.Runtime) -> bool {
-    if rt.host.events.muted.is_empty() || rt.frames.is_empty() { return false }
-    let frame = rt.frames[rt.frames.len()-1]
-    rt.host.events.muted.contains(rt.script_unit(rt.funcs[frame.func].unit))
+    !rt.host.events.muted.is_empty() && rt.host.events.muted.contains(running_script(rt))
+}
+
+/// Whether a rejection with `v` that happens now is a muted script's, and so not the page's business. An error is of the
+/// script that made it or made the browser throw it, through whatever hands it went; any other value of the one that runs.
+pub fn muted_rejection(rt: js.Runtime, v: js.Value) -> bool {
+    if rt.class_of(v) == js.CLASS_ERROR {
+        let unit = rt.error_maker(v)
+        return unit == js.TRUE || unit.is_number() && rt.host.events.muted.contains(unit.as_num().to_u32())
+    }
+    if rt.host.events.muted.is_empty() { return false }
+    let r = unwrap(rt, v)
+    if r.cls >= CLS_DOM_EXCEPTION && r.cls <= CLS_DOM_EXCEPTION_END {
+        let unit = rt.host.slots.dom_exception.at[r.ix].maker
+        if unit != js.NIL { return rt.host.events.muted.contains(unit) }
+    }
+    muted_script(rt)
 }

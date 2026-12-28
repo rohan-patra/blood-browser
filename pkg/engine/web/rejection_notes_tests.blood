@@ -57,5 +57,5 @@ test "DOMException stack, inspector and rejection notes agree on the native name
     assert p.host.notes.len() == 1
     assert p.host.notes[0].contains("NetworkError: unavailable — at request")
     assert p.host.tools.events.len() == 1
-    assert p.host.tools.events[0] is .Exception { text, .. } && text.starts_with("NetworkError: unavailable")
+    assert p.host.tools.events[0] is .Exception { promise, .. } && promise
 }

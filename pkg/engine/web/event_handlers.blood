@@ -161,7 +161,7 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
     let global = unwrap(rt, rt.global())
     // Whose code threw it decides, whoever called that.
     let far = if loc.is_some() { muted_script(rt) }
-        else if rt.raised == seen || rt.raised == v { rt.host.events.muted.contains(rt.script_unit(rt.raised_in)) }
+        else if rt.raised == seen || rt.raised == v { rt.host.events.muted.contains(rt.raised_in) }
         else { mute_errors(rt.host, source) }
     if far {
         let init = ErrorEventInit { base: EventInit { cancelable: true }, message: "Script error.", error: js.NULL }
@@ -212,6 +212,12 @@ priv fn notify_rejections(mut rt: js.Runtime) {
         let p = rt.rooted(root)
         rt.unroot(root)
         if rt.hidden(p, 4) == js.TRUE { continue }
+        if rt.hidden(p, 4) == js.NULL {
+            let v = rt.hidden(p, 1)
+            note_rejection(mut rt, v)
+            tools_exception(mut rt, v, true)
+            continue
+        }
         let init = PromiseRejectionEventInit { base: EventInit { cancelable: true }, promise: p, reason: rt.hidden(p, 1) }
         let back = rt.realm
         if rt.worlds { rt.realm = home_or(rt, p, back) }

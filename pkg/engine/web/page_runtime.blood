@@ -81,6 +81,7 @@ pub fn timed_jobs(mut rt: js.Runtime) fails { js.Throw } {
 }
 
 priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
+    defer { if rt.frames.is_empty() { rt.raised = js.UNDEFINED } }
     if fresh && rt.host.o.random_seed.is_empty() {
         // Distinct realms must not all generate the same Math.random()
         // request tokens. Derive a separate seed, never expose io.seed.
@@ -141,7 +142,9 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
     }
     let ok = run_task(mut rt) catch {
         js.Throw { v } => {
-            let why = rt.format_uncaught(v)
+            // Making the text can run the page's code, which mustn't get hold of another origin's error.
+            let far = rt.raised == v && rt.host.events.muted.contains(rt.raised_in)
+            let why = if far { "Script error." } else { rt.format_uncaught(v) }
             if !rt.terminated || (now() < cutoff && !capped) {
                 if script { report_script_error(mut rt, v, source_ix) } else { rt.host.note(why) }
             }

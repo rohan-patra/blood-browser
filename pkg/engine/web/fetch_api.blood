@@ -18,6 +18,8 @@ pub struct Request {
     priv priority: net.Priority = .Auto
     pub signal: js.Value = js.NULL
     pub promise: js.Value = js.UNDEFINED
+    /// The script that asked, whose error it is when it fails.
+    pub asker: u32 = js.NIL
     pub received: js.Value = js.UNDEFINED
     pub id: u64 = 0
     pub streaming: bool = false

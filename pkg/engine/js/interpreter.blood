@@ -16,7 +16,11 @@ priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> 
         fail rt.range_error("JavaScript source exceeds heap limit")
     }
     let tree = parse_web(mut rt.host, source, external, false) catch {
-        js.ast.SyntaxError { message, pos } => { fail source_error(mut rt, message, source, name, pos) }
+        js.ast.SyntaxError { message, pos } => { 
+            let e = source_error(mut rt, message, source, name, pos)
+            text_maker(mut rt, e.v)
+            fail e
+        }
     }
     rt.eval_program(move tree, name, external && eligible(rt.host, source.len()))?
 }
@@ -259,7 +263,7 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
                 if rt.raising || rt.raised != e.v {
                     rt.raising = false
                     rt.raised = e.v
-                    rt.raised_in = rt.funcs[rt.frames[rt.frames.len() - 1].func].unit
+                    rt.raised_in = rt.script_unit(rt.funcs[rt.frames[rt.frames.len() - 1].func].unit)
                 }
                 if rt.terminated || rt.handlers.len() <= handler { fail e }
                 let last = rt.handlers.len() - 1

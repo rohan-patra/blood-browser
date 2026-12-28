@@ -96,7 +96,7 @@ priv fn dynamic_function(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thr
     // delimiters to close the parameters and function respectively.
     let options = js.parse.Options { dynamic_params_end: params_end, web_compat: id == P_FUNCTION && rt.host.o.scripts }
     let tree = js.parse.parse(src, .Script, move options) catch {
-        js.ast.SyntaxError { message, .. } => fail rt.syntax_error(message)
+        js.ast.SyntaxError { message, .. } => fail rt.text_error(message)
     }
     if tree.funcs.len() < 2 || function_proto(tree.funcs[1]) != id || tree.funcs[1].to.to_u64() + 1 != src.len() {
         fail rt.syntax_error("Invalid function source")

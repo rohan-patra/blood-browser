@@ -149,10 +149,10 @@ priv fn win_text(mut rt: js.Runtime, o: js.Value, key: str, text: str) {
 priv fn win_error(mut rt: js.Runtime, name: str, message: str) -> js.Throw {
     if name == "QuotaExceededError" {
         let h = QuotaExceededError_new(mut rt, message, QuotaExceededErrorOptions {})
+        rt.host.slots.dom_exception.at[h.ix].maker = running_script(rt)
         return js.Throw { v: wrap_dom_exception(mut rt, h) }
     }
-    let h = DOMException_new(mut rt, message, name)
-    js.Throw { v: wrap_dom_exception(mut rt, h) }
+    dom_error(mut rt, name, message)
 }
 
 pub fn WindowOrWorkerGlobalScope_btoa(mut rt: js.Runtime, data: js.Value) -> str fails { js.Throw } {

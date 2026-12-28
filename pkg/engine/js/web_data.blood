@@ -30,7 +30,7 @@ pub fn Runtime.bytes_object(mut rt: Runtime, move data: Vec<u8>, array: bool) ->
 }
 
 pub fn Runtime.read_json(mut rt: Runtime, text: str) -> Value fails { Throw } {
-    js.json.validate(text) catch { js.json.Bad { .. } => { let said = json_message(text); fail rt.syntax_error(said) } }
+    js.json.validate(text) catch { js.json.Bad { .. } => { let said = json_message(text); fail rt.text_error(said) } }
     json_parse(mut rt, text, UNDEFINED)?
 }
 
@@ -93,6 +93,6 @@ pub fn Runtime.read_json_bytes(mut rt: Runtime, data: [u8]) -> Value fails { Thr
     let offset:u64 = if std.bytes.starts_with(data,b"\xef\xbb\xbf") { 3 } else { 0 }
     let b = data[offset..]
     if !std.bytes.is_valid_utf8(b) { return rt.read_json(std.text.from_utf8_lossy(b))? }
-    js.json.validate(b) catch { js.json.Bad { .. } => { let said = json_message(b); fail rt.syntax_error(said) } }
+    js.json.validate(b) catch { js.json.Bad { .. } => { let said = json_message(b); fail rt.text_error(said) } }
     json_parse(mut rt,b,UNDEFINED)?
 }

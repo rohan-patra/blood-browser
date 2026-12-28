@@ -38,7 +38,9 @@ pub fn Runtime.inner_stack(mut rt: Runtime, e: Value) -> Value {
         if !o.is_object() || rt.class_of(o) == CLASS_PROXY { break }
         if ordinary_get_own(mut rt, o.ix(), sym.STACK) is .Some(d) {
             if !d.is_accessor() { return d.value }
-            return if d.get == rt.proto(F_STACK_GET) && rt.class_of(e) == CLASS_ERROR { rt.hidden(e, 0) } else { UNDEFINED }
+            // Without the web it is still on the prototype, and not noted.
+            let get = rt.proto(F_STACK_GET)
+            return if (d.get == get || get.is_undefined()) && rt.class_of(e) == CLASS_ERROR { rt.hidden(e, 0) } else { UNDEFINED }
         }
         o = rt.plain_proto(o)
     }
