@@ -223,7 +223,7 @@ priv fn tool_js(mut rt:js.Runtime,mut pending:Option<(u32,js.Root)>,ctx:u32,args
         pending = .None
         if state != 1 { fail script_error(tool_short(rt.format_uncaught(value),512)) }
     } else {
-        value = rt.eval_script(j_str(args,"expression"),"<evaluate>") catch {
+        value = rt.eval_passing(j_str(args,"expression"),"<evaluate>") catch {
             js.Throw { v } => fail script_error(tool_short(rt.format_uncaught(v),512))
         }
         if value.is_object() && is_thenable(mut rt,value) {

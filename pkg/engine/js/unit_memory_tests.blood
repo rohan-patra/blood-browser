@@ -73,3 +73,13 @@ test "code from eval goes with its last function, and what still has one goes on
     assert rt.metadata_bytes < before + 4_000_000
     assert rt.eval_script("kept(1) === 8 && kept.toString() === 'function f7(a){return a+7}' && made() === 2 && gen.next().value() === 'late' && eval('kept(2)') === 9 && Plain.toString() === 'class Plain { }' && Derived.toString() === 'class extends Plain { }' && new Derived() instanceof Plain", "still.js")? == TRUE
 }
+
+test "a long string in a script of a tool goes with the script" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let long = std.text.repeat("x", 1_000_000)
+    for i in 0..8 { let _ = rt.eval_passing("'$i$long'.length", "tool")? }
+    rt.collect()
+    rt.collect()
+    assert rt.live_bytes < 4_000_000
+}

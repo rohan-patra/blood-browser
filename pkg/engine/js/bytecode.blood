@@ -469,6 +469,7 @@ priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
     rt.code.append_move(move b.code)
     rt.call_positions.append_move(move b.call_positions)
     rt.sites.append_move(move b.sites)
+    if !b.values.is_empty() { rt.units[info.unit].values.push((b.const_base, b.values.len().to_u32())) }
     rt.consts.append_move(move b.values)
     if shared != NIL { return }
     let freed = retire_syntax(mut rt.units[info.unit])

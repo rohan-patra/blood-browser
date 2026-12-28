@@ -407,6 +407,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageC
     let damaged = false
     while !quit && !tabs.is_empty() {
         let look = std.u64.MAX
+        page.host.tools.keep_code = tabs.any({ t => t.reads_code() })
         let k: u64 = 0
         while k < tabs.len() {
             tabs[k].lead = k == 0

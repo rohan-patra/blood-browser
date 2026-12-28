@@ -61,9 +61,15 @@ priv fn refresh_debug(c: Cdp, mut p: web.Page) {
     }
 }
 
+/// Whether a debugger or a coverage run of this tab is on.
+pub fn Cdp.reads_code(c: Cdp) -> bool { !c.cover.debug.is_empty() || c.cover.precise }
+
+/// Whether the code of a script went while no debugger or coverage run was on.
+priv fn let_go(rt: js.Runtime, unit: u32) -> bool { unit < rt.units.len() && rt.units[unit].tree.funcs.is_empty() }
+
 /// Tell debuggers of scripts that are new since the last turn, and CSS clients of sheets.
 priv fn sync_coverage(mut c: Cdp, mut p: web.Page) {
-    p.host.tools.keep_code = !c.cover.debug.is_empty() || c.cover.precise
+    if c.reads_code() { p.host.tools.keep_code = true }
     if !c.cover.debug.is_empty() || c.cover.had_debug {
         refresh_debug(c, mut p)
         c.cover.had_debug = !c.cover.debug.is_empty()
@@ -78,7 +84,7 @@ priv fn sync_coverage(mut c: Cdp, mut p: web.Page) {
             for s in c.cover.scripts { if s.frame == f && s.loader == loader { seen = std.num.max(seen, s.unit + 1) } }
             for u in seen..p.runtimes[ix].units.len().to_u32() {
                 // Already over and let go before anybody asked.
-                if p.runtimes[ix].units[u].tree.funcs.is_empty() { continue }
+                if let_go(p.runtimes[ix], u) { continue }
                 c.cover.next += 1
                 let url = p.runtimes[ix].units[u].name.clone()
                 if url is "<eval>" | "eval" { url = "" }
@@ -134,6 +140,7 @@ priv fn debugger_command(mut c: Cdp, mut p: web.Page, session: u32, method: str,
                 for s in known {
                     if !script_visible(c, s) { continue }
                     let ix = doc_realm(mut p, c.frames[s.frame].doc) ?? continue
+                    if let_go(p.runtimes[ix], s.unit) { continue }
                     let text = script_parsed(c, p.runtimes[ix], s)
                     c.emit_to(session, "Debugger.scriptParsed", text)
                 }
@@ -147,7 +154,7 @@ priv fn debugger_command(mut c: Cdp, mut p: web.Page, session: u32, method: str,
             for s in c.cover.scripts {
                 if s.id != id || !script_visible(c, s) { continue }
                 let ix = doc_realm(mut p, c.frames[s.frame].doc) ?? break
-                if s.unit >= p.runtimes[ix].units.len() { break }
+                if s.unit >= p.runtimes[ix].units.len() || let_go(p.runtimes[ix], s.unit) { break }
                 let text = std.text.from_utf8_lossy(p.runtimes[ix].units[s.unit].tree.text())
                 return .Some("{\"scriptSource\":${q(text)}}")
             }
@@ -175,7 +182,7 @@ priv fn profiler_command(mut c: Cdp, mut p: web.Page, method: str) -> Option<str
             for s in c.cover.scripts {
                 if !script_visible(c, s) { continue }
                 let ix = doc_realm(mut p, c.frames[s.frame].doc) ?? continue
-                out.push(unit_coverage(p.runtimes[ix], s))
+                if !let_go(p.runtimes[ix], s.unit) { out.push(unit_coverage(p.runtimes[ix], s)) }
             }
             return .Some("{\"result\":[${std.text.join(out, ",")}],\"timestamp\":${num(mono())}}")
         }

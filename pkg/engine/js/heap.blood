@@ -654,6 +654,8 @@ priv fn free_units(mut rt: Runtime, mut used: Vec<bool>) {
             nodes: [], lists: [], nums: [], refs: [], scopes: [], bindings: []
             body: js.ast.GONE, strict: false, is_module: false, has_top_await: false, requests: [], imports: [], exports: []
         }
+        for v in rt.units[i].values { for k in v.0..v.0 + v.1 { rt.consts[k] = UNDEFINED } }
+        rt.units[i].values = []
         rt.units[i].shared_params = Map.new()
         rt.units[i].names = []
         rt.units[i].keys = []

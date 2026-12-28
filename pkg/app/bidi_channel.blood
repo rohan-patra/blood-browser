@@ -34,7 +34,7 @@ priv fn channel_arg(c: Cdp, mut rt: js.Runtime, mode: ScriptMode, v: std.json.Va
     let name = c.worlds[i].name.clone()
     let k = c.driver.channels.find_index({ b => b.world == name }) ?? fail script_error("No channel binding")
     let code = channel_code(c.driver.channels[k].name, v)?
-    rt.eval_script(code, "") ?? fail script_error("Cannot create channel")
+    rt.eval_passing(code, "") ?? fail script_error("Cannot create channel")
 }
 
 priv fn channel_value(mut c: Cdp, mut rt: js.Runtime, mode: ScriptMode, binding: str) -> str fails { DriverError } {
