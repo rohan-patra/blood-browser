@@ -365,6 +365,8 @@ priv fn upgrade(mut rt: js.Runtime, n: base.NodeId, d: u32) {
     if done is .Err(e) {
         rt.host.dom.custom.of_node.remove(n.ix)
         rt.host.dom.custom.reactions.remove(n.ix)
+        // Chrome caught this to report it: the place is the error's own, not the `throw`'s.
+        rt.raised_at = 0
         dom_report(mut rt, e.v)
         return
     }
@@ -449,7 +451,7 @@ priv fn custom_create(mut rt: js.Runtime, owner: base.NodeId, name: base.Atom, p
                 rt.host.doc.nodes[n.ix].prefix = prefix
                 return n
             }
-            if made is .Err(e) { dom_report(mut rt, e.v) }
+            if made is .Err(e) { rt.raised_at = 0; dom_report(mut rt, e.v) }
             let n = make_element(mut rt, owner, name, dom.Namespace { ns: .Html }, prefix)
             associate(mut rt.host, n, registry)
             rt.host.doc.nodes[n.ix].flags |= dom.F_CUSTOM_FAILED | dom.F_CUSTOM_UNKNOWN

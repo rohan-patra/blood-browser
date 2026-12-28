@@ -204,7 +204,8 @@ priv fn driver_event(mut f: Front, t: u64, method: str, v: std.json.Value) needs
             let extra = if method == "Runtime.exceptionThrown" {
                 // The message; where it came from is in the stack trace.
                 let said = j_at(j_at(v, "exceptionDetails"), "exception")
-                let line = if j_has(said,"description") { j_str(said,"description") } else { j_at(said,"value").as_str() ?? j_at(said,"value").encode() }
+                // A muted script's exception comes as its message alone.
+                let line = if said.is_null() { j_str(details,"text") } else if j_has(said,"description") { j_str(said,"description") } else { j_at(said,"value").as_str() ?? j_at(said,"value").encode() }
                 text.push(base.own(line[..line.find("\n    at ") ?? line.len()]))
                 "\"type\":\"javascript\""
             } else { "\"type\":\"console\",\"method\":${q(m)},\"args\":[${std.text.join(values,",")}]" }

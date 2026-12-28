@@ -227,7 +227,7 @@ pub fn Response_new(mut rt: js.Runtime, body: Option<BodyInit>, init: ResponseIn
 }
 pub fn Response_json_static(mut rt: js.Runtime, data: js.Value, init: ResponseInit) -> Handle fails { js.Throw } {
     let v = rt.write_json(data)?
-    if v.is_undefined() { fail rt.type_error("Data is not JSON serializable") }
+    if v.is_undefined() { fail rt.type_error("The data is not JSON serializable") }
     let r = response_init(mut rt,init,true)?
     let h = value_handle(rt,r.headers)
     if !Headers_has(mut rt,h,"content-type")? { Headers_set(mut rt,h,"content-type","application/json")? }

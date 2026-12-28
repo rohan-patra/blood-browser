@@ -10,8 +10,9 @@ pub enum ToolEvent {
     History { doc: u32, url: str }
     /// `console.log` and its family. The arguments stay rooted in the heap of document `doc`.
     Console { doc: u32, world: str, kind: str, args: Vec<js.Root>, stack: str, at: f64 }
-    /// Nobody caught `value`. `promise` is set when it was a rejection.
-    Exception { doc: u32, world: str, value: js.Root, promise: bool, at: f64 }
+    /// Nobody caught `value`. `promise` is set when it was a rejection. `muted` is the message of a muted
+    /// script's: a client gets that and not the value.
+    Exception { doc: u32, world: str, value: js.Root, promise: bool, muted: Option<str>, at: f64 }
     /// A function made by `Tools.bindings` was called.
     Binding { doc: u32, world: str, name: str, payload: str }
     /// A click opened the file chooser of an input.
@@ -477,13 +478,14 @@ priv fn tools_jobs(mut rt: js.Runtime) {
 }
 
 /// Tell clients of an exception that nobody caught and no script prevented.
-pub fn tools_exception(mut rt: js.Runtime, v: js.Value, promise: bool) {
+pub fn tools_exception(mut rt: js.Runtime, v: js.Value, promise: bool) { tools_raised(mut rt, v, promise, .None) }
+priv fn tools_raised(mut rt: js.Runtime, v: js.Value, promise: bool, move muted: Option<str>) {
     if !rt.host.tools.on { return }
     let value = rt.root(v)
     let at = rt.host.io.now_ms()
     let doc = rt.host.at
     let world = world_key(rt)
-    rt.host.tools.events.push(.Exception { doc, world, value, promise, at })
+    rt.host.tools.events.push(.Exception { doc, world, value, promise, muted: move muted, at })
 }
 
 /// The calls that led here, as an error made now would have them.

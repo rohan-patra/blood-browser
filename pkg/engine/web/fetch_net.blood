@@ -322,7 +322,14 @@ priv fn fetch_event(mut rt: js.Runtime, h: Handle, move ev: net.Event) fails { j
                 let from = frame_origin(rt.host, rt.host.at)
                 rt.host.note("Access to fetch at '$url' from origin '$from' has been blocked by CORS policy: $message")
             } else { rt.host.note("Failed to fetch $url: $message") }
-            let err = fetch_refused(mut rt,h)
+            // With the response already there, what fails is the reading of its body.
+            let body = rt.host.slots.request.at[h.ix].received
+            let err = if body.is_object() {
+                let i = value_handle(rt,body).ix
+                // Unless it had failed already: the first reason stays.
+                if rt.host.slots.readable_stream.at[i].failure.is_empty() { rt.host.slots.readable_stream.at[i].cut = true }
+                rt.type_error("network error")
+            } else { fetch_refused(mut rt,h) }
             fetch_failure(mut rt,h,err.v)
         }
         _ => {}

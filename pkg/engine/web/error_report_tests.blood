@@ -1,0 +1,313 @@
+namespace web
+
+/// A page at https://a.test whose requests wait for the test to answer them.
+priv fn held_page() -> Page fails { std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<p>x","https://a.test/p")
+    move p
+}
+
+priv fn turn(mut p: Page) { for _ in 0..50 { p.pump(now() + 20_000_000) } }
+
+/// Bring the answer to the `n`th request, a script unless `kind` says otherwise, without giving the page a turn.
+priv fn bring(mut p: Page, n: u64, status: u16, code: str, opaque: bool = false, kind: str = "text/javascript") {
+    let id = p.host.io.tap.held[n].0
+    let url = p.host.io.tap.held[n].1.url.clone()
+    p.host.on_event(.Head {id,head:net.Head {url:move url,status,status_text:"OK",protocol:"h2",redirected:false,opaque,
+        headers:[net.Header {name:"content-type",value:base.own(kind)}]}})
+    p.host.on_event(.Done {id,bytes:std.bytes.of_str(code)})
+}
+priv fn answer(mut p: Page, n: u64, status: u16, code: str, opaque: bool = false, kind: str = "text/javascript") {
+    bring(mut p, n, status, code, opaque, kind)
+    turn(mut p)
+}
+
+/// Run `code` as a script of another origin without CORS, whose errors are muted.
+priv fn run_far(mut p: Page, code: str) {
+    let _ = p.evaluate("document.head.append(Object.assign(document.createElement('script'),{src:'https://b.test/far.js'})); void 0") ?? ""
+    turn(mut p)
+    answer(mut p, 0, 200, code, true)
+}
+
+test "errors: document.fonts.load fails with the face's own reason" {
+    let p = input_page("<div></div>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said='', f=new FontFace('b',new Uint8Array(3)); document.fonts.add(f);
+        f.loaded.catch(a=>document.fonts.load('12px b').catch(b=>said=[a===b,a.name,f.status].join()))
+        """)?
+    p.wait_for_function("said!==''", 1500)?
+    assert p.evaluate("said")? == "\"true,SyntaxError,error\""
+}
+
+test "errors: a failed FontFace is unhandled only once a script has had its promise" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[]; onunhandledrejection=e=>{said.push(e.reason.name); e.preventDefault()};
+        new FontFace('a',new Uint8Array(3)); var f=new FontFace('b',new Uint8Array(3)); void 0
+        """)?
+    turn(mut p)
+    assert p.evaluate("said.join()")? == "\"\""
+    let _ = p.evaluate("f.load(); f.loaded; new FontFace('c','url(/none)').load(); new FontFace('d',new Uint8Array(3)).loaded.catch(()=>1); void 0")?
+    turn(mut p)
+    answer(mut p, 0, 404, "")
+    p.wait_for_function("said.length===2", 1500)?
+    assert p.evaluate("said.sort().join()")? == "\"NetworkError,SyntaxError\""
+}
+
+test "errors: a broken blob given to createImageBitmap by a muted script is still the page's business" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("var said=[]; onunhandledrejection=e=>{said.push(e.reason.name); e.preventDefault()}; void 0")?
+    run_far(mut p, "createImageBitmap(new Blob(['x']))")
+    assert p.evaluate("said.join()")? == "\"InvalidStateError\""
+}
+
+test "errors: a muted DOMException is told to the page when it was made without a trace" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("var said=[]; onunhandledrejection=e=>{said.push(e.reason.name); e.preventDefault()}; void 0")?
+    run_far(mut p, """
+        Promise.resolve().then(()=>{Error.stackTraceLimit=0; try{atob('!')}finally{Error.stackTraceLimit=10}});
+        Promise.resolve().then(()=>document.querySelector('!!'))
+        """)
+    assert p.evaluate("said.join()")? == "\"InvalidCharacterError\""
+}
+
+test "errors: window.onerror places a thrown error at its last throw, and names a DOMException" {
+    let p = input_page("<div></div>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[]; onerror=(m,f,l,c)=>{said.push(l+':'+c+' '+m); return true};
+        for (const text of ['function f(){throw new Error("a")}\\ntry{f()}catch(e){\\n    throw e}',
+                            'try{\\n  throw new Error("b")}finally{}',
+                            '\\n throw new DOMException("m","X")']) {
+            const s=document.createElement('script'); s.textContent=text; document.head.append(s) }
+        """)?
+    assert p.evaluate("said.join('|')")? == "\"3:5 Uncaught Error: a|2:3 Uncaught Error: b|2:2 Uncaught X: m\""
+    // A thrown value's own `toString` words it, run once.
+    let _ = p.evaluate("said=[]; var runs=0; setTimeout(()=>{throw {toString(){runs++; return 'T'}}}); void 0")?
+    p.wait_for_function("said.length===1", 1500)?
+    assert p.evaluate("[runs, said[0].split(' ').slice(1).join(' ')].join()")? == "\"1,Uncaught T\""
+}
+
+test "errors: import() of a broken module rejects with its SyntaxError, the same each time" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[];
+        (async()=>{const why=u=>import(u).then(()=>0,e=>e);
+            const a=await why('/bad.js'); said.push(a.name);
+            const b=await why('/bad.js'); said.push(a===b);
+            const c=await why('/dep.js'); said.push(a===c);
+            said.push((await why('/gone.js')).name);
+            said.push((await why('/gone.js')).name)})(); void 0
+        """)?
+    turn(mut p)
+    answer(mut p, 0, 200, "let x=;")
+    answer(mut p, 1, 200, "import './bad.js'")
+    answer(mut p, 2, 404, "")
+    assert p.evaluate("said.join()")? == "\"SyntaxError,true,true,TypeError,TypeError\""
+}
+
+/// Start the response of the `i`th request.
+priv fn head(mut p: Page, i: u64) {
+    let id = p.host.io.tap.held[i].0
+    let url = p.host.io.tap.held[i].1.url.clone()
+    p.host.on_event(.Head {id,head:net.Head {url:move url,status:200,status_text:"OK",protocol:"h2",redirected:false,headers:[]}})
+}
+/// Start the responses of the first `n` requests, then cut the network.
+priv fn cut_bodies(mut p: Page, n: u64) {
+    turn(mut p)
+    assert p.host.io.tap.held.len() == n
+    for i in 0..n { head(mut p, i) }
+    turn(mut p)
+    for i in 0..n {
+        let id = p.host.io.tap.held[i].0
+        p.host.on_event(.Failed {id,kind:.Protocol,message:"cut off"})
+    }
+    turn(mut p)
+}
+
+test "errors: a body cut off is told to a reader and to text() as Chrome does" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[];
+        fetch('/read').then(async r=>{const d=r.body.getReader();for(;;)await d.read()}).catch(e=>said.push('reader '+e.message));
+        fetch('/text').then(r=>r.text()).catch(e=>said.push('text '+e.message)); void 0
+        """)?
+    cut_bodies(mut p, 2)
+    assert p.evaluate("said.sort().join()")? == "\"reader network error,text Failed to fetch\""
+}
+
+test "errors: Cache.add() tells a refused answer from a body cut off" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[], add=u=>caches.open('c').then(c=>c.add(u)).catch(e=>said.push(u+' '+e.name)); add('/cut'); void 0
+        """)?
+    cut_bodies(mut p, 1)
+    let _ = p.evaluate("add('/missing'); void 0")?
+    turn(mut p)
+    answer(mut p, 1, 404, "")
+    assert p.evaluate("said.join()")? == "\"/cut NetworkError,/missing TypeError\""
+}
+
+test "errors: a JSON module asked for with import() comes, or rejects with a SyntaxError" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[];
+        (async()=>{const get=u=>import(u,{with:{type:'json'}}).then(m=>m.default[0],e=>e.name);
+            said.push(await get('/a.json')); said.push(await get('/b.json'))})(); void 0
+        """)?
+    turn(mut p)
+    answer(mut p, 0, 200, "[7]", false, "application/json")
+    answer(mut p, 1, 200, "{", false, "application/json")
+    assert p.evaluate("said.join()")? == "\"7,SyntaxError\""
+}
+
+test "errors: a JSON module that is wrong throws the same value each time it is asked for" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[]; const get=()=>import('/b.json',{with:{type:'json'}}).catch(e=>said.push(e));
+        get().then(get); void 0
+        """)?
+    turn(mut p)
+    answer(mut p, 0, 200, "{", false, "application/json")
+    turn(mut p)
+    assert p.evaluate("[said.length, said[0]===said[1], said[0].name].join()")? == "\"2,true,SyntaxError\""
+}
+
+test "errors: an import() the settle cutoff keeps from running is not progress" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("import('/a.mjs'); void 0")?
+    turn(mut p)
+    bring(mut p, 0, 200, "export const a=1")
+    p.host.unsettled = true
+    for _ in 0..3 { let _ = p.pump(now() + 20_000_000) }
+    assert !p.pump(now() + 20_000_000)
+}
+
+test "errors: a throw that a finally passes on keeps its place, whatever the finally caught meanwhile" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("var said=[]; onerror=(m,f,l,c)=>{said.push(l+':'+c); return true}; setTimeout(()=>{try{\nthrow 'outer'}finally{try{throw 'inner'}catch{}}}); void 0")?
+    p.wait_for_function("said.length===1", 1500)?
+    assert p.evaluate("said.join()")? == "\"2:1\""
+}
+
+test "errors: a muted script's thrown object is worded once, client or not, and a rejection without its code" {
+    for client in [false, true] {
+        let p = held_page()?
+        defer p.close()
+        p.host.tools.on = client
+        run_far(mut p, "var n=0; setTimeout(()=>{throw {toString(){n++; return 'T'}}}); Promise.reject({toString(){return 'R'}})")
+        turn(mut p)
+        assert p.evaluate("n")? == "1"
+        let said = ""
+        for e in p.host.tools.events { if e is .Exception { muted: .Some(text), .. } { said.push("$text;") } }
+        assert said.len() == 0 && !client || said.contains("T;") && said.contains("#<Object>;")
+    }
+}
+
+test "errors: a script's stream that fails with a caught network error keeps it as its reason" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[];
+        fetch('/a').then(r=>r.body.getReader().read()).catch(async e=>{
+            const own=()=>new Response(new ReadableStream({pull(c){c.error(e)}}));
+            await own().text().catch(x=>said.push(x===e));
+            await caches.open('c').then(c=>c.put('/k',own())).catch(x=>said.push(x===e));
+        }); void 0
+        """)?
+    cut_bodies(mut p, 1)
+    turn(mut p)
+    assert p.evaluate("said.join()")? == "\"true,true\""
+}
+
+test "errors: a throw that a finally passes on stays its script's and keeps a place far into a large page" {
+    let p = held_page()?
+    defer p.close()
+    run_far(mut p, "window.far=()=>{throw new Error('secret')}; window.swallow=()=>{try{throw 1}catch{}}")
+    let _ = p.evaluate("""
+        var said=[]; onerror=m=>{said.push(m); return true};
+        setTimeout(()=>{try{far()}finally{try{throw 2}catch{}}}); setTimeout(()=>{try{throw 'own'}finally{swallow()}}); void 0
+        """)?
+    p.wait_for_function("said.length===2", 1500)?
+    assert p.evaluate("said.join()")? == "\"Script error.,Uncaught own\""
+    // Past 65,535 functions.
+    let _ = p.evaluate("""
+        said=[]; onerror=(m,f,l,c)=>{said.push(l+':'+c); return true};
+        eval('()=>0;'.repeat(70000)); eval("setTimeout(()=>{try{\\nthrow 'late'}finally{}})"); void 0
+        """)?
+    p.wait_for_function("said.length===1", 1500)?
+    assert p.evaluate("said.join()")? == "\"2:1\""
+}
+
+test "errors: what a disposer throws after its block is reported from the disposer" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[]; onerror=(m,f,l,c)=>{said.push(m+' '+l); return true};
+        setTimeout(()=>{{ using x={[Symbol.dispose](){
+        throw 'd'}} }}); void 0
+        """)?
+    p.wait_for_function("said.length===1", 1500)?
+    assert p.evaluate("said.join()")? == "\"Uncaught d 3\""
+}
+
+test "errors: a body that failed for want of memory keeps that reason when the network goes too" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("var said=[], r; fetch('/a').then(x=>{r=x}); void 0")?
+    turn(mut p)
+    head(mut p, 0)
+    turn(mut p)
+    let id = p.host.io.tap.held[0].0
+    let limit = p.runtimes[0].heap_limit
+    p.runtimes[0].heap_limit = p.runtimes[0].buffer_bytes
+    p.host.on_event(.Data {id,bytes:[1,2,3]})
+    turn(mut p)
+    p.runtimes[0].heap_limit = limit
+    p.host.on_event(.Failed {id,kind:.Protocol,message:"cut off"})
+    turn(mut p)
+    let _ = p.evaluate("r.text().catch(e=>said.push(e.name)); void 0")?
+    turn(mut p)
+    assert p.evaluate("said.join()")? == "\"RangeError\""
+}
+
+test "errors: a clone of a response keeps the reason it was aborted with, and tells of a cut body" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[];
+        fetch('/a').then(r=>r.body.getReader().read()).catch(async e=>{
+            const c=new AbortController, r=await fetch('/b',{signal:c.signal}), copy=r.clone();
+            c.abort(e); await copy.text().catch(x=>said.push(x===e));
+        });
+        fetch('/c').then(r=>r.clone().clone().text()).catch(e=>said.push(e.message)); void 0
+        """)?
+    cut_bodies(mut p, 2)
+    head(mut p, 2)
+    turn(mut p)
+    assert p.evaluate("said.map(String).sort().join()")? == "\"Failed to fetch,true\""
+}
+
+test "errors: Response.json() words a body that doesn't parse alike, read or not there" {
+    let p = held_page()?
+    defer p.close()
+    let _ = p.evaluate("""
+        var said=[];
+        (async()=>{for(const r of [new Response(), new Request('/x'), new Response('')]) await r.json().catch(e=>said.push(e.message))})(); void 0
+        """)?
+    turn(mut p)
+    let why = "Unexpected end of JSON input"
+    assert p.evaluate("said.join()")? == "\"$why,$why,$why\""
+}

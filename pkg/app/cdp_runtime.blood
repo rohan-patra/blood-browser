@@ -39,7 +39,8 @@ priv fn give(mut rt: js.Runtime, v: js.Value, how: Give, mut b: Book) -> Got {
     }
     // Chrome's wire format gives up here, and libraries rely on its limit.
     if most > MAX_NESTING { return .Failed(cdp_fail("Failed to convert response to JSON: CBOR: stack limit exceeded")) }
-    let kind = if rt.is_callable(v) { "function" } else { "object" }
+    // A proxy is an object to Chrome, whatever it stands in front of.
+    let kind = if rt.is_callable(v) && rt.class_of(v) != js.CLASS_PROXY { "function" } else { "object" }
     .Json("{\"type\":\"$kind\",\"value\":${out.to_str() ?? "null"}}")
 }
 
@@ -273,7 +274,7 @@ priv fn runtime_events(mut c: Cdp, mut p: web.Page) {
                 c.emit_in(f, .Network, "Network.requestWillBeSent", "{\"requestId\":\"$id\",\"loaderId\":${q(c.frames[f].loader)},\"documentURL\":${q(c.frames[f].url)},\"request\":${request_json(c, req)},\"timestamp\":$stamp,\"wallTime\":${num(p.host.io.now_ms() / 1000.0)},\"initiator\":{\"type\":\"script\"},\"redirectHasExtraInfo\":false,\"type\":\"$kind\",\"frameId\":\"${c.frames[frame_for_clients(c, f)].id}\"}")
                 c.emit_in(f, .Network, "Network.loadingFailed", "{\"requestId\":\"$id\",\"timestamp\":$stamp,\"type\":\"$kind\",\"errorText\":\"\",\"canceled\":false,\"blockedReason\":\"$why\"}")
             }
-            .Exception { doc, world, value, promise, at, .. } => {
+            .Exception { doc, world, value, promise, muted, at } => {
                 let ctx = world_by_key(mut c, c.frame_of_doc(doc), world)
                 let b = Book { next: c.next_object, made: [] }
                 c.damaged = true
@@ -282,7 +283,7 @@ priv fn runtime_events(mut c: Cdp, mut p: web.Page) {
                 let h = p.open_heap(doc) ?? continue
                 if !holds(p.runtimes[h.ix], [value]) { p.close_heap(h); continue }
                 let v = p.runtimes[h.ix].rooted(value)
-                let x = exception_json(mut p.runtimes[h.ix], v, ctx, n, promise, mut b, true)
+                let x = exception_json(mut p.runtimes[h.ix], v, ctx, n, promise, mut b, true, muted)
                 p.runtimes[h.ix].unroot(value)
                 p.close_heap(h)
                 c.keep(b, doc, ctx, "")

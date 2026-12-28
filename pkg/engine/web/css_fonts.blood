@@ -14,6 +14,8 @@ pub struct FontFace {
     pub loaded: js.Value = js.UNDEFINED
     /// It stands for an `@font-face` rule, so scripts can't take it out of the set.
     pub connected: bool = false
+    /// Script has had the `loaded` promise, through `load()` or the attribute.
+    pub looked: bool = false
 }
 pub fn FontFace.trace(f: FontFace, mut m: Trace) { m.value(f.loaded) }
 pub struct FontFaceSet {
@@ -100,7 +102,7 @@ priv fn desc_get(rt: js.Runtime, this: Handle, name: str) -> str {
     ""
 }
 priv fn desc_put(mut rt: js.Runtime, this: Handle, name: str, value: str) fails { js.Throw } {
-    let .Some(v) = desc_value(name, value) else { fail dom_error(mut rt, "SyntaxError", "Failed to set '$name' on 'FontFace': '$value' is invalid.") }
+    let .Some(v) = desc_value(name, value) else { fail dom_error(mut rt, "SyntaxError", "Failed to set '$value' as a property value.") }
     for d in mut rt.host.slots.font_face.at[this.ix].descs { if d.0 == name { d.1 = v.clone() } }
 }
 
@@ -158,7 +160,7 @@ pub fn FontFace_new(mut rt: js.Runtime, family: str, source: TextOrBufferSource,
     }
     h
 }
-/// A rejected `loaded` nobody looks at isn't an error of the page.
+/// A rejected `loaded` no script has had isn't an error of the page.
 priv fn mark_handled(mut rt: js.Runtime, p: js.Value) {
     let k = rt.key("then")
     let quiet = rt.get_str(rt.global(), "Boolean") ?? js.UNDEFINED
@@ -205,7 +207,20 @@ pub fn FontFace_set_line_gap_override(mut rt: js.Runtime, this: Handle, v: str) 
 pub fn FontFace_size_adjust(rt: js.Runtime, this: Handle) -> str { desc_get(rt, this, "size-adjust") }
 pub fn FontFace_set_size_adjust(mut rt: js.Runtime, this: Handle, v: str) fails { js.Throw } { desc_put(mut rt, this, "size-adjust", v)? }
 pub fn FontFace_status(rt: js.Runtime, this: Handle) -> FontFaceLoadStatus { face(rt, this).status }
-pub fn FontFace_loaded(rt: js.Runtime, this: Handle) -> js.Value { face(rt, this).loaded }
+/// As Chrome: a failure counts as unhandled only once script has had the promise.
+pub fn FontFace_loaded(mut rt: js.Runtime, this: Handle) -> js.Value {
+    if !face(rt, this).looked {
+        rt.host.slots.font_face.at[this.ix].looked = true
+        if face(rt, this).status is .Error {
+            // The one that failed unseen is marked handled: give out one that isn't.
+            let why = rt.hidden(face(rt, this).loaded, 1)
+            let p = rt.new_promise()
+            rt.host.slots.font_face.at[this.ix].loaded = p
+            rt.reject(p, why)
+        }
+    }
+    face(rt, this).loaded
+}
 
 /// Make the font database know a face, so that it can load. Text uses it once it is in `document.fonts`.
 priv fn declare_face(mut rt: js.Runtime, this: Handle) {
@@ -223,6 +238,10 @@ priv fn declare_face(mut rt: js.Runtime, this: Handle) {
     rt.host.font.wants.push(FontWant { id, sources, at: 0, doc, display })
 }
 pub fn FontFace_load(mut rt: js.Runtime, this: Handle) -> js.Value {
+    start_load(mut rt, this)
+    FontFace_loaded(mut rt, this)
+}
+priv fn start_load(mut rt: js.Runtime, this: Handle) {
     if face(rt, this).status is .Unloaded {
         declare_face(mut rt, this)
         rt.host.slots.font_face.at[this.ix].status = .Loading
@@ -230,7 +249,6 @@ pub fn FontFace_load(mut rt: js.Runtime, this: Handle) -> js.Value {
         if k != NO_SLOT && rt.host.font.wants[k].at == 0 { next_source(mut rt.host, k) }
         font_watch(mut rt, this)
     }
-    face(rt, this).loaded
 }
 /// Look at this face in every frame until it is settled.
 priv fn font_watch(mut rt: js.Runtime, this: Handle) {
@@ -423,7 +441,7 @@ pub fn FontFaceSet_load(mut rt: js.Runtime, this: Handle, font: str, text: str) 
     let .Some(list) = matching(mut rt, this, font, text) else { fail dom_error(mut rt, "SyntaxError", "Could not resolve '$font' as a font.") }
     let items: Vec<js.Value> = []
     for f in list {
-        let _ = FontFace_load(mut rt, f)
+        start_load(mut rt, f)
         items.push(wrap_font_face(mut rt, f))
     }
     let p = rt.new_promise()
@@ -458,7 +476,7 @@ priv fn look_at_fonts(mut rt: js.Runtime) {
             rt.host.slots.font_face.at[w.1.ix].status = .Error
             let e = dom_error(mut rt, "NetworkError", "A network error occurred.")
             rt.reject(p, e.v)
-            mark_handled(mut rt, p)
+            if !face(rt, w.1).looked { mark_handled(mut rt, p) }
         }
         rt.unroot(w.2)
         if rt.host.cssom.font_sets.lookup(doc) is .Some(s) {
@@ -496,12 +514,11 @@ priv fn fonts_step(mut rt: js.Runtime, quick: bool) {
         for i in 0u32..rt.array_len(w.1.ix()) {
             let v = rt.get(w.1, js.Key.index(i)) ?? js.UNDEFINED
             let f = Handle { ix: unwrap(rt, v).ix }
-            if face(rt, f).status is .Error { bad = v } else if !(face(rt, f).status is .Loaded) { done = false }
+            // With the face's own reason: the data or the source may be what is wrong.
+            if face(rt, f).status is .Error { bad = rt.hidden(face(rt, f).loaded, 1) } else if !(face(rt, f).status is .Loaded) { done = false }
         }
-        if bad.is_object() {
-            let e = dom_error(mut rt, "NetworkError", "A network error occurred.")
-            rt.reject(w.0, e.v)
-        } else if done { rt.resolve(w.0, w.1) } else { left.push(w) }
+        if bad.is_object() { rt.reject(w.0, bad) }
+        else if done { rt.resolve(w.0, w.1) } else { left.push(w) }
     }
     rt.host.slots.font_face_set.at[s.ix].waits = move left
     if quick { return }

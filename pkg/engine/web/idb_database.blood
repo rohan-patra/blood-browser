@@ -268,7 +268,7 @@ priv fn finish_transaction(mut rt: js.Runtime, tx: js.Value) {
         rt.host.slots.idb_request.at[r].done = true
         rt.host.slots.idb_request.at[r].tx = js.NULL
         if abort {
-            let err = win_error(mut rt, "AbortError", "Upgrade aborted")
+            let err = win_error(mut rt, "AbortError", "Version change transaction was aborted in upgradeneeded event handler.")
             rt.host.slots.idb_request.at[r].error = err.v
             rt.host.slots.idb_request.at[r].result = js.UNDEFINED
             if version == 0 {
@@ -294,7 +294,7 @@ priv fn idb_job(mut rt: js.Runtime, kind: u32, value: js.Value) fails { js.Throw
         rt.host.slots.idb_request.at[i].result = result
     }
     if rt.host.slots.idb_transaction.at[t].abort {
-        let err = win_error(mut rt, "AbortError", "Transaction aborted")
+        let err = win_error(mut rt, "AbortError", "The transaction was aborted, so the request cannot be fulfilled.")
         rt.host.slots.idb_request.at[i].error = err.v
         rt.host.slots.idb_request.at[i].result = js.UNDEFINED
     }

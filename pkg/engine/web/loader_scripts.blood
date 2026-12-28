@@ -11,6 +11,8 @@ pub struct Script {
     pub module: bool
     pub json: bool = false
     pub importing: bool = false
+    /// What running a module that is wrong threw, once it has.
+    pub error: Option<js.Root> = .None
     pub state: Ready
     pub src: str
     pub url: str
@@ -295,10 +297,12 @@ priv fn script_tasks(mut p: Page) -> bool {
         for i in 0..p.host.view.scripts.items.len() {
             if p.host.view.scripts.opens != opens { break }
             if p.host.view.scripts.items[i].importing && runnable(p.host.view.scripts, i.to_u32()) {
-                let _ = dispatch(mut p, .Script(i.to_u32()))
-                changed = true
+                // The task takes the flag down, and what it runs may ask for the module again.
+                let ran = dispatch(mut p, .Script(i.to_u32()))
+                // Past the settle cutoff it is refused and stays flagged: that is no progress.
+                if ran || !p.host.unsettled { changed = true }
                 if p.host.view.scripts.opens != opens { break }
-                p.host.view.scripts.items[i].importing = false
+                if !ran && !p.host.unsettled { p.host.view.scripts.items[i].importing = false }
             }
             let order = p.host.view.scripts.items[i].order
             if p.host.view.scripts.items[i].ran || !(order is .Async | .Ordered) { continue }

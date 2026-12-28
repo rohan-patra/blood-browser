@@ -15,6 +15,13 @@ priv fn win_job(mut rt: js.Runtime, id: u32, state: [js.Value], delay: u32) {
     rt.host.schedule(kind, root.ix, delay, false)
 }
 
+/// Reject `p` from a task, as for work that Chrome does elsewhere: no script is behind the error.
+priv fn reject_later(mut rt: js.Runtime, p: js.Value, name: str, message: str) {
+    let n = rt.str(name)
+    let m = rt.str(message)
+    win_job(mut rt, 36, [p, n, m], 0)
+}
+
 priv fn platform_task(mut rt: js.Runtime, handle: u32) fails { js.Throw } {
     if handle == STORAGE_TASK { storage_event(mut rt)?; return }
     if handle == TIMING_TASK { sync_timing(mut rt); return }
@@ -40,6 +47,13 @@ priv fn win_run_job(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             26 => task_turn(mut rt, rt.hidden(f, 2).as_num().to_u32()) catch { js.Throw { v } => return rt.threw(v) }
             27 => { let target = unwrap(rt, rt.hidden(f, 2)); let e = Handle { ix: unwrap(rt, rt.hidden(f, 3)).ix }; let _ = dispatch_event(mut rt, target, e, true) }
             31 => { let p = rt.hidden(f, 2); rt.resolve(p, js.UNDEFINED) }
+            36 => {
+                let name = rt.to_utf8(rt.hidden(f, 3))
+                let message = rt.to_utf8(rt.hidden(f, 4))
+                let e = dom_error(mut rt, name, message)
+                let p = rt.hidden(f, 2)
+                rt.reject(p, e.v)
+            }
             33 => transition_start(mut rt, f)
             34 | 35 => transition_settle(mut rt, id, f, result)
             28 | 29 | 32 => navigation_settled(mut rt, id, f, result)

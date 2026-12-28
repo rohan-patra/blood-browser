@@ -265,6 +265,15 @@ priv fn run_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails { T
     result?
 }
 
+/// What a pending throw has in a `finally`'s completion slots besides the value: where it was thrown (offset
+/// and function) and whose code did. The `finally` may throw and catch meanwhile.
+@inline(always)
+priv fn keep_throw(mut rt: Runtime, dst: u32) {
+    rt.stack[dst + 2] = Value.raw(rt.raised_at & 0xFFFF_FFFF)
+    rt.stack[dst + 3] = Value.raw(rt.raised_at >> 32)
+    rt.stack[dst + 4] = Value.raw(rt.raised_in.to_u64())
+}
+
 priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails { Throw } {
     loop {
         let result = try dispatch(mut rt, depth)
@@ -272,6 +281,9 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
             .Ok(v) => { return v }
             .Err(e) => {
                 if rt.raising || rt.raised != e.v {
+                    // A `finally` that passes a value on hasn't thrown it anew.
+                    if rt.throw_site != 0 || rt.raised != e.v { rt.raised_at = rt.throw_site }
+                    rt.throw_site = 0
                     rt.raising = false
                     rt.raised = e.v
                     rt.raised_in = rt.script_unit(rt.funcs[rt.frames[rt.frames.len() - 1].func].unit)
@@ -287,7 +299,10 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
                 rt.top = frame.base + rt.funcs[frame.func].regs
                 rt.stack[frame.base + 1] = h.env
                 rt.stack[h.dst] = e.v
-                if h.cleanup { rt.stack[h.dst + 1] = FALSE }
+                if h.cleanup {
+                    rt.stack[h.dst + 1] = FALSE
+                    keep_throw(mut rt, h.dst)
+                }
             }
         }
     }
@@ -885,7 +900,12 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     continue
                 }
                 let mode = if op == RESUME { rt.stack[dst + 1] } else if op == EXIT { NULL } else { TRUE }
-                if mode == FALSE { fail Throw { v } }
+                if mode == FALSE {
+                    rt.raised = v
+                    rt.raised_at = rt.stack[dst + 3].bits << 32 | rt.stack[dst + 2].bits
+                    rt.raised_in = rt.stack[dst + 4].bits.to_u32()
+                    fail Throw { v }
+                }
                 if mode.is_undefined() { rt.stack[base] = v; continue }
                 if op == RESUME && mode.is_null() {
                     b = rt.stack[dst + 2].ix()
@@ -954,8 +974,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             RAISE => {
                 if b == 1 { fail rt.reference_error("Invalid left-hand side in assignment") }
                 let v = rt.stack[dst]
-                // An error knows from its stack where it's from.
-                if rt.class_of(v) != CLASS_ERROR { let at = rt.caller_location(); rt.thrown = v; rt.thrown_at = move at }
+                if b == 2 { rt.throw_site = frame.func.to_u64() << 32 | pc.to_u64() }
                 rt.raising = true
                 fail Throw { v: rt.stack[dst] }
             }
@@ -1259,6 +1278,8 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             let previous = if rt.stack[dst + 1] == FALSE { x } else { EMPTY }
             out = suppress_disposal(mut rt, rt.stack[base + b], previous)
             rt.stack[dst + 1] = FALSE
+            // What the disposer threw is the throw that is pending now.
+            keep_throw(mut rt, dst)
         }
         IMPORT_CALL => {
             let options = rt.stack[base + b]

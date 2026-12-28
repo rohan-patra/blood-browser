@@ -153,7 +153,15 @@ priv fn record_module(mut rt: Runtime, move tree: js.ast.Program, url: str, json
         else { rt.modules.entries[id].explicit.insert(rt.units[unit].keys[e.name].bits, i.to_u32()) }
     }
     if json {
-        js.json.validate(src) catch { js.json.Bad { at } => fail rt.syntax_error("Invalid JSON module at byte $at") }
+        js.json.validate(src) catch { js.json.Bad { .. } => {
+            // Kept like a module that is right, so that the next to ask gets the same error.
+            let said = json_message(src)
+            let e = rt.syntax_error(said)
+            rt.consts.push(e.v)
+            rt.modules.entries[id].failure = e.v
+            rt.modules.ids.insert(module_key(rt.realm, url, true), id)
+            fail e
+        } }
         let value = json_parse(mut rt, src, UNDEFINED)?
         rt.define_flags(env, js.sym.DEFAULT, value, 0)
     }
@@ -644,6 +652,27 @@ pub fn Runtime.finish_imports(mut rt: Runtime, token: u32, url: str, ok: bool) {
         }
         rt.unroot(item.promise)
     }
+}
+
+/// The graph behind `token` is wrong: every `import()` that waits for it rejects with `why`.
+pub fn Runtime.refuse_imports(mut rt: Runtime, token: u32, why: Value) {
+    let .Some(requests) = rt.modules.waiting.remove(token) else { return }
+    for item in requests {
+        let previous_realm = rt.realm
+        rt.realm = item.realm
+        defer { rt.realm = previous_realm }
+        rt.reject(rt.rooted(item.promise), why)
+        rt.unroot(item.promise)
+    }
+}
+
+/// What a module that doesn't parse throws, with where that is.
+pub fn Runtime.module_syntax_error(mut rt: Runtime, src: str, url: str) -> Value {
+    let _ = js.parse.parse(src, .Module, js.parse.Options {}) catch {
+        js.ast.SyntaxError { message, pos } => { let e = source_error(mut rt, message, src, url, pos); return e.v }
+    }
+    let e = rt.syntax_error("Invalid or unexpected token")
+    e.v
 }
 
 priv fn fulfill_import(mut rt: Runtime, p: Value, url: str, json: bool, phase: u32) fails { Throw } {

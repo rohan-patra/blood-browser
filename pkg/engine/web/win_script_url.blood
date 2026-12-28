@@ -37,6 +37,7 @@ priv fn script_url(mut rt: js.Runtime, url: str) fails { js.Throw } {
     if !v.is_string() || rt.host.view.retired { return }
     let text = rt.to_utf8(v)
     // The new page has the old one's address and window.
+    release_errors(mut rt)
     reopen(mut rt.host)
     document_write(mut rt, text)?
     document_close(mut rt)

@@ -157,6 +157,18 @@ pub fn Window_report_error(mut rt: js.Runtime, v: js.Value) {
     report_at(mut rt, v, NO_SLOT, move loc)
 }
 
+/// The message of an uncaught value, as V8 words it. Errors are told without running their code, and with
+/// `quiet` everything is.
+priv fn uncaught_text(mut rt: js.Runtime, v: js.Value, quiet: bool = false) -> str {
+    if v.is_symbol() { return rt.key_text(js.Key { bits: v.bits }) }
+    if v.is_object() && !rt.terminated {
+        if rt.class_of(v) == js.CLASS_ERROR { return rt.error_summary(v) }
+        let r = unwrap(rt, v)
+        if r.cls >= CLS_DOM_EXCEPTION && r.cls <= CLS_DOM_EXCEPTION_END { return rt.error_summary(v) }
+    }
+    if quiet { rt.shown(v) } else { rt.describe(v) }
+}
+
 pub fn report_event_error(mut rt: js.Runtime, v: js.Value) {
     report_script_error(mut rt, v, NO_SLOT)
 }
@@ -177,10 +189,12 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
         else if rt.raised == seen || rt.raised == v { rt.host.events.muted.contains(rt.raised_in) }
         else { mute_errors(rt.host, source) }
     if far {
+        // Worded here whether or not a client listens: a `throw` runs the value's `toString` once, as in Chrome.
+        let said = uncaught_text(mut rt, v, loc.is_some())
         let init = ErrorEventInit { base: EventInit { cancelable: true }, message: "Script error.", error: js.NULL }
         let h = ErrorEvent_new(mut rt, "error", init)
         rt.host.slots.event.at[h.ix].only = world_number(rt)
-        if dispatch_event(mut rt, global, h, true) { rt.host.note("Script error."); tools_exception(mut rt, v, false) }
+        if dispatch_event(mut rt, global, h, true) { rt.host.note("Script error."); tools_raised(mut rt, v, false, .Some(move said)) }
         return
     }
     let text = if v.is_object() && !rt.terminated { preview(mut rt, v, 0) } else { rt.describe(v) }
@@ -189,13 +203,17 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
     } else { rt.host.doc.url.clone() }
     let line: u32 = 0
     let col: u32 = 0
+    let reported = loc.is_some()
     if loc.is_none() { loc = rt.error_place(v) }
     if loc is .Some(place) {
-        filename = place.0.clone()
+        // Code from `eval` has no address of its own: Chrome names the document.
+        if !place.0.starts_with("eval at ") { filename = place.0.clone() }
         line = place.1
         col = place.2
     }
-    let init = ErrorEventInit { base: EventInit { cancelable: true }, message: "Uncaught $text", filename: filename.clone(), lineno: line, colno: col, error: v }
+    // `reportError` runs none of the value's code, unlike a `throw`.
+    let message = if reported { text.clone() } else { uncaught_text(mut rt, v) }
+    let init = ErrorEventInit { base: EventInit { cancelable: true }, message: "Uncaught $message", filename: filename.clone(), lineno: line, colno: col, error: v }
     let h = ErrorEvent_new(mut rt, "error", init)
     rt.host.slots.event.at[h.ix].only = world_number(rt)
     if dispatch_event(mut rt, global, h, true) {
@@ -228,7 +246,8 @@ priv fn notify_rejections(mut rt: js.Runtime) {
         if rt.hidden(p, 4) == js.NULL {
             let v = rt.hidden(p, 1)
             note_rejection(mut rt, v)
-            tools_exception(mut rt, v, true)
+            let said = uncaught_text(mut rt, v, true)
+            tools_raised(mut rt, v, true, .Some(move said))
             continue
         }
         let init = PromiseRejectionEventInit { base: EventInit { cancelable: true }, promise: p, reason: rt.hidden(p, 1) }

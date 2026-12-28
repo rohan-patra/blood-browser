@@ -80,10 +80,34 @@ priv fn cv_source(mut rt: js.Runtime, value: js.Value, extended: bool, texture: 
     // Another frame's object is read in that frame, and refused in this one.
     let far = far_open(mut rt,value)
     let found = cv_held_by(mut rt,if far is .Some(visit) { visit.value } else { value },extended,texture)
+    let kind = unwrap(rt,if far is .Some(visit) { visit.value } else { value }).cls
     if far is .Some(visit) { far_close(mut rt,visit) }
     let .Some((out,check)) = found else { fail rt.type_error("The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.") }
-    if check && (out.open_layers || out.bm.w == 0 || out.bm.h == 0) { fail cv_error(mut rt,"InvalidStateError") }
+    let empty = out.open_layers || out.bm.w == 0 || out.bm.h == 0
+    // For `createImageBitmap`, an image that isn't there yet is as unusable as a broken one.
+    if extended && !texture && empty { fail cv_unusable(mut rt,kind,check,out.bm.w) }
+    if check && empty { fail cv_error(mut rt,"InvalidStateError") }
     out
+}
+priv fn cv_unusable(mut rt: js.Runtime, kind: u16, found: bool, width: u32) -> js.Throw {
+    let why = if kind == CLS_HTML_IMAGE_ELEMENT && found { "The HTMLImageElement provided is in the 'broken' state." }
+        else if kind == CLS_HTML_CANVAS_ELEMENT || kind == CLS_OFFSCREEN_CANVAS { if width == 0 { "The image source's width is 0." } else { "The image source's height is 0." } }
+        else { "The image source is not usable." }
+    let scope = if rt.host.platform.realm.worker_cls != 0 { "WorkerGlobalScope" } else { "Window" }
+    dom_error(mut rt,"InvalidStateError","Failed to execute 'createImageBitmap' on '$scope': $why")
+}
+/// `None` for a blob whose bytes are no picture: Chrome learns that only while decoding them.
+priv fn cv_bitmap_source(mut rt: js.Runtime, value: js.Value) -> Option<ImageBitmap> fails { js.Throw } {
+    let kind = unwrap(rt,value).cls
+    if (kind == CLS_BLOB || kind == CLS_FILE) && cv_held_by(mut rt,value,true,false) is .Some((out,_)) {
+        return if out.bm.w == 0 || out.bm.h == 0 { .None } else { .Some(out) }
+    }
+    .Some(cv_source(mut rt,value,true,false)?)
+}
+priv fn cv_undecoded(mut rt: js.Runtime) -> js.Value {
+    let p = rt.new_promise()
+    reject_later(mut rt,p,"InvalidStateError","The source image could not be decoded.")
+    p
 }
 
 /// What `value` holds, and whether being empty is an error. `None` for what is no source.
@@ -264,12 +288,12 @@ priv fn cv_bitmap_promise(mut rt: js.Runtime, move b: ImageBitmap, rect: base.Re
 }
 
 pub fn WindowOrWorkerGlobalScope_create_image_bitmap(mut rt: js.Runtime, value: js.Value, options: ImageBitmapOptions) -> js.Value fails { js.Throw } {
-    let src = cv_source(mut rt,value,true,false)?
+    let .Some(src) = cv_bitmap_source(mut rt,value)? else { return cv_undecoded(mut rt) }
     let rect = cv_image_rect(src.bm)
     cv_bitmap_promise(mut rt,move src,rect,options)?
 }
 pub fn WindowOrWorkerGlobalScope_create_image_bitmap_2(mut rt: js.Runtime, value: js.Value, x: i32, y: i32, w: i32, h: i32, options: ImageBitmapOptions) -> js.Value fails { js.Throw } {
-    let src = cv_source(mut rt,value,true,false)?
+    let .Some(src) = cv_bitmap_source(mut rt,value)? else { return cv_undecoded(mut rt) }
     let rect = cv_rect(x.to_f64(),y.to_f64(),w.to_f64(),h.to_f64()) ?? cv_image_rect(src.bm)
     cv_bitmap_promise(mut rt,move src,rect,options)?
 }

@@ -49,6 +49,13 @@ test "a module that didn't come is the element's affair, one with wrong code or 
         eval_module(mut rt, roots[i]) catch { js.Throw { v } => { said = rt.to_utf8(rt.to_string(v)?) } }
         assert said.contains(want[i - 1])
     }
+    // Told again, an element's error takes the place of the one before it.
+    let held = rt.roots.len() - rt.free_roots.len()
+    eval_module(mut rt, roots[1]) catch { js.Throw { .. } => {} }
+    assert rt.roots.len() - rt.free_roots.len() == held
+    // `document.open` drops the entries, and lets go of what the two wrong modules threw.
+    document_open(mut rt)
+    assert rt.host.view.scripts.items.len() == 0 && rt.roots.len() - rt.free_roots.len() == held - 2
 }
 
 test "stack positions in an inline module are the document's, as in a classic script" {

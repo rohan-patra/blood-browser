@@ -1723,7 +1723,7 @@ priv fn cssom_255_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 @inline(never)
 priv fn cssom_256_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_FONT_FACE, web.CLS_FONT_FACE)?
-    rt.ret = web.FontFace_loaded(rt, this)
+    rt.ret = web.FontFace_loaded(mut rt, this)
 }
 
 /// set MediaList.mediaText

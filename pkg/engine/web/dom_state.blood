@@ -51,10 +51,13 @@ pub struct DOMException {
     pub message: str = ""
     /// The script that ran when the browser threw it: `NIL` for one made with `new`.
     pub maker: u32 = js.NIL
+    /// Made while errors record where they are from: `Error.stackTraceLimit` was above 0.
+    pub traced: bool = true
 }
 
 pub fn DOMException_new(mut rt: js.Runtime, message: str, name: str) -> Handle {
-    let h = add_dom_exception(mut rt, DOMException { name: base.own(name), message: base.own(message) })
+    let traced = rt.traces_errors()
+    let h = add_dom_exception(mut rt, DOMException { name: base.own(name), message: base.own(message), traced })
     let o = wrap_dom_exception(mut rt, h)
     rt.capture_stack(o)
     rt.made = o

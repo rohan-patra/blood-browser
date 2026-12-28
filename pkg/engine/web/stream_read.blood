@@ -5,6 +5,8 @@ pub struct ReadableStream {
     pub owning: bool = false
     pub disturbed: bool = false
     pub aborted: bool = false
+    /// The network cut this response body off.
+    pub cut: bool = false
     pub ended: bool = false
     pub failure: js.Value = js.EMPTY
     pub queue: Vec<js.Value> = []
@@ -107,11 +109,13 @@ priv fn stream_callback(mut rt: js.Runtime, id: u32, callback: js.Value, obj: js
         108 => service_stream_end(mut rt,obj.as_num().to_u64(),true)
         106 => { let response = rt.hidden(callback,3); service_body(mut rt,obj.as_num().to_u64(),response,arg) }
         100 => cache_put_done(mut rt,h,callback,arg)?
+        109 => cache_body_failed(mut rt,h,callback,arg)?
         101 => {
             let staged = rt.hidden(callback,3)
             let list = rt.hidden(callback,4)
             let next = rt.hidden(callback,5).as_num().to_u32()
-            return cache_step(mut rt,obj,staged,list,next)?
+            let op = rt.hidden(callback,6)
+            return cache_step(mut rt,obj,staged,list,next,op)?
         }
         90 | 91 => finish_settle(mut rt,h,callback,arg,id == 91)
         80 | 81 | 82 | 83 | 84 => { let target = rt.hidden(callback,3); return stream_request(mut rt,id,obj,target,arg)? }
@@ -265,7 +269,8 @@ priv fn read_fail(mut rt: js.Runtime, h: Handle, e: js.Value) {
     if consumer.is_object() {
         rt.host.slots.readable_stream.at[i].consumer = js.UNDEFINED
         rt.host.slots.readable_stream.at[i].collected = []
-        rt.reject(consumer,e)
+        let why = consumer_error(mut rt,i,e)
+        rt.reject(consumer,why)
     }
     rt.host.slots.readable_stream.at[i].ended = true
     rt.host.slots.readable_stream.at[i].queue.clear()
@@ -714,7 +719,11 @@ priv fn fork_finish(mut rt: js.Runtime, state: js.Value, error: js.Value) {
         if !v.is_object() { continue }
         let h = value_handle(rt,v)
         if rt.host.slots.readable_stream.at[h.ix].ended { continue }
-        if !error.is_empty() { read_fail(mut rt,h,error) }
+        if !error.is_empty() {
+            // A branch fails as its source did.
+            rt.host.slots.readable_stream.at[h.ix].cut = rt.host.slots.readable_stream.at[value_handle(rt,rt.hidden(state,1)).ix].cut
+            read_fail(mut rt,h,error)
+        }
         else { let _ = try read_close(mut rt,h) }
     }
     let p = rt.hidden(state,4)

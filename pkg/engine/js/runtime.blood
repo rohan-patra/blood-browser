@@ -349,6 +349,9 @@ pub linear struct Runtime {
     pub raised_in: u32 = NIL
     /// A `throw` is on its way, which counts as new though the value may not be.
     priv raising: bool = false
+    /// The `throw` statement running, then the one that sent `raised` off: function and return offset, or 0.
+    priv throw_site: u64 = 0
+    pub raised_at: u64 = 0
     pub made_at: u64 = 0
     pub random: u64
     /// Set from supplied TZif bytes before running scripts. UTC unless configured.

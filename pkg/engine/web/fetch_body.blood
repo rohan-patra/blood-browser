@@ -27,10 +27,7 @@ priv fn body_value(mut rt: js.Runtime, kind: u32, mime: str, move b: Vec<u8>, re
             if response != 0 { rt.tag_response(v, response) }
             v
         }
-        1 => rt.read_json_bytes(b, response) catch { js.Throw { v } => {
-            let said = error_message(mut rt, v)
-            fail rt.text_error("Failed to execute 'json' on 'Response': $said")
-        } }
+        1 => rt.read_json_bytes(b, response)?
         2 | 3 => rt.bytes_object(move b,kind == 3)?
         4 => {
             let h = add_blob(mut rt,Blob { data:move b,mime:base.own(mime) })
@@ -38,6 +35,14 @@ priv fn body_value(mut rt: js.Runtime, kind: u32, mime: str, move b: Vec<u8>, re
         }
         _ => form_parse(mut rt,b,mime)?
     }
+}
+
+/// A reader is told "network error" of a body the network cut off, `text()` and the like "Failed to fetch". A
+/// script's own stream may fail with that same error, and keeps it.
+priv fn consumer_error(mut rt: js.Runtime, i: u32, e: js.Value) -> js.Value {
+    if !rt.host.slots.readable_stream.at[i].cut { return e }
+    let other = rt.type_error("Failed to fetch")
+    other.v
 }
 
 priv fn body_next(mut rt: js.Runtime, stream: js.Value, p: js.Value, kind: js.Value, mime: js.Value) fails { js.Throw } {
@@ -50,7 +55,12 @@ priv fn body_next(mut rt: js.Runtime, stream: js.Value, p: js.Value, kind: js.Va
 priv fn body_step(mut rt: js.Runtime, callback: js.Value, stream: js.Value, arg: js.Value, err: bool) {
     let p = rt.hidden(callback,3)
     let i = value_handle(rt,stream).ix
-    if err { rt.host.slots.readable_stream.at[i].collected = []; rt.reject(p,arg); return }
+    if err {
+        rt.host.slots.readable_stream.at[i].collected = []
+        let why = consumer_error(mut rt,i,arg)
+        rt.reject(p,why)
+        return
+    }
     let kind = rt.hidden(callback,4)
     let mime = rt.hidden(callback,5)
     try {
@@ -83,7 +93,8 @@ priv fn consume_body(mut rt: js.Runtime, r: Ref, kind: u32) -> js.Value fails { 
     if body_unusable(rt,body) { fail rt.type_error("body stream already read") }
     let mime = if kind is 4 | 5 { body_mime(rt,r) } else { "" }
     if body.is_nullish() {
-        let v = body_value(mut rt,kind,mime,[])?
+        // Rejected here: what the call throws gets the method's name, which Chrome leaves off a parse error.
+        let v = body_value(mut rt,kind,mime,[]) catch { js.Throw { v } => return rejection(mut rt,v) }
         return fetch_ok(mut rt,v)
     }
     let h = value_handle(rt,body)

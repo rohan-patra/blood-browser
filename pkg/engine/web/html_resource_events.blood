@@ -20,7 +20,7 @@ priv fn decoded_image(h: Host, ix: u32) -> bool {
 priv fn finish_decode(mut rt: js.Runtime, p: js.Value, ok: bool) {
     if ok { rt.resolve(p, js.UNDEFINED) }
     else {
-        let e = html_error(mut rt, "EncodingError")
+        let e = dom_error(mut rt, "EncodingError", "The source image cannot be decoded.")
         rt.reject(p, e.v)
     }
 }
@@ -37,7 +37,8 @@ pub fn HTMLImageElement_decode(mut rt: js.Runtime, this: base.NodeId) -> js.Valu
     bind_decode(rt.host, mut w)
     if decode_result(rt.host, w) is .Some(ok) {
         rt.unroot(root)
-        finish_decode(mut rt, p, ok)
+        // Chrome answers after decoding, so a script that asks about a broken image isn't behind the error.
+        if ok { finish_decode(mut rt, p, ok) } else { reject_later(mut rt, p, "EncodingError", "The source image cannot be decoded.") }
     } else { rt.host.html_api.decodes.push(move w) }
     p
 }

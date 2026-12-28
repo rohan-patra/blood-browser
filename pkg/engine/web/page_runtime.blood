@@ -148,7 +148,10 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
             if rt.terminated { late = .Some(v) }
             // Making the text can run the page's code, which mustn't get hold of another origin's error.
             let far = rt.raised == v && rt.host.events.muted.contains(rt.raised_in)
-            let why = if far { "Script error." } else { rt.format_uncaught(v) }
+            // For a script the report below words the value, and runs its code once as Chrome does.
+            let why = if far { "Script error." }
+                else if script && !rt.terminated && rt.class_of(v) != js.CLASS_ERROR { preview(mut rt, v, 0) }
+                else { rt.format_uncaught(v) }
             if !rt.terminated || (now() < cutoff && !capped) {
                 if script { report_script_error(mut rt, v, source_ix) } else { rt.host.note(why) }
             }
@@ -227,8 +230,9 @@ priv fn run_task(mut rt: js.Runtime) -> bool fails { js.Throw } {
         .AskTravel { url, slot, same } => ask_travel(mut rt, url, slot, same)
         .Script(ix) => {
             let name = rt.host.view.scripts.items[ix].url.clone()
-            let source = std.mem.take(mut rt.host.view.scripts.items[ix].src)
             let module = rt.host.view.scripts.items[ix].module
+            // A JSON module's text stays: `import()` reads it from the item.
+            let source = if rt.host.view.scripts.items[ix].json { "" } else { std.mem.take(mut rt.host.view.scripts.items[ix].src) }
             if rt.host.view.scripts.items[ix].made && !rt.host.view.csp.is_empty() {
                 let node = rt.host.view.scripts.items[ix].node
                 let .Some(text) = move script_text(mut rt, node, source) else { return true }

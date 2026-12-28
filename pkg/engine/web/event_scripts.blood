@@ -59,6 +59,8 @@ pub fn muted_rejection(rt: js.Runtime, v: js.Value) -> bool {
     if rt.host.events.muted.is_empty() { return false }
     let r = unwrap(rt, v)
     if r.cls >= CLS_DOM_EXCEPTION && r.cls <= CLS_DOM_EXCEPTION_END {
+        // Without a place in it nothing says whose it is, and Chrome tells the page.
+        if !rt.host.slots.dom_exception.at[r.ix].traced { return false }
         let unit = rt.host.slots.dom_exception.at[r.ix].maker
         if unit != js.NIL { return rt.host.events.muted.contains(unit) }
     }

@@ -221,6 +221,12 @@ priv fn source_error(mut rt: Runtime, message: str, source: str, name: str, pos:
 /// Where a thrown value came from: file, line and column from 1. The first place in an error's stack, else
 /// what was noted when it was thrown.
 pub fn Runtime.error_place(mut rt: Runtime, v: Value) -> Option<(str, u32, u32)> {
+    // As Chrome without its tools: what a `throw` sent off is from where the last one stands.
+    if rt.raised_at != 0 && rt.raised == v {
+        let info = rt.funcs[(rt.raised_at >> 32).to_u32()]
+        let pos = stack_position(rt, (rt.raised_at & 0xFFFF_FFFF).to_u32(), info)
+        return .Some(source_location(mut rt.units[info.unit], pos))
+    }
     if rt.thrown_at is .Some(at) && rt.thrown == v { return .Some(at.clone()) }
     if rt.terminated || rt.class_of(v) != CLASS_ERROR { return .None }
     let stack = rt.format_uncaught(v)
@@ -548,6 +554,13 @@ priv fn text_maker(mut rt: Runtime, e: Value) {
 /// For an error that comes of what script `unit` asked for earlier.
 pub fn Runtime.set_error_maker(mut rt: Runtime, e: Value, unit: u32) {
     if unit != NIL && rt.class_of(e) == CLASS_ERROR && rt.hidden(e, 1).is_undefined() { rt.set_hidden(e, 1, Value.int(unit.to_i32())) }
+}
+
+/// Whether an error made now records where it is from: `Error.stackTraceLimit` is a number above 0.
+pub fn Runtime.traces_errors(mut rt: Runtime) -> bool {
+    let key = rt.key("stackTraceLimit")
+    let limit = stack_data(mut rt, rt.proto(F_STACK_ERROR), key)
+    limit.is_number() && limit.as_num() >= 1.0
 }
 
 priv fn stack_text(mut rt: Runtime, e: Value, skip: Value) -> Value {

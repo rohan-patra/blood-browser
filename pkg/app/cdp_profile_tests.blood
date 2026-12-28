@@ -533,6 +533,27 @@ test "a frame's object comes by value in the parent's context" {
     }
 }
 
+test "a client gets a muted script's error as its message alone" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    let error = rt.eval_script("new Error('far')", "t") ?? js.UNDEFINED
+    let thrown = exception_json(mut rt, error, 1, 1, false, mut Book { next: 0, made: [] }, true, .Some("Error: far"))
+    assert thrown.contains("\"text\":\"Uncaught Error: far\"") && !thrown.contains("\"exception\":")
+}
+
+test "a proxy of a function comes by value as an object" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let said = net.with_io(net.Config {}, { move io =>
+            let (c, p) = window_of_test(move io, CdpPageConfig {})
+            let how = std.json.Value.parse("{\"expression\":\"new Proxy(function(){}, {})\",\"returnByValue\":true}") ?? .Null
+            let value = page_command(mut c, mut p, 0, 1, "Runtime.evaluate", how) ?? .None
+            p.close()
+            "${value ?? ""}"
+        })
+        assert said.contains("\"type\":\"object\",\"value\":{}")
+    }
+}
+
 test "a popup with an opener has a browser window of its own, and a tab its opener's" {
     provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
         let f = test_front(["serve"])?

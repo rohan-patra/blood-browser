@@ -52,7 +52,7 @@ priv fn module_imports(mut h: Host, ix: u32) {
     let tree = js.parse_web(mut h, source, external, true) catch {
         js.ast.SyntaxError { message, .. } => {
             h.view.scripts.items[ix].state = .Failed
-            h.view.scripts.items[ix].fault = .Some((true, message.clone()))
+            h.view.scripts.items[ix].fault = .Some((true, source.clone()))
             h.note(message)
             return
         }
@@ -159,17 +159,39 @@ priv fn module_text(mut h: Host, url: str, json: bool) -> Option<str> {
     .None
 }
 
+/// What a module that came but is wrong throws: one value for everyone who asks for it, until it is made `afresh`.
+priv fn module_error(mut rt: js.Runtime, k: u32, afresh: bool) -> js.Value {
+    if !afresh && rt.host.view.scripts.items[k].error is .Some(root) { return rt.rooted(root) }
+    let .Some((syntax, what)) = rt.host.view.scripts.items[k].fault.clone() else { return js.UNDEFINED }
+    let v = js.UNDEFINED
+    if syntax {
+        rt.origin_row = rt.host.view.scripts.items[k].row
+        rt.origin_column = rt.host.view.scripts.items[k].column
+        let url = rt.host.view.scripts.items[k].url.clone()
+        v = rt.module_syntax_error(what, url)
+    } else {
+        let e = rt.type_error(what)
+        v = e.v
+    }
+    let root = rt.root(v)
+    if std.mem.replace(mut rt.host.view.scripts.items[k].error, .Some(root)) is .Some(old) { rt.unroot(old) }
+    v
+}
+
 priv fn eval_module(mut rt: js.Runtime, ix: u32) fails { js.Throw } {
     let .Some(order) = execution_order(rt.host.view.scripts, ix) else { fail rt.type_error("incomplete module graph") }
     let name = rt.host.view.scripts.items[ix].url.clone()
     let importing = rt.host.view.scripts.items[ix].importing
     rt.host.view.scripts.items[ix].importing = false
+    // A dependency that didn't come counts before one that is wrong.
+    if importing && !graph_loaded(rt.host.view.scripts, ix) { rt.finish_imports(ix, name, false); return }
     for k in order {
         if rt.host.view.scripts.items[k].state is .Failed {
-            if importing { rt.finish_imports(ix, name, false); return }
-            let .Some(why) = rt.host.view.scripts.items[k].fault.clone() else { fail rt.type_error("module load failed") }
-            if why.0 { fail rt.syntax_error(why.1) }
-            fail rt.type_error(why.1)
+            if rt.host.view.scripts.items[k].fault.is_none() { fail rt.type_error("module load failed") }
+            // An element's report wants the place, which only a parse just made gives.
+            let why = module_error(mut rt, k, !importing)
+            if importing { rt.refuse_imports(ix, why); return }
+            fail js.Throw { v: why }
         }
         if k == ix && !importing { continue }
         let tree = rt.host.view.scripts.items[k].program.pop() catch { NotFound {} => continue }
@@ -186,6 +208,8 @@ priv fn eval_module(mut rt: js.Runtime, ix: u32) fails { js.Throw } {
     // What it threw right away is an uncaught error; nobody can handle the promise of a script element.
     if rt.class_of(run) == js.CLASS_PROMISE && rt.hidden(run, 0).bits == 2 {
         rt.set_hidden(run, 4, js.TRUE)
+        // Chrome tells of it from the settled promise: the place is the error's own, not the `throw`'s.
+        rt.raised_at = 0
         fail js.Throw { v: rt.hidden(run, 1) }
     }
 }

@@ -228,7 +228,7 @@ priv fn cache_commit(mut rt: js.Runtime, dest: Handle, move batch: Vec<CacheItem
         for e in batch {
             let q = CacheKey {url:e.url.clone(),method:"GET",headers:e.request.clone()}
             if rt.host.slots.cache.at[dest.ix].staging.any({ item => cache_entry_matches(item,q,CacheQueryOptions {}) }) {
-                fail win_error(mut rt,"InvalidStateError","Duplicate request")
+                fail win_error(mut rt,"InvalidStateError","Failed to execute 'addAll' on 'Cache': Cache.addAll(): duplicate requests (${e.url})")
             }
         }
         rt.host.slots.cache.at[dest.ix].staging.append_move(move batch)
@@ -251,29 +251,52 @@ priv fn cache_commit(mut rt: js.Runtime, dest: Handle, move batch: Vec<CacheItem
         rt.host.services.caches[id].entries.push(move e)
     }
 }
+priv fn cache_request_check(mut rt: js.Runtime, method: str, url: str, prefix: str) fails { js.Throw } {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        fail rt.type_error("${prefix}Request scheme '${url[..url.find(":") ?? 0]}' is unsupported")
+    }
+    if method != "GET" { fail rt.type_error("${prefix}Request method '$method' is unsupported") }
+}
 pub fn Cache_put(mut rt: js.Runtime, this: Handle, request: RequestInfo, response: Handle) -> js.Value fails { js.Throw } {
+    cache_store(mut rt,this,request,response,"put","")?
+}
+/// `op` is the method that the page called. Its name leads the message only where the bindings can't put it there.
+priv fn cache_store(mut rt: js.Runtime, this: Handle, request: RequestInfo, response: Handle, op: str, prefix: str) -> js.Value fails { js.Throw } {
     let key = cache_key(mut rt,request)?
     let CacheKey {url,method,headers} = move key
-    if method != "GET" || !(url.starts_with("https://") || url.starts_with("http://")) || Response_status(rt,response) == 206 {
-        fail rt.type_error("Response cannot be cached")
-    }
+    cache_request_check(mut rt,method,url,prefix)?
+    if Response_status(rt,response) == 206 { fail rt.type_error("${prefix}Partial response (status code 206) is unsupported") }
     spend_response(mut rt,response)?
     let saved = saved_response(rt,response)
     let vary:Vec<str> = []
     if !(saved.kind is .Opaque) && fetch_header(saved.fields,"vary") is .Some(list) {
         for part in list.split(",") {
             let name = std.text.ascii_lower_str(part.trim())
-            if name == "*" { fail rt.type_error("Vary cannot include *") }
+            if name == "*" { fail rt.type_error("${prefix}Vary header contains *") }
             vary.push(move name)
         }
     }
     let item = CacheItem { url:move url,request:move headers,vary:move vary,response:move saved }
-    let p = consume_body(mut rt,Ref {cls:CLS_RESPONSE,ix:real_response(rt,response).ix},2)?
+    let source = Ref {cls:CLS_RESPONSE,ix:real_response(rt,response).ix}
+    let body = Body_body(rt,source)
+    if body_unusable(rt,body) { fail rt.type_error("${prefix}Response body is already used") }
+    let p = consume_body(mut rt,source,2)?
     let temp = add_cache(mut rt,Cache { staging:[move item] })
     let snapshot = wrap_cache(mut rt,temp)
     let target = wrap_cache(mut rt,this)
     let cb = stream_native(mut rt,100,[target,snapshot])
-    rt.then(p,cb,js.UNDEFINED)
+    let failed = js.UNDEFINED
+    if body.is_object() {
+        let name = rt.str(op)
+        failed = stream_native(mut rt,109,[body,name])
+    }
+    rt.then(p,cb,failed)
+}
+priv fn cache_body_failed(mut rt: js.Runtime, body: Handle, cb: js.Value, reason: js.Value) fails { js.Throw } {
+    // Only the network cutting it off is the cache's own error: a script's stream fails with its own reason.
+    if !rt.host.slots.readable_stream.at[body.ix].cut { fail js.Throw { v:reason } }
+    let op = rt.to_utf8(rt.hidden(cb,3))
+    fail dom_error(mut rt,"NetworkError","Failed to execute '$op' on 'Cache': Cache.$op() encountered a network error")
 }
 priv fn cache_put_done(mut rt: js.Runtime, h: Handle, cb: js.Value, value: js.Value) fails { js.Throw } {
     let temp = value_handle(rt,rt.hidden(cb,3))
@@ -287,25 +310,28 @@ priv fn cache_put_done(mut rt: js.Runtime, h: Handle, cb: js.Value, value: js.Va
 /// Populate a staging cache first; a failed fetch leaves the destination
 /// unchanged. Promise continuations keep the staging cache and request list live.
 pub fn Cache_add_all(mut rt: js.Runtime, this: Handle, requests: Vec<RequestInfo>) -> js.Value fails { js.Throw } {
+    cache_add(mut rt,this,requests,"addAll")?
+}
+priv fn cache_add(mut rt: js.Runtime, this: Handle, requests: Vec<RequestInfo>, op: str) -> js.Value fails { js.Throw } {
     let list = rt.new_array([])
     for r in requests {
         let q = Request_new(mut rt, r, RequestInit {})?
         let url = strip_fragment(rt.host.slots.request.at[q.ix].url)
-        if Request_method(rt, q) != "GET" || !(url.starts_with("https://") || url.starts_with("http://")) {
-            fail rt.type_error("Only HTTP GET requests can be cached")
-        }
+        let method = Request_method(rt, q)
+        cache_request_check(mut rt,method,url,"")?
         let v = wrap_request(mut rt, q)
         rt.array_push(list, v)
     }
     let h = add_cache(mut rt, Cache {})
     let staged = wrap_cache(mut rt, h)
     let target = wrap_cache(mut rt, this)
-    cache_step(mut rt, target, staged, list, 0)?
+    let name = rt.str(op)
+    cache_step(mut rt, target, staged, list, 0, name)?
 }
 pub fn Cache_add(mut rt: js.Runtime, this: Handle, move request: RequestInfo) -> js.Value fails { js.Throw } {
-    Cache_add_all(mut rt, this, [move request])?
+    cache_add(mut rt, this, [move request], "add")?
 }
-priv fn cache_step(mut rt: js.Runtime, dest: js.Value, stage: js.Value, list: js.Value, i: u32) -> js.Value fails { js.Throw } {
+priv fn cache_step(mut rt: js.Runtime, dest: js.Value, stage: js.Value, list: js.Value, i: u32, op: js.Value) -> js.Value fails { js.Throw } {
     if i == rt.array_len(list.ix()) {
         let target = Handle { ix: unwrap(rt, dest).ix }
         let from = unwrap(rt, stage).ix
@@ -317,20 +343,23 @@ priv fn cache_step(mut rt: js.Runtime, dest: js.Value, stage: js.Value, list: js
     let req = Handle { ix: unwrap(rt, v).ix }
     let p = WindowOrWorkerGlobalScope_fetch(mut rt, .Request(req), RequestInit {})?
     if rt.host.platform.realm.task_mod == NO_SLOT { rt.host.platform.realm.task_mod = rt.add_mod(js.NativeMod { f: win_run_job }) }
-    let cb = rt.new_native_with(rt.host.platform.realm.task_mod, 9, "", 1, [dest, stage, list, js.Value.uint(i.to_u64())])
+    let cb = rt.new_native_with(rt.host.platform.realm.task_mod, 9, "", 1, [dest, stage, list, js.Value.uint(i.to_u64()), op])
     rt.then(p, cb, js.UNDEFINED)
 }
 priv fn cache_fetched(mut rt: js.Runtime, f: js.Value, response: js.Value) -> js.Value fails { js.Throw } {
     let r = unwrap(rt, response)
     let handle = Handle { ix: r.ix }
-    if r.cls != CLS_RESPONSE || !Response_ok(rt, handle) { fail rt.type_error("Fetch failed") }
+    let op = rt.hidden(f, 6)
+    let name = rt.to_utf8(op)
+    let prefix = "Failed to execute '$name' on 'Cache': "
+    if r.cls != CLS_RESPONSE || !Response_ok(rt, handle) { fail rt.type_error("${prefix}Request failed") }
     let target = rt.hidden(f, 2)
     let staged = rt.hidden(f, 3)
     let list = rt.hidden(f, 4)
     let i = rt.hidden(f, 5).as_num().to_u32()
     let v = rt.get(list, js.Key.index(i))?
     let req = Handle { ix: unwrap(rt, v).ix }
-    let p = Cache_put(mut rt, Handle { ix: unwrap(rt, staged).ix }, .Request(req), handle)?
-    let done = stream_native(mut rt,101,[target,staged,list,js.Value.uint(i.to_u64()+1)])
+    let p = cache_store(mut rt, Handle { ix: unwrap(rt, staged).ix }, .Request(req), handle, name, prefix)?
+    let done = stream_native(mut rt,101,[target,staged,list,js.Value.uint(i.to_u64()+1),op])
     rt.then(p,done,js.UNDEFINED)
 }

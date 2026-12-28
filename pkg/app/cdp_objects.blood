@@ -337,13 +337,16 @@ priv fn call_frames(stack: str) -> str {
 
 /// `full` for events, which show what the thrown thing has; answers to `Runtime.evaluate` do so for
 /// anything but errors.
-priv fn exception_json(mut rt: js.Runtime, v: js.Value, ctx: u32, n: u64, promise: bool, mut b: Book, full: bool = false) -> str {
+priv fn exception_json(mut rt: js.Runtime, v: js.Value, ctx: u32, n: u64, promise: bool, mut b: Book, full: bool = false, muted: Option<str> = .None) -> str {
     let error = rt.class_of(v) == js.CLASS_ERROR
     let stack = if error { rt.format_uncaught(v) } else { "" }
     let frames: Vec<str> = []
     for line in stack.lines() { let f = call_frame(line); if f != "" { frames.push(f) } }
-    let object = remote(mut rt, v, ctx, mut b)
-    if v.is_object() && (full || !error) { object = with_preview(mut rt, v, object) }
+    let object = ""
+    if muted is .None {
+        object = remote(mut rt, v, ctx, mut b)
+        if v.is_object() && (full || !error) { object = with_preview(mut rt, v, object) }
+    }
     let row: u64 = 0
     let col: u64 = 0
     let place = ""
@@ -359,8 +362,9 @@ priv fn exception_json(mut rt: js.Runtime, v: js.Value, ctx: u32, n: u64, promis
     }
     let url = if place == "" { "" } else { ",\"url\":${q(place)}" }
     let trace = if frames.is_empty() { "" } else { ",\"stackTrace\":{\"callFrames\":[${std.text.join(frames, ",")}]}" }
-    let what = if promise && error && !full { let class = shown_class(mut rt, v); let t = error_text(mut rt, v, class); " ${t[..t.find("\n") ?? t.len()]}" } else { "" }
-    "{\"exceptionId\":$n,\"text\":${q("Uncaught${if promise { " (in promise)" } else { "" }}$what")},\"lineNumber\":$row,\"columnNumber\":$col,\"scriptId\":\"0\"$url$trace,\"exception\":$object,\"executionContextId\":$ctx}"
+    let what = if muted is .Some(said) { " $said" } else if promise && error && !full { let class = shown_class(mut rt, v); let t = error_text(mut rt, v, class); " ${t[..t.find("\n") ?? t.len()]}" } else { "" }
+    let exception = if muted is .Some(_) { "" } else { ",\"exception\":$object" }
+    "{\"exceptionId\":$n,\"text\":${q("Uncaught${if promise { " (in promise)" } else { "" }}$what")},\"lineNumber\":$row,\"columnNumber\":$col,\"scriptId\":\"0\"$url$trace$exception,\"executionContextId\":$ctx}"
 }
 
 priv fn from_json(mut rt: js.Runtime, v: std.json.Value) -> js.Value {

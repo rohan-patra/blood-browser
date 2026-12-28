@@ -119,6 +119,7 @@ priv fn key_hash(mut rt: js.Runtime, alg: js.Value) -> str fails { js.Throw } {
     if crypto_hash_length(hash) == 0 { fail win_error(mut rt, "NotSupportedError", "Unsupported hash") }
     hash
 }
+priv const AES_LENGTH: str = "AES key length must be 128 or 256 bits"
 priv fn key_length(mut rt: js.Runtime, alg: js.Value, name: str) -> u64 fails { js.Throw } {
     if name == "ChaCha20-Poly1305" { return 32 }
     let value = rt.get_str(alg, "length")?
@@ -134,7 +135,7 @@ priv fn key_length(mut rt: js.Runtime, alg: js.Value, name: str) -> u64 fails { 
         fail rt.type_error("AES length must be an unsigned short")
     }
     if !bits.is_finite() || bits < 8.0 || bits > 524288.0 || bits.to_u64() % 8 != 0 {
-        fail win_error(mut rt, "OperationError", "Invalid key length")
+        fail win_error(mut rt, "OperationError", if aes_algorithm(name) { AES_LENGTH } else { "Invalid key length" })
     }
     bits.to_u64() / 8
 }
@@ -164,7 +165,7 @@ priv fn raw_key(mut rt: js.Runtime, alg: js.Value, move name: str, move bytes: V
         win_text(mut rt, obj, "name", hash)
         win_put(mut rt, meta, "hash", obj)
     }
-    if aes_algorithm(name) && bytes.len() != 16 && bytes.len() != 32 && bytes.len() != 24 { fail win_error(mut rt, "DataError", "Invalid AES key length") }
+    if aes_algorithm(name) && bytes.len() != 16 && bytes.len() != 32 && bytes.len() != 24 { fail win_error(mut rt, "DataError", "AES key data must be 128 or 256 bits") }
     if name == "ChaCha20-Poly1305" && bytes.len() != 32 { fail win_error(mut rt, "DataError", "Invalid key length") }
     if !kdf && name != "ChaCha20-Poly1305" { win_put(mut rt, meta, "length", js.Value.uint(bytes.len() * 8)) }
     let permissions = web.bind.array(mut rt, move values, true)
@@ -192,7 +193,7 @@ pub fn SubtleCrypto_generate_key(mut rt: js.Runtime, alg: js.Value, extractable:
     }
     let n = key_length(mut rt, alg, name)?
     if aes_algorithm(name) && n != 16 && n != 32 && n != 24 {
-        fail win_error(mut rt, "OperationError", "Invalid AES length")
+        fail win_error(mut rt, "OperationError", AES_LENGTH)
     }
     let bytes = random_bytes(mut rt, n)?
     raw_key(mut rt, alg, move name, move bytes, extractable, usages)?
