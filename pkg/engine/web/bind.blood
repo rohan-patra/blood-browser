@@ -178,6 +178,13 @@ pub fn unwrap(rt: js.Runtime, v: js.Value) -> Ref {
     if global != 0 { Ref { cls: global, ix: 0 } } else { WINDOW }
 }
 
+/// Whether object `o` is a document, whose named elements count as properties.
+pub fn is_document(rt: js.Runtime, o: u32) -> bool {
+    if rt.kind_of(o) != js.CLASS_HOST { return false }
+    let c = unwrap(rt, js.Value.object(o)).cls
+    c >= CLS_DOCUMENT && c <= CLS_DOCUMENT_END
+}
+
 /// GC bridge: trace hidden host state when a host cell is marked, retire it before reuse.
 pub fn trace_binding(mut rt: js.Runtime, o: u32) {
     let r = unwrap(rt, js.Value.object(o))

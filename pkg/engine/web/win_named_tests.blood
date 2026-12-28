@@ -36,3 +36,21 @@ test "frame name lookup uses tree order and excludes detached owners" {
     assert frame_named(h, "missing") == NO_SLOT
     h.view.frames.clear()
 }
+
+test "document[name] finds forms, pictures, embeds, frames and objects as Chrome does" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, """
+        <!doctype html><form name=login id=other><input name=user></form><form id=byid></form>
+        <img name=pic id=art><img id=bare><object id=ob></object><embed name=em><a name=link></a>
+        <form name=twice></form><img name=twice><form name=title></form>
+        """)
+    assert run(mut rt, "document.login===document.forms[0] && 'login' in document && document.login.user.name==='user'") == "true"
+    assert run(mut rt, "[document.other,document.byid,document.bare,document.link,document.user].every(x=>x===undefined)") == "true"
+    assert run(mut rt, "document.pic===document.images[0] && document.art===document.pic && document.ob.id==='ob' && document.em.name==='em'") == "true"
+    assert run(mut rt, "document.twice.length===2 && document.twice[1].tagName==='IMG'") == "true"
+    // A place in the code that found nothing before must look again.
+    assert run(mut rt, "let seen=[];for(const n of ['none','login','none','pic'])seen.push(typeof document[n]);for(let i=0;i<4;i++){if(i===2)document.forms[1].name='soon';seen.push(typeof document.soon)}seen.join()") == "undefined,object,undefined,object,undefined,undefined,object,object"
+    assert run(mut rt, "let f=document.login;f.remove();document.login===undefined && !('login' in document)") == "true"
+    assert run(mut rt, "document.body.append(f);f.name='later';document.later===f && document.login===undefined") == "true"
+}

@@ -44,6 +44,43 @@ priv fn named_twice(d: dom.Document, scripts: Scripts, first: base.NodeId, name:
     false
 }
 
+/// Keep `scripts.named`, the elements a name can stand for, in step with the tree.
+priv fn list_named(d: dom.Document, mut scripts: Scripts) {
+    if scripts.named_shape == d.shape { return }
+    scripts.named.clear()
+    let at = d.at(d.root).first
+    while at.is_some() {
+        if win_named_element(d, at) { scripts.named.push(at) }
+        at = d.next_in(at, d.root)
+    }
+    scripts.named_shape = d.shape
+}
+
+/// Whether `document[name]` means element `n`: by `name`, an object also by id, a picture so if it has a name too.
+priv fn document_names(d: dom.Document, n: base.NodeId, name: str) -> bool {
+    if !win_named_element(d, n) { return false }
+    let called: view str = d.attr(n, base.atom.NAME) ?? ""
+    if called == name { return true }
+    let e: view dom.Node = d.at(n)
+    (e.name == base.atom.OBJECT || e.name == base.atom.IMG && !called.is_empty()) && e.id != base.NO_ATOM && d.atoms.text(e.id) == name
+}
+
+/// `document[name]`, asked for when the document has no such property. Chrome lets these hide even its own.
+pub fn document_named(mut rt: js.Runtime, doc: base.NodeId, name: str) -> js.Value fails { js.Throw } {
+    if doc != rt.host.doc.root || name.is_empty() { return js.EMPTY }
+    list_named(rt.host.doc, mut rt.host.view.scripts)
+    let first = base.NO_NODE
+    for n in rt.host.view.scripts.named {
+        if !document_names(rt.host.doc, n, name) { continue }
+        if first.is_none() { first = n; continue }
+        let key = rt.host.doc.atoms.intern(name)
+        return wrap_html_collection(mut rt, add_html_collection(mut rt, HTMLCollection { f: Found { kind: .DocumentNamed, root: doc, name: key } }))
+    }
+    if first.is_none() { return js.EMPTY }
+    if rt.host.doc.at(first).name == base.atom.IFRAME { return frame_window(mut rt, first)? }
+    wrap_node(mut rt, first)
+}
+
 // A failed global lookup must not walk the whole document for every
 // identifier. Use the DOM id index and a live list like document.images.
 // An earlier named element still wins over a later element of the same id.
@@ -51,15 +88,7 @@ priv fn window_named_node(d: dom.Document, mut scripts: Scripts, name: str) -> b
     if name.is_empty() { return base.NO_NODE }
     let id = d.atoms.find(name) ?? base.NO_ATOM
     let by_id = d.by_id(d.root, id)
-    if scripts.named_shape != d.shape {
-        scripts.named.clear()
-        let at = d.at(d.root).first
-        while at.is_some() {
-            if win_named_element(d, at) { scripts.named.push(at) }
-            at = d.next_in(at, d.root)
-        }
-        scripts.named_shape = d.shape
-    }
+    list_named(d, mut scripts)
     for n in scripts.named {
         if d.attr(n, base.atom.NAME) is .Some(s) && s == name {
             if by_id.is_none() || d.precedes(n, by_id) { return n }

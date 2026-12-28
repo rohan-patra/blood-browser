@@ -146,7 +146,7 @@ priv fn fill_site(mut rt: Runtime, site: u32, o: Value) {
     let pos = rt.find_prop(shape, key)
     if pos == NIL {
         let typed = key == js.sym.LENGTH && rt.kind_of(o.ix()) == CLASS_TYPED_ARRAY
-        if typed || (key != js.sym.LENGTH && key != js.sym.NAME && key != js.sym.PROTOTYPE) { cache_inherited(mut rt, site, shape, key) }
+        if typed || (key != js.sym.LENGTH && key != js.sym.NAME && key != js.sym.PROTOTYPE) { cache_inherited(mut rt, site, o.ix(), key) }
         return
     }
     let prop = rt.prop_at(shape, pos)
@@ -234,12 +234,15 @@ priv fn cache_string_method(mut rt: Runtime, site: u32, key: Key) {
 /// Prototype identity is in the shape. Watch every object above the
 /// receiver through the holder for deletes, additions and reconfiguration.
 /// Cache the location, never the method value.
-priv fn cache_inherited(mut rt: Runtime, site: u32, shape: u32, key: Key) {
+priv fn cache_inherited(mut rt: Runtime, site: u32, o: u32, key: Key) {
+    let shape = rt.shape_of(o)
     let at = rt.shapes[shape].proto
     // The result depends on the receiver and its active frame.
     if key == js.sym.CALLER || key == js.sym.ARGUMENTS { return }
     for _ in 0..8 {
         if at == 0 {
+            // A document can get an element of that name later.
+            if web.is_document(rt, o) { return }
             // No object of the chain has it. Reads find the cell that is always undefined.
             if rt.shapes[shape].flags & SF_DICT != 0 { rt.shapes[shape].flags |= SF_CACHED_MISS }
             if rt.sites[site].scratch != 0 { remember_method(mut rt.sites[site], rt.epoch) }

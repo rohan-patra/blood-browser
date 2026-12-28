@@ -20,6 +20,14 @@ priv fn visible(mut rt: js.Runtime, o: u32, k: js.Key, flags: u16) -> bool fails
 priv fn handle_property(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.Value) -> bool fails { js.Throw } {
     let r = web.unwrap(rt, js.Value.object(o))
     let c = r.cls
+    if c >= web.CLS_DOCUMENT && c <= web.CLS_DOCUMENT_END {
+        if op != js.EXOTIC_GET || !key.is_string() { return false }
+        let name = rt.to_text(rt.key_value(key))?
+        let found = web.document_named(mut rt, r.as_node(), name)?
+        if found.is_empty() { return false }
+        rt.desc = js.Desc.data(found, js.ENUMERABLE)
+        return true
+    }
     if op == js.EXOTIC_SET {
         // Legacy named setters receive the assignment even when an inherited
         // accessor hides the corresponding named getter.

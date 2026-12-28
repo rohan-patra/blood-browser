@@ -274,7 +274,8 @@ pub fn Runtime.get_prop(mut rt: Runtime, o: u32, key: Key, receiver: Value) -> V
             }
         }
         at = rt.shapes[rt.shape_of(at)].proto
-        if at == 0 { return UNDEFINED }
+        // A document has its named elements where nothing else has the name.
+        if at == 0 { return if web.is_document(rt, o) && rt.exotic(EXOTIC_GET, o, key, EMPTY)? { rt.desc.value } else { UNDEFINED } }
     }
     UNDEFINED
 }
@@ -303,7 +304,7 @@ pub fn Runtime.has_prop(mut rt: Runtime, o: u32, key: Key) -> bool fails { Throw
             if rt.get_own(at, key)?.is_some() { return true }
             at = rt.shapes[rt.shape_of(at)].proto
         }
-        if at == 0 { return false }
+        if at == 0 { return web.is_document(rt, o) && rt.exotic(EXOTIC_GET, o, key, EMPTY)? }
     }
     false
 }
