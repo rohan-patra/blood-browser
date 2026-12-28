@@ -38,7 +38,7 @@ priv fn Utf16.at(mut u: Utf16, text: [u8], at: u64) -> u64 {
 priv fn doc_realm(mut p: web.Page, doc: u32) -> Option<u32> {
     p.host.enter(doc)
     let ix = p.host.view.scripts.realm
-    p.host.enter(0)
+    p.host.enter(p.top)
     if ix < p.runtimes.len_linear() { .Some(ix) } else { .None }
 }
 
@@ -113,7 +113,7 @@ priv fn sync_coverage(mut c: Cdp, mut p: web.Page) {
                 for s in to { c.emit_to(s, "CSS.styleSheetAdded", text) }
             }
         }
-        p.host.enter(0)
+        p.host.enter(p.top)
     }
 }
 
@@ -312,7 +312,7 @@ priv fn mark_rules(mut c: Cdp, mut p: web.Page) {
             if !css.query(p.host.doc, p.host.doc.root, list, true).is_empty() { let _ = c.cover.used.insert(key) }
         }
     }
-    p.host.enter(0)
+    p.host.enter(p.top)
 }
 
 priv fn css_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: std.json.Value) -> Option<str> fails { CdpError } {
@@ -361,7 +361,7 @@ priv fn css_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: s
                     out.push("{\"styleSheetId\":\"$id\",\"startOffset\":${pos.at(text, r.from)},\"endOffset\":${pos.at(text, r.to)},\"used\":$used}")
                 }
             }
-            p.host.enter(0)
+            p.host.enter(p.top)
             let list = std.text.join(out, ",")
             return .Some(if method == "CSS.stopRuleUsageTracking" { "{\"ruleUsage\":[$list]}" } else { "{\"coverage\":[$list],\"timestamp\":${num(mono())}}" })
         }
@@ -373,7 +373,7 @@ priv fn css_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: s
             for name in ["color", "background-color", "display", "position", "visibility", "opacity", "font-size", "font-family", "font-weight", "line-height", "width", "height", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding-top", "padding-right", "padding-bottom", "padding-left", "z-index", "overflow-x", "overflow-y", "text-align"] {
                 out.push("{\"name\":\"$name\",\"value\":${q(css.computed_text(p.host.view.styles, a.node, .None, name))}}")
             }
-            p.host.enter(0)
+            p.host.enter(p.top)
             return .Some("{\"computedStyle\":[${std.text.join(out, ",")}]}")
         }
         _ => fail unknown(method)

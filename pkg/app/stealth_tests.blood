@@ -474,3 +474,22 @@ test "a time zone override is Chrome's with a profile, and takes what it did wit
         assert seen[16] == "Greenwich Mean Time)" && seen[17] == "GMT+00:00)"
     }
 }
+
+priv fn covered(move io: net.Handle) -> str needs { std.tasks.Tasks } {
+    let (c, p) = window_of_test(move io, CdpPageConfig {})
+    let _ = value_of(mut p, "document.title = 'opener'; globalThis.w = open(''); w.document.title = 'popup'; 0")
+    c.window = p.host.tops[p.host.tops.len() - 1].context
+    p.top = p.host.window_doc(c.window)
+    p.host.enter(p.top)
+    c.cover.css.push(1)
+    sync_coverage(mut c, mut p)
+    let out = p.title()
+    p.close()
+    out
+}
+
+test "looking for style sheets leaves a client's popup the current document" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert net.with_io(net.Config {}, { move io => covered(move io) }) == "popup"
+    }
+}
