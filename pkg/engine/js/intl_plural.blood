@@ -27,24 +27,30 @@ priv fn ic_relation(s: str, integer: i64, visible: i64, fraction: i64, exponent:
     negative
 }
 
-priv fn ic_category(c: IC, r: ICRounded) -> str {
+/// Of what `r` shows times ten to the `power`, which a notation writes apart: 1E4 is ten thousand.
+priv fn ic_category(c: IC, r: ICRounded, power: i64 = 0) -> str {
+    let digits: str = "${r.whole}${r.fraction}"
+    let point = r.whole.len().to_i64()+power
+    if point < 1 { digits = "${"0".repeat((1-point).to_u64())}$digits"; point = 1 }
+    if point > digits.len().to_i64() { digits.push("0".repeat((point-digits.len().to_i64()).to_u64())) }
+    let whole = base.own(digits[..point.to_u64()])
+    let fraction = base.own(digits[point.to_u64()..])
     let n: i64 = 0
-    for ch in r.whole.chars() {
+    for ch in whole.chars() {
         n = n*10+(ch-'0').to_i64()
         if n >= 2000000 { n = 1000000+n%1000000 }
     }
     let f: i64 = 0
-    for ch in r.fraction.chars() {
+    for ch in fraction.chars() {
         f = f*10+(ch-'0').to_i64()
         if f >= 2000000 { f = 1000000+f%1000000 }
     }
-    let exponent = if ic(c,"notation") == "compact" { ic_magnitude(c,r.whole.len().to_i64()-1).0 } else { 0i64 }
     for entry in ic_rules(c).split("|") {
         let parts = entry.split(":")
         if parts[0] == "other" { break }
         for term in parts[1].split(" or ") {
             let ok = for rel in term.split(" and ") {
-                if !ic_relation(rel,n,r.fraction.len().to_i64(),f,exponent) { break false }
+                if !ic_relation(rel,n,fraction.len().to_i64(),f,power) { break false }
             } else { true }
             if ok { return parts[0].clone() }
         }
@@ -67,12 +73,14 @@ priv fn ic_plural(mut rt: Runtime, c: IC, x: Value, y: Value, range: bool) -> Va
     let b = if range { ic_input(mut rt,y)? } else { a.clone() }
     if range && (a.special == "nan" || b.special == "nan") { fail rt.range_error("Invalid range") }
     if b.special != "" { return rt.str("other") }
-    let r = ic_round(c,b,0)
-    let cat = ic_category(c,r)
+    let power = ic_magnitude(c,b.point-1).0
+    let r = ic_round(c,b,power)
+    let cat = ic_category(c,r,power)
     if !range { return rt.str(cat) }
-    let left = ic_round(c,a,0)
-    if left.whole == r.whole && left.fraction == r.fraction && a.neg == b.neg { return rt.str(cat) }
-    let pair = "${ic_category(c,left)}-$cat"
+    let low = ic_magnitude(c,a.point-1).0
+    let left = ic_round(c,a,low)
+    if low == power && left.whole == r.whole && left.fraction == r.fraction && a.neg == b.neg { return rt.str(cat) }
+    let pair = "${ic_category(c,left,low)}-$cat"
     for rule in ic_ranges(c.id).split("|") {
         let parts = rule.split(":")
         if parts.len() == 2 && parts[0] == pair { return rt.str(parts[1]) }

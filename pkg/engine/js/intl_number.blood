@@ -20,7 +20,7 @@ priv fn ic_magnitude(c: IC, power: i64) -> (i64,str) {
     if n == "engineering" { return (power-(power%3+3)%3,"") }
     if n == "compact" && power >= 3 {
         let index = std.num.min(power-3,12).to_u64()
-        if ic(c,"compactDisplay") == "long" { index += 13 }
+        if ic(c,"compactDisplay") == "long" && (ic(c,"style") != "currency" || ic(c,"currencyDisplay") == "name") { index += 13 }
         let spec = ic_compact(c.id).split("|")[index].clone()
         if spec != "" {
             let i: u64 = 0
@@ -154,14 +154,16 @@ priv fn ic_render_number(c: IC, move d: ICDecimal) -> Vec<ICPart> {
     let idx: u64 = if style == "percent" { 1 } else { 0 }
     let symbol = ic(c,"currency")
     let accounting = false
+    let category = if d.special != "" { "other" } else { ic_category(c,r,mag.0) }
     let unit_spec = ""
     if style == "currency" {
         let ix = ic_index(IC_MONEY,symbol)
         let display = ic(c,"currencyDisplay")
         if display == "name" {
             let names = ic_names(c.id).split("|")
-            if ix < names.len() { symbol = ic_variant(names[ix],ic_category(c,r)) }
-            ic_add(mut out,"literal"," ")
+            if ix < names.len() { symbol = ic_variant(names[ix],category) }
+            // Not in Japanese and simplified Chinese.
+            if c.id != 26 && c.id != 28 { ic_add(mut out,"literal"," ") }
             ic_add(mut out,"currency",symbol)
         } else {
             if ix < 36 && display != "code" {
@@ -169,12 +171,12 @@ priv fn ic_render_number(c: IC, move d: ICDecimal) -> Vec<ICPart> {
             }
             let edge = if p[10].ends_with("@") { 0u64 } else { symbol.floor_char_boundary(symbol.len()-1) }
             let letter = unorm.is_letter_or_number(std.text.decode_char(symbol,edge).c)
-            idx = if letter { 3 } else { 2 }
-            accounting = minus && ic(c,"currencySign") == "accounting"
+            // A space keeps letters from digits only.
+            idx = if letter && d.special == "" { 3 } else { 2 }
+            accounting = minus && ic(c,"currencySign") == "accounting" && mag.1 == ""
         }
     } else if style == "unit" {
-        unit_spec = ic_unit_pattern(c,ic(c,"unit"),ic(c,"unitDisplay"),ic_category(c,r))
-
+        unit_spec = ic_unit_pattern(c,ic(c,"unit"),ic(c,"unitDisplay"),category)
     }
     let offset: u64 = if accounting { 10 } else if minus || plus { 8 } else { p.len()-4 }
     let spec = p[offset+idx].clone()
@@ -182,6 +184,7 @@ priv fn ic_render_number(c: IC, move d: ICDecimal) -> Vec<ICPart> {
         spec = spec.replace(" "," ").replace("%؜","%").replace("‎%‎","%")
     }
     let signed = ic_affix(move out,spec,symbol,plus,p)
+    if ic(c,"notation") == "compact" { for part in mut signed { if part.kind == "percentSign" { part.kind = "unit" } } }
     ic_wrap(move signed,unit_spec,"unit")
 }
 
