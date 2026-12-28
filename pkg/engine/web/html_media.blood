@@ -99,6 +99,11 @@ pub struct HtmlMedia {
     pub part: str = ""
     pub segment: bool = false
     pub answered: str = ""
+    /// How far the playlist has been read, and whether it names renditions.
+    pub read: u64 = 0
+    pub master: bool = false
+    /// What stood behind the `<source>` asked for when it was chosen: the place to go on from should it be taken out.
+    pub after: base.NodeId = base.NO_NODE
     /// The document's `load` waits for it.
     pub held: bool = false
     /// `preload=none` keeps it from asking, unless `load()` was called.
@@ -357,6 +362,8 @@ priv fn media_stop(mut h: Host, i: u32) {
     let id = h.html_api.media[i].id
     if id == 0 { return }
     h.html_api.media[i].data = []
+    h.html_api.media[i].read = 0
+    h.html_api.media[i].master = false
     h.html_api.media[i].asks = 0
     media_cancel(mut h, i)
 }
@@ -487,6 +494,7 @@ priv fn next_media_source(mut h: Host, i: u32, from: base.NodeId) {
         let src: view str = attr_or_empty(h.doc, source, base.atom.SRC)
         if !src.is_empty() && (source == n || source_usable(h, source)) && h.resolve(src) is .Some(url) {
             h.html_api.media[i].candidate = source
+            h.html_api.media[i].after = at
             h.html_api.media[i].url = url.clone()
             h.html_api.media[i].part = ""
             h.html_api.media[i].segment = false
@@ -529,6 +537,8 @@ priv fn media_stale(h: Host, i: u32, generation: u64) -> bool { i >= h.html_api.
 
 priv const NOT_OPENED: str = "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
 priv const BAD_ANSWER: str = "MEDIA_ELEMENT_ERROR: Format error"
+/// How far a playlist is read for the first address in it.
+priv const MOST_PLAYLIST: u64 = 1_048_576
 
 /// Whether Chrome takes the address alone to name an HLS playlist. It tells nothing of one that fails but the error.
 priv fn hls_address(url: str) -> bool { url[..std.num.min(url.find("?") ?? url.len(), url.find("#") ?? url.len())].ends_with(".m3u8") }
@@ -538,10 +548,17 @@ priv fn media_failed(mut h: Host, i: u32, generation: u64, why: str) {
     if media_stale(h, i, generation) { return }
     media_stop(mut h, i)
     let source = h.html_api.media[i].candidate
+    let n = h.html_api.media[i].node
     // Whatever goes wrong in a playlist or behind it is one thing to Chrome.
     let hls = !h.html_api.media[i].part.is_empty() || hls_address(h.html_api.media[i].url)
-    source_failed(mut h, i, source, if hls { "PipelineStatus::DEMUXER_ERROR_COULD_NOT_PARSE" } else { why })
-    next_media_source(mut h, i, if source == h.html_api.media[i].node { base.NO_NODE } else { h.doc.at(source).next })
+    // As in Chrome, a `<source>` that was taken out meanwhile is told nothing, and what stood behind it comes next,
+    // unless that is gone as well.
+    let gone = source != n && h.doc.at(source).parent != n
+    if !gone { source_failed(mut h, i, source, if hls { "PipelineStatus::DEMUXER_ERROR_COULD_NOT_PARSE" } else { why }) }
+    let after = h.html_api.media[i].after
+    let next = if source == n { base.NO_NODE } else if !gone { h.doc.at(source).next }
+        else if after.is_some() && h.doc.at(after).parent == n { after } else { base.NO_NODE }
+    next_media_source(mut h, i, next)
 }
 
 priv fn media_head(mut h: Host, i: u32, generation: u64, head: net.Head) {
@@ -551,16 +568,14 @@ priv fn media_head(mut h: Host, i: u32, generation: u64, head: net.Head) {
     }
     if !ok { media_failed(mut h, i, generation, BAD_ANSWER); return }
     // That the segment is there is all that is asked of it.
-    if h.html_api.media[i].segment {
-        media_stop(mut h, i)
-        // Chrome is done with a playlist that it read as a file first, and keeps at one that the address names.
-        if !hls_address(h.html_api.media[i].url) { h.html_api.media[i].network = 1 }
-        media_release(mut h, i)
-        return
-    }
+    if h.html_api.media[i].segment { hls_plays(mut h, i); return }
     h.html_api.media[i].answered = head.url.clone()
     // The whole file, though only its rest was asked for, serves too.
-    if head.status == 200 { h.html_api.media[i].data = [] }
+    if head.status == 200 {
+        h.html_api.media[i].data = []
+        h.html_api.media[i].read = 0
+        h.html_api.media[i].master = false
+    }
     // A worker's answer from another origin under CORS keeps `Content-Range` to itself.
     let hidden = head.protocol == "serviceworker" && h.doc.has_attr(h.html_api.media[i].node, base.atom.CROSSORIGIN) && header(head, "content-range").is_empty()
     if head.status != 206 || hidden { return }
@@ -578,44 +593,61 @@ priv fn media_more(mut h: Host, i: u32, generation: u64) {
     media_fetch(mut h, i)
 }
 
-/// Where a playlist sends a player first, and whether that is a segment: a master playlist to its first
-/// rendition, any other to its init segment or else its first segment.
-priv fn hls_next(text: str) -> Option<(str, bool)> {
-    let master = false
-    for raw in text.split("\n") {
+/// The first address in these lines of a playlist, "" if there is none, and whether they or those before them
+/// name renditions. An init segment (`#EXT-X-MAP`) is passed over: the segment behind it tells more.
+priv fn hls_next(lines: str, named: bool) -> (str, bool) {
+    let master = named
+    for raw in lines.split("\n") {
         let line = raw.trim()
         if line.starts_with("#EXT-X-STREAM-INF") { master = true }
-        else if line.starts_with("#EXT-X-MAP:") {
-            let at = line.find("URI=\"") catch { NotFound {} => continue }
-            let rest = line[at + 5..]
-            return .Some((base.own(rest[..rest.find("\"") ?? rest.len()]), true))
-        } else if !line.is_empty() && !line.starts_with("#") { return .Some((base.own(line), !master)) }
+        else if !line.is_empty() && !line.starts_with("#") { return (base.own(line), master) }
     }
-    .None
+    ("", master)
+}
+
+/// An HLS playlist that is taken to play: nothing more is asked for or said.
+priv fn hls_plays(mut h: Host, i: u32) {
+    media_stop(mut h, i)
+    // Chrome is done with a playlist that it read as a file first, and keeps at one that the address names.
+    if !hls_address(h.html_api.media[i].url) { h.html_api.media[i].network = 1 }
+    media_release(mut h, i)
 }
 
 /// An HLS playlist has come, or one that another named. It plays only if it leads to a segment that is there, so
-/// it is followed to one. Of a playlist that does, nothing more is said.
+/// it is followed to one: the first rendition of a master playlist, then the first segment of that.
 priv fn media_playlist(mut h: Host, i: u32, generation: u64, spent: bool) {
     let n = h.html_api.media[i].node
     // A playlist that the address doesn't name as one is read like any file first, and Chrome tells of that.
     let file = h.html_api.media[i].part.is_empty() && !hls_address(h.html_api.media[i].url)
     let data: view Vec<u8> = h.html_api.media[i].data
-    if starts(data[..], b"#EXTM3U") {
-        // Only whole lines count until all has come.
+    // `spent` can be the end of a range only.
+    let whole = spent && data.len() >= h.html_api.media[i].total
+    if starts(data[..], b"#EXTM3U") || data.len() < 7 && !whole {
+        // Only lines that have ended count until all has come.
+        let from = h.html_api.media[i].read
         let end = data.len()
-        if !spent { while end > 0 && data[end - 1] != 0x0A { end -= 1 } }
-        if hls_next(webhtml.decode(data[..end], "utf-8")) is .Some((address, segment)) &&
-            (try std.url.resolve(h.html_api.media[i].answered, address)) is .Ok(u) {
+        if !whole { while end > from && data[end - 1] != 0x0A { end -= 1 } }
+        let (address, master) = hls_next(webhtml.decode(data[from..end], "utf-8"), h.html_api.media[i].master)
+        h.html_api.media[i].read = end
+        h.html_api.media[i].master = master
+        if !address.is_empty() && (try std.url.resolve(h.html_api.media[i].answered, address)) is .Ok(u) {
             if file { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
             h.html_api.media[i].part = u.text.clone()
-            h.html_api.media[i].segment = segment
+            h.html_api.media[i].segment = !master
             h.html_api.media[i].data = []
+            h.html_api.media[i].read = 0
+            h.html_api.media[i].master = false
             media_more(mut h, i, generation)
             return
         }
-        if !spent { return }
-        if data.len() < h.html_api.media[i].total { media_more(mut h, i, generation); return }
+        if address.is_empty() && !whole {
+            // Chrome plays playlists of any size. One that has named nothing by now is taken to be such a one.
+            if data.len() >= MOST_PLAYLIST {
+                if file { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
+                hls_plays(mut h, i)
+            } else if spent { media_more(mut h, i, generation) }
+            return
+        }
     }
     if file { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
     media_failed(mut h, i, generation, NOT_OPENED)

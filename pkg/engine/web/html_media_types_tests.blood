@@ -195,8 +195,9 @@ test "as in Chrome, an HLS playlist is followed to a segment, and one that leads
     // A rendition that is no playlist. The address of this source says what it is, so nothing else is told.
     assert media_serve(mut p, 200, "", std.bytes.of_str("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow\n"))
     assert media_serve(mut p, 200, "", std.bytes.of_str("<p>not a playlist"))
-    // This one leads to a segment that is there.
-    assert media_serve(mut p, 200, "", std.bytes.of_str("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n"))
+    // This one leads to a segment that is there. The init segment before it isn't asked for.
+    assert media_serve(mut p, 200, "", std.bytes.of_str("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\nseg.m4s\n"))
+    assert p.host.html_api.media[0].part == "https://a.test/seg.m4s"
     assert media_serve(mut p, 200, "", [])
     assert !media_serve(mut p, 200, "", [])
     p.wait(.Load, 1000)?
@@ -214,4 +215,46 @@ test "a media element's error and a refused play() are worded as in Chrome" {
     let _ = p.evaluate("var R = []; for (const v of [a, b, c]) v.play().catch(e => R.push(e.name + ': ' + e.message)); void 0")?
     p.wait(.Function("R.length === 3"), 1000)?
     assert p.evaluate("[b.error.message, d.error.message, ...R].join('|')")? == "\"MEDIA_ELEMENT_ERROR: Format error|MEDIA_ELEMENT_ERROR: Empty src attribute|NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD|NotSupportedError: The element has no supported sources.|NotSupportedError: Failed to load because no supported source was found.\""
+}
+
+test "a range of an HLS playlist is not taken for its end, and one that goes on and on is taken to play" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("$MEDIA_LOG<video id=a src=x></video><script>W(a)</script>", "https://a.test/")
+    p.wait(.Function("L.includes('a:loadstart')"), 1000)?
+    assert media_serve(mut p, 200, "", std.bytes.of_str("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow\n"))
+    // The ranges of the rendition end inside its first line, then inside the name of the segment.
+    assert media_serve(mut p, 206, "bytes 0-4/26", std.bytes.of_str("#EXTM"))
+    assert media_serve(mut p, 206, "bytes 5-21/26", std.bytes.of_str("3U\n#EXTINF:4,\nseg"))
+    assert media_serve(mut p, 206, "bytes 22-25/26", std.bytes.of_str(".ts\n"))
+    assert p.host.html_api.media[0].part == "https://a.test/seg.ts"
+    assert media_serve(mut p, 404, "", [])
+    p.wait(.Load, 1000)?
+    assert p.evaluate("a.error.code")? == "4"
+
+    let _ = p.evaluate("a.src = 'y'; void 0")?
+    p.wait(.Function("a.networkState === 2"), 1000)?
+    let long = std.bytes.of_str("#EXTM3U\n")
+    for _i in 0..1_048_576 { long.push(0x23) }
+    assert media_serve(mut p, 200, "", move long)
+    assert !media_serve(mut p, 200, "", [])
+    assert p.evaluate("[a.error, a.networkState]")? == "[null,1]"
+}
+
+test "as in Chrome, a source taken out while it is asked for gives way to the one that stood behind it" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("$MEDIA_LOG<video id=a><source id=s src=x><source src=y></video><video id=b><source id=t src=x><source id=u src=y><source src=z></video><script>W(a); W(b); W(s); W(t)</script>", "https://a.test/")
+    p.wait(.Function("L.includes('b:loadstart')"), 1000)?
+    let _ = p.evaluate("s.remove(); t.remove(); u.remove(); void 0")?
+    assert media_serve(mut p, 404, "", [])
+    assert media_serve(mut p, 404, "", [])
+    // Only the first element goes on, and neither source that was taken out hears of it.
+    assert p.host.html_api.media[0].url == "https://a.test/y" && p.host.html_api.media[0].network == 2
+    assert media_serve(mut p, 200, "", std.bytes.of_str("ID3 and what follows"))
+    assert !media_serve(mut p, 200, "", [])
+    p.wait(.Load, 1000)?
+    assert p.evaluate("L.join() + b.networkState")? == "\"DCL,a:loadstart,b:loadstart,LOAD3\""
 }
