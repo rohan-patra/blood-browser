@@ -61,7 +61,10 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
     h.enter(doc)
     match move ev {
         .Head { head, .. } => on_head(mut h, id, move head)
-        .Data { bytes, .. } => on_data(mut h, bytes)
+        .Data { bytes, .. } => {
+            if h.loads.get_view(id) is .Some(p) && p.what is .Media { ix, generation } { media_data(mut h, ix, generation, bytes, false) }
+            else { on_data(mut h, bytes) }
+        }
         .Done { bytes, .. } => {
             if finish_load(mut h, id) is .Some(p) {
                 let ok = !(p.head is .Some(hd) && hd.status >= 400)
@@ -143,6 +146,7 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
     if !is_doc {
         let at = h.loads.index_of_opt(id)
         if at is .Some(i) { h.loads.with_value_mut(i, { mut p => p.head = .Some(head.clone()) }) }
+        if h.loads.get_view(id) is .Some(p) && p.what is .Media { ix, generation } { media_head(mut h, ix, generation, head) }
         return
     }
     if framing_refused(h, head) is .Some(why) {
@@ -314,10 +318,7 @@ priv fn on_done(mut h: Host, move p: Pending, move bytes: Vec<u8>) {
             }
         }
         .Script(ix) => script_response(mut h, ix, status, kind, bytes, p.head)
-        .Media { ix, generation } => {
-            let wav = status >= 200 && status < 300 && (essence(kind) is "audio/wav" | "audio/x-wav" | "audio/wave")
-            media_arrived(mut h, ix, generation, if wav { .Some(move bytes) } else { .None })
-        }
+        .Media { ix, generation } => media_data(mut h, ix, generation, bytes, true)
         .Bound { .. } => {}
     }
 }
@@ -371,7 +372,7 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
             h.view.spec.entries[i].failed = true
         }
         .Script(ix) => h.view.scripts.items[ix].state = .Failed
-        .Media { ix, generation } => media_arrived(mut h, ix, generation, .None)
+        .Media { ix, generation } => media_failed(mut h, ix, generation)
         .Bound { .. } => {}
     }
 }

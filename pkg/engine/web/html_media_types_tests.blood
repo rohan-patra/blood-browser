@@ -34,7 +34,9 @@ test "PCM WAV metadata is bounded and validates its header" {
     assert pcm_wav_metadata(good).is_some(); let .Some(info) = pcm_wav_metadata(good) else { return }
     assert info.channels == 2 && info.sample_rate == 8000 && info.duration == 2.0
     assert pcm_wav_metadata(good[..20]).is_none()
-    assert pcm_wav_metadata(good[..44]).is_none()
+    // Its start tells enough.
+    assert pcm_wav_metadata(good[..44]).is_some()
+    assert pcm_wav_metadata(good[..43]).is_none()
     let bad_format = wav_header(3, 2, 8000, 32000, 4, 64000)
     assert pcm_wav_metadata(bad_format).is_none()
     let bad_rate = wav_header(1, 2, 8000, 1, 4, 64000)
@@ -65,8 +67,6 @@ test "PCM WAV metadata walks bounded RIFF chunks" {
     assert pcm_wav_metadata(long_fmt).is_none()
     let short_riff = good.clone(); short_riff[4] = 20; short_riff[5] = 0
     assert pcm_wav_metadata(short_riff).is_none()
-    let truncated = good[..good.len()-1]
-    assert pcm_wav_metadata(truncated).is_none()
     let bits = good.clone(); bits[34] = 8; bits[35] = 0
     assert pcm_wav_metadata(bits).is_none()
     let zero_rate = good.clone(); zero_rate[24] = 0; zero_rate[25] = 0; zero_rate[26] = 0; zero_rate[27] = 0
@@ -81,4 +81,49 @@ test "media events reach a loaded frame that the page isn't in" {
     // An empty source fails without a request.
     let _ = p.evaluate("var got = 0, a = frames[0].document.createElement('audio'); a.setAttribute('src', ''); a.onerror = () => got = 1; a.load()")?
     p.wait(.Function("got === 1"), 2000)?
+}
+
+/// Answer the oldest media request under way; false when there is none.
+priv fn media_serve(mut p: Page, status: u16, range: str, move bytes: Vec<u8>) -> bool {
+    let id = std.u64.MAX
+    for k in p.host.loads.keys_view() { if k < id && p.host.loads.get_view(k) is .Some(r) && r.what is .Media { .. } { id = k } }
+    if id == std.u64.MAX { return false }
+    let headers: Vec<net.Header> = []
+    if !range.is_empty() { headers.push(net.Header { name: "content-range", value: base.own(range) }) }
+    let id = net.ReqId { raw: id }
+    p.host.on_event(.Head { id, head: net.Head { url: "https://a.test/m", status, status_text: "", protocol: "h2", redirected: false, headers: move headers } })
+    p.host.on_event(.Data { id, bytes: move bytes })
+    true
+}
+
+priv const MEDIA_LOG: str = "<script>var L = []; onload = () => L.push('LOAD'); document.addEventListener('DOMContentLoaded', () => L.push('DCL')); var W = (e) => { for (const n of ['abort','emptied','loadstart','progress','suspend','durationchange','loadedmetadata','error']) e.addEventListener(n, () => L.push(e.id + ':' + n)) }</script>"
+
+test "with a profile, media load by themselves, and no more of them than tells what they are" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("$MEDIA_LOG<audio id=a></audio><audio id=n preload=none src=n></audio><audio id=s><source id=s0 src=x type=audio/nope></audio><script>W(a); W(n); W(s); W(s0); a.src = 'a'</script>", "https://a.test/")
+    p.wait(.Function("L.includes('n:suspend') && L.includes('s0:error')"), 1000)?
+    // `load` waits for the one that asked.
+    assert p.evaluate("L.join()")? == "\"DCL,n:loadstart,n:suspend,s:loadstart,s0:error,a:loadstart\""
+    // A part that holds the header is enough, and the rest is not waited for.
+    assert media_serve(mut p, 206, "bytes 0-43/64044", wav_header(1, 2, 8000, 32000, 4, 64000)[..44].to_vec())
+    assert !media_serve(mut p, 200, "", [])
+    p.wait(.Load, 1000)?
+    assert p.evaluate("L.slice(6).join() + [a.duration, a.readyState, a.networkState, s.error]")? == "\"a:progress,a:suspend,a:durationchange,a:loadedmetadata,LOAD2,1,1,\""
+
+    let _ = p.evaluate("L = []; n.preload = 'auto'; a.src = 'b'; void 0")?
+    p.wait(.Function("L.includes('a:loadstart')"), 1000)?
+    assert p.evaluate("L.join()")? == "\"a:abort,a:emptied,a:loadstart\""
+    // A new load gives up the request of the one before.
+    let _ = p.evaluate("a.src = 'c'; void 0")?
+    p.wait(.Function("L.filter(x => x == 'a:loadstart').length == 2"), 1000)?
+    let _ = p.evaluate("L = []; void 0")?
+    // Part of a file that doesn't say which is of no use.
+    assert media_serve(mut p, 206, "bytes 10-53/64044", [])
+    // Chrome would play this, so it isn't an error.
+    assert media_serve(mut p, 200, "", std.bytes.of_str("ID3 and what follows"))
+    assert !media_serve(mut p, 200, "", [])
+    p.wait(.Function("L.includes('n:error')"), 1000)?
+    assert p.evaluate("L.join() + [a.error, a.networkState, a.readyState, n.error.code]")? == "\"n:error,2,0,4\""
 }

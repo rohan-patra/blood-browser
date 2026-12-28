@@ -132,6 +132,7 @@ priv fn insert_all(mut rt: js.Runtime, parent: base.NodeId, list: [base.NodeId],
     if record && rt.host.dom.watched.len() > 0 { record_children(mut rt, parent, list, [], prev, before) }
     if connected { for n in list { after_connect(mut rt, n) } }
     else if rt.host.doc.is_element(parent, base.atom.PICTURE) { picture_filled(mut rt, parent, list) }
+    else { rt.host.media_found(parent) }
     if connected || rt.host.doc.nodes[parent.ix].flags & dom.F_SCRIPT_STARTED == 0 { children_changed(mut rt, parent) }
 }
 

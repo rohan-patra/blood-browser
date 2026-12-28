@@ -246,13 +246,16 @@ priv fn script_tasks(mut p: Page) -> bool {
             let _ = dispatch(mut p, .HtmlResources)
             changed = true
         }
-        let media_events = std.mem.take(mut p.host.view.scripts.media_events)
+        // With a profile they are tasks, which run when the parser lets them: after what stands behind the element.
+        let s: view Scripts = p.host.view.scripts
+        let parsing = p.host.tools.browser && !s.dom_ready && !(s.blocking != NO_SLOT && s.items[s.blocking].state is .Loading)
+        let media_events = if parsing { Vec.new<(u32, u64, base.NodeId, str)>() } else { std.mem.take(mut p.host.view.scripts.media_events) }
         let opened = p.host.view.scripts.opens
         for (ix, generation, n, kind) in media_events {
             if p.host.view.scripts.opens != opened { break }
             // A durationchange handler can start a different load before loadedmetadata.
             if ix >= p.host.html_api.media.len() || p.host.html_api.media[ix].generation != generation { continue }
-            fire(mut p, kind, n)
+            if kind == "" { media_select(mut p.host, ix) } else { fire(mut p, kind, n) }
             changed = true
         }
         let finished = std.mem.take(mut p.host.view.scripts.resources)
@@ -329,6 +332,8 @@ priv fn script_tasks(mut p: Page) -> bool {
             continue
         }
         if p.host.view.phase is .Complete && !p.host.view.scripts.loaded {
+            // Media events come before `load`, and may start what it waits for.
+            if p.host.tools.browser && !p.host.view.scripts.media_events.is_empty() { changed = true; continue }
             if p.host.view.scripts.realm != NO_SLOT && p.host.o.visuals {
                 let _ = p.host.start_late_loads()
                 if p.host.view.pending != 0 { p.host.view.phase = .Interactive; continue }

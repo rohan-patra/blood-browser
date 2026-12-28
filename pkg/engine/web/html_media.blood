@@ -1,14 +1,15 @@
-/// Explicit load() can read PCM WAV metadata. No decoder or playback is available.
+/// Media loads as in Chrome, as far as it can without a decoder: only PCM WAV tells what it holds. Without a profile
+/// nothing is asked for but by `load()`.
 namespace web
 
 pub struct TimeRanges {}
 pub struct MediaError {}
 
-pub fn Audio_new(mut d: dom.Document, src: Option<str>) -> base.NodeId {
-    let n = d.create_element("audio")
-    let a = d.atoms.intern("preload")
-    d.set_attr(n, a, "auto")
-    if src is .Some(url) { d.set_attr(n, base.atom.SRC, url) }
+pub fn Audio_new(mut rt: js.Runtime, src: Option<str>) -> base.NodeId {
+    let n = rt.host.doc.create_element("audio")
+    let a = rt.host.doc.atoms.intern("preload")
+    rt.host.doc.set_attr(n, a, "auto")
+    if src is .Some(url) { rt.host.doc.set_attr(n, base.atom.SRC, url); rt.host.media_found(n) }
     n
 }
 
@@ -26,7 +27,8 @@ priv fn media_network_state(h: Host, this: base.NodeId) -> u16 {
     0
 }
 pub fn HTMLMediaElement_error(mut rt: js.Runtime, this: base.NodeId) -> Handle {
-    if media_network_state(rt.host, this) == 3 { add_media_error(mut rt, MediaError {}) } else { NO_HANDLE }
+    let i = media_ix(mut rt.host, this)
+    if rt.host.html_api.media[i].failed { add_media_error(mut rt, MediaError {}) } else { NO_HANDLE }
 }
 pub fn MediaError_code() -> u16 { 4 }
 pub fn MediaError_message() -> str { "No supported media decoder" }
@@ -41,6 +43,8 @@ pub fn HTMLMediaElement_pause() {}
 pub fn HTMLMediaElement_play(mut rt: js.Runtime) -> js.Value fails { js.Throw } { fail html_error(mut rt, "NotSupportedError") }
 pub fn HTMLMediaElement_load(mut rt: js.Runtime, this: base.NodeId) {
     HTMLMediaElement_set_current_time(mut rt, this, 0.0)
+    let i = media_ix(mut rt.host, this)
+    rt.host.html_api.media[i].forced = true
     media_request(mut rt.host, this)
 }
 pub fn HTMLVideoElement_video_width() -> u32 { 0 }
@@ -70,6 +74,16 @@ pub struct HtmlMedia {
     pub network: u16 = 0
     pub url: str = ""
     pub duration: f64 = std.f64.NAN
+    /// The request under way, and what of the file has come so far.
+    pub id: u64 = 0
+    pub data: Vec<u8> = []
+    /// Its own `src` couldn't be used.
+    pub failed: bool = false
+    /// The document's `load` waits for it.
+    pub held: bool = false
+    /// `preload=none` keeps it from asking, unless `load()` was called.
+    pub deferred: bool = false
+    pub forced: bool = false
 }
 priv fn media_ix(mut h: Host, n: base.NodeId) -> u32 {
     let key = html_key(h, n)
@@ -258,51 +272,135 @@ pub fn TextTrack_in_band_metadata_track_dispatch_type() -> str { "" }
 pub fn TextTrack_mode(rt: js.Runtime, this: Handle) -> TextTrackMode { rt.host.slots.text_track.at[this.ix].mode }
 pub fn TextTrack_set_mode(mut rt: js.Runtime, this: Handle, value: TextTrackMode) { rt.host.slots.text_track.at[this.ix].mode = value }
 
-/// Metadata available without a decoder for a PCM WAV. Parsing is deliberately
-/// bounded to the supplied header bytes and accepts only complete, consistent
-/// RIFF/WAVE `fmt ` and `data` chunks.
+/// Metadata available without a decoder for a PCM WAV, from as much of its start as holds the `fmt ` chunk
+/// and the header of the `data` chunk after it.
 pub struct WavMetadata { pub duration: f64, pub channels: u16, pub sample_rate: u32 }
 
 pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
     if bytes.len() < 12 || bytes[..4] != b"RIFF" || bytes[8..12] != b"WAVE" { return .None }
     let end = std.bytes.load_u32_le(bytes,4).to_u64() + 8
-    if end > bytes.len() || end < 12 { return .None }
     let at: u64 = 12
     let fmt: Option<u64> = .None
-    let data: Option<u32> = .None
-    while at < end {
-        if end - at < 8 { return .None }
+    while at + 8 <= end && at + 8 <= bytes.len() {
         let size = std.bytes.load_u32_le(bytes, at + 4).to_u64()
         let body = at + 8
         if size > end - body { return .None }
         if bytes[at..at+4] == b"fmt " {
-            if size < 16 || fmt.is_some() { return .None }
+            if size < 16 || fmt.is_some() || body + 16 > bytes.len() { return .None }
             fmt = .Some(body)
-        } else if bytes[at..at+4] == b"data" && data.is_none() {
-            data = .Some(size.to_u32())
+        } else if bytes[at..at+4] == b"data" {
+            let .Some(f) = fmt else { return .None }
+            let channels = std.bytes.load_u16_le(bytes, f + 2)
+            let rate = std.bytes.load_u32_le(bytes, f + 4)
+            let byte_rate = std.bytes.load_u32_le(bytes, f + 8)
+            let align = std.bytes.load_u16_le(bytes, f + 12)
+            let bits = std.bytes.load_u16_le(bytes, f + 14)
+            if std.bytes.load_u16_le(bytes, f) != 1 || !(bits is 8 | 16 | 24 | 32) { return .None }
+            if channels == 0 || rate == 0 || align.to_u32() != channels.to_u32() * (bits.to_u32() / 8) ||
+                byte_rate.to_u64() != rate.to_u64() * align.to_u64() || size % align.to_u64() != 0 { return .None }
+            return .Some(WavMetadata { duration: size.to_f64() / byte_rate.to_f64(), channels, sample_rate: rate })
         }
         at = body + size + (size & 1)
-        if at > end { return .None }
     }
-    let .Some(f) = fmt else { return .None }
-    let .Some(data_size) = data else { return .None }
-    let channels = std.bytes.load_u16_le(bytes, f + 2)
-    let rate = std.bytes.load_u32_le(bytes, f + 4)
-    let byte_rate = std.bytes.load_u32_le(bytes, f + 8)
-    let align = std.bytes.load_u16_le(bytes, f + 12)
-    if std.bytes.load_u16_le(bytes, f) != 1 || std.bytes.load_u16_le(bytes, f + 14) != 16 { return .None }
-    if channels == 0 || rate == 0 || align.to_u32() != channels.to_u32() * 2 ||
-        byte_rate.to_u64() != rate.to_u64() * align.to_u64() || data_size % align.to_u32() != 0 { return .None }
-    .Some(WavMetadata { duration: data_size.to_f64() / byte_rate.to_f64(), channels, sample_rate: rate })
+    .None
 }
 
+/// Whether the first bytes are of a format that Chrome plays.
+priv fn known_media(b: [u8]) -> bool {
+    if starts(b, b"ID3") || starts(b, b"OggS") || starts(b, b"fLaC") || starts(b, b"\x1A\x45\xDF\xA3") || starts(b, b"#EXTM3U") { return true }
+    if b.len() >= 12 && (b[4..8] == b"ftyp" || starts(b, b"RIFF") && b[8..12] == b"WAVE") { return true }
+    // The header of an MPEG audio (layer II or III) or ADTS frame.
+    b.len() >= 4 && b[0] == 0xFF && ((b[1] & 0xF6) == 0xF0 || (b[1] & 0xE0) == 0xE0 && ((b[1] & 0x06) == 0x02 || (b[1] & 0x06) == 0x04))
+}
+
+/// As far as this a `data` chunk is looked for.
+priv const MEDIA_HEADER: u64 = 262_144
+
+priv fn media_event(mut h: Host, i: u32, target: base.NodeId, move kind: str) {
+    if h.o.scripts { h.view.scripts.media_events.push((i, h.html_api.media[i].generation, target, kind)) }
+}
+
+/// In Chrome `load` of the document waits for what its media ask for.
+priv fn media_hold(mut h: Host, i: u32) {
+    if !h.tools.browser || h.html_api.media[i].held || h.view.scripts.loaded { return }
+    h.html_api.media[i].held = true
+    h.view.pending += 1
+    if h.view.phase is .Complete { h.view.phase = .Interactive }
+}
+
+priv fn media_release(mut h: Host, i: u32) {
+    if !h.html_api.media[i].held { return }
+    h.html_api.media[i].held = false
+    load_ended(mut h)
+}
+
+/// Give up the request under way, wherever it waits.
+priv fn media_stop(mut h: Host, i: u32) {
+    let id = h.html_api.media[i].id
+    if id == 0 { return }
+    h.html_api.media[i].id = 0
+    h.html_api.media[i].data = []
+    cancel_binding(mut h, net.ReqId { raw: id })
+    let _ = finish_load(mut h, id)
+}
+
+/// An element was made, came into the document or got a `<source>`: one that has nothing yet starts by itself.
+pub fn Host.media_found(mut h: Host, node: base.NodeId) {
+    if !h.tools.browser || !h.o.scripts { return }
+    let n = if h.doc.is_element(node, base.atom.SOURCE) { h.doc.at(node).parent } else { node }
+    if n.is_none() || !(h.doc.is_element(n, base.atom.AUDIO) || h.doc.is_element(n, base.atom.VIDEO)) || !of_page(h.doc, n) { return }
+    if media_network_state(h, n) == 0 { media_request(mut h, n) }
+}
+
+/// `src` or `preload` of a media element changed.
+priv fn media_attribute(mut h: Host, n: base.NodeId, name: base.Atom) {
+    if !h.tools.browser || !h.o.scripts || !of_page(h.doc, n) { return }
+    if name == base.atom.SRC {
+        if h.doc.has_attr(n, name) { media_request(mut h, n) }
+    } else if h.doc.atoms.text(name) == "preload" {
+        let i = media_ix(mut h, n)
+        if h.html_api.media[i].deferred && !preload_none(h.doc, n) {
+            h.html_api.media[i].deferred = false
+            media_hold(mut h, i)
+            media_fetch(mut h, i)
+        }
+    }
+}
+
+priv fn preload_none(d: dom.Document, n: base.NodeId) -> bool { has_html(d, n, "preload") && std.text.eq_ignore_ascii_case(ha(d, n, "preload"), "none") }
+
+/// The element load algorithm: what was asked for is given up, and a new choice is made.
 priv fn media_request(mut h: Host, n: base.NodeId) {
     let i = media_ix(mut h, n)
+    media_stop(mut h, i)
+    let was = h.html_api.media[i].network
     h.html_api.media[i].generation += 1
-    let generation = h.html_api.media[i].generation
     h.html_api.media[i].duration = std.f64.NAN
     h.html_api.media[i].url = ""
     h.html_api.media[i].network = 0
+    h.html_api.media[i].failed = false
+    h.html_api.media[i].deferred = false
+    h.html_api.media[i].candidates = []
+    if h.tools.browser {
+        if was is 1 | 2 { media_event(mut h, i, n, "abort") }
+        if was != 0 { media_event(mut h, i, n, "emptied") }
+    }
+    let some = h.doc.has_attr(n, base.atom.SRC)
+    let child = h.doc.at(n).first
+    while !some && child.is_some() {
+        some = h.doc.is_element(child, base.atom.SOURCE)
+        child = h.doc.at(child).next
+    }
+    if !some { media_release(mut h, i) } else if h.tools.browser {
+        h.html_api.media[i].network = 3
+        media_hold(mut h, i)
+        // With no name: `media_select`, once the script that asked is done.
+        media_event(mut h, i, n, "")
+    } else { media_select(mut h, i) }
+}
+
+priv fn media_select(mut h: Host, i: u32) {
+    let n = h.html_api.media[i].node
     // Snapshot only direct source children, in reverse so pop() tries
     // them in document order. A present src always takes precedence.
     let candidates: Vec<(base.NodeId, str)> = []
@@ -318,54 +416,108 @@ priv fn media_request(mut h: Host, n: base.NodeId) {
         }
     }
     h.html_api.media[i].candidates = move candidates
-    if !h.html_api.media[i].candidates.is_empty() { next_media_source(mut h, i, generation) }
+    if h.tools.browser { media_event(mut h, i, n, "loadstart") }
+    next_media_source(mut h, i)
 }
 
-priv fn source_failed(mut h: Host, i: u32, generation: u64, source: base.NodeId) {
-    if h.o.scripts && source != h.html_api.media[i].node {
-        h.view.scripts.media_events.push((i, generation, source, "error"))
-    }
+priv fn source_failed(mut h: Host, i: u32, source: base.NodeId) {
+    if source == h.html_api.media[i].node { h.html_api.media[i].failed = true }
+    media_event(mut h, i, source, "error")
 }
 
-priv fn next_media_source(mut h: Host, i: u32, generation: u64) {
+/// Whether a `<source>` is worth asking for.
+priv fn source_usable(h: Host, source: base.NodeId) -> bool {
+    let kind = ha(h.doc, source, "type")
+    (kind.is_empty() || !HTMLMediaElement_can_play_type(kind).is_empty()) &&
+        (!has_html(h.doc, source, "media") || css.media_matches(media_of(h.o, h.view.size), ha(h.doc, source, "media")))
+}
+
+priv fn next_media_source(mut h: Host, i: u32) {
     let n = h.html_api.media[i].node
     while !h.html_api.media[i].candidates.is_empty() {
         let (source, src) = h.html_api.media[i].candidates.pop() ?? (n, "")
-        if src.is_empty() { source_failed(mut h, i, generation, source); continue }
-        let .Some(url) = h.resolve(src) else { source_failed(mut h, i, generation, source); continue }
-        h.html_api.media[i].candidate = source
-        h.html_api.media[i].url = url.clone()
-        h.html_api.media[i].network = 2
-        let cors = h.doc.has_attr(n, base.atom.CROSSORIGIN)
-        let credentials = lower(attr_or_empty(h.doc, n, base.atom.CROSSORIGIN)) == "use-credentials"
-        let id = h.request(net.Request {
-            url, dest: .Media, mode: if cors { .Cors } else { .NoCors },
-            fetch_dest: if h.doc.is_element(n, base.atom.AUDIO) { "audio" } else { "" }
-            headers: [net.Header { name: "range", value: "bytes=0-" }]
-            credentials: if !cors || credentials { .Include } else { .SameOrigin },
-            referrer: h.doc.url.clone()
-        }, .Media { ix: i, generation })
-        data_request(mut h, id)
-        return
+        if !src.is_empty() && (source == n || source_usable(h, source)) && h.resolve(src) is .Some(url) {
+            h.html_api.media[i].candidate = source
+            h.html_api.media[i].url = url.clone()
+            if h.tools.browser && !h.html_api.media[i].forced && preload_none(h.doc, n) {
+                h.html_api.media[i].network = 1
+                h.html_api.media[i].deferred = true
+                media_event(mut h, i, n, "suspend")
+                media_release(mut h, i)
+            } else { media_fetch(mut h, i) }
+            return
+        }
+        source_failed(mut h, i, source)
     }
     h.html_api.media[i].network = 3
-    if h.o.scripts { h.view.scripts.media_events.push((i, generation, n, "error")) }
+    media_release(mut h, i)
 }
 
-priv fn media_arrived(mut h: Host, i: u32, generation: u64, bytes: Option<Vec<u8>>) {
-    if i >= h.html_api.media.len() || h.html_api.media[i].generation != generation { return }
+priv fn media_fetch(mut h: Host, i: u32) {
     let n = h.html_api.media[i].node
-    if bytes is .Some(data) && pcm_wav_metadata(data) is .Some(info) {
-        h.html_api.media[i].duration = info.duration
-        h.html_api.media[i].network = 1
-        if h.o.scripts {
-            h.view.scripts.media_events.push((i, generation, n, "durationchange"))
-            h.view.scripts.media_events.push((i, generation, n, "loadedmetadata"))
-        }
-        h.html_api.media[i].candidates.clear()
-    } else {
-        let source = h.html_api.media[i].candidate
-        source_failed(mut h, i, generation, source)
-        next_media_source(mut h, i, generation)
+    h.html_api.media[i].network = 2
+    let cors = h.doc.has_attr(n, base.atom.CROSSORIGIN)
+    let credentials = lower(attr_or_empty(h.doc, n, base.atom.CROSSORIGIN)) == "use-credentials"
+    let generation = h.html_api.media[i].generation
+    let id = h.request(net.Request {
+        url: h.html_api.media[i].url.clone(), dest: .Media, mode: if cors { .Cors } else { .NoCors }, stream: true,
+        fetch_dest: if h.doc.is_element(n, base.atom.AUDIO) { "audio" } else { "" }
+        headers: [net.Header { name: "range", value: "bytes=0-" }]
+        credentials: if !cors || credentials { .Include } else { .SameOrigin },
+        referrer: h.doc.url.clone()
+    }, .Media { ix: i, generation })
+    h.html_api.media[i].id = id.raw
+    data_request(mut h, id)
+}
+
+priv fn media_stale(h: Host, i: u32, generation: u64) -> bool { i >= h.html_api.media.len() || h.html_api.media[i].generation != generation }
+
+/// This source is of no use: try the next.
+priv fn media_failed(mut h: Host, i: u32, generation: u64) {
+    if media_stale(h, i, generation) { return }
+    media_stop(mut h, i)
+    let source = h.html_api.media[i].candidate
+    source_failed(mut h, i, source)
+    next_media_source(mut h, i)
+}
+
+priv fn media_head(mut h: Host, i: u32, generation: u64, head: net.Head) {
+    let ok = if h.tools.browser { head.status is 200 | 206 } else {
+        head.status >= 200 && head.status < 300 && (essence(header(head, "content-type")) is "audio/wav" | "audio/x-wav" | "audio/wave")
     }
+    // A worker's answer from another origin under CORS keeps `Content-Range` to itself.
+    let hidden = head.protocol == "serviceworker" && h.doc.has_attr(h.html_api.media[i].node, base.atom.CROSSORIGIN) && header(head, "content-range").is_empty()
+    if !ok || head.status == 206 && !hidden && net.range_from_start(head.headers).is_none() { media_failed(mut h, i, generation) }
+}
+
+/// Part of the file has come. No more than tells what it is gets read or kept.
+priv fn media_data(mut h: Host, i: u32, generation: u64, bytes: [u8], done: bool) {
+    if media_stale(h, i, generation) { return }
+    h.html_api.media[i].data.push_bytes(bytes)
+    let data: view Vec<u8> = h.html_api.media[i].data
+    if data.len() < 12 && !done { return }
+    let info = pcm_wav_metadata(data[..])
+    let wav = starts(data[..], b"RIFF")
+    if info.is_none() && wav && !done && data.len() < MEDIA_HEADER { return }
+    let known = known_media(data[..])
+    let empty = data.is_empty()
+    let n = h.html_api.media[i].node
+    if info is .Some(found) {
+        media_stop(mut h, i)
+        h.html_api.media[i].duration = found.duration
+        h.html_api.media[i].network = 1
+        h.html_api.media[i].candidates.clear()
+        if h.tools.browser { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
+        media_event(mut h, i, n, "durationchange")
+        media_event(mut h, i, n, "loadedmetadata")
+    } else if h.tools.browser && known {
+        // Chrome would play it: it stays loading, and nothing more is said of it.
+        media_stop(mut h, i)
+    } else {
+        // Chrome took these bytes in before it found that it couldn't read them.
+        if h.tools.browser && !empty { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
+        media_failed(mut h, i, generation)
+        return
+    }
+    media_release(mut h, i)
 }
