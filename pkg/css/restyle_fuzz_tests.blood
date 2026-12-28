@@ -140,7 +140,7 @@ priv fn rand_edit(mut r: Dice, mut d: dom.Document, mut made: Vec<base.NodeId>) 
         9 => if n != made[0] && d.at(n).parent.is_some() { d.remove(n) }
         10 => {
             let bit = [dom.F_FOCUS, dom.F_HOVER, dom.F_CHECKED | dom.F_CHECKED_DIRTY, dom.F_CUSTOM_DEFINED][r.roll(4)]
-            d.nodes[n.ix].flags ^= bit
+            d.flag(n, bit, d.at(n).flags & bit == 0)
             d.note_state(n)
         }
         12 | 13 => {

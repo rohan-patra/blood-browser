@@ -122,6 +122,8 @@ pub struct Document {
     /// Modal dialogs and popovers paint in order of entry, not DOM order.
     /// Keyed by node index, with the document version on entry as the rank.
     pub top_layer: Map<u32,u64> = Map.new()
+    /// What has `F_FOCUS`: one element at most, for `:focus-within` to look up from.
+    pub focused: Vec<base.NodeId> = []
     pub nodes: Vec<Node>
     pub atoms: base.Atoms
     pub root: base.NodeId

@@ -429,6 +429,7 @@ priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: P
     let work = Work { tree }
     let subset: Vec<Hit> = []
     let trees: Vec<RuleTree> = []
+    let slots: Map<u32, Vec<base.NodeId>> = Map.new()
     let masks: Vec<PathFilter> = []
     let variables = VarCache {}
     let cache: Map<u32, Entry> = Map.new()
@@ -485,7 +486,7 @@ priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: P
         let heir = false
         if visit {
             if n != top { ordinal = ordinals[level] + 1; ordinals[level] = ordinal }
-            parent = style_parent(doc,st,n)
+            parent = style_parent(doc,st,n,mut slots)
             st.met[n.ix] = st.walk
             let names = if all || within.is_some() { 0 } else { named(mut plan,doc,n) }
             if within.is_none() && !all && (names & 4 != 0 || plan.deep.contains(n.ix)) { within = n }
@@ -529,7 +530,7 @@ priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: P
             } else { subject = own_bits(doc,doc.at(n)) }
             collect(e, doc, n, universal, tree, masks[level], subject, ordinal, st, mut hits, mut left, mut work)
             if !e.index.inner.is_empty() {
-                trees_of(doc,n,tree,mut trees)
+                trees_of(doc,n,tree,mut slots,mut trees)
                 for t in trees {
                     if e.index.inner.get_view(t.root.ix) is .Some(rs) { collect(e, doc, n, rs.view_of(), tree, masks[level], subject, ordinal, st, mut hits, mut left, mut work, t) }
                 }
@@ -791,12 +792,12 @@ priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: P
 priv fn earlier_none(st:Styles, n:base.NodeId) -> bool { st.of_node[n.ix] == NO_STYLE }
 
 /// The style that `n` inherits from: through slots and out of shadow trees.
-priv fn style_parent(doc:dom.Document, st:Styles, n:base.NodeId) -> u32 {
+priv fn style_parent(doc:dom.Document, st:Styles, n:base.NodeId, mut slots:Map<u32, Vec<base.NodeId>>) -> u32 {
     let up = doc.at(n).parent
     let host = doc.at(up).host
     if host.is_some() { return st.of_node[host.ix] }
     if doc.at(up).shadow.is_some() {
-        let slot = assigned_slot(doc,n)
+        let slot = slot_of(doc,n,mut slots)
         if slot.is_some() && st.of_node[slot.ix] != NO_STYLE { return st.of_node[slot.ix] }
     }
     st.of_node[up.ix]

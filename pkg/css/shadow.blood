@@ -38,20 +38,28 @@ priv fn shadow_sheets(mut e: Engine, d: dom.Document) {
 }
 
 pub fn assigned_slot(d: dom.Document, n: base.NodeId) -> base.NodeId {
+    let slots: Map<u32, Vec<base.NodeId>> = Map.new()
+    slot_of(d, n, mut slots)
+}
+
+/// `slots` keeps those of each shadow tree by its root, in order, for as long as the document stays the same.
+priv fn slot_of(d: dom.Document, n: base.NodeId, mut slots: Map<u32, Vec<base.NodeId>>) -> base.NodeId {
     let parent = d.at(n).parent
     if parent.is_none() { return base.NO_NODE }
     let root = d.at(parent).shadow
     if root.is_none() || d.at(root).flags & dom.F_SHADOW_MANUAL_SLOTS != 0 { return base.NO_NODE }
-    let name = ""
-    if d.attr(n, base.atom.SLOT) is .Some(v) { name = base.own(v) }
-    let j = d.at(root).first
-    while j.is_some() {
-        if d.is_element(j, base.atom.SLOT) {
-            if d.attr(j, base.atom.NAME) is .Some(v) {
-                if name == v { return j }
-            } else if name == "" { return j }
+    if !slots.contains(root.ix) {
+        let list: Vec<base.NodeId> = []
+        let j = d.at(root).first
+        while j.is_some() {
+            if d.is_element(j, base.atom.SLOT) { list.push(j) }
+            j = d.next_in(j, root)
         }
-        j = d.next_in(j, root)
+        slots.insert(root.ix, move list)
+    }
+    let name: view str = d.attr(n, base.atom.SLOT) ?? ""
+    if slots.get_view(root.ix) is .Some(list) {
+        for j in list.view_of() { if (d.attr(j, base.atom.NAME) ?? "") == name { return j } }
     }
     base.NO_NODE
 }
@@ -169,36 +177,30 @@ priv fn projected(d: dom.Document, n: base.NodeId, tree: base.NodeId, from: Rule
     right(d, subject, prefix, ix, anchor, 0, mut budget)
 }
 
-/// Focus propagates through the flat tree. Do not enter unassigned light
-/// siblings or slot fallback when an assignment hides it.
-priv fn has_focus(d:dom.Document, root:base.NodeId, depth:u32, mut budget:u32) -> bool {
-    if depth >= 32 { return false }
-    let at = root
-    while at.is_some() && budget > 0 {
-        budget -= 1
-        let el = d.at(at)
-        if el.flags & dom.F_FOCUS != 0 { return true }
-        if el.shadow.is_some() && d.at(el.shadow).flags & dom.F_SHADOW_ROOT != 0 {
-            if has_focus(d,el.shadow,depth+1,mut budget) { return true }
-            at = d.next_skipping(at,root)
-            continue
+/// Whether what has the focus is `n` or below it in the flat tree: not from a child of a host that no
+/// slot takes, nor from what a slot shows only without such children.
+priv fn has_focus(d:dom.Document, n:base.NodeId) -> bool {
+    for x in d.focused {
+        let at = x
+        while at.is_some() && at != n {
+            let up = d.at(at).parent
+            if up.is_none() { at = up }
+            else if d.at(up).flags & dom.F_SHADOW_ROOT != 0 { at = d.at(up).host }
+            else if d.at(up).shadow.is_some() { at = assigned_slot(d,at) }
+            else if d.is_element(up,base.atom.SLOT) && takes_children(d,up) { at = base.NO_NODE }
+            else { at = up }
         }
-        if d.is_element(at,base.atom.SLOT) {
-            let host = d.at(d.root_of(at)).host
-            if host.is_some() {
-                let assigned = false
-                let child = d.at(host).first
-                while child.is_some() && budget > 0 {
-                    if d.at(child).kind is .Element | .Text | .CData && assigned_slot(d,child) == at {
-                        assigned = true
-                        if has_focus(d,child,depth+1,mut budget) { return true }
-                    }
-                    child = d.at(child).next
-                }
-                if assigned { at = d.next_skipping(at,root); continue }
-            }
-        }
-        at = d.next_in(at,root)
+        if at == n { return true }
+    }
+    false
+}
+priv fn takes_children(d:dom.Document, slot:base.NodeId) -> bool {
+    let host = d.at(d.root_of(slot)).host
+    if host.is_none() { return false }
+    let child = d.at(host).first
+    while child.is_some() {
+        if d.at(child).kind is .Element | .Text | .CData && assigned_slot(d,child) == slot { return true }
+        child = d.at(child).next
     }
     false
 }

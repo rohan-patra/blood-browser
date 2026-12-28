@@ -36,7 +36,7 @@ test "form states, flags, language, target and shadow host" {
     d.set_attr(field, base.atom.DISABLED, "")
     assert matches(d, a, parse_selector(":disabled:not(:invalid)")?)
     d.set_attr(a, base.atom.TYPE, "checkbox")
-    d.nodes[a.ix].flags |= dom.F_CHECKED | dom.F_CHECKED_DIRTY | dom.F_FOCUS
+    d.flag(a, dom.F_CHECKED | dom.F_CHECKED_DIRTY | dom.F_FOCUS, true)
     assert matches(d, a, parse_selector(":checked:focus")?)
     let shadow = d.create_fragment()
     d.nodes[field.ix].shadow = shadow

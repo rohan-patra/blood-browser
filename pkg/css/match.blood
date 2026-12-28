@@ -196,9 +196,7 @@ priv fn test_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId,
         kw.ACTIVE => el.flags & dom.F_ACTIVE != 0
         kw.FOCUS => el.flags & dom.F_FOCUS != 0
         kw.FOCUS_VISIBLE => el.flags & (dom.F_FOCUS | dom.F_NO_RING) == dom.F_FOCUS
-        kw.FOCUS_WITHIN => {
-            has_focus(d,n,0,mut budget.left)
-        }
+        kw.FOCUS_WITHIN => has_focus(d,n)
         kw.REQUIRED | kw.OPTIONAL => input && has(d, n, "required") == (k == kw.REQUIRED)
         kw.ENABLED | kw.DISABLED => control && disabled(d, n) == (k == kw.DISABLED)
         kw.OPEN => has(d, n, "open")

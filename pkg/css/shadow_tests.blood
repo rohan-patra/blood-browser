@@ -150,7 +150,7 @@ test "focus-within follows named assignment and reaches the shadow host" {
     d.append(root,b)
     let input = d.create_element("input")
     d.append(h,input)
-    d.nodes[input.ix].flags |= dom.F_FOCUS
+    d.flag(input, dom.F_FOCUS, true)
     let list = parse_selector(":focus-within")?
     assert matches(d,b,list) && matches(d,h,list)
     d.set_attr(input,base.atom.SLOT,"title")

@@ -538,7 +538,7 @@ priv fn collect(e: Engine, d: dom.Document, n: base.NodeId, refs: [Ref], tree: b
 priv struct RuleTree { root: base.NodeId = base.NO_NODE, slot: base.NodeId = base.NO_NODE, hops: u8 = 0 }
 
 /// The shadow trees whose rules can match `n`: its own and the one it hosts, those it is slotted into, and those around it which see its parts.
-priv fn trees_of(d: dom.Document, n: base.NodeId, tree: base.NodeId, mut out: Vec<RuleTree>) {
+priv fn trees_of(d: dom.Document, n: base.NodeId, tree: base.NodeId, mut slots: Map<u32, Vec<base.NodeId>>, mut out: Vec<RuleTree>) {
     out.clear()
     if tree != d.root { out.push(RuleTree { root:tree }) }
     if d.at(n).shadow.is_some() { out.push(RuleTree { root:d.at(n).shadow }) }
@@ -546,7 +546,7 @@ priv fn trees_of(d: dom.Document, n: base.NodeId, tree: base.NodeId, mut out: Ve
     for hops in 0..33 {
         let parent = d.at(slot).parent
         if parent.is_none() || d.at(parent).shadow.is_none() { break }
-        slot = assigned_slot(d,slot)
+        slot = slot_of(d,slot,mut slots)
         if slot.is_none() { break }
         out.push(RuleTree { root:d.at(parent).shadow, slot, hops:hops.to_u8() })
     }

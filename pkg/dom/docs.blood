@@ -362,6 +362,15 @@ pub fn Document.create_attr(mut d: Document, name: base.Atom, space: Namespace, 
     add(mut d, Node { kind: .Attribute, name, prefix, ns: space.ns, uri: space.uri, owner })
 }
 
+/// Set or clear flags of `n`. `F_FOCUS` changes only here.
+pub fn Document.flag(mut d: Document, n: base.NodeId, mask: u32, on: bool) {
+    if mask & F_FOCUS != 0 {
+        d.focused.retain { x => x != n }
+        if on { d.focused.push(n) }
+    }
+    d.nodes[n.ix].flags = if on { d.nodes[n.ix].flags | mask } else { d.nodes[n.ix].flags & ~mask }
+}
+
 /// Something no other change shows, such as `:defined`, is different: styles must be done again.
 pub fn Document.note_state(mut d: Document, n: base.NodeId, looks: bool = false) {
     d.version += 1
