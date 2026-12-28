@@ -603,7 +603,7 @@ priv fn schedule_import(mut rt: Runtime, unit: u32, x: Value, options: Value, ph
         rt.resolve(p, source)
         return
     }
-    let referrer = rt.modules.referrers.get(unit) ?? unit
+    let referrer = rt.script_unit(unit)
     let .Some(url) = resolve_import(rt, referrer, name) else { fail rt.type_error("Failed to resolve module specifier '$name'") }
     if rt.modules.dispatcher == NIL {
         let m = rt.add_mod(NativeMod { f: module_dispatch })
@@ -743,3 +743,6 @@ pub fn Runtime.add_module_object(mut rt: Runtime, specifier: str, source: Value)
     rt.consts.push(source)
     rt.modules.source_objects.insert(base.own(specifier), source)
 }
+
+/// The script that `unit` belongs to: for what `eval` and `Function` make, the one that called them.
+pub fn Runtime.script_unit(rt: Runtime, unit: u32) -> u32 { rt.modules.referrers.get(unit) ?? unit }

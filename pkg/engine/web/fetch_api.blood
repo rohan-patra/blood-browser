@@ -53,6 +53,8 @@ pub struct Response {
     pub inner: js.Value = js.UNDEFINED
     /// An opaque one was stored or passed on. It says so with or without a body, which scripts may not know.
     pub spent: bool = false
+    /// Of the one behind: added to its size in the cache's count for the limit, which would tell it otherwise.
+    pub pad: u64 = 0
 }
 pub fn Response.trace(r: Response, mut m: Trace) { m.value(r.headers); m.value(r.body); m.value(r.inner) }
 

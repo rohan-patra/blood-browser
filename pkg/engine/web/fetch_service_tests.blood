@@ -372,4 +372,6 @@ test "what another origin answers stays unreadable though the page's own address
     }
     for _ in 0..50 { p.pump(now() + 20_000_000) }
     assert p.evaluate("try { said+=document.styleSheets[0].cssRules[0].cssText } catch(e) { said+=' '+e.name } said")? == "\"Script error.,,0,0, SecurityError\""
+    // The same once the sheet has left with its document.
+    assert p.evaluate("{ const old=document.styleSheets[0]; document.open(); document.close(); said=''; try { old.cssRules } catch(e) { said=e.name } } said")? == "\"SecurityError\""
 }

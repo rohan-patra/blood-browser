@@ -339,6 +339,11 @@ pub linear struct Runtime {
     /// What was thrown last without a stack to tell where, and where that was: file, line and column from 1.
     pub thrown: Value = UNDEFINED
     pub thrown_at: Option<(str, u32, u32)> = .None
+    /// The last exception, and the unit whose code raised it: not one that it passed through.
+    pub raised: Value = UNDEFINED
+    pub raised_in: u32 = NIL
+    /// A `throw` is on its way, which counts as new though the value may not be.
+    priv raising: bool = false
     pub made_at: u64 = 0
     pub random: u64
     /// Set from supplied TZif bytes before running scripts. UTC unless configured.
