@@ -379,7 +379,7 @@ pub fn Element_scroll_into_view(mut rt: js.Runtime, this: base.NodeId, arg: js.V
     if arg == js.FALSE { o.block = .End }
     else if arg.is_object() { o = ScrollIntoViewOptions.from_js(mut rt, arg)? }
     let plan = scroll_plan(mut rt.host, this, .None, o.block, o.inline, o.container is .Nearest, false)
-    let outer = !(o.container is .Nearest) && rt.host.view.parent != NO_SLOT
+    let outer = !(o.container is .Nearest) && rt.host.view.parent != NO_SLOT && !rt.host.view.retired
     let done = start_scroll(mut rt, plan, o.base.behavior)
     if outer { scroll_frames(mut rt.host, this, o.block, o.inline) }
     done

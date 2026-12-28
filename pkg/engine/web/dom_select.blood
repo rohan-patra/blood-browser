@@ -10,6 +10,7 @@ pub fn ShadowRoot_get_selection(mut rt: js.Runtime, this: base.NodeId) -> js.Val
 pub fn Window_get_selection(mut rt: js.Runtime) -> js.Value { the_selection(mut rt) }
 
 priv fn the_selection(mut rt: js.Runtime) -> js.Value {
+    if rt.host.view.retired { return js.NULL }
     if rt.host.dom.selection_object is .Some(r) { return rt.rooted(r) }
     let h = add_selection(mut rt, Selection {})
     let v = wrap_selection(mut rt, h)

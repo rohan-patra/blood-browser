@@ -252,6 +252,7 @@ priv fn intersection_step(mut rt: js.Runtime, stamp: f64) {
 /// viewport of the page, not of the frame. `None` when nothing does.
 priv fn seen_window(mut h: Host, depth: u32) -> Option<base.Rect> {
     let own = base.Rect { x: 0.0, y: 0.0, w: h.view.size.w, h: h.view.size.h }
+    if h.view.retired { return .None }
     if h.view.parent == NO_SLOT || depth > 32 { return .Some(own) }
     let back = h.at
     let owner = h.view.owner

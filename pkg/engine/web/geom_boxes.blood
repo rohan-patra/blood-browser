@@ -9,7 +9,8 @@ pub fn fresh_box(mut h: Host, n: base.NodeId) -> u32 {
 }
 
 priv fn geometry_box(mut h:Host,n:base.NodeId,reason:str) -> u32 {
-    if !request_layout(mut h,reason,n) { return layout.NONE }
+    // Nothing of a document that was left is shown.
+    if h.view.retired || !request_layout(mut h,reason,n) { return layout.NONE }
     if n.ix >= h.view.tree.of_node.len() { return layout.NONE }
     let b = h.view.tree.of_node[n.ix]
     if h.o.layout_mode is .Demand | .Batch && b != layout.NONE && h.view.tree.boxes[b].kind is .Inline | .Text | .Break {

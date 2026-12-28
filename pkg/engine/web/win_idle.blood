@@ -34,6 +34,7 @@ priv fn win_idle_deadline(mut rt: js.Runtime, timeout: u64) -> js.Value {
 
 priv fn schedule_frame(mut rt: js.Runtime, kind: Callback, f: js.Value, delay: u32) -> u32 fails { js.Throw } {
     if !rt.is_callable(f) { fail rt.type_error("Expected a callback") }
+    if rt.host.view.retired { return 0 }
     let fn_root = rt.root(f)
     rt.host.scheduler.next = rt.host.scheduler.next.wrapping_add(1)
     let handle = rt.host.scheduler.next

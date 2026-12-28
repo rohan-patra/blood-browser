@@ -110,6 +110,7 @@ priv fn focusable_region(mut h: Host, n: base.NodeId) -> bool {
 }
 
 priv fn focus_target(mut h: Host, n: base.NodeId) -> base.NodeId {
+    if h.view.retired { return base.NO_NODE }
     let sr = h.doc.at(n).shadow
     if sr.is_some() && h.doc.at(sr).flags & dom.F_SHADOW_DELEGATES_FOCUS != 0 {
         let current = input_focused(h)

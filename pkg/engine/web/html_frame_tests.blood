@@ -239,8 +239,9 @@ test "what a script keeps of a frame works after the document around it was swep
     p.wait(.Function("ran"), 500)?
     assert p.host.parked[1].view.gone && !p.host.parked[2].view.gone
     assert p.evaluate("i.scrollIntoView(); i.focus(); new IntersectionObserver(() => 0).observe(i); [C.closed, C.frameElement, C.parent, i.id].join()")? == "\"true,,,i\""
+    assert p.evaluate("[C.document.activeElement === i, i.getBoundingClientRect().width, i.checkVisibility(), C.getComputedStyle(i).color, C.innerWidth, C.getSelection(), C.document.elementFromPoint(5, 5), C.setTimeout(() => ran = 'late'), C.requestAnimationFrame(() => ran = 'late')].join()")? == "\"false,0,false,,0,,,0,0\""
     p.wait(.Advance(50), 500)?
-    assert p.evaluate("C.document.body.contains(i)")? == "true"
+    assert p.evaluate("C.document.body.contains(i) && ran === true")? == "true"
 }
 
 test "a long chain of frames that take each other out ends what is in them" {

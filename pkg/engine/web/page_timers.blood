@@ -51,6 +51,7 @@ priv fn loop_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails {
     let delay = if kind is .Timer && a.argc > 1 { rt.to_number(rt.arg(a, 1))?.to_u32() } else { 0 }
     // Chrome's floor for a timer that a fifth timer in a row sets.
     if rt.host.scheduler.nest > 5 && rt.host.tools.browser { delay = std.num.max(delay, 4) }
+    if rt.host.view.retired { return js.Value.int(0) }
     let args: Vec<js.Root> = []
     if kind is .Timer && a.argc > 2 {
         for i in 2..a.argc { args.push(rt.root(rt.arg(a, i))) }

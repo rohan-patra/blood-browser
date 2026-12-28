@@ -54,7 +54,8 @@ pub fn pseudo_named(name: str) -> Option<css.Pseudo> {
 
 pub fn Window_get_computed_style(mut rt: js.Runtime, elt: base.NodeId, pseudo_elt: Option<str>) -> Handle {
     let of = StyleOf.Computed { node: elt, pseudo: .None }
-    if pseudo_elt is .Some(p) {
+    if rt.host.view.retired { of = StyleOf.Nothing }
+    else if pseudo_elt is .Some(p) {
         if p.starts_with(":") {
             of = if pseudo_named(p) is .Some(x) { StyleOf.Computed { node: elt, pseudo: x } } else { StyleOf.Nothing }
         }
