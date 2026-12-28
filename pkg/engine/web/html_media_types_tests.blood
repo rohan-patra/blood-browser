@@ -181,3 +181,37 @@ test "a document written anew keeps no hold of the old one's media" {
     assert media_serve(mut p, 200, "", wav_header(1, 1, 8000, 16000, 2, 2))
     p.wait(.Function("L.includes('LOAD')"), 1000)?
 }
+
+test "as in Chrome, an HLS playlist is followed to a segment, and one that leads to none gives way to the next source" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("$MEDIA_LOG<video id=a><source id=s src=x><source id=t src=y.m3u8><source id=u src=z></video><script>W(a); W(s); W(t); W(u)</script>", "https://a.test/")
+    p.wait(.Function("L.includes('a:loadstart')"), 1000)?
+    // A master playlist, its rendition, and a segment that isn't there.
+    assert media_serve(mut p, 200, "", std.bytes.of_str("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow\n"))
+    assert media_serve(mut p, 200, "", std.bytes.of_str("#EXTM3U\n#EXTINF:4,\nseg.ts\n"))
+    assert media_serve(mut p, 404, "", [])
+    // A rendition that is no playlist. The address of this source says what it is, so nothing else is told.
+    assert media_serve(mut p, 200, "", std.bytes.of_str("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow\n"))
+    assert media_serve(mut p, 200, "", std.bytes.of_str("<p>not a playlist"))
+    // This one leads to a segment that is there.
+    assert media_serve(mut p, 200, "", std.bytes.of_str("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n"))
+    assert media_serve(mut p, 200, "", [])
+    assert !media_serve(mut p, 200, "", [])
+    p.wait(.Load, 1000)?
+    assert p.evaluate("L.join() + [a.networkState, a.error, a.currentSrc]")? == "\"DCL,a:loadstart,a:progress,a:suspend,s:error,t:error,a:progress,a:suspend,LOAD1,,https://a.test/z\""
+}
+
+test "a media element's error and a refused play() are worded as in Chrome" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<video id=a src=a></video><video id=b src=b muted></video><video id=c src=c muted></video><video id=d src=''></video>", "https://a.test/")
+    p.wait(.Function("d.error"), 1000)?
+    assert media_serve(mut p, 200, "", std.bytes.of_str("ID3 and what follows"))
+    assert media_serve(mut p, 404, "", [])
+    let _ = p.evaluate("var R = []; for (const v of [a, b, c]) v.play().catch(e => R.push(e.name + ': ' + e.message)); void 0")?
+    p.wait(.Function("R.length === 3"), 1000)?
+    assert p.evaluate("[b.error.message, d.error.message, ...R].join('|')")? == "\"MEDIA_ELEMENT_ERROR: Format error|MEDIA_ELEMENT_ERROR: Empty src attribute|NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD|NotSupportedError: The element has no supported sources.|NotSupportedError: Failed to load because no supported source was found.\""
+}

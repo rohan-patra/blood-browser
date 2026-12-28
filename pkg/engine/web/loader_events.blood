@@ -380,7 +380,7 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
             h.view.spec.entries[i].failed = true
         }
         .Script(ix) => h.view.scripts.items[ix].state = .Failed
-        .Media { ix, generation } => media_failed(mut h, ix, generation)
+        .Media { ix, generation } => media_failed(mut h, ix, generation, BAD_ANSWER)
         .Bound { .. } => {}
     }
 }

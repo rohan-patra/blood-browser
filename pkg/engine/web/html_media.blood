@@ -3,7 +3,7 @@
 namespace web
 
 pub struct TimeRanges {}
-pub struct MediaError {}
+pub struct MediaError { pub message: str = "" }
 
 pub fn Audio_new(mut rt: js.Runtime, src: Option<str>) -> base.NodeId {
     let n = rt.host.doc.create_element("audio")
@@ -28,10 +28,11 @@ priv fn media_network_state(h: Host, this: base.NodeId) -> u16 {
 }
 pub fn HTMLMediaElement_error(mut rt: js.Runtime, this: base.NodeId) -> Handle {
     let i = media_ix(mut rt.host, this)
-    if rt.host.html_api.media[i].failed { add_media_error(mut rt, MediaError {}) } else { NO_HANDLE }
+    let message = rt.host.html_api.media[i].error.clone()
+    if message.is_empty() { NO_HANDLE } else { add_media_error(mut rt, MediaError { message }) }
 }
 pub fn MediaError_code() -> u16 { 4 }
-pub fn MediaError_message() -> str { "No supported media decoder" }
+pub fn MediaError_message(rt: js.Runtime, this: Handle) -> str { rt.host.slots.media_error.at[this.ix].message.clone() }
 pub fn HTMLMediaElement_seeking() -> bool { false }
 pub fn HTMLMediaElement_ended() -> bool { false }
 pub fn HTMLMediaElement_paused() -> bool { true }
@@ -40,7 +41,15 @@ pub fn HTMLMediaElement_duration(mut rt: js.Runtime, this: base.NodeId) -> f64 {
     rt.host.html_api.media[i].duration
 }
 pub fn HTMLMediaElement_pause() {}
-pub fn HTMLMediaElement_play(mut rt: js.Runtime) -> js.Value fails { js.Throw } { fail html_error(mut rt, "NotSupportedError") }
+/// Nothing can be played: rejected with what Chrome says of one that it can't play.
+pub fn HTMLMediaElement_play(mut rt: js.Runtime, this: base.NodeId) -> js.Value fails { js.Throw } {
+    let i = media_ix(mut rt.host, this)
+    if rt.host.tools.browser && !rt.host.html_api.media[i].muted && !rt.host.html_api.ever_active {
+        fail dom_error(mut rt, "NotAllowedError", "play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD")
+    }
+    let why = if rt.host.html_api.media[i].error.is_empty() { "Failed to load because no supported source was found." } else { "The element has no supported sources." }
+    fail dom_error(mut rt, "NotSupportedError", why)
+}
 pub fn HTMLMediaElement_load(mut rt: js.Runtime, this: base.NodeId) {
     HTMLMediaElement_set_current_time(mut rt, this, 0.0)
     let i = media_ix(mut rt.host, this)
@@ -83,8 +92,13 @@ pub struct HtmlMedia {
     pub asks: u32 = 0
     /// All its `<source>` children failed.
     pub waiting: bool = false
-    /// Its own `src` couldn't be used.
-    pub failed: bool = false
+    /// Why its own `src` couldn't be used, in Chrome's words; "" while nothing is wrong with it.
+    pub error: str = ""
+    /// Of an HLS playlist: what it leads to that is asked for now, whether that is a segment, and the address
+    /// that the last answer came from.
+    pub part: str = ""
+    pub segment: bool = false
+    pub answered: str = ""
     /// The document's `load` waits for it.
     pub held: bool = false
     /// `preload=none` keeps it from asking, unless `load()` was called.
@@ -313,7 +327,7 @@ pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
 
 /// Whether the first bytes are of a format that Chrome plays.
 priv fn known_media(b: [u8]) -> bool {
-    if starts(b, b"ID3") || starts(b, b"OggS") || starts(b, b"fLaC") || starts(b, b"\x1A\x45\xDF\xA3") || starts(b, b"#EXTM3U") { return true }
+    if starts(b, b"ID3") || starts(b, b"OggS") || starts(b, b"fLaC") || starts(b, b"\x1A\x45\xDF\xA3") { return true }
     // A WAV that ends before its header could is broken, as one is that a server calls whole with `*`.
     if b.len() >= 12 && b[4..8] == b"ftyp" || b.len() >= 44 && starts(b, b"RIFF") && b[8..12] == b"WAVE" { return true }
     // The header of an MPEG audio (layer II or III) or ADTS frame.
@@ -402,7 +416,7 @@ priv fn media_request(mut h: Host, n: base.NodeId) {
     h.html_api.media[i].duration = std.f64.NAN
     h.html_api.media[i].url = ""
     h.html_api.media[i].network = 0
-    h.html_api.media[i].failed = false
+    h.html_api.media[i].error = ""
     h.html_api.media[i].deferred = false
     h.html_api.media[i].waiting = false
     if h.tools.browser {
@@ -450,8 +464,8 @@ pub fn Host.source_added(mut h: Host, n: base.NodeId, source: base.NodeId) {
     media_event(mut h, i, n, "")
 }
 
-priv fn source_failed(mut h: Host, i: u32, source: base.NodeId) {
-    if source == h.html_api.media[i].node { h.html_api.media[i].failed = true }
+priv fn source_failed(mut h: Host, i: u32, source: base.NodeId, why: str) {
+    if source == h.html_api.media[i].node { h.html_api.media[i].error = base.own(why) }
     media_event(mut h, i, source, "error")
 }
 
@@ -474,6 +488,8 @@ priv fn next_media_source(mut h: Host, i: u32, from: base.NodeId) {
         if !src.is_empty() && (source == n || source_usable(h, source)) && h.resolve(src) is .Some(url) {
             h.html_api.media[i].candidate = source
             h.html_api.media[i].url = url.clone()
+            h.html_api.media[i].part = ""
+            h.html_api.media[i].segment = false
             if h.tools.browser && !h.html_api.media[i].forced && preload_none(h.doc, n) {
                 h.html_api.media[i].network = 1
                 h.html_api.media[i].deferred = true
@@ -482,10 +498,10 @@ priv fn next_media_source(mut h: Host, i: u32, from: base.NodeId) {
             } else { media_fetch(mut h, i) }
             return
         }
-        source_failed(mut h, i, source)
+        source_failed(mut h, i, source, if src.is_empty() { "MEDIA_ELEMENT_ERROR: Empty src attribute" } else { "MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check" })
     }
     h.html_api.media[i].network = 3
-    h.html_api.media[i].waiting = h.tools.browser && !h.html_api.media[i].failed
+    h.html_api.media[i].waiting = h.tools.browser && h.html_api.media[i].error.is_empty()
     media_release(mut h, i)
 }
 
@@ -499,7 +515,7 @@ priv fn media_fetch(mut h: Host, i: u32) {
     h.html_api.media[i].total = 0
     let from = h.html_api.media[i].data.len()
     let id = h.request(net.Request {
-        url: h.html_api.media[i].url.clone(), dest: .Media, mode: if cors { .Cors } else { .NoCors }, stream: true,
+        url: if h.html_api.media[i].part.is_empty() { h.html_api.media[i].url.clone() } else { h.html_api.media[i].part.clone() }, dest: .Media, mode: if cors { .Cors } else { .NoCors }, stream: true,
         fetch_dest: if h.doc.is_element(n, base.atom.AUDIO) { "audio" } else { "" }
         headers: [net.Header { name: "range", value: "bytes=$from-" }]
         credentials: if !cors || credentials { .Include } else { .SameOrigin },
@@ -511,12 +527,20 @@ priv fn media_fetch(mut h: Host, i: u32) {
 
 priv fn media_stale(h: Host, i: u32, generation: u64) -> bool { i >= h.html_api.media.len() || h.html_api.media[i].generation != generation }
 
+priv const NOT_OPENED: str = "PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed"
+priv const BAD_ANSWER: str = "MEDIA_ELEMENT_ERROR: Format error"
+
+/// Whether Chrome takes the address alone to name an HLS playlist. It tells nothing of one that fails but the error.
+priv fn hls_address(url: str) -> bool { url[..std.num.min(url.find("?") ?? url.len(), url.find("#") ?? url.len())].ends_with(".m3u8") }
+
 /// This source is of no use: try the next.
-priv fn media_failed(mut h: Host, i: u32, generation: u64) {
+priv fn media_failed(mut h: Host, i: u32, generation: u64, why: str) {
     if media_stale(h, i, generation) { return }
     media_stop(mut h, i)
     let source = h.html_api.media[i].candidate
-    source_failed(mut h, i, source)
+    // Whatever goes wrong in a playlist or behind it is one thing to Chrome.
+    let hls = !h.html_api.media[i].part.is_empty() || hls_address(h.html_api.media[i].url)
+    source_failed(mut h, i, source, if hls { "PipelineStatus::DEMUXER_ERROR_COULD_NOT_PARSE" } else { why })
     next_media_source(mut h, i, if source == h.html_api.media[i].node { base.NO_NODE } else { h.doc.at(source).next })
 }
 
@@ -525,13 +549,22 @@ priv fn media_head(mut h: Host, i: u32, generation: u64, head: net.Head) {
     let ok = if h.tools.browser { head.status is 200 | 206 } else {
         head.status >= 200 && head.status < 300 && (essence(header(head, "content-type")) is "audio/wav" | "audio/x-wav" | "audio/wave")
     }
-    if !ok { media_failed(mut h, i, generation); return }
+    if !ok { media_failed(mut h, i, generation, BAD_ANSWER); return }
+    // That the segment is there is all that is asked of it.
+    if h.html_api.media[i].segment {
+        media_stop(mut h, i)
+        // Chrome is done with a playlist that it read as a file first, and keeps at one that the address names.
+        if !hls_address(h.html_api.media[i].url) { h.html_api.media[i].network = 1 }
+        media_release(mut h, i)
+        return
+    }
+    h.html_api.media[i].answered = head.url.clone()
     // The whole file, though only its rest was asked for, serves too.
     if head.status == 200 { h.html_api.media[i].data = [] }
     // A worker's answer from another origin under CORS keeps `Content-Range` to itself.
     let hidden = head.protocol == "serviceworker" && h.doc.has_attr(h.html_api.media[i].node, base.atom.CROSSORIGIN) && header(head, "content-range").is_empty()
     if head.status != 206 || hidden { return }
-    let .Some(range) = net.range_at(head.headers, h.html_api.media[i].data.len()) else { media_failed(mut h, i, generation); return }
+    let .Some(range) = net.range_at(head.headers, h.html_api.media[i].data.len()) else { media_failed(mut h, i, generation, BAD_ANSWER); return }
     h.html_api.media[i].end = range.0
     h.html_api.media[i].total = range.1
 }
@@ -539,21 +572,65 @@ priv fn media_head(mut h: Host, i: u32, generation: u64, head: net.Head) {
 /// The range ended before what tells about the file did: ask for what comes next, as Chrome does.
 priv fn media_more(mut h: Host, i: u32, generation: u64) {
     // Not for ever, should the server give a few bytes at a time, or none.
-    if h.html_api.media[i].asks >= 64 { media_failed(mut h, i, generation); return }
+    if h.html_api.media[i].asks >= 64 { media_failed(mut h, i, generation, BAD_ANSWER); return }
     h.html_api.media[i].asks += 1
     media_cancel(mut h, i)
     media_fetch(mut h, i)
+}
+
+/// Where a playlist sends a player first, and whether that is a segment: a master playlist to its first
+/// rendition, any other to its init segment or else its first segment.
+priv fn hls_next(text: str) -> Option<(str, bool)> {
+    let master = false
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.starts_with("#EXT-X-STREAM-INF") { master = true }
+        else if line.starts_with("#EXT-X-MAP:") {
+            let at = line.find("URI=\"") catch { NotFound {} => continue }
+            let rest = line[at + 5..]
+            return .Some((base.own(rest[..rest.find("\"") ?? rest.len()]), true))
+        } else if !line.is_empty() && !line.starts_with("#") { return .Some((base.own(line), !master)) }
+    }
+    .None
+}
+
+/// An HLS playlist has come, or one that another named. It plays only if it leads to a segment that is there, so
+/// it is followed to one. Of a playlist that does, nothing more is said.
+priv fn media_playlist(mut h: Host, i: u32, generation: u64, spent: bool) {
+    let n = h.html_api.media[i].node
+    // A playlist that the address doesn't name as one is read like any file first, and Chrome tells of that.
+    let file = h.html_api.media[i].part.is_empty() && !hls_address(h.html_api.media[i].url)
+    let data: view Vec<u8> = h.html_api.media[i].data
+    if starts(data[..], b"#EXTM3U") {
+        // Only whole lines count until all has come.
+        let end = data.len()
+        if !spent { while end > 0 && data[end - 1] != 0x0A { end -= 1 } }
+        if hls_next(webhtml.decode(data[..end], "utf-8")) is .Some((address, segment)) &&
+            (try std.url.resolve(h.html_api.media[i].answered, address)) is .Ok(u) {
+            if file { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
+            h.html_api.media[i].part = u.text.clone()
+            h.html_api.media[i].segment = segment
+            h.html_api.media[i].data = []
+            media_more(mut h, i, generation)
+            return
+        }
+        if !spent { return }
+        if data.len() < h.html_api.media[i].total { media_more(mut h, i, generation); return }
+    }
+    if file { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
+    media_failed(mut h, i, generation, NOT_OPENED)
 }
 
 /// Part of the file has come. No more than tells what it is gets read or kept.
 priv fn media_data(mut h: Host, i: u32, generation: u64, bytes: [u8], done: bool) {
     if media_stale(h, i, generation) { return }
     // Chrome takes an answer that holds more than it says for broken.
-    if bytes.len() > h.html_api.media[i].end - h.html_api.media[i].data.len() { media_failed(mut h, i, generation); return }
+    if bytes.len() > h.html_api.media[i].end - h.html_api.media[i].data.len() { media_failed(mut h, i, generation, BAD_ANSWER); return }
     h.html_api.media[i].data.push_bytes(bytes)
     let data: view Vec<u8> = h.html_api.media[i].data
     let spent = done || data.len() == h.html_api.media[i].end
     if data.len() < 12 && !spent { return }
+    if h.tools.browser && (!h.html_api.media[i].part.is_empty() || starts(data[..], b"#EXTM3U")) { media_playlist(mut h, i, generation, spent); return }
     let info = pcm_wav_metadata(data[..])
     if info.is_none() && (data.len() < 12 || starts(data[..], b"RIFF") && data.len() < net.MEDIA_HEADER) {
         if spent && data.len() < h.html_api.media[i].total { media_more(mut h, i, generation); return }
@@ -574,8 +651,8 @@ priv fn media_data(mut h: Host, i: u32, generation: u64, bytes: [u8], done: bool
         media_stop(mut h, i)
     } else {
         // Chrome took these bytes in before it found that it couldn't read them.
-        if h.tools.browser && !empty { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
-        media_failed(mut h, i, generation)
+        if h.tools.browser && !empty && !hls_address(h.html_api.media[i].url) { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
+        media_failed(mut h, i, generation, NOT_OPENED)
         return
     }
     media_release(mut h, i)

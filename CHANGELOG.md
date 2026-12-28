@@ -6,6 +6,10 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- With a profile, a video whose HLS playlist leads to no segment fails as in
+  Chrome, and the next `<source>` is tried. `play()` and `MediaError.message`
+  now have Chrome's wording.
+
 - A page sees the same `console` with a client connected as without. It now has
   Chrome's order, `context`, `createTask` and `memory`. Reading console arguments
   for a client no longer calls the page's getters or `toString`.
