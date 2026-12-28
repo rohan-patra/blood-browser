@@ -1,0 +1,13 @@
+/// Mixed content: requests from an HTTPS page to an insecure HTTP origin must be refused
+/// before they reach the network, except when the destination is a trustworthy loopback URL.
+namespace web
+
+priv fn mixed_client(h: Host) -> view str {
+    frame_tree(h, creator_document(h, h.at, false)).url
+}
+
+/// Whether a form submission from `page` to `target` is mixed content.
+pub fn mixed_http(page: str, target: std.url.Url) -> bool {
+    if !page.starts_with("https:") || target.scheme != "http" { return false }
+    !net.is_trustworthy(target)
+}

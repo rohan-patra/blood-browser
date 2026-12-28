@@ -38,7 +38,9 @@ pub struct Unit {
     pub referrer: Option<str> = .None
     pub first: u32
     pub names: Vec<Value>
+    /// Empty until a key is needed, except for module linking.
     pub keys: Vec<Key>
+    /// Empty until a top-level lookup can be cached.
     pub bindings: Vec<NameIC>
     /// Byte where each line starts, made when the first error needs a position.
     pub lines: Vec<u32> = []
@@ -104,6 +106,15 @@ pub fn Runtime.proto_from_new_target(mut rt: Runtime, fallback: u32) -> Value fa
     rt.proto(fallback)
 }
 
+/// Calls which skip frame setup (numeric leaves, getters, inline expressions,
+/// scalar calls and hot methods) also record their successful fast path.
+@inline
+priv fn record_hit(mut rt: Runtime, n: u32) {
+    if !rt.host.tools.recording_coverage { return }
+    while rt.coverage_hits.len() <= n { rt.coverage_hits.push(0) }
+    rt.coverage_hits[n] = rt.host.tools.coverage_epoch
+}
+
 /// Nothing is collected while `f` runs, so the caller may hold values in variables.
 pub fn Runtime.call(mut rt: Runtime, f: Value, this: Value, args: [Value]) -> Value fails { Throw } {
     let v = call_leaf(mut rt, f, args)
@@ -121,7 +132,7 @@ priv fn call_leaf(mut rt: Runtime, f: Value, args: [Value]) -> Value {
         let leaf = rt.funcs[n].leaf
         if leaf != 0 && rt.top.to_u64() + args.len() + 2 + rt.funcs[n].regs.to_u64() <= rt.max_stack {
             let v = leaf_value(leaf, args)
-            if !v.is_empty() { rt.fuel -= 1; return v }
+            if !v.is_empty() { record_hit(mut rt, n); rt.fuel -= 1; return v }
         }
     }
     EMPTY
@@ -142,9 +153,13 @@ pub fn Runtime.call_rooted(mut rt: Runtime, f: Value, this: Value, args: [Value]
     let v = call_leaf(mut rt, f, args)
     if !v.is_empty() { return v }
     if rt.no_gc != rt.entry.level + 1 { return apply(mut rt, f, this, args, UNDEFINED)? }
+    // `apply` publishes the callback arguments before entering `execute`.
+    // Tell it this rooted native is the one boundary where a pending request
+    // may be serviced; it keeps the normal stack-limit check and all values live.
     rt.no_gc -= 1
     defer { rt.no_gc += 1 }
-    rt.call_open(f, this, args)?
+    rt.open = true
+    apply(mut rt, f, this, args, UNDEFINED, true)?
 }
 
 pub fn Runtime.construct(mut rt: Runtime, f: Value, args: [Value]) -> Value fails { Throw } {
@@ -201,6 +216,11 @@ pub fn Runtime.tick(mut rt: Runtime) fails { Throw } {
 /// streams, canvases, compiled code and styles they make through natives.
 /// Pictures and fonts count too: one real page in 35 passes 400 MB. Target: no page over 1 GB.
 pub const PAGE_LIMIT: u64 = 805_306_368
+
+/// The largest trusted local CDP override. Browser and worker defaults stay at PAGE_LIMIT.
+pub const MAX_PAGE_LIMIT: u64 = 1_610_612_736
+
+priv fn page_limit(rt: Runtime) -> u64 { rt.host.o.memory_limit }
 const WEIGH_STEP: u64 = 8_388_608
 
 /// A read may start with more memory live than the page can allocate:
@@ -214,7 +234,7 @@ priv fn read_limit(used: u64, budget: u64, prior: u64) -> u64 {
 }
 pub fn Runtime.begin_read(mut rt: Runtime) {
     rt.read_heap = read_limit(rt.live_bytes + rt.debt,rt.heap_limit,rt.read_heap)
-    rt.read_rss = read_limit(std.perf.rss_bytes() ?? 0,PAGE_LIMIT,rt.read_rss)
+    rt.read_rss = read_limit(std.perf.rss_bytes() ?? 0,page_limit(rt),rt.read_rss)
     rt.asked = true
     rt.unweighed = 0
 }
@@ -232,11 +252,11 @@ pub fn Runtime.spare(mut rt: Runtime) {
 /// A just-discarded layout tree can still be resident in the allocator.
 /// Trim at most once per pressure episode, never on every failed poll.
 priv fn claim_trim(mut rt: Runtime, rss: u64, pending: u64) -> bool {
-    if rss < PAGE_LIMIT - 4 * WEIGH_STEP {
+    if rss < page_limit(rt) - 4 * WEIGH_STEP {
         rt.trimmed_pressure = false
         return false
     }
-    if rt.trimmed_pressure || pending > PAGE_LIMIT || rss.saturating_add(pending) <= PAGE_LIMIT { return false }
+    if rt.trimmed_pressure || pending > page_limit(rt) || rss.saturating_add(pending) <= page_limit(rt) { return false }
     rt.trimmed_pressure = true
     true
 }
@@ -256,7 +276,7 @@ priv fn resident(mut rt: Runtime, pending: u64) -> u64 {
 /// large trees and strings, large markup to parse. A script may catch this error and go on.
 pub fn Runtime.room(mut rt: Runtime, bytes: u64) fails { Throw } {
     if bytes < WEIGH_STEP / 4 { return }
-    let limit = if rt.asked { rt.read_rss } else { PAGE_LIMIT }
+    let limit = if rt.asked { rt.read_rss } else { page_limit(rt) }
     if resident(mut rt, bytes).saturating_add(bytes) > limit {
         rt.want_gc()
         fail rt.range_error("Page memory limit exceeded")
@@ -270,9 +290,9 @@ priv fn enough(size: u64) -> u64 { size + std.num.max(size / 2, 33_554_432) }
 /// allocation (more often in a large process): is the process growing? A collection retires the native
 /// state of dead wrappers, so ask for one when it has grown by half, and give up when that didn't help.
 priv fn weigh(mut rt: Runtime) fails { Throw } {
-    let limit = if rt.asked { rt.read_rss } else { PAGE_LIMIT }
+    let limit = if rt.asked { rt.read_rss } else { page_limit(rt) }
     let size = resident(mut rt, 0)
-    rt.unweighed = if size > PAGE_LIMIT / 2 { 64 } else { 1024 }
+    rt.unweighed = if size > page_limit(rt) / 2 { 64 } else { 1024 }
     if size <= limit {
         rt.over = false
         // The first look only says where growth begins.
@@ -281,7 +301,7 @@ priv fn weigh(mut rt: Runtime) fails { Throw } {
             // Mostly it's styles, boxes and pictures that grew. A collection under a native has to keep all
             // older wrappers with their state, and to mark them, so it's for when memory is short. Otherwise
             // wait until nothing is in the way of a full one: after this task at the latest.
-            if size > PAGE_LIMIT / 2 { rt.want_gc() }
+            if size > page_limit(rt) / 2 { rt.want_gc() }
             else { rt.full_due = true; rt.fuel = 0 }
         }
         return
@@ -295,7 +315,7 @@ priv fn weigh(mut rt: Runtime) fails { Throw } {
     fail rt.range_error("Page memory limit exceeded")
 }
 
-priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value) -> Value fails { Throw } {
+priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value, rooted_callback: bool = false) -> Value fails { Throw } {
     let open = std.mem.replace(mut rt.open, false)
     // Scripts count their own steps. What a native costs can't be known, so ask the clock before one.
     if rt.class_of(f) == CLASS_FUNCTION { rt.tick()? } else { rt.poll()?; if rt.fuel <= 0 { rt.refuel() } }
@@ -334,9 +354,14 @@ priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Val
         let all_args = elements(mut rt, list)?
         for x in args { all_args.push(x) }
         rt.open = open
-        return apply(mut rt, callee, receiver, all_args, if target == f { callee } else { target })?
+        return apply(mut rt, callee, receiver, all_args, if target == f { callee } else { target }, rooted_callback)?
     }
-    if rt.class_of(f) == CLASS_FUNCTION { return execute(mut rt, top, args.len().to_u32(), target)? }
+    if rt.class_of(f) == CLASS_FUNCTION {
+        // Open rooted callbacks have already published f, this and args above.
+        // Service allocation pressure only here, never while bare native locals exist.
+        if rooted_callback && rt.no_gc == rt.entry.level && (rt.gc_due || rt.full_due || rt.gc_stress) { rt.safepoint() }
+        return execute(mut rt, top, args.len().to_u32(), target)?
+    }
     if rt.class_of(f) != CLASS_NATIVE { fail rt.type_error("${value_text(mut rt, f)} is not a function") }
     native_window(mut rt, f, top + 2, args.len().to_u32(), target, false)?
 }
@@ -404,13 +429,14 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
         }
     }
     if !ok { fail Throw { v: rt.exc } }
-    // Amortize the clock like JS call edges. Native calls cost more
-    // fuel. Check resource failures immediately, and always poll at
-    // the boundary back to the host.
+    // Native allocation can request a collection by emptying fuel. Preserve
+    // that request for the next script loop edge or call, where temporary
+    // native values are no longer rooted. Ordinary native calls still refill
+    // their amortized clock budget after polling.
     if window { rt.fuel -= 4 }
     if !window || rt.fuel <= 0 || rt.terminated || rt.out_of_memory || rt.live_bytes + rt.debt > rt.heap_limit {
         rt.poll()?
-        if window { rt.refuel() }
+        if window && !rt.gc_due && !rt.full_due { rt.refuel() }
     }
     let result = rt.ret
     rt.ret = UNDEFINED

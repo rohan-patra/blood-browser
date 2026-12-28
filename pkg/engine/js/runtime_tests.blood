@@ -261,6 +261,35 @@ test "garbage goes while natives wait for the scripts they called" {
     assert rt.live_bytes < 4_000_000
 }
 
+test "reduce callbacks service pending collection after rooting their arguments" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.set_heap_limit(rt.live_bytes + 32_000_000)
+    let source = """
+        let first,last,escaped;
+        let a=Array(2000).fill(0);
+        let r=a.reduce((acc, _, i)=>{
+            let live={i};
+            if (!i) first=live;
+            last=live; escaped=live;
+            // Spread allocates while the reduce native retains its accumulator.
+            return [...acc, live];
+        }, []);
+        [r.length,first.i,last.i,escaped===last,r[0]===first,r[1999]===last].join(',')
+    """
+    let v = rt.eval_script(source, "reduce-rooted")?
+    assert rt.to_utf8(v) == "2000,0,1999,true,true,true"
+    // The mirrored direction, a nested callback and an exception must retain normal semantics.
+    let controls = rt.eval_script("""
+        let n=0;
+        let x=[1,2,3].reduceRight((a,v)=>[...a,v],[]);
+        let y=[1].reduce((a,v)=>[...a,...[v].map(x=>x+1)],[]);
+        try{[1].reduce(()=>{throw 7},0)}catch(e){n=e}
+        x.join('')+','+y.join('')+','+n
+    """, "reduce-controls")?
+    assert rt.to_utf8(controls) == "321,2,7"
+}
+
 test "a root of another heap reads as undefined and can't free anything here" {
     let a = Runtime.new()?
     defer a.close()
@@ -374,4 +403,44 @@ test "a Chrome profile's Math rounds to the nearest double, as Chrome's does" {
         """, "test.js")?
     let text = rt.to_text(out)?
     assert text == ""
+}
+
+test "native allocation leaves GC fuel empty for the next loop edge" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.set_heap_limit(16_777_216)
+    let v = rt.eval_script("let n=0; for(let i=0;i<80;i++){new Uint8Array(1_000_000);n++} n", "native-loop-gc")?
+    assert v == Value.int(80) && rt.gc_count > 0 && !rt.terminated
+    let text = rt.eval_script("let s='x'.repeat(100_000);for(let i=0;i<500;i++)s.toUpperCase();'done'", "native-string-loop-gc")?
+    assert rt.to_utf8(text) == "done" && !rt.terminated
+}
+
+test "spreading into a fresh array preserves iterator and hole behavior" {
+    verify_script("""
+        const a=[0,1,2,3,4,5,6,7,8,9];
+        Object.defineProperty(a, 2, {get(){a.length=4;return 12}});
+        [...a,42].join()
+    """, "0,1,12,3,42")?
+    verify_script("""
+        const a=[0,,2,3,4,5,6,7,8,9];
+        const b=[...a,10];
+        a[Symbol.iterator]=function*(){yield 11};
+        [b.length,1 in b,b[1]===undefined,b[10],...[...a,12]].join()
+    """, "11,true,true,10,11,12")?
+}
+
+test "bound reduce callbacks service pending collection after unwrapping" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.set_heap_limit(rt.live_bytes + 16_777_216)
+    let v = rt.eval_script("""
+        function append(offset, acc, value, i) {
+            return [...acc, {n:this.bias+offset+i}];
+        }
+        const bound=append.bind({bias:4},2).bind(null);
+        const result=Array(3500).fill(0).reduce(bound,[]);
+        [result.length,result[0].n,result[3499].n].join(',')
+    """, "bound-reduce")?
+    assert rt.to_utf8(v) == "3500,6,3505"
+    assert rt.gc_count > 0 && !rt.terminated
 }

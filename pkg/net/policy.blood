@@ -62,19 +62,37 @@ priv fn is_public_v6(hi: u64, lo: u64) -> bool {
 /// `.example.com` (the same), `*.example.com`, `*`, or an address. A `:port` or CIDR suffix in the
 /// entry is not understood and never matches.
 pub fn host_in_list(host: str, list: Vec<str>) -> bool {
-    let candidate = net.lower(host)
-    if candidate.ends_with(".") { candidate = net.own(candidate[0..candidate.len() - 1]) }
+    let candidate = policy_host(host)
     for raw in list {
-        let e = net.lower(raw.trim())
-        if e.ends_with(".") { e = net.own(e[0..e.len() - 1]) }
-        if e.is_empty() { continue }
-        if e == "*" { return true }
-        let from: u64 = if e.starts_with("*.") { 2 } else if e.starts_with(".") { 1 } else { 0 }
-        let bare: view str = e[from..]
-        if candidate == bare || (bare.starts_with("[") && bare_host(bare) == candidate) { return true }
-        if candidate.len() > bare.len() && candidate.ends_with(bare) && candidate.byte(candidate.len() - bare.len() - 1) == '.' && !(host_ip(host) is .Some(_)) {
-            return true
-        }
+        if host_matches_entry(host, candidate, policy_host(raw.trim())) { return true }
+    }
+    false
+}
+
+priv fn policy_host(host: str) -> str {
+    let name = net.lower(host)
+    if name.ends_with(".") { net.own(name[0..name.len() - 1]) } else { name }
+}
+
+priv fn host_matches_entry(host: str, candidate: str, entry: str) -> bool {
+    if entry.is_empty() { return false }
+    if entry == "*" { return true }
+    let from: u64 = if entry.starts_with("*.") { 2 } else if entry.starts_with(".") { 1 } else { 0 }
+    let bare: view str = entry[from..]
+    if candidate == bare || (bare.starts_with("[") && bare_host(bare) == candidate) { return true }
+    candidate.len() > bare.len() && candidate.ends_with(bare) &&
+        candidate.byte(candidate.len() - bare.len() - 1) == '.' && host_ip(host).is_none()
+}
+
+/// Match the current request, including the new method and URL after a redirect.
+pub fn request_blocked(config: Config, host: str, method: str, dest: Dest) -> bool {
+    if config.block_requests.is_empty() { return false }
+    let bare = bare_host(host)
+    let candidate = policy_host(bare)
+    for rule in config.block_requests {
+        if rule.dest is .Some(d) && dest != d { continue }
+        if rule.method != "*" && !std.text.eq_ignore_ascii_case(rule.method, method) { continue }
+        if host_matches_entry(bare, candidate, rule.host) { return true }
     }
     false
 }
@@ -100,6 +118,6 @@ pub fn bare_host(host: str) -> str from {} {
 
 /// Apply on every hop, before DNS, cache lookup, proxy or socket dial.
 /// Keep ports and protocols distinct (including WebSocket handshakes).
-priv fn origin_allowed(config:Config,url:std.url.Url) -> bool {
+pub fn origin_allowed(config:Config,url:std.url.Url) -> bool {
     config.allow_origins.is_empty() || config.allow_origins.contains(url.origin())
 }

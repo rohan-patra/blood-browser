@@ -140,6 +140,31 @@ test "shape snapshots and array iterator windows" {
     verify_script("let a=[1,2],n=0; a[Symbol.iterator]=function(){return {next(){n++;return {done:true}}}}; for(let x of a)n+=9;n", "1")?
 }
 
+test "built-in iterators stepped in place: replaced next, getters, live changes, exhaustion" {
+    verify_script("""
+        let r=[],t=f=>{try{r.push(f())}catch(e){r.push(e.name)}};
+        let ap=Object.getPrototypeOf([].values()),mp=Object.getPrototypeOf(new Map().entries()),sp=Object.getPrototypeOf(new Set().values()),cp=Object.getPrototypeOf(''[Symbol.iterator]());
+        t(()=>{let i=[1,2,3].values();i.next();return [...i]+'|'+[...i]+'|'+i.next().done});
+        t(()=>{let a=[1,,3];Object.defineProperty(Array.prototype,1,{get(){a.push(4);return 9},configurable:true});try{return [...a]+'|'+a.length}finally{delete Array.prototype[1]}});
+        t(()=>{let a=[1,2,3];Object.defineProperty(a,1,{get(){a.length=2;return 7}});return [...a].join()});
+        for(let [p,make] of [[ap,()=>[1,2]],[mp,()=>new Map([[1,2],[3,4]])],[sp,()=>new Set([1,2])],[cp,()=>'xy']])
+            t(()=>{let n=0,old=p.next;p.next=function(){n++;return old.call(this)};try{let [a,,b]=make();return [...make()].join('/')+n+a+b}finally{p.next=old}});
+        t(()=>{let i=[1,2,3].values();i.next=()=>({done:true});return [...i].length});
+        t(()=>{let m=new Map([[1,1],[2,2]]),s='';for(let [k,v] of m){s+=k;if(k<4){m.delete(k);m.set(k+2,v)}}return s+[...m.keys()]+'|'+[...m.values()]});
+        t(()=>{let s=new Set([1,2,3]),i=s.values();i.next();s.clear();s.add(5);return [...i]+'|'+[...i]});
+        t(()=>[...('a'+String.fromCodePoint(0x1F600)+'b'+String.fromCharCode(0xD800))].map(c=>c.length).join());
+        t(()=>{let b=new ArrayBuffer(4,{maxByteLength:8}),u=new Uint8Array(b),s=0;for(let x of u){s+=x+1;if(s===2)b.resize(6)}return s});
+        t(()=>{let b=new ArrayBuffer(4),u=new Uint8Array(b);for(let x of u)structuredClone(b,{transfer:[b]})});
+        t(()=>{let s='';for(let x of new Float32Array([1.5,NaN,-0]))s+=Object.is(x,-0)?'z':x;for(let x of new BigInt64Array([-1n]))s+=typeof x+x;return s});
+        t(()=>{let n=0,p=new Proxy([1,2],{get(o,k,q){n++;return Reflect.get(o,k,q)}});return [...p]+'|'+n});
+        t(()=>{let [,a,,...b]=[1,2,3,4,,6];return a+'|'+b.length+(1 in b)+b});
+        t(()=>[...[5,6].entries()].join('/')+[...[5,6].keys()]+[...(function(){return arguments})(7,8)]);
+        t(()=>{let i=[1,2,3].values(),[a]=i;return a+[...i].join()});
+        t(()=>[...ap].length);
+        r.join(';')
+        ""","2,3||true;1,9,3,4|4;1,7;1/261undefined;1,2/3,461,2undefined;1/261undefined;x/y6xundefined;0;123454,5|2,1;5|;1,2,1,1;6;TypeError;1.5NaNzbigint-1;1,2|6;2|3true4,,6;0,5/1,60,17,8;12,3;TypeError")?
+}
+
 test "inline expression guards: changed method receiver, missing fields, new getter and string addition" {
     verify_script("""
         function f(){return this.x+this.y}
@@ -597,4 +622,45 @@ test "own property cache falls back after an inherited accessor replaces it" {
       [write(7),o.y].join(',')
       """, "own-cache-accessor.js")?
     assert rt.to_utf8(got) == "9,7"
+}
+
+test "a cached typed array length follows its buffer and any replaced getter" {
+    let read = "function read(a){let n;for(let i=0;i<3;i++)n=a.length;return n}"
+    verify_script("${read}[new Uint8Array(5),new Uint16Array(4),new Float64Array(3),new Uint8Array(new ArrayBuffer(8),2,3),new Uint8ClampedArray(0)].map(read).join()", "5,4,3,3,0")?
+    verify_script("${read}let b=new ArrayBuffer(8,{maxByteLength:16}),a=new Uint8Array(b,4,4),w=new Uint16Array(b),r=[read(a),read(w)];b.resize(6);r.push(read(a),read(w));b.resize(16);r.push(read(a),read(w));r.join()", "4,4,0,3,4,8")?
+    verify_script("${read}let a=new Uint8Array(4),r=[read(a)];a.buffer.transfer();r.push(read(a));r.join()", "4,0")?
+    verify_script("${read}let a=new Uint8Array(4),b=new Uint8Array(6);Object.defineProperty(b,'length',{get(){return 'own'}});[read(a),read(b),read(a)].join()", "4,own,4")?
+    verify_script("${read}let a=new Uint8Array(4),p=Object.getPrototypeOf(Uint8Array.prototype),r=[read(a)];Object.defineProperty(p,'length',{get(){return 'new'}});r.push(read(a));r.join()", "4,new")?
+    verify_script("${read}class T extends Uint8Array{get length(){return super.length*2}};[read(new Uint8Array(4)),read(new T(4)),read([1,2]),read('abc')].join()", "4,8,2,3")?
+    verify_script("${read}let a=new Uint8Array(4),b=new Uint8Array(4),c=new Uint8Array(4),r=[read(a)];Object.setPrototypeOf(a,[1,2]);Object.setPrototypeOf(b,function(x,y,z){});Object.setPrototypeOf(c,null);r.push(read(a),read(b),read(c));r.join()", "4,2,3,")?
+}
+
+test "switches over constants choose what comparing one by one would" {
+    verify_script("""
+        function f(x){switch(x){case 1:return 'a';case 2:case 3:return 'b';case 'x':return 'c';case '7':return 'd';
+            case null:return 'e';case void 0:return 'f';case true:return 'g';case 1.5:return 'h';case -0:return 'i';case 1:return 'z';default:return '-'}}
+        let half='x7'; [1,2,3,'x',half[0],half.slice(0,1),7,'7',half[1],null,undefined,true,false,1.5,0,-0,NaN,1n,{},'1',3*0.5,Symbol(),''+(3+4)].map(f).join('')
+        """, "abbccc-ddefg-hii----h-d")?
+    // Default in the middle, falling through, and tests that run code: only up to the one that matches.
+    verify_script("""
+        let log=''; function t(n){log+=n;return n}
+        function f(x){let s='';switch(x){case 1:s+=1;case 2:s+=2;break;default:s+='d';case 3:s+=3;case 4:s+=4;break;case t(5):s+=5;case 6:s+=6;case 7:case 8:case 9:s+=9;break;case t(10):s+='t'}return s}
+        [1,2,3,4,5,6,9,10,11,'a'].map(f).join()+' '+log
+        """, "12,2,34,4,569,69,9,t,d34,d34 555510510510")?
+    // Integers that arrive as sums of doubles, and strings put together at run time.
+    verify_script("""
+        function f(x){switch(x){case 'ab':return 1;case 'cd':return 2;case 3:return 3;case 4:return 4;case 3e9:return 5}return 0}
+        let a='a',n=1.5; [f(a+'b'),f('c'+'d'.slice(0)),f(n+n),f(n*2+1),f(2e9+1e9),f(a+'c')].join()
+        """, "1,2,3,4,5,0")?
+}
+
+test "switches with large tables can start probing throughout the table" {
+    // Check the distribution without compiling a script with hundreds of thousands of cases.
+    let size = case_slots(300_000)
+    let regions: u32 = 0
+    for i in 0..128 {
+        let slot = case_hash(Value.int(i.to_i32()).bits) & (size - 1)
+        regions |= 1u32 << (slot / (size / 8))
+    }
+    assert regions == 255
 }

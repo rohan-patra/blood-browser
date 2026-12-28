@@ -38,6 +38,8 @@ priv struct PageSess {
     network: bool = false
     /// It hears `Performance.metrics`, for each `console.timeStamp`.
     metrics: bool = false
+    /// First epoch of this session's current Profiler interval, or 0 if stopped.
+    precise_since: u64 = 0
     log: bool = false
     fetch: bool = false
 }
@@ -45,6 +47,7 @@ priv struct PageSess {
 priv struct Preload { id: u64, source: str, world: str, inherit: bool = false }
 
 pub struct Cdp {
+    saved_checkpoint: Option<CheckpointRefs> = .None
     model:ModelWatch = ModelWatch {}
     damaged: bool = false
 
@@ -252,9 +255,13 @@ priv fn settle_until(mut c: Cdp, mut p: web.Page, leave: bool) {
         sync_addresses(c, mut p)
         net_notes(mut c, mut p)
         sync_frames(mut c, mut p)
-        storage_notices(mut c, mut p)
         channel_events(mut c, mut p)
         runtime_events(mut c, mut p)
+        let storage_notes = p.host.take_storage_notices()
+        for note in storage_notes {
+            if !note.session { c.tell_front(storage_change_frame(note.profile,note.origin,note.key.clone(),note.old.clone(),note.value.clone(),note.url)) }
+        }
+        storage_notices(mut c, storage_notes)
         share_page_storage(mut c,mut p)
         // The last IDB request can resolve an evaluation promise one task
         // before commit. Send committed state before answering: a client
@@ -278,7 +285,7 @@ priv fn settle_until(mut c: Cdp, mut p: web.Page, leave: bool) {
 }
 
 priv fn page_options_of(c: CdpPageConfig) -> web.PageOptions {
-    web.PageOptions { native_depth: NATIVE_DEPTH, standalone:c.standalone, width: c.width.to_f32(), height: c.height.to_f32(), scripts: true, visuals: true, styles: true }
+    web.PageOptions { memory_limit: c.memory_limit, native_depth: NATIVE_DEPTH, standalone:c.standalone, width: c.width.to_f32(), height: c.height.to_f32(), scripts: true, visuals: true, styles: true }
 }
 
 /// Run a page for the front process at descriptor 0 until it goes away.
@@ -434,6 +441,11 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageC
             send_reply(mut tabs[k], page.host.tools)
             k += 1
         }
+        // Sessions also disappear on frame swaps, detaches and popup closure. Service-worker
+        // sessions can be asleep between events, but retain their intervals across that sleep.
+        if page.host.tools.recording_coverage {
+            page.host.tools.recording_coverage = tabs.any({ t => t.records() })
+        }
         if new_windows(mut tabs, mut page) { continue }
         if page.host.tools.wire.is_empty() {
             // What came up for a window already looked at can't wait for the next event.
@@ -544,7 +556,7 @@ priv fn tab_for(tabs: Vec<Cdp>, f: [u8]) -> u64 {
     let op = j_str(v, "op")
     // Worker/frame removal can precede the front's detach message.
     if op == "detach" { return tabs.find_index({ c => has_session(c, n) || c.trace.on && c.trace.session == n }) ?? tabs.len() }
-    if op is "cookies" | "storage" { return 0 }
+    if op is "cookies" | "storage" | "storage_change" { return 0 }
     let win = if op == "attach" { j_num(v, "win", 0.0).to_u32() } else { n }
     tabs.find_index({ c => c.win == win }) ?? tabs.len()
 }
@@ -628,6 +640,15 @@ priv fn wire_frame(mut c: Cdp, mut p: web.Page, f: [u8]) needs { std.tasks.Tasks
     c.home = 0
     c.whole = false
     for s in c.sess { if s.ix == session { c.home = s.worker; c.whole = s.whole } }
+    // Checkpoints run at the task boundary. Do not pump the restored
+    // scheduler before the client receives the acknowledgement.
+    if method is "Blood.checkpoint" | "Blood.restore" {
+        let result = try checkpoint_command(mut c, mut p, session, method)
+        c.home = 0
+        c.whole = false
+        if f[0] != web.FRAME_QUEUED { c.answer(session, id, result) }
+        return
+    }
     // A frame that is a target of its own is the page, for its sessions.
     let window_top = p.top
     let inner = c.home != 0 && c.frames[c.home].remote && c.frames[c.home].doc < p.host.documents()
@@ -686,6 +707,8 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
             else if c.frames[worker].worker != 0 && c.frames[worker].seen.commit { c.emit_to(session, "Inspector.workerScriptLoaded", "{}") }
         }
         "detach" => {
+            if p.host.observe && p.host.changes.owner == session { p.host.end_observation(); p.host.changes = web.ChangeLog {} }
+            if c.saved_checkpoint is .Some(saved) && saved.owner == session { clear_checkpoint(mut c, mut p) }
             c.sess.retain { s => s.ix != session }
             if session == c.driver.session { c.driver = Control {} }
             for a in mut c.asleep { a.sess.retain { s => s.ix != session } }
@@ -714,9 +737,13 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
             let list = cookies_of(j_at(v, "list"))
             if who == p.host.tools.profile { p.load_cookies(move list) } else { p.host.io.send(.ReplaceCookies { profile: who, list }) }
         }
-        "database" => { let _ = web.replace_image(mut p.host.tools.databases, database_image(v)) }
+        "database" => {
+            p.host.tools.database_revision += 1
+            let _ = web.replace_image(mut p.host.tools.databases, database_image(v))
+        }
         "permissions" => load_grants(mut p, v)
         "storage" => load_storage(mut p, j_str(v, "origin"), j_at(v, "items"), j_str(v, "profile"))
+        "storage_change" => p.host.receive_storage_change(j_str(v,"origin"),storage_change_value(j_at(v,"key")),storage_change_value(j_at(v,"old")),storage_change_value(j_at(v,"value")),j_str(v,"url"),j_str(v,"profile"))
         _ => {}
     }
 }

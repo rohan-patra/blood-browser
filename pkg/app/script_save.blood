@@ -45,6 +45,19 @@ priv fn script_locator(c:Cdp,d:dom.Document,a:NodeAt) -> str {
 }
 
 priv fn agent_record(mut a:Agent,name:str,args:std.json.Value,replay:str) {
+    // A continuation only reads the list. Keep the pagination arguments
+    // without binding a possibly closed tab to the saved script.
+    if name == "tabs" && j_num(args,"offset",0.0) > 0.0 {
+        let page = std.json.object()
+        page.push("action",.Str("list"))
+        for key in ["offset","limit"] { if j_has(args,key) { page.push(key,j_at(args,key)) } }
+        record_step(mut a,name,std.json.ObjectBuilder.finish(move page),"")
+        return
+    }
+    record_step(mut a,name,args,replay)
+}
+
+priv fn record_step(mut a:Agent,name:str,args:std.json.Value,replay:str) {
     if a.steps.len() >= 1001 { return }
     let encoded = args.encode()
     if j_has(args,"ref") {

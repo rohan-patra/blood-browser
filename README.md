@@ -17,7 +17,7 @@ git clone --recurse-submodules https://github.com/rohan-patra/blood-browser && c
 ./install.sh build
 ```
 
-On another system, `doctor` names the packages it needs. The program goes to `~/.local/bin` (`--prefix` changes that); if the build prints an `export PATH` line, run it. To update later, run `./install.sh build update`.
+On another system, `doctor` names the packages it needs. The program goes to `~/.local/bin` (`--prefix` changes that); if the build prints an `export PATH` line, run it. To update later, run `./install.sh build update`. The processor needs AVX2 (x64) or Armv8.2 dot-product instructions (Arm64); builds for older ones haven't been tried.
 
 Then scrape a page as Chrome, after its JavaScript has run:
 

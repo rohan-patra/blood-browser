@@ -222,6 +222,17 @@ priv fn Crew.close(move q: Crew) {
     out.release()
 }
 
+/// The network settings Chrome's flags describe, for a DevTools page or a one-shot PDF.
+priv fn set_network(mut job: Job, config: CdpPageConfig) {
+    job.user_agent = config.user_agent.clone()
+    job.accept_language = config.language.clone()
+    job.proxy = config.proxy.clone()
+    job.browser_proxy = true
+    if config.no_proxy != "" { job.no_proxy = config.no_proxy.replace(",", ";").split(";") }
+    job.host_rules = config.host_rules.clone()
+    job.insecure = config.insecure || config.browser_insecure
+}
+
 /// Return the ticket only after the page, its popups, workers and heaps
 /// have been destroyed and both input threads have dropped their handles.
 priv fn serve_assignment(q: Crew, out: std.sync.Sink<Vec<u8>>, mut line: Line, mut seed: web.WindowSeed, mut direct: bool) -> u64
@@ -235,12 +246,10 @@ priv fn serve_assignment(q: Crew, out: std.sync.Sink<Vec<u8>>, mut line: Line, m
     let v = std.json.decode_value_bytes(first.view_range(5, n), 64) ?? return 0
     if !(j_str(v, "op") is "open" | "install") { return 0 }
     let config = std.json.decode<CdpPageConfig>(j_at(v, "config").encode()) ?? return 0
-    let job = Job { native_depth: NATIVE_DEPTH, user_agent: config.user_agent.clone(), profile: config.profile.clone(), accept_language: config.language.clone(), proxy: config.proxy.clone(), insecure: config.insecure || config.browser_insecure
-        allow_private: config.private_networks, allow_file: config.files }
-    job.host_rules = config.host_rules.clone()
-    if config.no_proxy != "" { job.no_proxy = config.no_proxy.replace(",", ";").split(";") }
+    let job = Job { native_depth: NATIVE_DEPTH, profile: config.profile.clone(), allow_private: config.private_networks, allow_file: config.files }
+    set_network(mut job, config)
     let settings = net_config(job) ?? return 0
-    settings.browser_proxy = true
+    settings.block_requests = config.block_requests.clone()
     settings.allow_origins = config.allow_origins.clone()
 
     let cmds = std.sync.Channel.unbounded<net.Cmd>()

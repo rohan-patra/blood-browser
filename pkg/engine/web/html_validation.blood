@@ -92,11 +92,13 @@ priv fn validation_flags(rt: js.Runtime, n: base.NodeId) -> u32 {
     }
     if value_missing(rt, n) { bits |= MISSING_VALUE }
     if rt.host.html_api.fields.get_view(html_key(rt.host, n)) is .Some(i) && rt.host.html_api.data[i.to_owned()].user_edited {
-        let length = html_units(control_text(rt, n))
-        let max = web.bind.integer(ha(rt.host.doc, n, "maxlength")) ?? -1
-        let min = web.bind.integer(ha(rt.host.doc, n, "minlength")) ?? -1
-        if max >= 0 && length > max.to_u32() { bits |= TOO_LONG }
-        if min > 0 && length != 0 && length < min.to_u32() { bits |= TOO_SHORT }
+        if !rt.host.doc.is_element(n, base.atom.INPUT) || input_type(rt.host.doc, n) != "number" {
+            let length = html_units(control_text(rt, n))
+            let max = web.bind.integer(ha(rt.host.doc, n, "maxlength")) ?? -1
+            let min = web.bind.integer(ha(rt.host.doc, n, "minlength")) ?? -1
+            if max >= 0 && length > max.to_u32() { bits |= TOO_LONG }
+            if min > 0 && length != 0 && length < min.to_u32() { bits |= TOO_SHORT }
+        }
         if rt.host.html_api.data[i.to_owned()].bad_input { bits |= BAD_INPUT }
     }
     if !rt.host.doc.is_element(n, base.atom.INPUT) { return bits }

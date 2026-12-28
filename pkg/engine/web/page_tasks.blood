@@ -18,6 +18,7 @@ pub enum Task {
     Predicate(str)
     Network(BoundEvent)
     HtmlResources
+    Print
     /// Another entry of the same document's history.
     Traverse { url: str, state: Option<WireGraph> }
     /// Before that: whether the page wants to stay. `slot` is the place of the entry in its journal.
@@ -31,6 +32,7 @@ pub enum Task {
 pub enum Callback {
     Microtask, Timer, Animation, Idle
     Abort, Rejection, Handled, Transfer, Details, ScriptFailure
+    Timed
     WebData, Service
     Platform, DatabaseCommit
     FrameMessage
@@ -57,8 +59,14 @@ pub struct Scheduler {
     /// Of the timer whose task is running, microtasks included.
     priv nest: u8 = 0
     priv epoch: u64 = 0
+    /// CDP's page clock, in the same units as alarm deadlines. Zero follows real time.
+    priv virtual_ns: u64 = 0
+    priv virtual_base: u64 = 0
+    priv stepping: bool = false
     /// When the last frame of a document ended and what the engine's own part of it took, in ns.
     priv frames: Map<u32,(u64,u64)> = Map.new()
+    /// The tick that the last frame of a document was for: `frame_slot`.
+    priv ticks: Map<u32,u64> = Map.new()
     priv checking: bool = false
     priv turn: u64 = 0
     /// Next refresh deadline for the document currently dispatching a frame.
@@ -91,6 +99,18 @@ pub struct Scheduler {
 
 priv const FRAME_NS: u64 = 16_666_667
 
+/// When a frame that the current document asks for at `t` is due. Ticks come at the rate of a screen, and each has room
+/// for one frame. As in Chrome, a page that had none since the last tick gets that one at once, with the tick's time
+/// stamp: only a page that already draws has to wait for the next, and one that is still being parsed.
+priv fn frame_slot(h: Host, t: u64) -> u64 {
+    let epoch = h.scheduler.epoch
+    let tick = t - t.saturating_sub(epoch) % FRAME_NS
+    if h.view.phase is .Loading || h.scheduler.ticks.lookup(h.at) is .Some(last) && last >= tick { return tick + FRAME_NS }
+    // A newly navigated child can start partway through a page tick. Its first
+    // callbacks still share a deadline, just after its own performance origin.
+    std.num.max(tick, std.num.max(epoch, performance_epoch(h)) + 1)
+}
+
 /// Queue a callback; the binding allocates the handle and keeps the value alive.
 /// A zero interval means a one-shot. Animation requests in the same frame
 /// share a timestamp; new requests inside their callbacks target the next frame.
@@ -99,7 +119,7 @@ pub fn Host.schedule(mut h: Host, kind: Callback, handle: u32, delay_ms: u32, re
         h.scheduler.micro.push((h.at, handle))
         return
     }
-    let t = now()
+    let t = h.page_now()
     let epoch = h.scheduler.epoch
     let turn = h.scheduler.turn
     let at = match kind {
@@ -112,12 +132,12 @@ pub fn Host.schedule(mut h: Host, kind: Callback, handle: u32, delay_ms: u32, re
         .Animation => {
             // Advancing changes the cadence, not the shared frame clock.
             // Independent deadlines split callbacks from a single turn.
-            let step = if h.hurry { ADVANCE_FRAME_NS } else { FRAME_NS }
-            t + step - (t - epoch) % step
+            if h.hurry { t + ADVANCE_FRAME_NS - (t - epoch) % ADVANCE_FRAME_NS } else { frame_slot(h, t) }
         }
         .Idle => if delay_ms == 0 { std.u64.MAX } else { t + delay_ms.to_u64() * 1000000 }
         _ => t + delay_ms.to_u64() * 1_000_000
     }
+    if kind is .Animation { at = worker_frame_after(h, at) }
     let interval: u64 = if repeat && kind is .Timer { std.num.max(delay_ms, 1).to_u64() * 1_000_000 } else { 0 }
     let rank = if turn != 0 && kind is .Timer {
         turn + delay_ms.to_u64() * 1_000_000
@@ -206,7 +226,7 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
     let start = now()
     let version = p.host.doc.version
     let prior = p.host.scheduler.turn
-    if p.host.o.replay_tasks && prior == 0 { p.host.scheduler.turn = start }
+    if p.host.o.replay_tasks && prior == 0 { p.host.scheduler.turn = if p.host.scheduler.virtual_ns == 0 { start } else { p.host.scheduler.virtual_ns } }
     let index = p.host.doc.changes.len()
     if p.host.scheduler.sprint && !p.host.doc.watch_places {
         p.host.doc.watch_places = true
@@ -216,6 +236,7 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
     if p.host.o.trace_turns { mark_task(mut p.host, task) }
     p.host.task = move task
     enter_heap(mut p, ix)
+    if p.runtimes[ix].host.tools.zone is .Some(zone) { p.runtimes[ix].date_zone = zone.clone() }
     let success = execute_with_frames(mut p, ix, fresh)
     leave_heap(mut p, ix)
     p.host.scheduler.turn = prior
@@ -242,7 +263,8 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
     }
     if p.host.tools.slowdown > 1.0 {
         // The page thread has nothing else to do on a slow machine either.
-        let until = now() + ((now() - start).to_f64() * (p.host.tools.slowdown - 1.0)).to_u64()
+        let delayed = now() + ((now() - start).to_f64() * (p.host.tools.slowdown - 1.0)).to_u64()
+        let until = std.num.min(delayed, p.host.deadline)
         while now() < until {}
     }
     if p.host.o.timings {
@@ -282,7 +304,9 @@ priv fn fire(mut p: Page, name: str, target: base.NodeId) {
     // An onload or onerror attribute may itself be the first code on a page.
     if p.host.view.scripts.realm == NO_SLOT {
         let .Some(attr) = p.host.doc.atoms.find("on$name") else { return }
-        let n = if target.is_none() { p.host.doc.find(p.host.doc.root, base.atom.BODY) } else { target }
+        let n = target
+        if n.is_none() { n = p.host.doc.find(p.host.doc.root, base.atom.BODY) }
+        if n.is_none() { n = p.host.doc.find(p.host.doc.root, base.atom.FRAMESET) }
         if n.is_none() || !p.host.doc.has_attr(n, attr) { return }
     }
     let _ = dispatch(mut p, .Event { name: base.own(name), target })
@@ -302,7 +326,8 @@ priv fn ready_before(a: Alarm, previous: Alarm, t: u64) -> bool {
 priv fn next_task(mut p: Page, until: u64) -> u64 {
     if !p.host.o.scripts || p.host.unsettled { return until }
     checkpoint(mut p)
-    let t = now()
+    let t = p.host.page_now()
+    let frozen = p.host.scheduler.virtual_ns != 0
     let n = p.host.scheduler.alarms.len()
     let pick = n
     let idle = n
@@ -310,10 +335,11 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
     // of script queues can use up that poll before we reach the timers.
     // Still give already due tasks (or an idle callback) a turn instead
     // of skipping straight to the next virtual deadline.
-    let limit = if p.host.hurry && until <= t && t < p.host.deadline { t + 1 } else { until }
+    let limit = if frozen || p.host.hurry && until <= t && t < p.host.deadline { t + 1 } else { until }
     let wake = limit
     for i in 0..n {
         let a: view Alarm = p.host.scheduler.alarms[i]
+        if frozen && !p.host.scheduler.stepping && a.kind is .Timer | .Idle | .Animation { continue }
         if a.kind is .Idle && a.at > t {
             if idle == n { idle = i }
         } else if a.at < limit && (pick == n || ready_before(a, p.host.scheduler.alarms[pick], t)) {
@@ -322,7 +348,8 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         }
     }
     if wake > t {
-        if idle == n { return wake }
+        // The caller sleeps against a real deadline. Frozen time cannot wake it.
+        if idle == n { return if frozen { until } else { wake } }
         if p.host.io.next(0) is .Some(ev) {
             p.host.on_event(move ev)
             return 0
@@ -339,18 +366,23 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
     let stamp = t
     let next_refresh: u64 = 0
     if a.kind is .Animation {
-        let edge = std.num.min(t, until.saturating_sub(1))
+        let edge = std.num.min(t, limit.saturating_sub(1))
         let epoch = p.host.scheduler.epoch
         let tick = edge - edge.saturating_sub(epoch) % FRAME_NS
         // A throttled observer frame can fall between ticks. Keep the
         // next callback on the document's existing refresh grid.
         next_refresh = tick + FRAME_NS
-        stamp = if p.host.hurry { a.at } else { std.num.max(a.at, tick) }
+        // A frame consumes its document's tick in both wall-clock and virtual-time
+        // modes. Otherwise observer work rescheduled while advancing can reuse an
+        // already elapsed tick forever.
+        p.host.scheduler.ticks.insert(a.doc, tick)
+        // The first tick is the moment the document began, and many scripts take a time stamp of 0 for none.
+        stamp = if p.host.hurry { a.at } else { std.num.max(a.at, if tick <= epoch { edge } else { tick }) }
     }
     let kind = a.kind
     let a_doc = a.doc
     let handle = a.handle
-    if kind is .Idle && p.host.hurry { update_idle_timeout(mut p.host,handle,a.at) }
+    if kind is .Idle && (p.host.hurry || frozen) { update_idle_timeout(mut p.host,handle,a.at) }
     if p.host.tools.scripts_off && kind is .Timer && page_timer(p.host, handle) {
         // The page's intervals wait until its scripts run again. A timeout that comes up finds nobody.
         if a.interval > 0 {
@@ -367,14 +399,19 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         a.nest = std.num.min(nest, 5) + 1
         p.host.scheduler.alarms.push(move a)
     }
-    let stamp_ms = (stamp - p.host.scheduler.epoch).to_f64() / 1_000_000.0
+    // Internal frame work remains on the scheduler clock. JavaScript-facing
+    // conversions use `document_clock` at their individual API boundaries.
+    let stamp_ms = stamp.saturating_sub(p.host.scheduler.epoch).to_f64() / 1_000_000.0
     if kind is .Animation {
         let handles = frame_handles(mut p.host, a_doc, stamp, handle)
         let saved_doc = p.host.scheduler.frame_doc
         let saved_due = p.host.scheduler.frame_due
         p.host.scheduler.frame_doc = a_doc
         p.host.scheduler.frame_due = next_refresh
+        let began = now()
         let _ = dispatch(mut p, .Frame { handles, stamp_ms })
+        let ended = now()
+        rest_worker(mut p.host, a_doc, ended, ended.saturating_sub(began))
         p.host.scheduler.frame_doc = saved_doc
         p.host.scheduler.frame_due = saved_due
         p.host.enter(back)
@@ -385,6 +422,34 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
     p.host.scheduler.nest = 0
     p.host.enter(back)
     0
+}
+
+/// Requests from a message or timer must not pass callbacks already waiting for this worker.
+priv fn worker_frame_after(h: Host, at: u64) -> u64 {
+    if !h.tools.on { return at }
+    for w in h.platform.workers {
+        if w.doc == h.at && !w.stopped { return std.num.max(at, w.frame_after) }
+    }
+    at
+}
+
+/// A worker draws on the page's thread here, not beside it as in other browsers. When a frame of its own took `spent`, the
+/// next one waits three times as long, up to two seconds, so that most of the time is for the page and the client that is
+/// connected to it.
+priv fn rest_worker(mut h: Host, doc: u32, ended: u64, spent: u64) {
+    if !h.tools.on || spent <= FRAME_NS { return }
+    let next = ended + std.num.min(spent * 3, 2_000_000_000)
+    for w in mut h.platform.workers {
+        if w.doc != doc || w.stopped { continue }
+        w.frame_after = std.num.max(w.frame_after, next)
+        for a in mut h.scheduler.alarms {
+            if a.doc == doc && a.kind is .Animation && a.at < w.frame_after {
+                a.at = w.frame_after
+                a.rank = 0
+            }
+        }
+        return
+    }
 }
 
 pub struct ScriptError { pub message: str }

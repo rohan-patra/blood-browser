@@ -230,10 +230,30 @@ priv fn push_rest(mut out: std.bytes.Bytes, s: [u8], scheme: [u8]) {
     if (scheme == b"https" && host.ends_with(b":443")) || (scheme == b"wss" && host.ends_with(b":443")) { cut -= 4 }
     // Only the host is case-insensitive, not a name and password before it.
     let at: u64 = 0
-    for k in 0..cut { if host[k] == '@' { at = k } }
-    for k in 0..cut {
+    for k in 0..cut { if host[k] == '@' { at = k + 1 } }
+    for k in 0..at {
         let c = host[k]
-        if c > ' ' && c != '<' && c != '>' && c != '"' { out.push_byte(if k >= at { lower(c) } else { c }) }
+        if c > ' ' && c != '<' && c != '>' && c != '"' { out.push_byte(c) }
+    }
+    let end = if at < cut && host[at] == '[' { cut } else {
+        let colon = find_any(host, at, b":")
+        if colon < cut { colon } else { cut }
+    }
+    let name = text_of(host[at..end])
+    // Match the URL parser's canonical host spelling so equivalent Unicode
+    // and ACE references compare and deduplicate as one destination.
+    let ascii = try std.url.domain_to_ascii(name)
+    if ascii is .Ok(mapped) {
+        out.push_str(mapped)
+        for k in end..cut {
+            let c = host[k]
+            if c > ' ' && c != '<' && c != '>' && c != '"' { out.push_byte(c) }
+        }
+    } else {
+        for k in at..cut {
+            let c = host[k]
+            if c > ' ' && c != '<' && c != '>' && c != '"' { out.push_byte(lower(c)) }
+        }
     }
     let root = out.len()
     out.push_byte('/')

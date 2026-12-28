@@ -125,6 +125,9 @@ priv fn frames_between(h: Host, doc: u32) -> Vec<str> {
 
 /// Start a request whose events the loader handles.
 pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_blob: bool = false) -> net.ReqId {
+    // Document URLs may already have been replaced by navigate(); only the
+    // captured inherited state describes the initiating client.
+    if (what is .Document && h.view.secure_context) || (!(what is .Document) && mixed_client(h).starts_with("https:")) { req.chain.secure_context = true }
     if req.referer_policy.is_empty() && !(what is .Document) && !h.view.referer_policy.is_empty() {
         req.referer_policy = h.view.referer_policy.clone()
     }
@@ -136,6 +139,12 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
         if req.top.is_empty() { req.top = request_client(h, frame_top(h, h.at)); req.above = frames_between(h, h.at) }
     }
     h.stamp_security(mut req)
+    if what is .Document && object_owner(h).is_some() {
+        let child = h.at
+        h.enter(h.view.parent)
+        req.object_policy = object_redirect_policy(h)
+        h.enter(child)
+    }
     if h.view.parent != NO_SLOT && req.dest is .Frame && req.top.is_empty() {
         req.top = request_client(h, frame_top(h, h.at))
         req.above = frames_between(h, h.at)

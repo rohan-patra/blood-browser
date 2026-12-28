@@ -102,7 +102,13 @@ async def run(base,directory,mode):
         await call('press',key='Home')
         await call('screenshot')
         first=re.search(r'\* ([A-F0-9]{32})',await call('tabs'))[1]
-        second=re.search(r'\* ([A-F0-9]{32})',await call('tabs',action='open'))[1]
+        first_page=await call('tabs',action='open',limit=20)
+        offset=int(re.search(r'nextOffset=(\d+)',first_page)[1])
+        continued=await call('tabs',action='open',offset=offset,limit=20)
+        assert continued==await call('tabs',action='list',offset=offset,limit=20)
+        tabs=await call('tabs')
+        assert len(re.findall(r'[-*] [A-F0-9]{32} ',tabs))==2
+        second=re.search(r'\* ([A-F0-9]{32})',tabs)[1]
         assert first!=second
         await call('search',query='local test')
         assert 'local test' in await call('markdown')

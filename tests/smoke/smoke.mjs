@@ -111,6 +111,12 @@ for (const [command, options, ok] of [
   try { good = r.code === 0 && ok(r.out.toString()); } catch {}
   check([command,...options].join(' '), good, r.err || r.out);
 }
+const pdf = path.join(dir, 'chrome.pdf'), agents = [];
+server.on('request', (req) => agents.push(req.headers['user-agent']));
+const chrome = ['--headless', '--user-agent=Smoke/1', '--proxy-server=http://127.0.0.1:1', `--print-to-pdf=${pdf}`, `${base}/dir/page.html`];
+const proxied = await run('--proxy-bypass-list=<-loopback>', ...chrome), leaked = agents.length || fs.existsSync(pdf);
+const direct = await run(...chrome);
+check("Chrome's PDF command line keeps its network flags", proxied.code === 4 && !leaked && direct.code === 0 && fs.existsSync(pdf) && agents[0] === 'Smoke/1', `${proxied.code} ${direct.code} ${agents} ${proxied.err} ${direct.err}`);
 const missing = await run('markdown', `${base}/nowhere`), refused = await run('markdown', 'http://127.0.0.1:1/');
 check('a 404 page still renders', missing.code === 0 && /^no$/m.test(missing.out.toString()), missing.out + missing.err);
 check('a refused connection is an error', refused.code > 0 && refused.err.length > 0, refused.code);

@@ -47,7 +47,7 @@ priv struct ResourceBuffer {
     load_end: f64 = 0.0
 }
 
-priv fn elapsed_ms(h: Host) -> f64 { (now() - performance_epoch(h)).to_f64() / 1000000.0 }
+priv fn elapsed_ms(h: Host) -> f64 { (h.page_now().saturating_sub(performance_epoch(h))).to_f64() / 1000000.0 }
 priv fn timing_request(h: Host, req: net.Request) -> ResourceClock {
     if !h.o.scripts { return ResourceClock {} }
     let kind = match req.dest {
@@ -75,14 +75,15 @@ priv fn timing_start(mut h: Host, id: u64, move clock: ResourceClock) {
     h.platform.realm.timing.loading.insert(id, move clock)
 }
 /// A control navigation isn't a request of the loader: its clock starts with the new document, whose time
-/// origin then moves back to `since`, when the page was asked for, so the wait for the answer counts.
+/// origin is `since`, when it was asked for, so the wait for the answer counts.
 /// `hop` is when the last request after `hops` redirects went out; 0 redirects if one left the origin.
-/// A frame keeps the page's time origin, so it fetches from `since`.
 pub fn Host.time_navigation(mut h: Host, id: u64, since: u64 = 0, hop: u64 = 0, hops: u16 = 0) {
     if !h.platform.realm.timing.nav.url.is_empty() { return }
     let clock = timing_request(h, net.Request { url: h.doc.url.clone(), dest: .Document })
-    if since != 0 && h.view.parent != NO_SLOT { clock.start = since.saturating_sub(performance_epoch(h)).to_f64() / 1000000.0 }
-    else if since != 0 { h.scheduler.epoch = since }
+    if since != 0 {
+        h.platform.realm.epoch = since
+        clock.start = 0.0
+    }
     if hop != 0 {
         if hops != 0 { clock.redirects = hops; clock.redirect_start = clock.start }
         clock.start += (hop - since).to_f64() / 1000000.0

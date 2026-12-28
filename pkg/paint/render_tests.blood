@@ -441,3 +441,94 @@ test "the letter at a position in text that isn't all valid" {
     // Cut short, and past the end.
     assert letter_at(b, 10) == 0xFFFD && letter_at(b, 11) == 0xFFFD && letter_at(b, 12) == 32
 }
+
+test "scene cache key invalidates on viewport, motion, scroll, and awake changes" {
+    let pg = page(80.0, 60.0)
+    let b = add_box(mut pg, 1, "div", rect(4.0, 4.0, 20.0, 20.0), rgb(200, 30, 40))
+    // Synthetic doc.version == 0 never caches.
+    pg.d.version = 0
+    assert scene_cache_key(pg.t, pg.d, pg.s) == 0
+    pg.d.version = 1
+    let k0 = scene_cache_key(pg.t, pg.d, pg.s)
+    assert k0 != 0
+    // Viewport resize invalidates even when doc.version and box count are unchanged.
+    pg.t.viewport = base.Size { w: 100.0, h: 60.0 }
+    let k_vp = scene_cache_key(pg.t, pg.d, pg.s)
+    assert k_vp != 0 && k_vp != k0
+    // Inner scroll offset invalidates.
+    pg.t.boxes[b].scroll_y = 12.0
+    let k_scroll = scene_cache_key(pg.t, pg.d, pg.s)
+    assert k_scroll != 0 && k_scroll != k_vp
+    // content-visibility awake set invalidates.
+    pg.t.all_awake = false
+    let k_awake = scene_cache_key(pg.t, pg.d, pg.s)
+    assert k_awake != 0 && k_awake != k_scroll
+    // Active motion disables scene caching.
+    pg.s.motion = 1
+    assert scene_cache_key(pg.t, pg.d, pg.s) == 0
+    pg.s.motion = 0
+
+    // Reusing cached Scene across two renders produces identical pixels once armed via scene_for.
+    let cache = Cache.new()
+    let o = Options { clip: rect(0.0, 0.0, 40.0, 40.0), scale: 1.0, backdrop: base.WHITE }
+    cache.scene_for(0, 1)
+    let first = render_with(mut cache, pg.t, pg.d, pg.s, mut pg.db, pg.im, o)
+    assert cache.cached_scene.is_some()
+    let second = render_with(mut cache, pg.t, pg.d, pg.s, mut pg.db, pg.im, o)
+    assert second.px == first.px
+}
+
+test "render_with keeps same-page image relayout consistent with fresh paint" {
+    let d = dom.Document.new()
+    let root = d.create_element("html")
+    d.append(d.root, root)
+    let img = d.create_element("img")
+    d.set_attr(img, base.atom.STYLE, "display:block")
+    d.append(root, img)
+    let block = d.create_element("div")
+    d.set_attr(block, base.atom.STYLE, "width:30px;height:30px;background:red")
+    d.append(root, block)
+    let engine = css.Engine.new(css.Media {})
+    let styles = engine.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let sizes: Map<u32, layout.Replaced> = Map.new()
+    let opts = layout.Options { viewport: base.Size { w: 100.0, h: 100.0 } }
+    let o = Options { clip: rect(0.0, 0.0, 100.0, 100.0), backdrop: base.WHITE }
+    let images = Images.new()
+    let cache = Cache.new()
+    sizes.insert(img.ix, layout.Replaced { w: 50.0, h: 10.0, ratio: 5.0 })
+    let a = layout.run(d, styles, mut db, sizes, opts)
+    let before = render_with(mut cache, a, d, styles, mut db, images, o)
+    sizes.insert(img.ix, layout.Replaced { w: 50.0, h: 60.0, ratio: 50.0 / 60.0 })
+    let b = layout.run(d, styles, mut db, sizes, opts)
+    assert a.version == b.version && a.boxes.len() == b.boxes.len()
+    assert a.page.w == b.page.w && a.page.h == b.page.h
+    let after = render_with(mut cache, b, d, styles, mut db, images, o)
+    let fresh = render(b, d, styles, mut db, images, o)
+    let green = (15 * 100 + 10) * 4 + 1
+    assert before.px[green] == 0 && fresh.px[green] == 255
+    assert fresh.px[(65 * 100 + 10) * 4 + 1] == 0
+    assert after.px == fresh.px
+}
+
+test "direct render_with callers without scene_for reflect same-document stylesheet replacement" {
+    let pg = page(60.0, 60.0)
+    pg.d.version = 1
+    let red = add_box(mut pg, 1, "div", rect(4.0, 4.0, 30.0, 30.0), rgb(255, 0, 0))
+    pg.s.pool[red].position = .Absolute
+    pg.s.pool[red].z_index = .Some(3)
+    let blue = add_box(mut pg, 1, "div", rect(4.0, 4.0, 30.0, 30.0), rgb(0, 0, 255))
+    pg.s.pool[blue].position = .Absolute
+    pg.s.pool[blue].z_index = .Some(2)
+    let cache = Cache.new()
+    let o = Options { clip: rect(0.0, 0.0, 60.0, 60.0), scale: 1.0, backdrop: base.WHITE }
+    let before = render_with(mut cache, pg.t, pg.d, pg.s, mut pg.db, pg.im, o)
+    assert cache.cached_scene.is_none()
+    assert pixel(before, 15, 15) == rgb(255, 0, 0)
+    // Replace styles in place (same doc.version, box positions, and style counts): red drops below blue.
+    pg.s.pool[red].z_index = .Some(1)
+    let after = render_with(mut cache, pg.t, pg.d, pg.s, mut pg.db, pg.im, o)
+    let fresh = render(pg.t, pg.d, pg.s, mut pg.db, pg.im, o)
+    assert pixel(after, 15, 15) == rgb(0, 0, 255)
+    assert after.px == fresh.px
+}

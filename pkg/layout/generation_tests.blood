@@ -246,7 +246,7 @@ test "resumed solves give the boxes of a cold layout" (seed:u64) {
                 for n in removed { touched.push(Touched { node:n,at:target }) }
             } else if change is .Attr { target,name,.. } {
                 if d.is_connected(target) && name != base.atom.STYLE && name != base.atom.CLASS { touched.push(Touched { node:target,at:target }) }
-            } else if change is .State { target } { if d.is_connected(target) { touched.push(Touched { node:target,at:target }) }
+            } else if change is .State { target,.. } { if d.is_connected(target) { touched.push(Touched { node:target,at:target }) }
             } else if change is .Text { target,.. } { if d.is_connected(target) { touched.push(Touched { node:target,at:target }) } }
         }
         d.changes.clear()

@@ -16,7 +16,7 @@ priv fn detached_changes(d: dom.Document) -> bool {
     if d.changes.is_empty() { return false }
     for change in d.changes {
         let n = match change {
-            .Text { target,.. } | .State { target } | .Attr { target,.. } | .Children { target,.. } => target
+            .Text { target,.. } | .State { target,.. } | .Attr { target,.. } | .Children { target,.. } => target
         }
         if n.ix >= d.nodes.len() || d.is_connected(n) { return false }
     }
@@ -164,6 +164,7 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
     if !h.view.layout_dirty { return true }
     let absent = target.is_some() && h.o.layout_mode is .Demand | .Batch && no_box(h,target)
     if absent && !h.o.check_layout { return false }
+    h.paint_cache.forget_scene()
     if h.view.inline_reads.candidate != layout.NONE { h.view.inline_reads = InlineReads {} }
     h.fonts_ready()
     register_faces(mut h)
@@ -591,6 +592,7 @@ pub fn Host.paint(mut h: Host, clip: base.Rect, backdrop: base.Color) -> raster.
 pub fn Host.prepare_pictures(mut h: Host, clip: base.Rect) {
     tree_in_order(mut h)
     paint_frames(mut h, clip)
+    h.paint_cache.scene_for(h.at, h.view.style_pass)
     h.clock.start()
     h.pictures.by_node.clear()
     // Like frame pictures these belong to one document. Keep authored

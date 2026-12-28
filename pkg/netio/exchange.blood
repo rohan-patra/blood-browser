@@ -84,7 +84,21 @@ pub fn Io.job_send(mut io: Io, j: u32) needs { std.sys.Fs, std.sys.Net, std.sys.
     if io.jobs[ji].url.host.is_empty() { io.job_fail(j, .BadUrl, "the URL has no host"); return }
     let host = io.jobs[ji].url.host.clone()
     if !origin_allowed(io.config,io.jobs[ji].url) { io.job_fail(j,.Blocked,"Origin outside the configured allowlist"); return }
+    if io.jobs[ji].hops > 0 && io.jobs[ji].req.worker_policy is .Some(policy) && !policy.allows(io.jobs[ji].url) {
+        io.job_fail(j, .Blocked, "Worker script redirect blocked by Content Security Policy", true)
+        return
+    }
+    // Both cache hits and inspected network redirects pass through here.
+    if io.jobs[ji].hops > 0 && io.jobs[ji].req.object_policy is .Some(policy) && !policy.allows(io.jobs[ji].url) {
+        io.job_fail(j, .Blocked, "Object redirect blocked by Content Security Policy")
+        return
+    }
     if host_in_list(bare_host(host), io.config.block_hosts) { io.job_fail(j, .Blocked, "$host is blocked"); return }
+    let rule_dest = io.jobs[ji].req.probe_dest ?? io.jobs[ji].req.dest
+    if request_blocked(io.config, host, io.jobs[ji].method, rule_dest) {
+        io.job_fail(j, .Blocked, "Request blocked by a network rule")
+        return
+    }
     let port = io.jobs[ji].url.port ?? (if scheme == "https" { 443 } else { 80 })
     if io.jobs[ji].url.port is .Some(p) {
         for b in BAD_PORTS { if b == p { io.job_fail(j, .Blocked, "port $p is not for web pages"); return } }
@@ -107,6 +121,10 @@ pub fn Io.job_send(mut io: Io, j: u32) needs { std.sys.Fs, std.sys.Net, std.sys.
     io.jobs[ji].extra = []
     io.jobs[ji].keep = []
     if io.jobs[ji].cors && !io.jobs[ji].preflight && io.needs_preflight(ji) { io.jobs[ji].preflight = true }
+    if io.jobs[ji].preflight && request_blocked(io.config, host, "OPTIONS", rule_dest) {
+        io.job_fail(j, .Blocked, "Preflight blocked by a network rule")
+        return
+    }
     if io.cache_try(j) { return }
     let secure = scheme == "https"
     let key = "$scheme://$host:$port"
@@ -124,7 +142,8 @@ pub fn Io.job_send(mut io: Io, j: u32) needs { std.sys.Fs, std.sys.Net, std.sys.
         io.job_alive(ji)
         let headers = io.preflight_headers(ji, io.job_origin(ji))
         io.emit(.Preflight(Request {
-            probe: .Some(io.jobs[ji].id), method: "OPTIONS", headers: move headers
+            probe: .Some(io.jobs[ji].id), probe_dest: .Some(rule_dest)
+            method: "OPTIONS", headers: move headers
             url: io.jobs[ji].url.text.clone(), credentials: .Omit, cache: .NoStore, redirect: .Error
             who: io.jobs[ji].req.who.clone()
             referrer: io.jobs[ji].req.referrer.clone(), top: io.jobs[ji].req.top.clone()
@@ -293,7 +312,7 @@ priv fn Io.sent_headers(io: Io, ji: u64, protocol: str) -> Vec<Header> {
     sent
 }
 
-pub fn Io.job_fail(mut io: Io, j: u32, kind: net.ErrorKind, message: str) needs { std.sys.Net, std.sys.Poll } {
+pub fn Io.job_fail(mut io: Io, j: u32, kind: net.ErrorKind, message: str, worker_csp: bool = false) needs { std.sys.Net, std.sys.Poll } {
     let ji = j.to_u64()
     if io.jobs[ji].phase == .Free { return }
     if io.jobs[ji].cors && kind != .Aborted && !io.permissions.is_empty() {
@@ -304,8 +323,12 @@ pub fn Io.job_fail(mut io: Io, j: u32, kind: net.ErrorKind, message: str) needs 
     io.job_detach(j)
     if io.jobs[ji].issuer { io.issuer_came(j, []); return }
     let id = io.jobs[ji].id
+    let cookies = io.jobs[ji].cookies
     if kind == .ProxyAuth && !io.jobs[ji].req.inspect { io.refuse(id, .Proxy, "the proxy rejected the credentials") }
-    else { io.emit(.Failed { id, kind, message: net.own(message), sent: move sent }) }
+    else {
+        let blocked_url = if worker_csp { io.jobs[ji].url.text.clone() } else { "" }
+        io.emit(.Failed { id, kind, message: net.own(message), sent: move sent, cookies, blocked_url: move blocked_url })
+    }
     io.job_free(j)
 }
 
@@ -343,7 +366,7 @@ pub fn Io.job_head(mut io: Io, j: u32, status: u16, reason: str, headers: Vec<ne
         let rel = io.cookie_rel(ji)
         let nav = io.jobs[ji].req.dest == .Document
         let k = io.jar_of(io.who(io.jobs[ji].req).profile)
-        for h in headers { if h.name == "set-cookie" { io.jars[k].jar.set_line(io.jobs[ji].url, h.value, CookieFrom.Http, rel, nav, io.unix,cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url)) } }
+        for h in headers { if h.name == "set-cookie" { io.jobs[ji].cookies = true; io.jars[k].jar.set_line(io.jobs[ji].url, h.value, CookieFrom.Http, rel, nav, io.unix,cookie_top(io.jobs[ji].req,io.jobs[ji].url),cookie_ancestor(io.jobs[ji].req,io.jobs[ji].url)) } }
     }
     io.jobs[ji].hollow = false
     if io.hints_answer(j, headers) { return false }
@@ -452,7 +475,7 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
     }
     io.emit(.Head { id: io.jobs[ji].id, head: net.Head {
         timing: move timing, wire: move wire, status, status_text: net.own(reason), url: io.jobs[ji].url.text.clone(), redirected: io.jobs[ji].hops > 0
-        headers: move list, protocol: net.own(protocol), opaque: io.job_opaque(ji), cors:io.jobs[ji].cors
+        headers: move list, protocol: net.own(protocol), opaque: io.job_opaque(ji), cors:io.jobs[ji].cors, cookies: io.jobs[ji].cookies
         hints: if io.jobs[ji].req.dest == .Document { io.hints_stored(io.hint_key(ji)) } else { 0 }
         corp_blocked: io.job_opaque(ji) && corp_blocks(headers, io.jobs[ji].url, io.jobs[ji].rel)
     } })
@@ -478,6 +501,7 @@ pub fn Io.job_body(mut io: Io, j: u32, bytes: [u8]) needs { std.sys.Net, std.sys
     }
     let out: Vec<u8> = []
     let r = try io.jobs[ji].decoding[0].feed(bytes, mut out)
+    if r is .Ok(_) && io.jobs[ji].req.stream { io.jobs[ji].decoding[0].flush(mut out) }
     if !io.job_decoded(j, move out) { return }
     if r is .Err(e) { io.job_fail(j, if e == .TooLarge { .TooLarge } else { .Protocol }, if e == .TooLarge { "the answer is larger than allowed" } else { "the answer could not be decompressed" }) }
 }
@@ -550,6 +574,8 @@ priv fn Io.job_redirect(mut io: Io, j: u32, status: u16, location: str, reason: 
         io.jobs[ji].req.body = []
         io.jobs[ji].req.headers.retain({ h => !h.name.is_empty() && !names_body(h.name) })
     }
+    // Past the form's own address, Chrome checks only a POST that still carries its body.
+    if io.jobs[ji].method != "POST" { io.jobs[ji].req.chain.form_submission = false }
     let from = origin_of(io.jobs[ji].url)
     let next = origin_of(to)
     if from != next {
@@ -561,11 +587,12 @@ priv fn Io.job_redirect(mut io: Io, j: u32, status: u16, location: str, reason: 
         let next_req = std.mem.replace(mut io.jobs[ji].req, Request { url: "" })
         next_req.url = to.text.clone()
         next_req.method = io.jobs[ji].method.clone()
-        next_req.chain = Chain { dropped_body: next_req.chain.dropped_body || m != next_req.method, hops: io.jobs[ji].hops, rel: io.jobs[ji].rel, tainted: io.jobs[ji].tainted,
+        next_req.chain = Chain { secure_context: next_req.chain.secure_context, form_submission: next_req.chain.form_submission,
+            dropped_body: next_req.chain.dropped_body || m != next_req.method, hops: io.jobs[ji].hops, rel: io.jobs[ji].rel, tainted: io.jobs[ji].tainted,
             cors: io.jobs[ji].cors, end_ns: io.jobs[ji].end_ns, first: next_req.chain.first, kept: next_req.chain.kept }
         let head = Head {
             status, status_text: net.own(reason), url: io.jobs[ji].url.text.clone(), headers: headers.clone()
-            redirected: io.jobs[ji].hops > 1, protocol: net.own(protocol), hop: [move next_req]
+            redirected: io.jobs[ji].hops > 1, protocol: net.own(protocol), hop: [move next_req], cookies: io.jobs[ji].cookies
         }
         io.emit(.Head { id: io.jobs[ji].id, head: move head })
         io.job_free(j)
@@ -706,6 +733,7 @@ priv fn Io.file_url(io: Io, id: net.ReqId, req: net.Request, url: std.url.Url) n
 // and script requests are blocked; pictures and sound named by a plain attribute are asked for over https.
 // Loopback stays as it is, and a near address is open to a page that is near itself. An address in figures
 // is not upgraded: a public one is blocked, a near one lets pictures and sound through to any page.
+// A top-level navigation may leave https, unless it submits a form.
 pub fn secure_client(url: str) -> bool { url.starts_with("https:") || url.starts_with("blob:https:") }
 
 /// This machine, or an address or name that only a local network has.
@@ -723,13 +751,14 @@ pub enum Mixed { Pass, Upgrade(str), Block }
 
 /// What the rules say about asking for `url`, the current hop of `req`.
 pub fn mixed_verdict(url: std.url.Url, req: net.Request) -> Mixed {
-    if url.scheme != "http" || req.dest is .Document { return .Pass }
+    if url.scheme != "http" || req.dest is .Document && !req.chain.form_submission { return .Pass }
     let top: view str = if req.top.is_empty() { req.referrer } else { req.top }
     let restricted = req.secure_page || secure_client(top) || req.above.any({ u => secure_client(u) }) ||
         // A frame is judged by the pages around it, not by the one it shows now.
-        (req.dest != .Frame && secure_client(req.referrer))
+        (req.dest != .Frame && (secure_client(req.referrer) || req.chain.secure_context))
     let upgrade = req.upgrade_insecure
     if !restricted && !upgrade || is_trustworthy(url) { return .Pass }
+    if req.dest is .Document { return .Block }
     let passive = req.dest is .Image && !req.image_set || req.dest is .Media
     let named = host_ip(url.host) is .None
     // Chrome leaves a `.local` name on plain http, having no certificate to expect there.
@@ -745,11 +774,9 @@ pub fn https_address(u: std.url.Url) -> str {
     text
 }
 
-/// Apply the rules to the current hop, which may make it https. False: the job has failed. Only a browser
-/// profile has these rules: a plain fetch gets all that a page names.
+/// Apply the rules to the current hop, which may make it https. False: the job has failed.
 priv fn Io.mixed_content(mut io: Io, j: u32) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let ji = j.to_u64()
-    if !io.job_browser(ji).named { return true }
     match mixed_verdict(io.jobs[ji].url, io.jobs[ji].req) {
         .Pass => true,
         .Upgrade(text) => {
@@ -758,7 +785,7 @@ priv fn Io.mixed_content(mut io: Io, j: u32) -> bool needs { std.sys.Fs, std.sys
         },
         .Block => {
             let url = io.jobs[ji].url.text.clone()
-            io.job_fail(j, .Blocked, "Mixed Content: the page was loaded over HTTPS, so its insecure request for '$url' is blocked")
+            io.job_fail(j, .Blocked, "Mixed Content: the page at '${io.jobs[ji].req.referrer}' was loaded over HTTPS, but requested an insecure resource '$url'. This request has been blocked; the content must be served over HTTPS.")
             false
         },
     }

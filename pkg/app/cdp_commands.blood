@@ -17,6 +17,10 @@ priv fn page_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method:
         return .Some("{}")
     }
     match domain {
+        "Blood" => match method {
+            "Blood.begin" | "Blood.evaluate" | "Blood.drain" | "Blood.end" => observation_command(mut c, mut p, session, method, v)?
+            _ => return .Some(blood_command(mut c, method, v)?)
+        }
         "Runtime" => runtime_command(mut c, mut p, session, id, method, v)?
         "DOM" => dom_command(mut c, mut p, session, method, v)?
         "Network" => network_command(mut c, mut p, session, method, v)?
@@ -24,7 +28,6 @@ priv fn page_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method:
         "Input" => input_command(mut c, mut p, session, method, v)?
         "Page" => page_domain(mut c, mut p, session, id, method, v)?
         "Emulation" => emulation_command(mut c, mut p, session, method, v)?
-        "Blood" => return .Some(blood_command(mut c, method, v)?)
         "Accessibility" => accessibility_command(mut c, mut p, session, method, v)?
         "IO" => match method {
             "IO.read" => {
@@ -50,7 +53,7 @@ priv fn page_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method:
         | "BackgroundService" | "Database" | "LayerTree" | "Memory" | "Preload" | "FedCm" | "DeviceAccess" | "WebAuthn" => switches(mut c, p, session, domain, method, v)?
         "Tracing" => tracing_command(mut c, mut p, session, method, v)?
         "Debugger" => debugger_command(mut c, mut p, session, method, v)?
-        "Profiler" => profiler_command(mut c, mut p, method)?
+        "Profiler" => profiler_command(mut c, mut p, session, method)?
         "CSS" => css_command(mut c, mut p, session, method, v)?
         _ => fail unknown(method)
     }
@@ -73,6 +76,11 @@ priv fn switches(mut c: Cdp, p: web.Page, session: u32, domain: str, method: str
             .Some("{}")
         }
         "Performance.getMetrics" => .Some("{\"metrics\":${page_metrics(p)}}")
+        // This browser has no page-level security assessment yet. Do not claim
+        // subscription success: callers need an explicit error rather than waiting
+        // for visibleSecurityStateChanged events that cannot be produced safely.
+        "Security.enable" => fail unknown(method)
+        "Security.disable" => .Some("{}")
         "Security.setIgnoreCertificateErrors" => {
             c.target_insecure = j_bool(v, "ignore", false)
             p.host.io.send(.IgnoreCertificateErrors(c.config.insecure || c.config.browser_insecure || c.target_insecure))

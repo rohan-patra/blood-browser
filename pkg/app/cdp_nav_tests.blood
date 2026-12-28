@@ -143,3 +143,92 @@ test "a frame goes under the sandbox it has when its navigation starts" {
         assert seen == " false true false true false"
     }
 }
+
+test "same-document fragment navigation does not consume a form POST" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first", url: "http://127.0.0.1:8080/p" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p id=result>result", "http://127.0.0.1:8080/p")
+    let post = net.Request { url: "http://127.0.0.1:8080/p#result", method: "POST", body: std.bytes.of_str("a=1") }
+    c.form = .Some(post)
+    let answer = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#result", "http://127.0.0.1:8080/p", 0, 0)?
+    assert c.frames[0].url == "http://127.0.0.1:8080/p"
+    let .Some(active) = c.nav else { assert false }
+    assert active.url == "http://127.0.0.1:8080/p#result"
+    c.form = .None
+    p.host.tools.scripts_off = true
+    let fragment = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#other", "", 0, 0)?
+    assert fragment.is_some() && c.frames[0].url == "http://127.0.0.1:8080/p#other"
+
+    c.frames[0].url = "http://127.0.0.1:8080/p"
+    p.host.doc.url = "http://127.0.0.1:8080/p"
+    p.host.tools.scripts_off = false
+    let _ = p.evaluate("addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue='stay' }); true")?
+    c.touched = true
+    c.form = .Some(net.Request { url: "http://127.0.0.1:8080/p#result", method: "POST", body: std.bytes.of_str("a=1") })
+    let blocked = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#result", "", 0, 0)?
+    assert blocked == .Some("{\"frameId\":\"target\",\"errorText\":\"net::ERR_ABORTED\"}") && c.nav.is_none()
+}
+
+
+test "an HTTPS form stays protected only across redirects that keep its POST, inspector rebuild included" {
+    let form = net.Request { url: "https://a.example/submit", method: "POST", body: [1, 2, 3],
+        chain: net.Chain { secure_context: true, form_submission: true } }
+    let first = net.Request { url: form.url.clone(), method: form.method.clone(), mode: .Navigate, dest: .Document }
+    take_body(mut first, form)
+    assert first.chain.form_submission && first.chain.secure_context
+    for status in [302u16, 303u16, 307u16, 308u16] {
+        let next = net.Request { url: "http://a.example/result", mode: .Navigate, dest: .Document }
+        redirect_upload(mut next, first, status)
+        assert next.chain.secure_context && next.chain.form_submission == (status >= 307)
+        assert (next.method == "POST" && next.body == form.body) == (status >= 307)
+        assert (net.mixed_verdict(std.url.parse(next.url)?, next) is .Block) == (status >= 307)
+    }
+    let get = net.Request { url: "http://a.example/result", mode: .Navigate, dest: .Document }
+    redirect_upload(mut get, net.Request { url: "https://a.example/search?q=1", chain: first.chain }, 307)
+    assert !get.chain.form_submission
+}
+
+test "document.open announces lifecycle init before its new completion" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first", url: "https://example.test/" })
+    c.sess.push(PageSess { ix: 1, sid: "", lifecycle: true })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.on = true
+    // The client has already seen the previous document finish. A fresh
+    // document.open has reached DOMContentLoaded, but an image is pending.
+    c.frames[0].seen = Steps { commit: true, dom: true, load: true }
+    p.host.view.scripts.opens = 1
+    p.host.view.scripts.dom_ready = true
+    p.host.view.scripts.loaded = false
+    sync_phases(mut c, mut p)
+    let events = std.text.from_utf8_lossy(c.tx)
+    assert events.contains("\"name\":\"init\"")
+    assert events.find("\"name\":\"init\"")? < events.find("\"name\":\"DOMContentLoaded\"")?
+    assert !events.contains("\"name\":\"load\"")
+    c.tx.clear()
+    p.host.view.scripts.loaded = true
+    sync_phases(mut c, mut p)
+    let done = std.text.from_utf8_lossy(c.tx)
+    assert done.contains("\"name\":\"load\"") && !done.contains("\"name\":\"init\"")
+
+    // A real navigation supplies its own init at commit. A stale opens
+    // counter on the surviving frame must not announce another one.
+    c.tx.clear()
+    replace_document(mut c, mut p,"https://example.test/next","second")
+    c.committed(p,0)
+    assert std.text.from_utf8_lossy(c.tx).contains("\"name\":\"init\"")
+    c.tx.clear()
+    sync_phases(mut c, mut p)
+    assert !std.text.from_utf8_lossy(c.tx).contains("\"name\":\"init\"")
+}

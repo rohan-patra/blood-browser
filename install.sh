@@ -33,7 +33,10 @@ notices=$prefix/share/doc/blood-browser/NOTICES.txt
 work=
 stage=
 staged_notices=
-trap 'test -z "$work" || rm -rf "$work"; rm -f ${stage:+"$stage"} ${staged_notices:+"$staged_notices"}' EXIT
+receipt=$prefix/bin/.blood-browser-installer
+receipt_stage=
+receipt_digest=
+trap 'test -z "$work" || rm -rf "$work"; rm -f ${stage:+"$stage"} ${staged_notices:+"$staged_notices"} ${receipt_stage:+"$receipt_stage"}' EXIT
 
 place() { # FILE [NOTICES]: into the prefix. Both are written beside their places first, so a failure replaces nothing.
     nothing() { echo "$1 Nothing was replaced." >&2; exit 1; }
@@ -52,6 +55,14 @@ place() { # FILE [NOTICES]: into the prefix. Both are written beside their place
         staged_notices=
     fi
     mv -f "$stage" "$dest" || { echo "Can't replace $dest; the program installed before is still there." >&2; exit 1; }
+    if test -n "$receipt_digest"; then
+        receipt_stage=$(mktemp "$prefix/bin/.blood-browser-installer.XXXXXXXX")
+        printf '%s\n' "$receipt_digest" >"$receipt_stage"
+        chmod 644 "$receipt_stage"
+        mv -f "$receipt_stage" "$receipt"
+        receipt_stage=
+        receipt_digest=
+    fi
     stage=
     echo "Installed $("$dest" version): $dest"
     test -z "${2:-}" || echo "Licences and notices: $notices"
@@ -81,7 +92,7 @@ unreleased() { # GitHub sends releases/latest to the newest tag, or to the empty
     exit 1
 }
 finished() {
-    no() { echo "There is no finished program for this machine: $1. In a checkout, ./install.sh build compiles it." >&2; exit 1; }
+    no() { echo "There is no finished program for this machine: $1. Source builds for unsupported CPUs have not been verified." >&2; exit 1; }
     case "$(uname -s) $(uname -m)" in
         'Linux x86_64') asset=blood-browser-linux-x64.gz
             grep -qw avx2 /proc/cpuinfo || no 'the processor has no AVX2' ;;
@@ -115,6 +126,8 @@ finished() {
             { echo "$name doesn't match its SHA-256. Nothing was installed." >&2; exit 1; }
     done
     gunzip -c "$work/$asset" >"$work/blood-browser"
+    # Hash staged verified bytes; place publishes the receipt only after moving the binary.
+    if command -v sha256sum >/dev/null; then receipt_digest=$(sha256sum "$work/blood-browser" | awk '{print $1}'); else receipt_digest=$(shasum -a 256 "$work/blood-browser" | awk '{print $1}'); fi
     place "$work/blood-browser" "$work/NOTICES.txt"
     on_path
     if test "$(uname -s)" = Linux && test -z "$(find /usr/share/fonts /usr/local/share/fonts "${HOME:-/nonexistent}/.fonts" "${HOME:-/nonexistent}/.local/share/fonts" \
@@ -125,7 +138,7 @@ finished() {
 
 case $action in
     uninstall)
-        rm -f "$dest" "$notices"
+        rm -f "$dest" "$notices" "$receipt"
         rmdir "$(dirname "$notices")" 2>/dev/null || :
         echo "Removed $dest and its notices; Blood and user data were not touched."
         exit ;;
@@ -338,5 +351,6 @@ elif command -v go >/dev/null && test -f third_party/tls-client/go.mod; then bou
 else echo 'Using the browser profiles in the repository (no Go, or no third_party/tls-client).'
 fi
 bounded 1800 blood build app.main -o "$work/blood-browser"
+rm -f "$receipt"
 place "$work/blood-browser"
 on_path

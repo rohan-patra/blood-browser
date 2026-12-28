@@ -84,8 +84,8 @@ export function collect(child, { timeout = 30000, cap = 32 << 20, input, childre
     const out = [], err = []; let no = 0, ne = 0, timedOut = false, done = false;
     const kill = () => { try { if (child.pid) process.kill(-child.pid, 'SIGKILL'); } catch {} };
     const timer = setTimeout(() => { timedOut = true; kill(); }, timeout);
-    child.stdout.on('data', d => { if (no < cap) out.push(d); no += d.length; });
-    child.stderr.on('data', d => { if (ne < cap) err.push(d); ne += d.length; });
+    child.stdout.on('data', d => { if (no < cap) out.push(d.subarray(0, cap - no)); no += d.length; });
+    child.stderr.on('data', d => { if (ne < cap) err.push(d.subarray(0, cap - ne)); ne += d.length; });
     if (input !== undefined) { child.stdin.on('error', () => {}); child.stdin.end(input); }
     const end = (code, signal, error) => {
       if (done) return; done = true; clearTimeout(timer); children?.delete(child);

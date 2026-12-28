@@ -147,10 +147,14 @@ pub fn page_setup(size: str, margin: str, landscape: bool, scale: f32, sheets: [
     if landscape { let _ = dimensions(mut p,"landscape") }
     let media = css.Media { print:true,width:p.w,height:p.h }
     let declarations: Vec<Descriptor> = []
-    for sheet in sheets {
-        for rule in sheet.at_rules {
+    for i in 0..sheets.len() {
+        let sheet = sheets[i]
+        if sheet.tree.is_some() { continue }
+        let held = if sheet.same == css.OWN_RULES { i } else { sheet.same.to_u64() }
+        if held >= sheets.len() { continue }
+        for rule in sheets[held].at_rules {
             if rule.name == "page" {
-                let s = css.tokenize(sheet.source)
+                let s = css.tokenize(sheets[held].source)
                 collect(s,0,s.toks.len().to_u32()-1,media,0,mut declarations,mut boxes)
                 break
             }
@@ -187,7 +191,7 @@ priv fn ranges(s: str, count: u64) -> Option<Vec<bool>> {
         let pair = part.trim().split("-")
         if pair.len() > 2 || pair.is_empty() { return .None }
         let lo: u64 = if pair[0].is_empty() && pair.len() == 2 { 1 } else { std.num.parse_u64(pair[0].trim()) ?? return .None }
-        let hi = if pair.len() == 1 { lo } else if pair[1].is_empty() { count } else { std.num.parse_u64(pair[1].trim()) ?? return .None }
+        let hi = if pair.len() == 1 { lo } else if pair[1].is_empty() { std.num.max(lo,count) } else { std.num.parse_u64(pair[1].trim()) ?? return .None }
         if lo == 0 || hi < lo { return .None }
         if lo <= count { for i in lo-1..std.num.min(hi,count) { result[i] = true } }
     }

@@ -145,6 +145,7 @@ priv struct CdpPageConfig {
     standalone:bool = false
     history_cache: bool = false
     host_rules: str = ""
+    block_requests: Vec<net.RequestBlock> = []
     /// Frames of another site than the one around them are targets of their own.
     frame_targets: bool = false
     /// Sandboxed frames too: `IsolateSandboxedIframes`.
@@ -167,6 +168,8 @@ priv struct CdpPageConfig {
     files: bool = true
     private_networks: bool = true
     allow_origins: Vec<str> = []
+    /// Trusted local operator setting, parsed only by `serve --cdp`; never from DevTools.
+    memory_limit: u64 = js.PAGE_LIMIT
 }
 
 priv struct Front {

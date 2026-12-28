@@ -49,24 +49,33 @@ priv fn pin_arena<T>(mut a: Alive, rt: js.Runtime, s: Arena<T>, f: (mut Alive, d
     }
 }
 
-priv fn pinned(rt: js.Runtime) -> Alive {
-    let a = Alive {}
-    let h: view Host = rt.host
+// Without closures: types as deep as `Host` are more than the compiler can check a function with one for.
+priv fn pin_host(mut a: Alive, h: Host) {
     let d: view dom.Document = h.doc
     a.pin(d, d.root)
     a.pin(d, dom.PAGE)
     // What loads or plays will fire events, whoever still knows of it.
-    h.view.images.for_each { n, use => if use.ix < h.images.len() && h.images[use.ix].state is .Loading { a.pin(d, base.NodeId { ix: n }) } }
+    for n in h.view.images.keys_view() {
+        if h.view.images.get_view(n) is .Some(use) && use.ix < h.images.len() && h.images[use.ix].state is .Loading { a.pin(d, base.NodeId { ix: n }) }
+    }
     for r in h.view.scripts.resources { a.pin(d, r.0) }
     for x in h.view.undecided { a.pin(d, x.0) }
     for s in h.view.scripts.items { a.pin(d, s.node) }
-    h.html_api.media_ix.for_each { key, _ => if (key >> 32).to_u32() == h.at { a.pin(d, base.NodeId { ix: key.to_u32() }) } }
+    for key in h.html_api.media_ix.keys_view() { if (key >> 32).to_u32() == h.at { a.pin(d, base.NodeId { ix: key.to_u32() }) } }
     for w in h.html_api.decodes { if w.doc == h.at { a.pin(d, w.owner) } }
     // So do reactions and records on their way.
     for n in h.dom.custom.queue { a.pin(d, n) }
     for n in h.dom.custom.pending_nodes() { a.pin(d, n) }
-    h.dom.attr_nodes.for_each { owner, list => { for x in list { let _ = a.roots.insert(x.ix) }; let _ = owner } }
-    let s: view Slots = h.slots
+    for owner in h.dom.attr_nodes.keys_view() {
+        if h.dom.attr_nodes.get_view(owner) is .Some(list) { for i in 0..list.len() { let _ = a.roots.insert(list[i].ix) } }
+    }
+}
+
+priv fn pinned(rt: js.Runtime) -> Alive {
+    let a = Alive {}
+    pin_host(mut a, rt.host)
+    let d: view dom.Document = rt.host.doc
+    let s: view Slots = rt.host.slots
     for o in s.mutation_observer.at {
         for q in o.queue {
             let r: view MutationRecord = s.mutation_record.at[q.ix]

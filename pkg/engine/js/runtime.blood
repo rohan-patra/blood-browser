@@ -126,7 +126,7 @@ pub struct Def {
 
 /// Something to do when the script that is running has finished.
 @derive(Copy)
-pub struct Job { pub kind: u8, pub a: Value, pub b: Value, pub c: Value, pub d: Value, pub realm: u32 }
+pub struct Job { pub cause: web.Cause = web.Cause {}, pub kind: u8, pub a: Value, pub b: Value, pub c: Value, pub d: Value, pub realm: u32 }
 
 @derive(Copy)
 pub struct Frame {
@@ -185,6 +185,8 @@ pub linear struct Runtime {
     pub handlers: Vec<Handler> = []
     pub consts: Vec<Value>
     pub funcs: Vec<Func>
+    /// Last precise coverage epoch by function number. Empty until recorded.
+    pub coverage_hits: Vec<u64> = []
     pub units: Vec<Unit>
     pub sync_hook: Option<web.SyncHook> = .None
     pub module_loader: Option<ModuleLoader> = .None
@@ -321,6 +323,8 @@ pub linear struct Runtime {
     pub promise_mod: u32 = 0
     /// Internal private-element records, traced only from their owning objects.
     pub private_slots: Map<u32, Value>
+    pub response_cells: Map<u32, u64> = Map.new()
+    pub response_epoch: u32 = 0
     pub class_mod: u32 = 0
     pub next_job: u64
     /// Opt-in checkpoint job counters; enabled only while a host reads timings.
@@ -460,6 +464,10 @@ pub const F_ARRAY: u32 = 68
 pub const F_ARRAY_ITERATOR_NEXT: u32 = 69
 pub const F_PROMISE_THEN: u32 = 70
 pub const F_PROMISE_RESOLVE: u32 = 71
+pub const F_STRING_VALUES: u32 = 72
+pub const F_STRING_ITERATOR_NEXT: u32 = 73
+pub const F_MAP_ITERATOR_NEXT: u32 = 74
+pub const F_SET_ITERATOR_NEXT: u32 = 75
 pub const F_REGEXP: u32 = 120
 pub const REGEXP_STATICS: u32 = 121
 /// Free for `web`: prototypes of platform objects.

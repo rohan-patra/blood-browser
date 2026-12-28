@@ -33,6 +33,9 @@ pub struct ReadableStream {
     pub orphan_filled: u64 = 0
     pub auto_size: u64 = 0
     pub net_id: u64 = 0
+    pub response_epoch: u32 = 0
+    /// The response whose bytes this stream carries, kept through forks. Unlike net_id it receives no packets.
+    pub response_id: u64 = 0
 }
 @derive(Copy)
 pub struct ReadWait {
@@ -815,10 +818,12 @@ priv fn stream_fork(mut rt: js.Runtime, h: Handle, both: bool, clone_second: boo
     let bytes = rt.host.slots.readable_stream.at[h.ix].bytes
     let high:f64 = if bytes { 0.0 } else { 1.0 }
     let owning = rt.host.slots.readable_stream.at[h.ix].owning
-    let left = add_readable_stream(mut rt,ReadableStream { bytes,owning,high })
+    let response_id = rt.host.slots.readable_stream.at[h.ix].response_id
+    let response_epoch = rt.host.slots.readable_stream.at[h.ix].response_epoch
+    let left = add_readable_stream(mut rt,ReadableStream { bytes,owning,high,response_id,response_epoch })
     let a = wrap_readable_stream(mut rt,left)
     let b = if both {
-        let right = add_readable_stream(mut rt,ReadableStream { bytes,owning,high })
+        let right = add_readable_stream(mut rt,ReadableStream { bytes,owning,high,response_id,response_epoch })
         wrap_readable_stream(mut rt,right)
     } else { js.NULL }
     let p = state_promise(mut rt)

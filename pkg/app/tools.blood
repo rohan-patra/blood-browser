@@ -137,6 +137,8 @@ priv struct ToolPolicy {
     rate: ToolRate = ToolRate {}
     allow: Vec<str> = []
     grants: Vec<(str,str)> = []
+    // Resolved only at stdio MCP startup. Keys are exact origin and name.
+    secret_values: Map<(str,str),str> = Map.new()
     downloads: str = ""
     search: str = "https://duckduckgo.com/?q="
 }

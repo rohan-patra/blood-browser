@@ -12,12 +12,21 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Reduced script memory use by allocating property-key and top-level name
+  caches only when needed. Module key tables remain available during linking.
+- Made reading and iterating `classList` faster by reusing the element's class tokens.
 - Updated the website header and Context.dev links, including a GitHub link and
   a link-preview image.
+- Sped up `querySelectorAll('#id')` when an ID is unique or missing.
 - Moved the install and `npx` commands earlier in the website command-line
   sample.
+- Made `Array.prototype.copyWithin` faster on ordinary arrays, including ones with holes.
 - Added Databuddy visit counting to the published site.
+- Reduced memory use when `TypedArray.set` copies between views of the same type and buffer.
 - Improved the pull request template's proof prompt.
+- Sped up `indexOf`, `lastIndexOf` and `includes` on byte arrays.
+- Made depth-tested WebGL draws faster: large triangles are shaded in parallel and
+  hidden samples are not shaded, so more of a scene fits the unchanged draw limits.
 
 ### Added
 

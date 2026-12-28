@@ -171,6 +171,22 @@ priv fn input_follow(mut rt: js.Runtime, url: str, source: base.NodeId, user: bo
 }
 
 priv fn input_submit(mut rt: js.Runtime, form: base.NodeId, submitter: base.NodeId) {
+    // With no default button, a second blocking field prevents implicit submission.
+    if submitter.is_none() {
+        let root = html_tree_root(rt.host.doc, form)
+        let at = root
+        let found = false
+        while at.is_some() {
+            if rt.host.doc.is_element(at, base.atom.INPUT) && form_owner(rt.host.doc, at) == form {
+                let typ = input_type(rt.host.doc, at)
+                if typ is "text" | "search" | "url" | "tel" | "email" | "password" | "date" | "month" | "week" | "time" | "datetime-local" | "number" {
+                    if found { return }
+                    found = true
+                }
+            }
+            at = rt.host.doc.next_in(at, root)
+        }
+    }
     submit_form(mut rt, form, submitter, true)
 }
 

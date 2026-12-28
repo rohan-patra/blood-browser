@@ -20,7 +20,28 @@ pub fn Window_named_get(mut rt: js.Runtime, name: str) -> js.Value fails { js.Th
     if id != NO_SLOT { return peer_window(mut rt, id)? }
     let n = window_named_node(rt.host.doc, mut rt.host.view.scripts, name)
     if n.is_none() { return js.EMPTY }
+    if named_twice(rt.host.doc, rt.host.view.scripts, n, name) {
+        let key = rt.host.doc.atoms.intern(name)
+        let root = rt.host.doc.root
+        return wrap_html_collection(mut rt, add_html_collection(mut rt, HTMLCollection { f: Found { kind: .WindowNamed, root, name: key } }))
+    }
     wrap_node(mut rt, n)
+}
+
+/// Whether a second visible candidate exists. Do not count the same node twice.
+priv fn named_twice(d: dom.Document, scripts: Scripts, first: base.NodeId, name: str) -> bool {
+    let id = d.atoms.find(name) ?? base.NO_ATOM
+    // A named form or image may precede the only matching ID.
+    // window_named_node already refreshed scripts.named for this document.
+    if id != base.NO_ATOM {
+        let by_id = d.by_id(d.root, id)
+        if by_id.is_some() && by_id != first { return true }
+        if d.id_again(id, first) { return true }
+    }
+    for at in scripts.named {
+        if at != first && d.attr(at, base.atom.NAME) is .Some(s) && s == name { return true }
+    }
+    false
 }
 
 // A failed global lookup must not walk the whole document for every

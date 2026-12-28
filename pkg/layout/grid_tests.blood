@@ -473,3 +473,83 @@ test "horizontal text in a vertical block wraps at its width, and turned text in
     assert rect(t,box).h == 40.0 && rect(t,column).h == 40.0
     assert rect(t,span).w == 20.0 && rect(t,span).y == rect(t,line).y
 }
+
+test "a height that follows the row lets it close over an item without a content minimum" {
+    // Item height, min-height, whether it scrolls; then the row's and the item's heights in Chrome.
+    let full = css.Dim.Len(css.Len.Pct(100.0))
+    let half_row = css.Dim.Len(css.Len.Pct(50.0))
+    let cases:Vec<(css.Dim,css.Dim,bool,f32,f32)> = [
+        (full,px(0.0),true,500.0,500.0)
+        (half_row,px(0.0),true,500.0,250.0)
+        (css.Dim.Stretch,px(0.0),true,500.0,500.0)
+        (css.Dim.FitContent,px(0.0),true,500.0,2000.0)
+        (full,px(0.0),false,500.0,500.0)
+        (full,css.Dim.Auto,true,500.0,500.0)
+        (full,px(700.0),true,700.0,700.0)
+        (full,css.Dim.Auto,false,2000.0,2000.0)
+        (px(700.0),px(0.0),true,700.0,700.0)
+    ]
+    for v in cases {
+        let p = page()
+        let g = grid_spec([.Fr(1.0)])
+        g.auto_rows = [.Size(.Auto)]
+        let s = grid_box(move g)
+        s.height = px(500.0)
+        let root = add(mut p,0,move s)
+        let item = style(.Block)
+        item.height = v.0
+        item.min_height = v.1
+        if v.2 { item.overflow_y = .Auto }
+        let pane = add(mut p,root,move item)
+        let _ = add(mut p,pane,sized(20.0,2000.0))
+        let t = solve(p)
+        assert t.grids[0].rows[0] == v.3
+        assert rect(t,pane).h == v.4
+    }
+}
+
+test "row-following heights preserve fixed and intrinsic minimum contributions" {
+    let full = css.Dim.Len(css.Len.Pct(100.0))
+    // Fixed calc-size(any, 700px) must not be treated as a percentage merely
+    // because calc-size is represented by Len.Expr.
+    let expr_height = css.Dim.Len(css.Len.Expr(0))
+    for (height, minimum, scroll, want) in [(expr_height,px(0.0),true,700.0f32), (expr_height,px(0.0),true,500.0),
+            (full,css.Dim.MaxContent,true,2000.0), (full,css.Dim.MaxContent,false,2000.0)] {
+        let p = page()
+        let g = grid_spec([.Fr(1.0)])
+        g.auto_rows = [.Size(.Auto)]
+        let s = grid_box(move g)
+        s.height = px(500.0)
+        let root = add(mut p,0,move s)
+        let item = style(.Block)
+        item.height = height
+        item.min_height = minimum
+        if scroll { item.overflow_y = .Auto }
+        let pane = add(mut p,root,move item)
+        let _ = add(mut p,pane,sized(20.0,2000.0))
+        if height is .Len(.Expr(_)) {
+            if want == 700.0 {
+                p.s.exprs.push(css.LenExpr.Sized { basis:px(0.0),formula:.Dim { v:700.0,u:.Px } })
+            } else {
+                p.s.exprs.push(css.LenExpr.Sized { basis:full,formula:.Kw(css.kw.SIZE) })
+            }
+        }
+        let t = solve(p)
+        assert t.grids[0].rows[0] == want
+        assert rect(t,pane).h == want
+    }
+}
+
+test "ordinary automatic grid rows keep their content height" {
+    let p = page()
+    let g = grid_spec([.Fr(1.0)])
+    g.auto_rows = [.Size(.Auto)]
+    let s = grid_box(move g)
+    s.height = px(500.0)
+    let root = add(mut p,0,move s)
+    let pane = add(mut p,root,style(.Block))
+    let _ = add(mut p,pane,sized(20.0,2000.0))
+    let t = solve(p)
+    assert t.grids[0].rows[0] == 2000.0
+    assert rect(t,pane).h == 2000.0
+}

@@ -171,3 +171,28 @@ test "detached changes never bypass stylesheet invalidation" {
     assert run(mut rt,"var d=document.createElement('div');d.setAttribute('data-detached','x');s.sheet.insertRule('#a{width:70px}',s.sheet.cssRules.length);a.offsetWidth") == "70"
     assert rt.host.clock.layouts.len() == count + 1
 }
+
+test "hovering and focus ask for no layout unless a style says so" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.o.layout_mode = .Batch
+    rt.host.o.trace_layout = true
+    rt.host.o.check_layout = true
+    lab(mut rt,"""
+        <!doctype html><style>#a:hover{color:red} #b:hover{padding:9px}</style>
+        <main id=m><p id=a>one</p><p id=b>two</p><input id=c></main>
+        """)
+    rt.host.doc.log_mutations = true
+    assert run(mut rt,"m.offsetHeight > 0") == "true"
+    let count = rt.host.clock.layouts.len()
+    let a = rt.host.doc.find(rt.host.doc.root,base.atom.MAIN)
+    a = rt.host.doc.at(a).first
+    html_flag(mut rt.host.doc,a,dom.F_HOVER,true)
+    assert run(mut rt,"c.focus(); getComputedStyle(a).color + a.offsetHeight") == "rgb(255, 0, 0)${run(mut rt,"a.offsetHeight")}"
+    assert rt.host.clock.layouts.len() == count
+    let b = rt.host.doc.at(a).next
+    let before = run(mut rt,"b.offsetHeight")
+    html_flag(mut rt.host.doc,b,dom.F_HOVER,true)
+    assert run(mut rt,"b.offsetHeight - $before") == "18"
+    assert rt.host.clock.layouts.len() == count + 1
+}

@@ -23,7 +23,67 @@ pub fn Window_status(rt: js.Runtime) -> str { rt.host.platform.realm.status.clon
 pub fn Window_set_status(mut rt: js.Runtime, move value: str) { rt.host.platform.realm.status = move value }
 pub fn Window_focus() {}
 pub fn Window_blur() {}
-pub fn Window_print(mut rt: js.Runtime) { rt.host.note("window.print ignored") }
+/// `print()` waits for the caller's document to finish loading. Sandboxed
+/// documents without `allow-modals` abort the printing steps before either
+/// lifecycle event.
+pub fn Window_print(mut rt: js.Runtime) {
+    rt.host.note("window.print ignored")
+    if rt.host.view.no_modals || rt.host.view.printing { return }
+    if !rt.host.view.load_over {
+        rt.host.view.print_pending = true
+        return
+    }
+    print_events(mut rt)
+}
+
+/// Whether `doc` is `root` or lies below it in the live frame tree.
+priv fn print_descendant(h: Host, doc: u32, root: u32) -> bool {
+    let at = doc
+    for _i in 0..=MAX_FRAME_DEPTH {
+        if at == root { return true }
+        if at >= h.documents() { return false }
+        let parent = frame_view(h, at).parent
+        if parent == NO_SLOT || parent == at { return false }
+        at = parent
+    }
+    false
+}
+
+/// Printing a browsing context notifies it and its live descendants. A request
+/// while either event is running is ignored, preventing recursive print loops.
+pub fn print_events(mut rt: js.Runtime) {
+    let root = rt.host.at
+    if rt.host.view.no_modals || rt.host.view.printing { return }
+    // Snapshot and guard every participant before any handler runs. A child
+    // handler can call print(), so guarding only the caller is insufficient.
+    let docs: Vec<u32> = []
+    for d in 0u32..rt.host.documents() {
+        if print_descendant(rt.host, d, root) && !frame_view(rt.host, d).retired && !frame_view(rt.host, d).gone {
+            // A child already printing can call its parent. Reject that
+            // overlapping request before changing any participant's guard.
+            if frame_view(rt.host, d).printing { return }
+            docs.push(d)
+        }
+    }
+    for d in docs { rt.host.view_at(d) { v => v.printing = true } }
+    defer { for d in docs { if d < rt.host.documents() { rt.host.view_at(d) { v => v.printing = false } } } }
+    for d in docs {
+        if d >= rt.host.documents() || frame_view(rt.host, d).retired || frame_view(rt.host, d).gone { continue }
+        if d != root {
+            let back = peer_enter(mut rt, d) catch { js.Throw { .. } => continue }
+            let _ = fire_event(mut rt, WINDOW, "beforeprint", false, false, false)
+            peer_leave(mut rt, back)
+        } else { let _ = fire_event(mut rt, WINDOW, "beforeprint", false, false, false) }
+    }
+    for d in docs {
+        if d >= rt.host.documents() || frame_view(rt.host, d).retired || frame_view(rt.host, d).gone { continue }
+        if d != root {
+            let back = peer_enter(mut rt, d) catch { js.Throw { .. } => continue }
+            let _ = fire_event(mut rt, WINDOW, "afterprint", false, false, false)
+            peer_leave(mut rt, back)
+        } else { let _ = fire_event(mut rt, WINDOW, "afterprint", false, false, false) }
+    }
+}
 
 pub fn Window_alert(mut rt: js.Runtime) { rt.host.note("alert") }
 pub fn Window_alert_2(mut rt: js.Runtime, message: str) { rt.host.note("alert: $message") }
@@ -119,7 +179,7 @@ pub fn Window_screen_top(rt: js.Runtime) -> i32 { rt.host.window_at().y.to_i32()
 pub fn Window_device_pixel_ratio(rt: js.Runtime) -> f64 { rt.host.o.scale.to_f64() }
 /// A layout can move or cut an offset, but not make one.
 priv fn page_offset(mut h: Host) -> base.Point {
-    if h.view.scroll.x != 0.0 || h.view.scroll.y != 0.0 { h.layout_for("scroll") }
+    if h.view.scroll_pending.is_some() || h.view.scroll.x != 0.0 || h.view.scroll.y != 0.0 { h.layout_for("scroll") }
     h.view.scroll
 }
 pub fn Window_scroll_x(mut rt: js.Runtime) -> f64 { page_offset(mut rt.host).x.to_f64() }
@@ -131,7 +191,20 @@ pub fn WindowOrWorkerGlobalScope_performance(mut rt: js.Runtime) -> js.Value { w
 priv fn performance_epoch(h: Host) -> u64 {
     if h.platform.realm.epoch != 0 { h.platform.realm.epoch } else { h.scheduler.epoch }
 }
-pub fn Performance_now(rt: js.Runtime) -> f64 { ((now() - performance_epoch(rt.host)) / 100_000).to_f64() / 10.0 }
+/// Convert the scheduler timeline used internally to the current document's
+/// performance timeline. Both are monotonic nanosecond clocks, so the fixed
+/// epoch offset preserves exact round trips without sampling time again.
+pub fn document_clock(h: Host, scheduler_ms: f64) -> f64 {
+    let scheduler = h.scheduler.epoch.to_f64() / 1000000.0
+    let document = performance_epoch(h).to_f64() / 1000000.0
+    scheduler_ms + scheduler - document
+}
+pub fn scheduler_clock(h: Host, document_ms: f64) -> f64 {
+    let scheduler = h.scheduler.epoch.to_f64() / 1000000.0
+    let document = performance_epoch(h).to_f64() / 1000000.0
+    document_ms + document - scheduler
+}
+pub fn Performance_now(rt: js.Runtime) -> f64 { ((rt.host.page_now().saturating_sub(performance_epoch(rt.host))) / 100_000).to_f64() / 10.0 }
 pub fn Performance_time_origin(rt: js.Runtime) -> f64 {
     rt.host.io.epoch_ms + (performance_epoch(rt.host).to_f64() - rt.host.io.epoch_ns.to_f64()) / 1000000.0
 }

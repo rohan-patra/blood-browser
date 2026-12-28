@@ -25,8 +25,19 @@ const checks = {
     await p.keyboard.press('ArrowRight');
     assert.equal(await tabs.nth(1).getAttribute('aria-selected'), 'true');
     assert.equal(await p.locator('#install [role=tabpanel]').first().isVisible(), false);
-    await p.locator('#install [data-copy]').click();
-    assert.match(await p.evaluate(() => navigator.clipboard.readText()), /^# Nothing to install.*\nnpx -y @context-dot-dev\/blood-browser html example\.com/);
+    const copy = p.locator('#install [data-copy]');
+    const copied = async (index) => {
+      await tabs.nth(index).click();
+      await copy.click();
+      return p.evaluate(() => navigator.clipboard.readText());
+    };
+    assert.equal(await copied(0), 'curl -fsSL \\\n  https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh');
+    assert.equal(await copied(1), 'npx -y @context-dot-dev/blood-browser html example.com\n\nnpx -y @context-dot-dev/blood-browser mcp');
+    assert.equal(await copied(2), 'docker run --rm ghcr.io/context-dot-dev/blood-browser html example.com\n\ndocker run --rm -p 127.0.0.1:9222:9222 -e BLOOD_BROWSER_TOKEN=secret \\\n  ghcr.io/context-dot-dev/blood-browser');
+    assert.equal(await copied(3), 'git clone git@github.com:context-dot-dev/blood-browser.git\ncd blood-browser\n\n./install.sh doctor\n\n./install.sh build');
+    const example = p.locator('.work [role=tabpanel]').first();
+    await p.locator('.work [data-copy]').click();
+    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), (await example.textContent()).trim());
   },
   async 'one theme for both parts of the site'() {
     const p = await open('/');

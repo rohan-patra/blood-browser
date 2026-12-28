@@ -134,13 +134,19 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
         fail rt.type_error("Inactive frame")
     }
     let doc = rt.host.at
+    // A same-page crossing trades Runtime fields, including deadline_ns. Keep the
+    // active caller limit: host.deadline is the outer request limit and can be
+    // later (or zero/unlimited) while recovery is deliberately shorter.
+    let caller_deadline = rt.deadline_ns
     rt.host.html_api.bridge.depth += 1
     let depth = rt.depth
     peer_switch(mut rt, target, pos)
     let own = std.mem.replace(mut rt.depth, depth + CROSSING)
     rt.no_gc += 1
     if fresh { initialize_realm(mut rt) }
-    rt.set_deadline(rt.host.deadline)
+    let host_deadline = rt.host.deadline
+    let deadline = if caller_deadline == 0 { host_deadline } else if host_deadline == 0 { caller_deadline } else { std.num.min(caller_deadline, host_deadline) }
+    rt.set_deadline(deadline)
     ReturnTo { doc, pos, depth: own }
 }
 priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {

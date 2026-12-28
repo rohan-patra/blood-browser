@@ -126,12 +126,110 @@ fn keeps_clear(f: Filter) -> bool {
     }
 }
 
+priv struct LinearLut {
+    to_lin: [f32; 256]
+    from_lin: [f32; 513]
+    thresh: [f32; 255]
+    bucket: [u8; 256]
+}
+
+priv fn make_linear_lut() -> LinearLut {
+    let to_lin: [f32; 256] = [0.0; 256]
+    // Match matrix_pixel's reciprocal multiply exactly. A steep matrix can
+    // amplify even a single rounding difference before clamping.
+    let k: f32 = 1.0 / 255.0
+    for i in 0..256 { to_lin[i] = to_linear(i.to_f32() * k) }
+    let from_lin: [f32; 513] = [0.0; 513]
+    for i in 0..513 {
+        let t = i.to_f32() / 512.0
+        from_lin[i] = from_linear(t * t)
+    }
+    let thresh: [f32; 255] = [0.0; 255]
+    for k in 0..255 { thresh[k] = to_linear((k.to_f32() + 0.5) / 255.0) }
+    let bucket: [u8; 256] = [0; 256]
+    let cur: u64 = 0
+    for bi in 0..256 {
+        let t = bi.to_f32() / 255.0
+        let x = t * t
+        while cur < 255 && x >= thresh[cur] { cur += 1 }
+        bucket[bi] = cur.to_u8()
+    }
+    LinearLut { to_lin, from_lin, thresh, bucket }
+}
+
+@inline
+priv fn lut_from_linear(lut: LinearLut, x: f32) -> f32 {
+    if x <= 0.0031308 { return x * 12.92 }
+    let f = clamp32(x, 0.0, 1.0).sqrt() * 512.0
+    let i = f.to_u64()
+    if i >= 512 { return lut.from_lin[512] }
+    lut.from_lin[i] + (lut.from_lin[i + 1] - lut.from_lin[i]) * (f - i.to_f32())
+}
+
+@inline
+priv fn lut_from_linear_byte(lut: LinearLut, x: f32) -> u32 {
+    if x <= 0.0 { return 0 }
+    if x >= 1.0 { return 255 }
+    let bi = std.num.min(255, (x.sqrt() * 255.0).to_u32()).to_u64()
+    let k = lut.bucket[bi].to_u64()
+    while k < 255 && x >= lut.thresh[k] { k += 1 }
+    while k > 0 && x < lut.thresh[k - 1] { k -= 1 }
+    k.to_u32()
+}
+
+@inline
+priv fn matrix_cols(m: [f32; 20]) -> u8 {
+    let mask: u8 = 0
+    if m[0] != 0.0 || m[5] != 0.0 || m[10] != 0.0 || m[15] != 0.0 { mask |= 1 }
+    if m[1] != 0.0 || m[6] != 0.0 || m[11] != 0.0 || m[16] != 0.0 { mask |= 2 }
+    if m[2] != 0.0 || m[7] != 0.0 || m[12] != 0.0 || m[17] != 0.0 { mask |= 4 }
+    mask
+}
+
+@inline
+priv fn matrix_pixel_lut(p: u32, m: [f32; 20], lut: LinearLut) -> u32 {
+    matrix_pixel_lut_masked(p, m, lut, matrix_cols(m))
+}
+
+@inline
+priv fn matrix_pixel_lut_masked(p: u32, m: [f32; 20], lut: LinearLut, cols: u8) -> u32 {
+    let ai = p >> 24
+    let r: f32 = 0.0
+    let g: f32 = 0.0
+    let b: f32 = 0.0
+    let a: f32 = 0.0
+    if ai == 255 {
+        a = 1.0
+        r = lut.to_lin[(p & 255).to_u64()]
+        g = lut.to_lin[((p >> 8) & 255).to_u64()]
+        b = lut.to_lin[((p >> 16) & 255).to_u64()]
+    } else {
+        a = ai.to_f32() / 255.0
+        let k = if a > 0.0 { 1.0 / (255.0 * a) } else { 0.0 }
+        if cols & 1 != 0 { r = to_linear((p & 255).to_f32() * k) }
+        if cols & 2 != 0 { g = to_linear(((p >> 8) & 255).to_f32() * k) }
+        if cols & 4 != 0 { b = to_linear(((p >> 16) & 255).to_f32() * k) }
+    }
+    let x = clamp32(m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4], 0.0, 1.0)
+    let y = clamp32(m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9], 0.0, 1.0)
+    let z = clamp32(m[10] * r + m[11] * g + m[12] * b + m[13] * a + m[14], 0.0, 1.0)
+    let w = clamp32(m[15] * r + m[16] * g + m[17] * b + m[18] * a + m[19], 0.0, 1.0)
+    if w == 1.0 {
+        return lut_from_linear_byte(lut, x) | (lut_from_linear_byte(lut, y) << 8) | (lut_from_linear_byte(lut, z) << 16) | 0xFF00_0000
+    }
+    let sx = lut_from_linear(lut, x)
+    let sy = lut_from_linear(lut, y)
+    let sz = lut_from_linear(lut, z)
+    let q = w * 255.0
+    (sx * q + 0.5).to_u32() | ((sy * q + 0.5).to_u32() << 8) | ((sz * q + 0.5).to_u32() << 16) | ((q + 0.5).to_u32() << 24)
+}
+
 priv fn color_matrix(mut b: Bitmap, m: [f32; 20], linear: bool) {
     let skip = m[19] <= 0.0
     // Neighbours are often equal.
     let last: u32 = 0
     let made: u32 = 0
-    let known = false
+    let misses: u64 = 0
     let at: u64 = 0
     while at + 4 <= b.px.len() {
         let p = std.bytes.load_u32_le(b.px, at)
@@ -140,10 +238,30 @@ priv fn color_matrix(mut b: Bitmap, m: [f32; 20], linear: bool) {
             at += 4
             continue
         }
-        if !known || p != last {
+        if misses == 0 || p != last {
+            // Only pay for the tables after 256 cache misses and with
+            // at least 256 pixels left to amortize construction.
+            if linear && misses == 256 && b.px.len() - at >= 1024 { break }
             made = matrix_pixel(p, m, linear)
             last = p
-            known = true
+            misses += 1
+        }
+        std.bytes.store_u32_le_slice(mut b.px, at, made)
+        at += 4
+    }
+    if at + 4 > b.px.len() { return }
+    let lut = make_linear_lut()
+    let cols = matrix_cols(m)
+    while at + 4 <= b.px.len() {
+        let p = std.bytes.load_u32_le(b.px, at)
+        if p >> 24 == 0 && skip {
+            std.bytes.store_u32_le_slice(mut b.px, at, 0)
+            at += 4
+            continue
+        }
+        if p != last {
+            made = matrix_pixel_lut_masked(p, m, lut, cols)
+            last = p
         }
         std.bytes.store_u32_le_slice(mut b.px, at, made)
         at += 4
@@ -185,9 +303,13 @@ priv struct Blur {
     wide: u64
 }
 
-priv fn blur_plan(n: u64, sigma: f32) -> Blur {
+priv fn blur_plan(n: u64, sigma: f32, with_line: bool = true) -> Blur {
     let s = clamp32(sigma, 0.0, 682.0)
-    let g = Blur { src: Vec.filled(n, 0.0), tmp: Vec.filled(n, 0.0), weights: [], r: 0, wide: 0 }
+    let g = Blur {
+        src: if with_line { Vec.filled(n, 0.0) } else { [] }
+        tmp: if with_line { Vec.filled(n, 0.0) } else { [] }
+        weights: [], r: 0, wide: 0
+    }
     if s >= 2.0 {
         // Variance of a discrete box of radius r is r(r+1)/3.
         let r = ((s * s + 0.25).sqrt() - 0.5).floor()
@@ -274,6 +396,122 @@ priv fn blur_bytes(mut d: [u8], w: u64, h: u64, channels: u64, sx: f32, sy: f32)
     blur_region(mut d,w,h,channels,sx,sy,active)
 }
 
+priv fn box_pass_strip(src: [f32], mut dst: [f32], n: u64, r: u64, cols: u64) {
+    let k = 1.0 / (2.0 * r.to_f32() + 1.0)
+    if cols == 16 {
+        let sum: [f64; 16] = [0.0; 16]
+        let pre = std.num.min(n, r)
+        for j in 0..pre {
+            let base = j * 16
+            for c in 0..16 { sum[c] += src[base + c].to_f64() }
+        }
+        for i in 0..n {
+            if i + r < n {
+                let base = (i + r) * 16
+                for c in 0..16 { sum[c] += src[base + c].to_f64() }
+            }
+            if i > r {
+                let base = (i - r - 1) * 16
+                for c in 0..16 { sum[c] -= src[base + c].to_f64() }
+            }
+            let out = i * 16
+            for c in 0..16 { dst[out + c] = sum[c].to_f32() * k }
+        }
+    } else {
+        let sum: [f64; 4] = [0.0; 4]
+        let pre = std.num.min(n, r)
+        for j in 0..pre {
+            let base = j * 4
+            for c in 0..4 { sum[c] += src[base + c].to_f64() }
+        }
+        for i in 0..n {
+            if i + r < n {
+                let base = (i + r) * 4
+                for c in 0..4 { sum[c] += src[base + c].to_f64() }
+            }
+            if i > r {
+                let base = (i - r - 1) * 4
+                for c in 0..4 { sum[c] -= src[base + c].to_f64() }
+            }
+            let out = i * 4
+            for c in 0..4 { dst[out + c] = sum[c].to_f32() * k }
+        }
+    }
+}
+
+priv fn blur_strip_16(g: Blur, mut d: [u8], at: u64, n: u64, stride: u64, mut src: Vec<f32>, mut tmp: Vec<f32>) {
+    for i in 0..n {
+        let s = at + i * stride
+        let b = i * 16
+        for c in 0..16 { src[b + c] = d[s + c].to_f32() }
+    }
+    if g.weights.is_empty() {
+        for j in 0..3 {
+            let r = if j < g.wide { g.r + 1 } else { g.r }
+            box_pass_strip(src, mut tmp, n, r, 16)
+            std.mem.swap(mut src, mut tmp)
+        }
+        for i in 0..n {
+            let s = at + i * stride
+            let b = i * 16
+            for c in 0..16 { d[s + c] = (src[b + c] + 0.5).to_u8() }
+        }
+    } else {
+        let w0 = g.weights[0]
+        for i in 0..n {
+            let acc: [f32; 16] = [0.0; 16]
+            let b0 = i * 16
+            for c in 0..16 { acc[c] = src[b0 + c] * w0 }
+            for j in 1..=g.r {
+                let wj = g.weights[j]
+                if i >= j {
+                    let bp = (i - j) * 16
+                    for c in 0..16 { acc[c] += src[bp + c] * wj }
+                }
+                if i + j < n {
+                    let bn = (i + j) * 16
+                    for c in 0..16 { acc[c] += src[bn + c] * wj }
+                }
+            }
+            let s = at + i * stride
+            for c in 0..16 { d[s + c] = (acc[c] + 0.5).to_u8() }
+        }
+    }
+}
+
+priv fn blur_row_4(g: Blur, mut d: [u8], at: u64, n: u64, mut src: Vec<f32>, mut tmp: Vec<f32>) {
+    let total = n * 4
+    for i in 0..total { src[i] = d[at + i].to_f32() }
+    if g.weights.is_empty() {
+        for j in 0..3 {
+            let r = if j < g.wide { g.r + 1 } else { g.r }
+            box_pass_strip(src, mut tmp, n, r, 4)
+            std.mem.swap(mut src, mut tmp)
+        }
+        for i in 0..total { d[at + i] = (src[i] + 0.5).to_u8() }
+    } else {
+        let w0 = g.weights[0]
+        for i in 0..n {
+            let acc: [f32; 4] = [0.0; 4]
+            let b0 = i * 4
+            for c in 0..4 { acc[c] = src[b0 + c] * w0 }
+            for j in 1..=g.r {
+                let wj = g.weights[j]
+                if i >= j {
+                    let bp = (i - j) * 4
+                    for c in 0..4 { acc[c] += src[bp + c] * wj }
+                }
+                if i + j < n {
+                    let bn = (i + j) * 4
+                    for c in 0..4 { acc[c] += src[bn + c] * wj }
+                }
+            }
+            let s = at + b0
+            for c in 0..4 { d[s + c] = (acc[c] + 0.5).to_u8() }
+        }
+    }
+}
+
 priv fn blur_region(mut d:[u8], w:u64, h:u64, channels:u64, sx:f32, sy:f32, active:(u64,u64,u64,u64)) {
     let stride = w * channels
     // Keep the entire halo of all three box passes. At either edge of a
@@ -286,14 +524,40 @@ priv fn blur_region(mut d:[u8], w:u64, h:u64, channels:u64, sx:f32, sy:f32, acti
     let t = if active.1 > ry { active.1-ry } else { 0 }
     let b = std.num.min(h,active.3+ry)
     if sx > 0.0 {
-        let g = blur_plan(r-l,sx)
-        for y in active.1..active.3 {
-            for ch in 0..channels { g.line(mut d,y*stride+l*channels+ch,channels) }
+        let n = r - l
+        let use_row_4 = channels == 4 && n > 0 && n <= 16384
+        let g = blur_plan(n, sx, !use_row_4)
+        if use_row_4 {
+            let src = Vec.filled(n * 4, 0.0f32)
+            let tmp = Vec.filled(n * 4, 0.0f32)
+            for y in active.1..active.3 {
+                blur_row_4(g, mut d, y * stride + l * 4, n, mut src, mut tmp)
+            }
+        } else {
+            for y in active.1..active.3 {
+                for ch in 0..channels { g.line(mut d,y*stride+l*channels+ch,channels) }
+            }
         }
     }
     if sy > 0.0 {
-        let g = blur_plan(b-t,sy)
-        for x in l*channels..r*channels { g.line(mut d,t*stride+x,stride) }
+        let n = b - t
+        let x = l * channels
+        let x_end = r * channels
+        let use_strip = n > 0 && n <= 16384 && x_end - x >= 16
+        let need_tail = !use_strip || (x_end - x) % 16 != 0
+        let g = blur_plan(n, sy, need_tail)
+        if use_strip {
+            let src = Vec.filled(n * 16, 0.0f32)
+            let tmp = Vec.filled(n * 16, 0.0f32)
+            while x + 16 <= x_end {
+                blur_strip_16(g, mut d, t * stride + x, n, stride, mut src, mut tmp)
+                x += 16
+            }
+        }
+        while x < x_end {
+            g.line(mut d, t * stride + x, stride)
+            x += 1
+        }
     }
 }
 

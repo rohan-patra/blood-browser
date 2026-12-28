@@ -156,8 +156,8 @@ priv fn note_changes(mut h:Host) {
         match change {
             .Text { target,.. } => { if d.is_connected(target) { out.push(layout.Touched { node:target,at:target }) } }
             // The text of a field, a mark in a box, or a whole new shadow tree.
-            .State { target } => {
-                if !d.is_connected(target) { continue }
+            .State { target,looks } => {
+                if looks || !d.is_connected(target) { continue }
                 out.push(layout.Touched { node:target,at:target })
             }
             .Children { target,added,removed,.. } => {
@@ -206,7 +206,7 @@ priv fn trace_journal(mut h:Host,version:u64) {
     }
 }
 
-/// The journal has no more than attributes that layout never reads, besides what the styles say, and nodes
+/// The journal has no more than hovering, focus and attributes that layout never reads, besides what the styles say, and nodes
 /// outside the document.
 priv fn no_layout_input(d:dom.Document) -> bool {
     for change in d.changes {
@@ -220,7 +220,7 @@ priv fn no_layout_input(d:dom.Document) -> bool {
             }
             .Children { target,.. } => if d.is_connected(target) { return false }
             .Text { target,.. } => if d.is_connected(target) { return false }
-            .State { target } => if d.is_connected(target) { return false }
+            .State { target,looks } => if !looks && d.is_connected(target) { return false }
         }
     }
     true

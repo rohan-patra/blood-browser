@@ -15,7 +15,19 @@ priv fn handler_target(d: dom.Document, r: Ref, name: str) -> Ref {
         if d.at(r.as_node()).owner != d.root { return NO_REF }
         return WINDOW
     }
+    // The event goes to the document.
+    if r.cls == CLS_HTML_BODY_ELEMENT && name == "selectionchange" && d.at(r.as_node()).owner == d.root { return node_target(d, d.root) }
     r
+}
+
+/// Handlers that only an attribute sets. As in Chrome, no object has a property for them.
+priv fn attribute_only(event: str) -> bool { event is "focusin" | "focusout" }
+
+/// Whether the attribute `on` + `event` holds a script on some element.
+priv fn handler_attribute(event: str) -> bool {
+    if attribute_only(event) { return true }
+    for h in HANDLERS { if h.event == event { return true } }
+    false
 }
 
 /// Called from both attribute write paths, before any subsequent script
@@ -33,6 +45,7 @@ pub fn event_attribute_changed(mut rt: js.Runtime, n: base.NodeId, a: base.Atom)
 }
 
 priv fn handler_source(h: Host, r: Ref, name: str, a: base.Atom) -> base.NodeId {
+    if name == "selectionchange" && r == node_target(h.doc, h.doc.root) { return h.doc.find(h.doc.root, base.atom.BODY) }
     if r != WINDOW || !window_handler(name) { return r.as_node() }
     if h.events.forwarded.lookup(a.ix) is .Some(n) { return n }
     let body = h.doc.find(h.doc.root, base.atom.BODY)
@@ -57,7 +70,7 @@ priv fn sync_handler(mut rt: js.Runtime, r: Ref, name: str) {
     if present {
         let source: view str = attr_or_empty(rt.host.doc, n, a)
         if rt.host.events.attrs.get_view(id) is .Some(old) && old == source { return }
-        let known = false
+        let known = attribute_only(name) && rt.host.doc.at(n).ns is .Html | .Svg | .MathMl
         for d in HANDLERS {
             if d.event == name && d.lo <= r.cls && r.cls <= d.hi { known = true; break }
         }

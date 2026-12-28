@@ -9,6 +9,7 @@ WebDriver HTTP and WebDriver BiDi server. Keep it private.
   --port=N  Listen on port N (9222; 0 picks a port)
   --host=IP  Default 127.0.0.1; non-loopback requires a token
   --max-clients=N  Shared WebSocket limit (256); also caps WebDriver sessions
+  --block-request=HOST,METHOD,TYPE  Block matching requests (* for any field, repeatable)
   --max-sessions=N  WebDriver session limit (16; range 1 to 128)
   --url-base=PATH  Prefix WebDriver routes, not DevTools routes
   --profile=NAME  Look like a browser (see blood-browser profiles); BLOOD_PROFILE
@@ -26,6 +27,8 @@ Browser control server, separate from the rendering API.
   --host=IP, --remote-debugging-address=IP  Default 127.0.0.1
   --token=TEXT  Prefer BLOOD_BROWSER_TOKEN. Required off loopback.
   --max-clients=N  Shared WebSocket limit (256); also caps WebDriver sessions
+  --block-request=HOST,METHOD,TYPE  Block matching requests (* for any field, repeatable)
+  --page-memory-mb=N  CDP page memory budget in MiB (768 to 1536, default 768)
   --process-per-page  Start a fresh process for every independent page; disable reuse
   --allow-private-networks  Allow private destinations with a token
   --allow-local-files  Allow file access with a token
@@ -47,6 +50,7 @@ Browser control server, separate from the rendering API.
   --profile=NAME  Look like Chrome: chrome or a version (see profiles); BLOOD_PROFILE
   --lang=TEXT  Language
   --proxy-server=URL  Proxy for page requests
+  --no-proxy-server  Disable proxying, overriding --proxy-server
   --proxy-bypass-list=HOSTS  Hosts that skip the proxy
   --ignore-certificate-errors  Skip certificate verification
 """
@@ -67,6 +71,7 @@ priv fn reference_json() -> str {
     let environment: Vec<Pair> = [
         Pair { name: "BLOOD_BROWSER_TOKEN", value: "Bearer token for HTTP, DevTools and WebDriver. A token file (HTTP only) or explicit token takes precedence." },
         Pair { name: "BLOOD_PROFILE", value: "Browser to look like when no --profile, field or capability says: a name from blood-browser profiles, or none." },
+        Pair { name: "TZ", value: "Default time zone for command-line and HTTP page jobs when no timezone field or --timezone is supplied. Takes an IANA name, UTC or a numeric offset." },
         Pair { name: "BLOOD_TRACE_CLI", value: "Set to 1 with --timings for CLI start and finish timestamps in nanoseconds on stderr (one page)." },
         Pair { name: "BLOOD_LOAD_TRACE", value: "Set to 1 with --timings to list the order of page tasks and network turns, for diagnosis." },
         Pair { name: "BLOOD_DATA_CAP", value: "Milliseconds the default wait gives an answer that can hardly change a finished page. Defaults to 150." },
@@ -75,6 +80,9 @@ priv fn reference_json() -> str {
         Pair { name: "BLOOD_REPLAY_TASKS", value: "Experimental: set to 1 to break ties between tasks in a fixed order. Only with a fixed clock and random seed." },
         Pair { name: "BLOOD_REPLAY_IO", value: "Experimental: set to 1 to take ready network answers in a fixed order. Only with a fixed clock and random seed." },
         Pair { name: "BLOOD_CC", value: "Clang executable for the build and doctor check." },
+        Pair { name: "USERPROFILE", value: "Windows user home directory." },
+        Pair { name: "LOCALAPPDATA", value: "Windows user data directory for fonts and the blood-browser profile directory." },
+        Pair { name: "SystemRoot", value: "Windows system directory for font discovery. Defaults to C:/Windows." },
         Pair { name: "HOME", value: "Base directory for user fonts and default cache paths." },
         Pair { name: "XDG_DATA_HOME", value: "User data directory for font discovery. Defaults to .local/share under HOME." },
         Pair { name: "XDG_CACHE_HOME", value: "Cache root. Defaults to Library/Caches on macOS, .cache elsewhere, under HOME." },

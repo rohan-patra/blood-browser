@@ -491,3 +491,68 @@ test "a :has() that speaks for elements without a name restyles inside of those 
     e.restyle(mut d,mut s)
     assert computed_text(s,d.at(items[9]).first,.None,"width") == "5px"
 }
+
+test "a hovered element concerns those inside of it by the name that the rule gives it" {
+    let d = dom.Document.new()
+    let x = d.create_element("main")
+    let row = d.create_element("p")
+    let cell = d.create_element("i")
+    d.append(d.root,x)
+    d.append(x,row)
+    d.append(row,cell)
+    let e = Engine.new(Media {})
+    e.set_sheets([parse_sheet("p:hover i { width:5px } .on:hover i { height:6px }","")])
+    let st = e.style_all(mut d)
+    d.log_mutations = true
+    e.explaining = true
+    let _ = e.explain(mut st)
+    d.nodes[x.ix].flags |= dom.F_HOVER
+    d.note_state(x,true)
+    e.restyle(mut d,mut st)
+    // Only the hovered one was matched again.
+    assert e.explain(mut st).1 == [0u64,0,0,0,1]
+    d.nodes[row.ix].flags |= dom.F_HOVER
+    d.note_state(row,true)
+    e.restyle(mut d,mut st)
+    assert computed_text(st,cell,.None,"width") == "5px"
+    d.set_attr(x,base.atom.CLASS,"on")
+    e.restyle(mut d,mut st)
+    assert computed_text(st,cell,.None,"height") == "6px"
+    d.nodes[x.ix].flags &= ~dom.F_HOVER
+    d.note_state(x,true)
+    d.remove_attr(x,base.atom.CLASS,.None)
+    e.restyle(mut d,mut st)
+    assert computed_text(st,cell,.None,"height") == "auto"
+}
+
+test "a text change before it does not hide from the slots that a child of the host came or went" {
+    let d = dom.Document.new()
+    let host = d.create_element("div")
+    d.append(d.root,host)
+    let text = d.create_text("a")
+    d.append(host,text)
+    let child = d.create_element("i")
+    d.set_attr(child,base.atom.SLOT,"s")
+    d.append(host,child)
+    let root = d.create_shadow(host,0)
+    let slot = d.create_element("slot")
+    d.set_attr(slot,base.atom.NAME,"s")
+    d.append(root,slot)
+    let sheet = parse_sheet("slot { width:1px } slot:has-slotted { width:5px }","")
+    sheet.in_tree(root)
+    let e = Engine.new(Media {})
+    e.discover_shadow_styles = false
+    e.set_sheets([move sheet])
+    let st = e.style_all(mut d)
+    assert computed_text(st,slot,.None,"width") == "5px"
+    d.log_mutations = true
+    for gone in [true,false] {
+        d.set_text(text,if gone { "b" } else { "c" })
+        if gone { d.remove(child) } else { d.append(host,child) }
+        e.restyle(mut d,mut st)
+        let fresh = e.style_all(mut d)
+        assert computed_text(fresh,slot,.None,"width") == (if gone { "1px" } else { "5px" })
+        assert first_difference(d,st,fresh) == ""
+        d.changes.clear()
+    }
+}

@@ -286,6 +286,8 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
             }
         } else if sequence && i == data && !v.is_object() {
             fail rt.type_error("The provided value cannot be converted to a sequence.")
+        } else if name.starts_with("uniformMatrix") && i == 1 {
+            args.transpose = rt.truthy(v)
         } else if (list || buffers || ignored || name == "getActiveUniforms") && i == data && v.is_object() {
             // WebGL 2 takes uniforms from a part of the list, and clear values from an offset.
             let part = list && settings.two && name.ends_with("v") && !name.starts_with("vertexAttrib")

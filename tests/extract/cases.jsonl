@@ -182,6 +182,7 @@
 {"html": "<ol start=9><li>x<li>y<li>z</ol>", "expected": "9. x\n10. y\n11. z\n", "mode": "md", "roundtrip": true}
 {"html": "<ol reversed><li>one<li>two</ol>", "expected": "2. one\n1. two\n", "mode": "md", "roundtrip": true}
 {"html": "<ol start=0><li>zero</ol>", "expected": "0. zero\n", "mode": "md", "roundtrip": true}
+{"html": "<table><tr><th>A<th>B<tr><td>x<td><ol start=0><li>zero<li>one</ol></table>", "expected": "| A | B |\n| --- | --- |\n| x | 0. zero<br>1. one |\n", "mode": "md", "roundtrip": false}
 {"html": "<ol start=4><li value=7>seven<li>eight</ol>", "expected": "7. seven\n8. eight\n", "mode": "md", "roundtrip": true}
 {"html": "<ul><li>outer<ul><li>inner</ul></ul>", "expected": "- outer\n  - inner\n", "mode": "md", "roundtrip": true}
 {"html": "<ol start=10><li>outer<ul><li>inner</ul></ol>", "expected": "10. outer\n    - inner\n", "mode": "md", "roundtrip": true}
@@ -211,11 +212,23 @@
 {"html": "<math><msub><mi>a</mi><mn>0</mn></msub></math>", "expected": "$a_{0}$\n", "mode": "md", "roundtrip": false}
 {"html": "<math><msqrt><mi>x</mi></msqrt></math>", "expected": "$\\sqrt{x}$\n", "mode": "md", "roundtrip": false}
 {"html": "<math><mfrac><mn>1</mn><mi>n</mi></mfrac></math>", "expected": "$\\frac{1}{n}$\n", "mode": "md", "roundtrip": false}
+{"html": "<math><mo>{</mo><mn>50</mn><mo>%</mo><mo>}</mo></math>", "expected": "$\\{50\\%\\}$\n", "mode": "md", "roundtrip": false}
+{"html": "<math><mi>\\</mi><mo>^</mo><mo>~</mo><mo>{</mo><mo>}</mo><mo>%</mo><mo>#</mo><mo>&amp;</mo><mo>_</mo><mo>$</mo></math>", "expected": "$\\backslash{}\\hat{\\phantom{0}}\\tilde{\\phantom{0}}\\{\\}\\%\\#\\&\\_\\$$\n", "mode": "md", "roundtrip": false}
+{"html": "<math><mo>\\</mo><mo>%</mo><mo>^</mo><mi>x</mi><mo>~</mo><mi>y</mi></math>", "expected": "$\\backslash{}\\%\\hat{\\phantom{0}}x\\tilde{\\phantom{0}}y$\n", "mode": "md", "roundtrip": false}
+{"html": "<math><mtext>a\\^~{}%#&amp;_$b</mtext></math>", "expected": "$\\text{a\\textbackslash \\^{}\\~{}\\{\\}\\%\\#\\&\\_\\$b}$\n", "mode": "md", "roundtrip": false}
+{"html": "<math><mfrac><mn>1</mn><msub><mi>a</mi><mn>0</mn></msub></mfrac></math>", "expected": "$\\frac{1}{a_{0}}$\n", "mode": "md", "roundtrip": false}
 {"html": "<math alttext=\"E=mc^2\"><mi>x</mi></math>", "expected": "$E=mc^2$\n", "mode": "md", "roundtrip": false}
 {"html": "<math display=block><mi>a</mi></math>", "expected": "$$\na\n$$\n", "mode": "md", "roundtrip": false}
 {"html": "<p>A<script type=\"math/tex\">x+y</script>B", "expected": "A$x+y$B\n", "mode": "md", "roundtrip": false}
 {"html": "<p><script type=\"math/tex; mode=display\">a=b</script>", "expected": "$$\na=b\n$$\n", "mode": "md", "roundtrip": false}
 {"html": "<mjx-container data-tex=\"x_1\"></mjx-container>", "expected": "$x_1$\n", "mode": "md", "roundtrip": false}
+{"html": "<p>Half is <mjx-container class=\"MathJax\" jax=\"CHTML\"><mjx-math aria-hidden=\"true\"></mjx-math><mjx-assistive-mml><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></mjx-assistive-mml></mjx-container> here.", "expected": "Half is $\\frac{1}{2}$ here.\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"MathJax custom\" data-tex=\"x\"></mjx-container>B</p>", "expected": "A$x$B\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"  MathJax   custom  \" data-tex=\"x\"></mjx-container>B</p>", "expected": "A$x$B\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"MathJax sr-only\" data-tex=\"x\"></mjx-container>B</p>", "expected": "AB\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"MathJax material-icons\" data-tex=\"x\"></mjx-container>B</p>", "expected": "AB\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"MathJax\" hidden data-tex=\"x\"></mjx-container>B</p>", "expected": "AB\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"MathJax\" style=\"display:none\" data-tex=\"x\"></mjx-container>B</p>", "expected": "AB\n", "mode": "md", "roundtrip": false}
 {"html": "<span class=katex><math><semantics><mi>n</mi><annotation encoding=\"application/x-tex\">n^2</annotation></semantics></math><span class=katex-html>n2</span></span>", "expected": "$n^2$\n", "mode": "md", "roundtrip": false}
 {"html": "<pre><code class=\"language-JS\">a = 3</code></pre>", "expected": "```js\na = 3\n```\n", "mode": "md", "roundtrip": true}
 {"html": "<pre><code class=\"lang-html\">a = 3</code></pre>", "expected": "```html\na = 3\n```\n", "mode": "md", "roundtrip": true}
@@ -272,6 +285,8 @@
 {"html": "<img src=x title=\"Photo\" alt=\"alt\">", "expected": "![alt](https://example.org/a/x \"Photo\")\n", "mode": "md", "roundtrip": true}
 {"html": "<img data-src=\"/a.jpg\" alt=\"a\">", "expected": "![a](https://example.org/a.jpg)\n", "mode": "md", "roundtrip": true}
 {"html": "<img srcset=\"a 1x, b 2x\">", "expected": "![](https://example.org/a/b)\n", "mode": "md", "roundtrip": true}
+{"html": "<img srcset=\"a 1x, b 1.125x\">", "expected": "![](https://example.org/a/b)\n", "mode": "md", "roundtrip": true}
+{"html": "<img srcset=\"a 2.625x, b 2.5x\">", "expected": "![](https://example.org/a/a)\n", "mode": "md", "roundtrip": true}
 {"html": "<picture><source srcset=\"/hi 640w\"><img alt=\"Photo\"></picture>", "expected": "![Photo](https://example.org/hi)\n", "mode": "md", "roundtrip": true}
 {"html": "<img alt=\"[square]\" src=\"x\">", "expected": "![\\[square\\]](https://example.org/a/x)\n", "mode": "md", "roundtrip": true}
 {"html": "<figure><img alt=Egg src=/egg><figcaption>Breakfast</figcaption></figure>", "expected": "![Egg](https://example.org/egg)\n\n*Breakfast*\n", "mode": "md", "roundtrip": true}
@@ -335,12 +350,17 @@
 {"html": "<table><tr><th>A<th>B<tr><td>x|y<td>z</table>", "expected": "| A | B |\n| --- | --- |\n| x\\|y | z |\n", "mode": "md", "roundtrip": false}
 {"html": "<table><tr><th>A<th>B<tr><td colspan=2>both</table>", "expected": "| A | B |\n| --- | --- |\n| both |  |\n", "mode": "md", "roundtrip": false}
 {"html": "<table><tr><th>A<th>B<tr><td rowspan=2>both<td>Y<tr><td>Z</table>", "expected": "| A | B |\n| --- | --- |\n| both | Y |\n| both | Z |\n", "mode": "md", "roundtrip": false}
+{"html": "<table><thead><tr><th rowspan=2>A<th>B<tbody><tr><td>1<td>2</table>", "expected": "| A | B |\n| --- | --- |\n| 1 | 2 |\n", "mode": "md", "roundtrip": false}
+{"html": "<table><thead><tr><th rowspan=2>A<th>B<tbody><tr><td>1<td>2</table>", "expected": "[[[\"A\",\"B\"],[\"1\",\"2\"]]]", "mode": "json", "roundtrip": false}
 {"html": "<table><tr><th>A<th>B<tr><td><p>a<p>b<td><b>x</b></table>", "expected": "| A | B |\n| --- | --- |\n| a<br>b | **x** |\n", "mode": "md", "roundtrip": false}
 {"html": "<table role=presentation><tr><td>A<td>B</table>", "expected": "A B\n", "mode": "md", "roundtrip": false}
 {"html": "<table><tr><td><p>Only text</p></table>", "expected": "Only text\n", "mode": "md", "roundtrip": false}
 {"html": "<table><caption>Test</caption><tr><th>One<tr><td>a</table>", "expected": "*Test*\n\n| One |\n| --- |\n| a |\n", "mode": "md", "roundtrip": false}
 {"html": "<article>Important</article><nav>Nav</nav>", "expected": "Important\n", "mode": "main", "roundtrip": false}
 {"html": "<nav>Nav</nav><main>Read<aside>Related</aside></main>", "expected": "Read\n", "mode": "main", "roundtrip": false}
+{"html": "<main>Read<div class=\"sidebar\">Related</div></main>", "expected": "Read\n", "mode": "main", "roundtrip": false}
+{"html": "<div class=\"layout no-sidebar\"><main>Read</main></div><div class=\"sidebar\">Related</div>", "expected": "Read\n", "mode": "main", "roundtrip": false}
+{"html": "<body class=\"page right-sidebar\"><nav>Nav</nav><div class=\"layout has-sidebar\"><main>Read</main></div><div class=\"sidebar\">Related</div>", "expected": "Read\n", "mode": "main", "roundtrip": false}
 {"html": "<div role=main>News</div><footer>Copyright</footer>", "expected": "News\n", "mode": "main", "roundtrip": false}
 {"html": "<p>short</p><p>whole page</p>", "expected": "short\n\nwhole page\n", "mode": "main", "roundtrip": false}
 {"html": "<div>A</div><div>B</div>", "expected": "A\nB", "mode": "text", "roundtrip": false}

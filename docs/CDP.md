@@ -109,14 +109,50 @@ Rules that keep it whole: a command's function answers `Some(json)`, or `None` w
   Screenshots require an explicit disabled-by-default category. Streamed JSON
   records the requested filters in `metadata["trace-config"]`, including
   patterns that matched no supported category.
-- **Coverage** of scripts is by function: a function that ran counts whole, and counts are 0 or 1. Coverage of styles is by rule, with the conditions around used ones.
+- **Coverage** of scripts is by function. After setup, send `Profiler.enable` and `Profiler.startPreciseCoverage`. Call `Profiler.takePreciseCoverage` after each test on the same page. Each take starts a fresh interval for that session. A call to a previously compiled function counts again. Filter for ranges with `count: 1` and use the script URL and UTF-16 offsets to identify the source. Counts are boolean, even for repeated calls. Take the final result before `Profiler.stopPreciseCoverage`. Only scripts of live documents visible to the session are reported. `Profiler.getBestEffortCoverage` uses compilation over the script's lifetime and leaves intervals intact. Coverage of styles is by rule, with the conditions around used ones.
 - **A page that crashes** stays a target until somebody closes it. Its commands fail with `Target crashed`. It can't be navigated back to life.
-- **Files, frames and policies**: every `file:` address is an origin of its own for style sheets. Natives given a node of another frame run in that frame, but a node can't be moved from one frame's document to another's: that throws. The Content Security Policy is enforced ([how](../pkg/engine/web/csp.blood)) unless `Page.setBypassCSP` is on; reports aren't sent, and Trusted Types do nothing. With a profile, a page loaded over https gets no plain http but from this machine, and `upgrade-insecure-requests` works, as in Chrome ([mixed content](../pkg/netio/exchange.blood)).
+- **Files, frames and policies**: every `file:` address is an origin of its own for style sheets. Natives given a node of another frame run in that frame, but a node can't be moved from one frame's document to another's: that throws. The Content Security Policy is enforced ([how](../pkg/engine/web/csp.blood)) unless `Page.setBypassCSP` is on; reports aren't sent, and Trusted Types do nothing. A page loaded over https gets no plain http but from this machine or, for a near page, a near address: pictures and sound are asked for over https, as in Chrome ([mixed content](../pkg/netio/exchange.blood)). `upgrade-insecure-requests` works.
+- **Virtual time** for a loaded page with mocked I/O: send `Emulation.setVirtualTimePolicy`
+  with `{"policy":"pause"}`, then `{"policy":"advance","budget":299}` and
+  `{"policy":"advance","budget":1}`. Each advance runs timers and frames through
+  the inclusive boundary, emits `Emulation.virtualTimeBudgetExpired` to the caller
+  and leaves the clock paused. Listen before sending the command. Budgets range
+  from 1 ns to 600,000 ms. A two-second real-time watchdog fails a runaway
+  advance without an expiry event. The clock belongs to the document. Network
+  replies, workers, navigation and other policy options are outside this mode. A
+  paused page refuses `window.open`: popup windows share the scheduler, and this
+  avoids freezing unrelated windows without an independent clock.
 - **Screenshots** in WebP are lossless; a `quality` below 100 only coarsens colours.
-- **Refused with an error**: vision deficiencies, automatic dark mode, sensors, idle state, virtual time, page scales other than 1, pausing in the debugger.
+- **Refused with an error**: vision deficiencies, automatic dark mode, sensors, idle state, page scales other than 1, pausing in the debugger.
 - **Missing**: targets for cross-site frames (they stay in the page's target), prerendering, DevTools windows, installed web apps, WebMCP, WebRTC, WebTransport.
 - `Browser.getVersion` says `Chrome/151` because both libraries read a version there; with a connection profile it says that Chrome's full version, as does WebDriver's `browserVersion`. The `User-Agent` stays the engine's own, unless a [connection profile](PROFILES.md) or `--user-agent` says otherwise.
 - **Commands of our own:** `Blood.setProfile {profile}` changes a page's profile from its next document ([state is kept per profile](PROFILES.md#state-is-kept-per-profile)), `Blood.getProfiles` lists the names, and `Target.createBrowserContext` takes `bloodProfile`.
+
+## Blocking requests at startup
+
+Pass `--block-request=HOST,METHOD,TYPE` to `serve --cdp`, `serve --webdriver`
+or a browser launched over a pipe or port. For example, `--block-request='shop.example,POST,fetch'`
+blocks Fetch POST requests to `shop.example` and its subdomains. Fetch GET
+requests and XMLHttpRequest POST requests still work. To block WebSockets
+as well, add `--block-request='*,*,websocket'`.
+
+Use `=` between the switch and the rule, as with `--host-resolver-rules`.
+All three fields are required. Use `*` for any field. Names are case-insensitive.
+
+- The host is a hostname or IP address without a scheme, port or path.
+- Methods are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`.
+  The wildcard also matches custom methods.
+- Types are `document`, `frame`, `script`, `style`, `image`, `font`, `media`,
+  `fetch`, `xhr`, `worker`, `websocket` and `other`.
+
+A request is blocked when all three fields of any one rule match. The
+browser checks each redirect with the new host and method, checks CORS
+preflights as `OPTIONS` and treats WebSocket handshakes as `GET`. Up to
+128 rules apply across contexts for the life of the process. By default
+there are no rules. These filters grant no access to private addresses.
+
+Run `node tests/cdp/block-request.mjs PATH` to compare the requests received
+by local servers with and without the rules.
 
 ## Tests
 
@@ -136,3 +172,57 @@ node axtree.mjs ../../out/blood-browser              # accessibility trees recor
 node run.mjs --browser ../../out/blood-browser       # then ours; --how launch lets the library start it
 node record.mjs --target http://127.0.0.1:9222 --out trace.jsonl   # see what a library sends
 ```
+
+## Observe an action and explore a branch
+
+These experimental commands extend CDP on a page session. Use one session
+throughout. A checkpoint is optional.
+
+```js
+const c = await page.context().newCDPSession(page)
+await c.send('Blood.checkpoint')
+await c.send('Blood.begin')
+await c.send('Blood.evaluate', {
+  action: 1, expression: "document.querySelector('#load').click()"
+})
+await page.waitForSelector('#results li')
+const { entries, truncated } = await c.send('Blood.end')
+await c.send('Blood.restore')
+await c.detach()
+```
+
+- `Blood.evaluate` tags a synchronous expression with an unsigned 32-bit
+  action number greater than zero. Check the Runtime result for exceptions.
+  Use ordinary page commands to wait for asynchronous effects. Pending
+  promise reactions, timers and fetch/XHR callbacks carry execution context.
+- `Blood.drain` consumes new entries. `Blood.end` drains and stops. Each
+  batch holds up to 512 entries. Check `truncated` for dropped events,
+  oversized values or exhausted string tracking. Treat captured URLs and
+  DOM text as private. Detaching or replacing the document ends observation.
+- Request entries carry `id`, `url`, `method` and `action`. Scripted DOM
+  writes report `insert`, `remove`, `attribute`, `removeAttribute` or `text`,
+  a document-local backend node number, related child number, target HTML ID
+  when available, name and value. This is a mutation stream, not a screenshot
+  diff. It doesn't include computed style or every native form state change.
+- A write's `response` identifies execution ancestry. `valueResponse` identifies
+  the request that supplied an unchanged string from fetch JSON or text
+  through supported text setters. Equal literals do not count. Transformed
+  values, single UTF-16 units and numeric conversions can lose provenance.
+  Zero means unknown. Request IDs are decimal strings. Keep earlier batches
+  to resolve references from later ones.
+- `Blood.checkpoint` keeps one in-memory copy of a settled single document,
+  including the JS heap, DOM, listeners and timers. `Blood.restore` can
+  return to that point repeatedly. Finish observation before either command.
+  A different document, new execution world, workers or pending external
+  work can prevent restore. An IndexedDB commit, deletion or incoming database
+  update invalidates the saved checkpoint. Take a new checkpoint after the
+  change. Restore refuses while the viewport or emulated media differs from
+  the checkpoint's. Detach to release the slot. Restore replaces the page's
+  execution contexts and releases their remote objects, so use fresh
+  locators and handles after restore. An error names what prevents a
+  checkpoint. Network effects, cookies, persistent storage, elapsed time and
+  changes on a server are outside the checkpoint. Never use restore to undo
+  a transaction.
+
+Run `node tests/cdp/observation.mjs BIN` and `node tests/cdp/checkpoint.mjs BIN`
+with Playwright Core installed to print the evidence from local fixtures.

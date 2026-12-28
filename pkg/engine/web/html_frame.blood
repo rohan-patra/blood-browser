@@ -37,11 +37,17 @@ priv fn frame_current(h: Host, doc: u32) -> u32 {
 // Opaque origins compare by identity, not by their serialization ("null").
 // Blank and srcdoc documents inherit the creator's origin, not the base URL.
 priv fn frame_principal(h: Host, doc: u32) -> u32 {
+    creator_document(h, doc, true)
+}
+
+/// An opaque origin stops CORS inheritance, but an inline document still
+/// inherits the mixed-content restrictions of its creator.
+priv fn creator_document(h: Host, doc: u32, stop_at_opaque: bool) -> u32 {
     let at = doc
     for _i in 0..MAX_FRAME_DEPTH + 20 {
         let v = frame_view(h, at)
         let up = if v.creator != NO_SLOT { v.creator } else { v.parent }
-        if up == NO_SLOT || v.opaque_origin { break }
+        if up == NO_SLOT || (stop_at_opaque && v.opaque_origin) { break }
         let url: view str = frame_tree(h, at).url
         if !(url is "about:blank" | "about:srcdoc" | "") && !url.starts_with("about:blank#") && !url.starts_with("about:srcdoc#") { break }
         at = up
@@ -142,6 +148,7 @@ priv fn retire_frame(mut h: Host, n: base.NodeId) {
     cv_document_gone(mut h, child)
     stop_workers_of(mut h, child)
     h.scheduler.alarms.retain { a => a.doc != child }
+    let _ = h.scheduler.ticks.remove(child)
     let _ = h.view.frame_pictures.remove(n.ix)
 }
 
@@ -185,7 +192,12 @@ priv fn discard_removed_frames(mut h: Host) {
         let n = base.NodeId { ix: key }
         if !connected(h.doc, n) { removed.push(n) }
     }
-    for n in removed { retire_frame(mut h, n) }
+    for n in removed {
+        // It must not have the focus when it's put back.
+        if h.html_api.focused.lookup(h.at) == .Some(n) { let _ = h.html_api.focused.remove(h.at) }
+        html_flag(mut h.doc, n, dom.F_FOCUS | dom.F_NO_RING, false)
+        retire_frame(mut h, n)
+    }
     if !removed.is_empty() { maybe_complete(mut h) }
 }
 

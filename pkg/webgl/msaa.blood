@@ -57,14 +57,14 @@ priv fn sample_mask(s: State, alpha: f32) -> u32 {
 
 /// `triangle` for a multisampled target. `b` and `c` are already in counterclockwise order.
 priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0: Vertex, v1: Vertex, v2: Vertex,
-    tex: Textures, mut fuel: i64, front: bool, slope: f32) -> bool {
+    tex: Textures, mut fuel: i64, front: bool, slope: f32) -> DrawStop {
     let a = v0
     let b = v1
     let c = v2
     let px = [snapped(a.x),snapped(b.x),snapped(c.x)]
     let py = [snapped(a.y),snapped(b.y),snapped(c.y)]
     let det = (px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0])
-    if det <= 0 { return true }
+    if det <= 0 { return .Done }
     a.x = px[0].to_f32()/16.0
     a.y = py[0].to_f32()/16.0
     b.x = px[1].to_f32()/16.0
@@ -76,7 +76,7 @@ priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0
     let right = std.num.min(clip[2].to_i64(),(std.num.max(px[0],std.num.max(px[1],px[2]))+15) >> 4)
     let bottom = std.num.max(clip[1].to_i64(),std.num.min(py[0],std.num.min(py[1],py[2])) >> 4)
     let top = std.num.min(clip[3].to_i64(),(std.num.max(py[0],std.num.max(py[1],py[2]))+15) >> 4)
-    if left >= right || bottom >= top { return true }
+    if left >= right || bottom >= top { return .Done }
     // Edge `i` is opposite vertex `i`: E(x,y) = A*(x-x0) + B*(y-y0), and a sample is inside when it is positive,
     // or zero on an edge that goes down, or right along the bottom.
     let ea_a = [0i64;3]
@@ -113,7 +113,7 @@ priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0
     let coverage = [0u32;4]
     let ty = bottom & ~1
     while ty < top {
-        if s.until != 0 && std.perf.now_ns() >= s.until { return false }
+        if s.until != 0 && std.perf.now_ns() >= s.until { return .Deadline }
         let tx = left & ~1
         while tx < right {
             let any: u32 = 0
@@ -140,16 +140,17 @@ priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0
                 any |= coverage[j]
             }
             fuel -= 8
-            if fuel < 0 { return false }
+            if fuel < 0 { return .Fuel }
             if any != 0 {
                 let x = splat(tx.to_f32())+dx
                 let y = splat(ty.to_f32())+dy
                 let ea = edge(b,c,x,y)
                 let eb = edge(c,a,x,y)
                 let ec = edge(a,b,x,y)
-                if !shade(mut m,s,p,tex,mut fuel,a,b,c,ea,eb,ec,x,y,inv,slope) { return false }
+                let depths = (ea*splat(a.z)+eb*splat(b.z)+ec*splat(c.z))*inv+splat(slope)
+                if !shade(mut m,s,p,tex,mut fuel,a,b,c,ea,eb,ec,x,y,inv,depths) { return .Fuel }
                 let out = p.fragment.output
-                let z = ((ea*splat(a.z)+eb*splat(b.z)+ec*splat(c.z))*inv+splat(slope)).to_array()
+                let z = depths.to_array()
                 let rz = m.r[17].to_array()
                 let kill = m.r[10].to_array()
                 let red = m.r[out].to_array()
@@ -180,5 +181,5 @@ priv fn triangle_samples(mut t: Target, s: State, p: Program, mut m: Machine, v0
         }
         ty += 2
     }
-    true
+    .Done
 }

@@ -3,17 +3,18 @@ namespace app
 
 /// Never fails: what went wrong is in `Output.fail`. A trap on a hostile page ends the process, so
 /// the service calls this only in a worker process.
-pub fn render(job: Job) -> Output needs { std.sys.Host, std.tasks.Tasks } {
+pub fn render(job: Job) -> Output needs { std.sys.Host, std.tasks.Tasks, std.sys.Env } {
     let single = web.WorkerFonts.new(false)
-    render_worker(job, mut single)
+    render_worker(job.clone(), mut single)
 }
 
-priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { std.sys.Host, std.tasks.Tasks } {
+priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { std.sys.Host, std.tasks.Tasks, std.sys.Env } {
     if job.width == 0 || job.height == 0 || job.width > 1_000_000 || job.height > 1_000_000
         || !(job.scale.to_f32() > 0.01 && job.scale.to_f32() < 100.0) {
         return Output.failed(.BadJob, "invalid viewport or device scale")
     }
     let started = std.perf.now_ns()
+    let timezone = if job.timezone.is_empty() { std.sys.Env.var("TZ") ?? "" } else { job.timezone.clone() }
     let config = net_config(job) catch { web.LoadError { kind, message } => return Output.failed(fail_kind(kind), message) }
     // A fixed date and PRNG seed alone must not change the event loop.
     // Task tie-breaking is experimental and can affect visual outcomes.
@@ -21,7 +22,6 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
     let replay_io = job.clock_ms > 0.0 && !job.seed.is_empty() && std.sys.Env.var("BLOOD_REPLAY_IO") == .Some("1")
     let cap = std.num.parse_u64(std.sys.Env.var("BLOOD_DATA_CAP") ?? "") ?? 150
     let trace_turns = job.timings && std.sys.Env.var("BLOOD_LOAD_TRACE") == .Some("1")
-    let tz = std.sys.Env.var("TZ") ?? ""
     config.trace_transport = trace_turns
     let ready = std.perf.now_ns()
     let prime = !cache.has_ua() && job.what is .Screenshot | .Markdown | .Text
@@ -33,7 +33,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
         let (ua, parse_us) = move prepared
         cache.prime(move ua)
         let up = std.perf.now_ns()
-        let (r,finished_io) = run_job(job, move io, mut cache,false,replay,replay_io,trace_turns,tz,cap)
+        let (r,finished_io) = run_job(job, timezone.clone(), move io, mut cache,false,replay,replay_io,trace_turns,cap)
         finished_io.close()
         if job.timings {
             if prime { r.timings.push(Timing { stage: "ua prepare", us:parse_us }) }
@@ -49,7 +49,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
 }
 
 /// A job on a page of its own. Holds no host service: everything outside goes through `io`.
-priv fn run_job(job: Job, move io: net.Handle, mut cache: web.WorkerFonts, retained:bool, replay:bool, replay_io:bool, trace_turns:bool, tz:str, cap:u64 = 150) -> (Output,net.Handle) needs { std.tasks.Tasks } {
+priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.WorkerFonts, retained:bool, replay:bool, replay_io:bool, trace_turns:bool, cap:u64 = 150) -> (Output,net.Handle) needs { std.tasks.Tasks } {
     let share = !job.prefer_markdown && job.session_jar.is_some() && !job.insecure && job.proxy.is_empty() && job.headers.is_empty()
     if share && !retained && !job.session_cache.is_empty() { io.send(.RestoreHttp(job.session_cache.clone())) }
     if job.session_jar is .Some(jar) { io.send(.LoadCookies(jar.clone())) }
@@ -71,17 +71,21 @@ priv fn run_job(job: Job, move io: net.Handle, mut cache: web.WorkerFonts, retai
     page.host.tools.identify(job.profile, job.user_agent)
     page.host.adopt_screen()
     set_locale(mut page, job.accept_language)
-    start_zone(mut page, tz)
     page.host.borrow_fonts(mut cache)
     let reuse = cache.scripts.enabled && job.session_ticket != 0 && share && job.cookies.is_empty()
     if reuse { std.mem.swap(mut page.host.script_cache, mut cache.scripts) }
     if job.timings { page.host.clock.add("page setup", (std.perf.now_ns() - opened) / 1000) }
-    let out = render_page(mut page,job)
+    let out = render_page(mut page,job,timezone)
     let at = page.loaded()
     out.url = at.url.clone()
     out.status = at.status
     out.title = page.title()
     for i in 0..page.host.notes.len() { out.notes.push(page.host.notes[i].clone()) }
+    // A settled/advance return can be useful before an observed script request
+    // finishes. Report that fact without changing the still-live page state.
+    let pending = web.pending_script_requests(page.host)
+    out.pending_requests = pending
+    if pending > 0 { out.notes.push(pending_request_note(pending)) }
     if job.timings {
         for entry in page.host.clock.turns { out.timings.push(Timing { stage: entry.0.clone(), us: entry.1 }) }
         for i in 0..page.host.clock.names.len() {
@@ -97,22 +101,22 @@ priv fn run_job(job: Job, move io: net.Handle, mut cache: web.WorkerFonts, retai
     (move out,move pipe)
 }
 
-priv fn render_page(mut page: web.Page, job: Job) -> Output needs { std.tasks.Tasks } {
+priv fn render_page(mut page: web.Page, job: Job, timezone: str) -> Output needs { std.tasks.Tasks } {
     if page.host.o.visuals && job.scripts && std.tasks.Tasks.width() >= 4 {
         webgl.with_pool({ move pool =>
             let old = std.mem.replace(mut page.host.gl_pool,.Some(move pool))
             if move old is .Some(prior) { prior.close() }
-            finish_job(mut page,job)
+            finish_job(mut page,job,timezone)
         })
-    } else { finish_job(mut page,job) }
+    } else { finish_job(mut page,job,timezone) }
 }
 
-priv fn finish_job(mut page: web.Page, job: Job) -> Output needs { std.tasks.Tasks } {
-    work(mut page,job) catch { web.LoadError { kind, message } => Output.failed(fail_kind(kind), message) }
+priv fn finish_job(mut page: web.Page, job: Job, timezone: str) -> Output needs { std.tasks.Tasks } {
+    work(mut page,job,timezone) catch { web.LoadError { kind, message } => Output.failed(fail_kind(kind), message) }
 }
 
 /// Unlike a one-shot CLI job the service has an I/O task standing by.
-priv fn render_pooled(job:Job, move io:net.Handle, mut cache:web.WorkerFonts, tz:str) -> (Output,net.Handle)
+priv fn render_pooled(job:Job, timezone:str, move io:net.Handle, mut cache:web.WorkerFonts) -> (Output,net.Handle)
     needs { std.sys.Clock, std.tasks.Tasks } {
     let start = std.perf.now_ns()
     if job.width == 0 || job.height == 0 || job.width > 1_000_000 || job.height > 1_000_000
@@ -127,7 +131,7 @@ priv fn render_pooled(job:Job, move io:net.Handle, mut cache:web.WorkerFonts, tz
     // Parsed author data never crosses a session or network-policy boundary.
     cache.begin_assets(hit,job.session_ticket!=0 && job.session_jar.is_some())
     let replay = cache.replay_tasks && job.clock_ms > 0.0 && !job.seed.is_empty()
-    let (out,pipe) = run_job(job,move io,mut cache,hit,replay,false,false,tz)
+    let (out,pipe) = run_job(job,timezone,move io,mut cache,hit,replay,false,false)
     let keep = out.ok() && out.session_jar.is_some()
     pipe.send(.ParkPage(if keep { job.session_ticket } else { 0 }))
     if job.timings {
@@ -166,9 +170,12 @@ priv fn page_options(job: Job) -> web.PageOptions {
     }
 }
 
-priv fn work(mut page: web.Page, job: Job) -> Output needs { std.tasks.Tasks } fails { web.LoadError } {
+priv fn work(mut page: web.Page, job: Job, timezone: str) -> Output needs { std.tasks.Tasks } fails { web.LoadError } {
     let until = web.deadline_in(job.timeout_ms)
     page.host.deadline = until
+    // Chrome reads `:Asia/Tokyo` as `Asia/Tokyo`, and a `TZ` it doesn't know leaves UTC.
+    let zone = if timezone.starts_with(":") { timezone[1..] } else { timezone }
+    if !zone.is_empty() && !page.set_zone(zone, false) && !job.timezone.is_empty() { return Output.failed(.BadJob, "invalid timezone") }
     if job.html is .Some(text) {
         let _ = page.set_content(text, job.url)
     } else {
@@ -365,7 +372,7 @@ priv fn net_config(job: Job) -> net.Config fails { web.LoadError } {
         windows_roots: std.os.target() is .Windows
         prefer_markdown: job.what is .Markdown && job.prefer_markdown
         user_agent: job.user_agent.clone(), profile: job.profile.clone(), insecure: job.insecure, allow_private: job.allow_private, allow_file: job.allow_file
-        http2: job.http2, clock_ms: job.clock_ms, no_proxy: job.no_proxy.clone(), host_rules: job.host_rules.clone(), block_hosts: job.block_hosts.clone(), timeout_ms: job.timeout_ms
+        http2: job.http2, clock_ms: job.clock_ms, no_proxy: job.no_proxy.clone(), browser_proxy: job.browser_proxy, host_rules: job.host_rules.clone(), block_hosts: job.block_hosts.clone(), timeout_ms: job.timeout_ms
     }
     if !job.accept_language.is_empty() { c.accept_language = job.accept_language.clone() }
     for i in 0..job.headers.len() {
@@ -385,10 +392,32 @@ priv fn net_config(job: Job) -> net.Config fails { web.LoadError } {
 /// One proxy for everything, or Chrome's list by scheme: `http=a:80;https=b:443;socks=c:1080`.
 /// Schemes without an entry use the socks one, or none.
 priv fn set_proxies(mut c: net.Config, text: str) fails { web.LoadError } {
-    if !text.contains("=") { c.proxy = .Some(parse_proxy(text)?); return }
+    // Clear stale state when a config is reused, and keep an explicit direct
+    // scheme distinct from a scheme that was omitted and may fall back to SOCKS.
+    c.proxy = .None
+    c.secure_proxy = .None
+    c.split_proxy = false
+    // A URL may contain `=` in credentials. Treat it as Chrome's list syntax
+    // only when its first non-empty entry starts with a list scheme.
+    let list = false
+    for part in text.split(";") {
+        let t = part.trim()
+        if t.is_empty() { continue }
+        let cut = t.find("=") catch { std.NotFound { .. } => break }
+        {
+            let key = t[..cut].trim()
+            list = key == "http" || key == "https" || key == "socks" || key == "ftp"
+        }
+        break
+    }
+    if !list {
+        let proxy = parse_proxy(text)?
+        c.proxy = proxy
+        return
+    }
     let rest: Option<net.Proxy> = .None
-    let plain: Option<net.Proxy> = .None
-    let secure: Option<net.Proxy> = .None
+    let plain: Option<Option<net.Proxy>> = .None
+    let secure: Option<Option<net.Proxy>> = .None
     for part in text.split(";") {
         if part.trim() == "" { continue }
         let cut = part.find("=") ?? fail web.LoadError { kind: .Net(.Proxy), message: "expected scheme=proxy" }
@@ -396,18 +425,20 @@ priv fn set_proxies(mut c: net.Config, text: str) fails { web.LoadError } {
         match part[..cut].trim() {
             "http" => plain = .Some(parse_proxy(address)?)
             "https" => secure = .Some(parse_proxy(address)?)
-            "socks" => rest = .Some(parse_proxy(if address.contains("://") { address } else { "socks5://$address" })?)
+            "socks" => rest = parse_proxy(if address.contains("://") { address } else { "socks5://$address" })?
             "ftp" => {}
             _ => fail web.LoadError { kind: .Net(.Proxy), message: "unknown proxy scheme" }
         }
     }
     c.split_proxy = true
-    c.proxy = if plain.is_some() { plain } else { rest.clone() }
-    c.secure_proxy = if secure.is_some() { secure } else { rest }
+    c.proxy = plain.unwrap_or(rest.clone())
+    c.secure_proxy = secure.unwrap_or(rest)
 }
 
-priv fn parse_proxy(text: str) -> net.Proxy fails { web.LoadError } {
-    let full = if text.contains("://") { base.own(text) } else { "http://$text" }
+priv fn parse_proxy(text: str) -> Option<net.Proxy> fails { web.LoadError } {
+    let clean = text.trim()
+    if clean == "direct://" { return .None }
+    let full = if clean.contains("://") { base.own(clean) } else { "http://$clean" }
     let bad = web.LoadError { kind: .Net(.Proxy), message: "not a proxy address" }
     let u = std.url.parse(full) catch { std.Malformed { .. } => fail bad }
     let port: u16 = match u.scheme {
@@ -423,5 +454,5 @@ priv fn parse_proxy(text: str) -> net.Proxy fails { web.LoadError } {
     if colon < u.userinfo.len() {
         std.url.decode_segment(u.userinfo[colon + 1..], mut password) catch { std.Malformed { .. } => fail bad }
     }
-    net.Proxy { scheme: u.scheme.clone(), host: u.host.clone(), port, user, password }
+    .Some(net.Proxy { scheme: u.scheme.clone(), host: u.host.clone(), port, user, password })
 }

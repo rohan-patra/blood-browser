@@ -61,7 +61,7 @@ pub fn Runtime.eval_program(mut rt: Runtime, move tree: js.ast.Program, name: st
 /// What a linked program is charged for, with its functions.
 priv fn syntax_bytes(t: js.ast.Program) -> u64 {
     t.nodes.len() * 24 + t.source.len() + t.extra.len() + t.lists.len() * 4 + t.refs.len() * 20 + t.nums.len() * 8
-        + t.strs.len() * 40 + t.funcs.len() * 116 + t.bindings.len() * 20
+        + t.strs.len() * (if t.is_module { 16u64 } else { 8u64 }) + t.funcs.len() * 116 + t.bindings.len() * 20
         + t.scopes.len() * 24 + t.classes.len() * 44 + t.members.len() * 16 + t.spans.len() * 60
 }
 
@@ -78,13 +78,12 @@ priv fn link_unit(mut rt: Runtime, move tree: js.ast.Program, name0: str) -> u32
         rt.modules.referrers.insert(unit, referrer)
     }
     let names = Vec.with_capacity<Value>(tree.strs.len())
-    let keys = Vec.with_capacity<Key>(tree.strs.len())
-    let bindings = Vec.filled(tree.strs.len(), NameIC {})
+    let keys: Vec<Key> = if tree.is_module { Vec.with_capacity<Key>(tree.strs.len()) } else { [] }
     // Names and strings that no code asks for needn't become atoms, above all most of those every parser
     // starts with. The text stays when the syntax goes, so `unit_name` can make one at any time.
     for i in 0..tree.strs.len() {
         names.push(Value { bits: UNMADE | i })
-        keys.push(Key { bits: UNMADE | i })
+        if tree.is_module { keys.push(Key { bits: UNMADE | i }) }
     }
     for i in 0..tree.funcs.len() {
         let f = tree.funcs[i]
@@ -101,7 +100,7 @@ priv fn link_unit(mut rt: Runtime, move tree: js.ast.Program, name0: str) -> u32
     rt.origin_column = 0
     let origin = if made { eval_origin(mut rt) } else { "" }
     let actual:Option<str> = if name == name0 { .None } else { .Some(base.own(name0)) }
-    rt.units.push(Unit { passing: made, realm: rt.realm, tree: move tree, referrer:move actual, name: base.own(name), first, names: move names, keys: move keys, bindings: move bindings, row, column, origin })
+    rt.units.push(Unit { passing: made, realm: rt.realm, tree: move tree, referrer:move actual, name: base.own(name), first, names: move names, keys: move keys, bindings: [], row, column, origin })
     if rt.units[unit].tree.is_module { link_names(mut rt, unit) }
     first
 }
@@ -124,17 +123,28 @@ pub fn Runtime.unit_name(mut rt: Runtime, unit: u32, id: u32) -> Value {
 /// The same as a property key.
 @inline
 pub fn Runtime.unit_key(mut rt: Runtime, unit: u32, id: u32) -> Key {
+    if rt.units[unit].keys.is_empty() { make_key_cache(mut rt, unit) }
     let k = rt.units[unit].keys[id]
     if is_unmade(k.bits) { make_name(mut rt, unit, id); return rt.units[unit].keys[id] }
     k
 }
 
 @inline(never)
+priv fn make_key_cache(mut rt: Runtime, unit: u32) {
+    // Modules need their whole table while linking; other scripts may never ask for a key.
+    let n = rt.units[unit].names.len()
+    let keys = Vec.with_capacity<Key>(n)
+    for i in 0..n { keys.push(Key { bits: UNMADE | i }) }
+    rt.units[unit].keys = move keys
+    charge_metadata(mut rt, n * 8)
+}
+
+@inline(never)
 priv fn make_name(mut rt: Runtime, unit: u32, id: u32) {
-    let text = rt.units[unit].tree.str(id).to_vec()
-    let v = rt.str_wtf8(text)
+    let v = rt.units[unit].names[id]
+    if is_unmade(v.bits) { v = rt.str_wtf8(rt.units[unit].tree.str(id).to_vec()) }
     let k = rt.key_of(v)
-    rt.units[unit].keys[id] = k
+    if !rt.units[unit].keys.is_empty() { rt.units[unit].keys[id] = k }
     rt.units[unit].names[id] = if k.is_index() { v } else { Value { bits: k.bits } }
 }
 
@@ -216,6 +226,7 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
     for i in 0u32..copied { rt.stack[base + 5 + i] = rt.stack[args + 2 + i] }
     let async = info.async_fn && !info.generator
     let owner = if async { start_async(mut rt) } else { target }
+    record_hit(mut rt, number)
     rt.frames.push(Frame {
         pc: info.start + copied, base, first_site: info.first_site, func: number, dst, argc, args: args + 2, handler: rt.handlers.len().to_u32()
         flags: if async { FRAME_RESUMED } else if target.is_object() { FRAME_CONSTRUCT } else { 0 }, realm: rt.realm, new_target: owner
@@ -513,6 +524,19 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail destructured(mut rt, frame, rt.stack[dst], b, c) }
             }
             RARE => {
+                if (ins >> 8) & 255 == SWITCH {
+                    let x = rt.stack[dst]
+                    if x.is_double() || x.is_bigint() || (x.is_string() && rt.heap[x.ix()] & HF_ATOM == 0) { pc += (c + 1) * 2; continue }
+                    // Everything else is strictly equal only to itself.
+                    let i = case_hash(x.bits) & c
+                    loop {
+                        let constant = rt.code[pc + i * 2]
+                        if constant == NIL { pc = b; break }
+                        if rt.consts[constant].bits == x.bits { pc = rt.code[pc + i * 2 + 1]; break }
+                        i = (i + 1) & c
+                    }
+                    continue
+                }
                 rt.frames[fi].pc = pc
                 slow_op(mut rt, frame, (ins >> 8) & 255, dst, b, c)?
             }
@@ -623,6 +647,14 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                                     continue
                                 }
                             }
+                        } else if obj.is_object() && (rt.heap[obj.ix()] >> 32).to_u8() == CLASS_TYPED_ARRAY {
+                            let index = Value { bits: rt.heap[it.ix() + 4] }
+                            let v = if index.is_int() { typed_get_quick(rt, obj.ix(), index.ix()) } else { EMPTY }
+                            if !v.is_empty() && !v.is_undefined() {
+                                rt.heap[it.ix() + 4] = Value.uint(index.ix().to_u64() + 1).bits
+                                rt.stack[dst] = v
+                                continue
+                            }
                         }
                     }
                 }
@@ -698,6 +730,10 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     if rt.sites[c].slot >= ACCESS_SLOT { NIL } else if op == GET { rt.sites[c].holder } else { 0 }
                 } else { cached_slot(mut rt, c, o, op == GET) }
                 if slot == NIL {
+                    if op == GET && rt.sites[c].key == js.sym.LENGTH {
+                        let n = typed_length_quick(rt, c, o)
+                        if !n.is_empty() { rt.stack[dst] = n; continue }
+                    }
                     rt.frames[fi].pc = pc
                     let v = accessor_hit(mut rt, c, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
                     if op == GET { rt.stack[dst] = v }
@@ -761,11 +797,11 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                         let v = if rt.funcs[n].leaf != 0 {
                             leaf_value(rt.funcs[n].leaf, rt.stack[from..from + c.to_u64()])
                         } else { inline_expr(mut rt, n, f, base + b, c) }
-                        if !v.is_empty() { rt.stack[dst] = v; continue }
+                        if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
                     }
                     if op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
                         let v = scalar_call(mut rt, f, n, base + b + 2, c)?
-                        if !v.is_empty() { rt.stack[dst] = v; continue }
+                        if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
                     }
                     let top = rt.top
                     let args = base + b
@@ -790,6 +826,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                         frame = Frame { pc:rt.funcs[n].start+copied, base:top,
                             first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
                             handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
+                        record_hit(mut rt, n)
                         rt.frames.push(frame)
                         fi += 1
                         base = top
@@ -1036,7 +1073,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         SPREAD => {
             let v = rt.stack[base + b]
             let it = rt.iterate(v, c)?
-            while rt.step(it)? is .Some(item) { rt.array_push(x, item) }
+            append_rest(mut rt, x, it)?
             return
         }
         COPY | UNPACK => {
@@ -1311,8 +1348,8 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
                 if c == 2 {
                     let root = rt.push(out)
                     defer { rt.top = root }
-                    while rt.step(it)? is .Some(v) { rt.array_push(out, v) }
-                } else if c == 3 {
+                    append_rest(mut rt, out, it)?
+                } else if c == 3 && plain_iterator(rt, it) == 0 {
                     // An elision consumes the step but never observes result.value.
                     let result = rt.call(it.next, it.object, [])?
                     if !result.is_object() { fail rt.not_result(result) }

@@ -96,7 +96,15 @@ priv fn is_flex_item(tree: layout.Tree, b: u32) -> bool {
 priv fn makes_context(tree: layout.Tree, s: css.ComputedStyle, b: u32) -> bool {
     if s.position is .Fixed | .Sticky { return true }
     if s.z_index.is_some() && (!(s.position is .Static) || is_flex_item(tree, b)) { return true }
-    changes_canvas(s) || s.isolate || s.will_change_stacking || s.backdrop_filters.len() > 0
+    // Static inline boxes do not establish a transform stacking context: their
+    // transform is not applied. Like hit testing, table rows and columns do
+    // not establish a context from masks or containment.
+    let inline = tree.boxes[b].kind is .Inline
+    let row = tree.boxes[b].kind is .TableGroup | .TableRow | .TableColumn
+    let transformed = !s.transform.is_empty() && !(inline && s.position is .Static)
+    let contained = s.contain & 6 != 0 && !row && !inline
+    transformed || contained || s.opacity < 1.0 || !s.filters.is_empty() || !s.clip_path.is_empty()
+        || (!row && has_mask(s)) || s.isolate || s.will_change_stacking || !s.backdrop_filters.is_empty() || s.blend != 0
 }
 
 priv fn changes_canvas(s: css.ComputedStyle) -> bool {

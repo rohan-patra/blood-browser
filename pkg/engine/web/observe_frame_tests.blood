@@ -67,7 +67,7 @@ test "frames: what waits in a frame without scripts doesn't keep its parent busy
 
 /// How long after `from` the engine's own next frame is due, 0 without one.
 priv fn next_frame(h: Host, from: u64) -> u64 {
-    for a in h.scheduler.alarms { if a.kind is .Animation && a.handle == FRAME_ONLY { return a.at - from } }
+    for a in h.scheduler.alarms { if a.kind is .Animation && a.handle == FRAME_ONLY { return a.at.saturating_sub(from) } }
     0
 }
 
@@ -172,7 +172,7 @@ test "animation requests in a late frame keep the next refresh deadline" {
     assert first < now()
     assert next_task(mut p, first + 1) == 0
     assert p.evaluate("calls.join()")? == "\"outer\""
-    let due = first + FRAME_NS
+    let due = first - (first - p.host.scheduler.epoch) % FRAME_NS + FRAME_NS
     assert next_due(p.host, std.u64.MAX) == due
     assert next_task(mut p, due) == due
     assert next_task(mut p, deadline_in(1000)) == 0
@@ -201,4 +201,122 @@ test "only the active document uses the animation frame deadline" {
     h.hurry = true
     h.schedule(.Animation, 4, 0, false)
     assert h.scheduler.alarms[3].at >= epoch + ADVANCE_FRAME_NS
+}
+
+test "observers: content box excludes stable scrollbar gutters" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=a style='width:300px;height:100px;overflow:auto;scrollbar-gutter:stable'><div style='height:400px'></div></div><div id=b style='width:300px;height:100px;overflow:auto;scrollbar-gutter:stable both-edges'><div style='width:400px;height:400px'></div></div><div id=c style='width:300px;height:100px;overflow:auto;scrollbar-gutter:auto'><div style='height:400px'></div></div>")
+    assert run(mut rt, "var sizes=[]; for (let x of [a,b,c]) new ResizeObserver(([e]) => sizes.push([e.target.id,e.contentRect.width,e.contentBoxSize[0].inlineSize,e.borderBoxSize[0].inlineSize,e.target.clientWidth].join(':'))).observe(x); 1") == "1"
+    run_frame(mut rt, [], 16.0)
+    assert run(mut rt, "sizes.sort().join(',')") == "a:285:285:300:285,b:270:270:300:270,c:300:300:300:300"
+}
+
+test "a page that drew nothing since the last tick gets a frame at once, one that did waits for the next" {
+    let h = Host.offline()?
+    defer h.close()
+    let t = h.scheduler.epoch + FRAME_NS * 7 + 5_000_000
+    let tick = h.scheduler.epoch + FRAME_NS * 7
+    assert frame_slot(h, t) == tick
+    h.scheduler.ticks.insert(h.at, tick - FRAME_NS)
+    assert frame_slot(h, t) == tick
+    h.scheduler.ticks.insert(h.at, tick)
+    assert frame_slot(h, t) == tick + FRAME_NS
+    // Another document has frames of its own.
+    h.scheduler.ticks.clear()
+    h.scheduler.ticks.insert(h.at + 1, tick)
+    assert frame_slot(h, t) == tick
+    // A new document needn't wait for its second tick, but one whose parser is at work does.
+    let early = h.scheduler.epoch + 5_000_000
+    assert frame_slot(h, early) == frame_slot(h, early + 1_000_000) && frame_slot(h, early) == h.scheduler.epoch + 1
+    h.scheduler.ticks.insert(h.at, h.scheduler.epoch)
+    assert frame_slot(h, early) == h.scheduler.epoch + FRAME_NS
+    h.scheduler.ticks.clear()
+    h.view.phase = .Loading
+    assert frame_slot(h, t) == tick + FRAME_NS
+}
+
+test "frames asked for from timers and messages come once a tick and their stamps grow" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><body>ok", "https://example.test/")
+    p.wait(.Load, 2000)?
+    p.execute("""
+        var stamps = [], order = [], began = performance.now(), done = false;
+        function ask() { requestAnimationFrame(t => { stamps.push(t); if (performance.now() - began < 300) setTimeout(ask, 0); else done = true }) }
+        setTimeout(ask, 40);
+        """)?
+    p.wait(.Function("done"), 3000)?
+    assert p.evaluate("stamps.every((t, i) => !i || t - stamps[i - 1] > 16)")? == "true"
+    // A timer that was already due keeps its place before a frame that is due at once.
+    p.execute("done = false; setTimeout(() => { setTimeout(() => order.push('timer'), 0); const t = performance.now(); while (performance.now() - t < 2); requestAnimationFrame(() => { order.push('frame'); done = true }) }, 40)")?
+    p.wait(.Function("done"), 3000)?
+    assert p.evaluate("order.join()")? == "\"timer,frame\""
+}
+
+test "a document after a navigation gets its first frame at once and time goes on from the last one" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><body>one", "https://example.test/one")
+    p.wait(.Load, 2000)?
+    p.execute("var at = 0; requestAnimationFrame(t => { at = performance.timeOrigin + t })")?
+    p.wait(.Function("at"), 2000)?
+    let last = std.num.parse_f64(p.evaluate("at")?)?
+    // What the old document drew, whenever that was, takes no tick from the new one.
+    p.host.scheduler.ticks.insert(p.host.at, now() + 1_000_000_000)
+    let _ = p.set_content("<!doctype html><body>two", "https://example.test/two")
+    p.wait(.Load, 2000)?
+    p.execute("var stamps = []; requestAnimationFrame(function f(t) { stamps.push(performance.timeOrigin + t); if (stamps.length < 4) requestAnimationFrame(f) })")?
+    assert next_due(p.host, std.u64.MAX) <= now()
+    p.wait(.Function("stamps.length == 4"), 2000)?
+    assert std.num.parse_f64(p.evaluate("stamps[0]")?)? >= last
+    assert p.evaluate("stamps.every((t, i) => !i || t > stamps[i - 1])")? == "true"
+}
+
+test "advancing observer frames consume their tick before the next resize" {
+    let p = input_page("<div id=x style='width:10px;height:10px'></div>")?
+    defer p.close()
+    p.execute("""
+        var frames = 0, due = false;
+        new ResizeObserver(() => {
+            if (++frames < 100) x.style.width = (10 + frames) + 'px'
+        }).observe(document.getElementById('x'));
+        setTimeout(() => due = true, 120)
+        """)?
+    p.wait(.Advance(200), 2000)?
+    assert p.evaluate("due && frames > 1 && frames < 100")? == "true"
+    let last = p.host.scheduler.ticks.get(p.host.at)?
+    assert frame_slot(p.host, last + 1) == last + FRAME_NS
+}
+
+test "an idle frame after child navigation cannot predate the child clock" {
+    let p = input_page("<iframe id=f srcdoc='<body>one'></iframe>")?
+    defer p.close()
+    let _ = p.evaluate("f.srcdoc = '<body onload=\"requestAnimationFrame(t=>parent.stamp=t)\">two'; 1")?
+    p.wait(.Function("typeof stamp === 'number'"), 2000)?
+    assert p.evaluate("stamp >= 0")? == "true"
+    let child = p.host.view.frames.get(p.host.doc.find(p.host.doc.root, base.atom.IFRAME).ix)?
+    p.host.enter(child)
+    // Put the child origin 3 ms into an unused tick, independent of test runner speed.
+    let origin = p.host.scheduler.epoch + 10 * FRAME_NS + 3_000_000
+    p.host.platform.realm.epoch = origin
+    let _ = p.host.scheduler.ticks.remove(child)
+    let due = frame_slot(p.host, origin + 1_000_000)
+    assert due > origin && due <= origin + 1_000_000
+    assert due == frame_slot(p.host, origin + 2_000_000)
+    p.host.enter(0)
+}
+
+test "retired child frame ticks do not accumulate across navigations" {
+    let p = input_page("<iframe id=f srcdoc='<body>one'></iframe>")?
+    defer p.close()
+    for i in 0..3 {
+        let node = p.host.doc.find(p.host.doc.root, base.atom.IFRAME)
+        let old = p.host.view.frames.get(node.ix)?
+        p.host.scheduler.ticks.insert(old, now())
+        let _ = p.evaluate("f.srcdoc = '<p>$i'; 1")?
+        p.wait(.Load, 2000)?
+        assert p.host.view.frames.get(node.ix)? != old
+        assert p.host.scheduler.ticks.lookup(old) is .None
+    }
 }

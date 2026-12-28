@@ -7,7 +7,13 @@ pub fn ce_enter(mut rt: js.Runtime) -> u32 {
 }
 pub fn ce_leave(mut rt: js.Runtime, saved: u32) {
     rt.host.bindings.ce_depth -= 1
-    if rt.host.dom.custom.queue.len() > saved { web.custom_run(mut rt, saved) }
+    if rt.host.dom.custom.queue.len() > saved {
+        // Reactions are new script. A setter's text source does not reach their writes.
+        let source = rt.host.changes.source
+        rt.host.changes.source = web.TextSource {}
+        web.custom_run(mut rt, saved)
+        rt.host.changes.source = source
+    }
 }
 
 pub fn call_reflect(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {

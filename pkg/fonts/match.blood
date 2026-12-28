@@ -643,9 +643,9 @@ priv fn FontDb.fall_back(mut db: FontDb, stack: u32, q: Query, ch: u32) -> FaceI
     found
 }
 
-/// Family preferences measured with fc-match -s on Ubuntu. There Chrome looks for coverage without the
-/// style, so a fallback is the regular face, thickened or slanted when the text is bold or italic: it keeps
-/// the regular widths. Extra faces stay in the list, regular ones first: coverage differs between weights.
+/// Family preferences measured with fc-match -s on Ubuntu. Coverage chooses a regular fallback first, but the
+/// returned face still receives the query's style: bold is synthesized when that fallback has no bold face.
+/// Extra faces stay in the list, regular ones first: coverage differs between weights.
 priv fn ensure_order(mut db: FontDb, stack: u32, q: Query) {
     if !db.stacks[stack].order.is_empty() { return }
     let order: Vec<u32> = []
@@ -666,7 +666,7 @@ priv fn ensure_order(mut db: FontDb, stack: u32, q: Query) {
         "dejavu math tex gyre", "dejavu sans mono", "dejavu serif", "liberation mono",
         "lato", "noto sans mono", "noto sans symbols2", "noto sans symbols 2", "noto serif cjk jp", "noto sans symbols",
         "d050000l", "standard symbols ps", "noto color emoji"] {
-        let found = if mac { db.nearest(family, q.weight.to_f32(), q.slant, q.stretch) } else { db.nearest(family, 400.0, .Normal, 100.0) }
+        let found = db.nearest(family, q.weight.to_f32(), q.slant, q.stretch)
         if found is .Some(e) { order.push(e) }
     }
     let rest: Vec<u32> = []

@@ -47,8 +47,8 @@ jobs:
           - system: macos-arm64
             runner: macos-15
     runs-on: ${{ matrix.runner }}
-    # macos-15 full suites measured 110–120 minutes; leave time to package verified artifacts.
-    timeout-minutes: ${{ matrix.system == 'macos-arm64' && 150 || 75 }}
+    # A macos-15 run with tests measured 46 minutes (build 18, unit tests 28); leave room for slower runners.
+    timeout-minutes: ${{ matrix.system == 'macos-arm64' && 90 || 75 }}
     env:
       SYSTEM: ${{ matrix.system }}
     steps:
@@ -133,18 +133,17 @@ jobs:
           node packaging/font-smoke.mjs "$PROGRAM"
       - name: Unit tests
         if: inputs.tests
+        env:
+          # On Apple silicon `blood test` defaults to an in-process dev_arm64 image, which cannot reuse the
+          # toolchain's std proofs and swaps on the 7 GB macos-15 runner: the suite took 99 minutes, 24 with LLVM.
+          # LLVM still runs every test as a native arm64 binary, as on Linux. Empty elsewhere keeps the default.
+          BLOOD_DEV_BACKEND: ${{ runner.os == 'macOS' && 'llvm' || '' }}
         shell: bash
         run: |
           export PATH="$HOME/.blood/bin:$PATH"
           blood check
-          # This 4 MB layout stress case exceeded the default 30 seconds on a 7 GiB macos-15 runner.
-          # Keep all-reaching coverage and every other case at its default deadline.
           # --slowest only reports run times, so the long macOS suite shows where its time goes.
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            blood test --all-reaching --slowest 30 --timeout='layout.text beyond the limit is left out and the tree says so=90'
-          else
-            blood test --all-reaching --slowest 30
-          fi
+          blood test --all-reaching --slowest 30
       - name: Package
         shell: bash
         run: |
@@ -181,15 +180,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang lld gcc-mingw-w64-x86-64
-          # Blood peaks above the memory available on some runners. Leave existing swap intact.
-          if (( $(awk '/^(MemTotal|SwapTotal):/ { n += $2 } END { print n }' /proc/meminfo) < 20*1024*1024 )); then
-            swap="$RUNNER_TEMP/windows-build.swap"
-            sudo fallocate -l 12G "$swap"
-            sudo chmod 600 "$swap"
-            sudo mkswap "$swap"
-            sudo swapon "$swap"
-          fi
-          free -h
+          # Blood peaks above the memory available on some runners.
+          packaging/ci/provision-compiler-memory.sh
           # Use the same pinned Blood installer as install.sh without building a Linux browser.
           version=$(sed -n 's/.*toolchain: "\([^"]*\)".*/\1/p' workspace.blood)
           installer="$RUNNER_TEMP/blood-install.sh"
@@ -219,7 +211,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-pe-untested
           path: in
@@ -232,8 +224,16 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $exe = (Resolve-Path in/blood-browser-windows-x64.exe).Path
           & $exe doctor
+          # Properties > Details must show this program's version, not the compiler's.
+          $details = (Get-Item $exe).VersionInfo
+          if ("blood-browser $($details.ProductVersion)" -ne (& $exe version)) {
+            throw "Wrong version details: $($details.ProductName) $($details.ProductVersion)"
+          }
           ./packaging/windows/test/install.ps1 -Exe $exe
+          ./packaging/windows/test/completion.ps1 -Exe $exe
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/test/completion.ps1 -Exe $exe
           node tests/smoke/smoke.mjs $exe --js
+          node packaging/npm/test/windows.mjs
           node packaging/npm/pack.mjs --out packages --allow-missing --no-dry-run --win32-x64 $exe
           $tarballs = (Get-ChildItem packages/*.tgz).FullName
           New-Item -ItemType Directory "windows & npm" | Out-Null

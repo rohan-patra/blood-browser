@@ -968,7 +968,14 @@ priv fn row_needs(mut c:Ctx,mut g:Grid,b:u32,h:f32,mut out:Vec<Need>) {
         // explicit min-height also replaces the automatic content floor.
         let item = c.st(a.b)
         let scroll = !(item.overflow_y is .Visible | .Clip)
-        let automatic = item.height is .Auto && (scroll || !(item.min_height is .Auto))
+        // A height that follows from the row can't ask anything of it. A calc-size()
+        // expression follows only when its basis does: `any` may be a fixed size.
+        let basis = c.exprs.size_basis(item.height) ?? item.height
+        let loose = basis is .Auto | .Stretch | .FitContent || dim_pct(basis)
+        // An intrinsic minimum keeps a content floor for either overflow mode.
+        let min_basis = c.exprs.size_basis(item.min_height) ?? item.min_height
+        let intrinsic_min = min_basis is .MinContent | .MaxContent | .FitContent
+        let automatic = loose && !intrinsic_min && (scroll || !(item.min_height is .Auto))
         // While the height isn't known, tracks still grow to their contents; only a flexible one may close over them.
         let minimum = if cyclic { c.bp_y(a.b) } else if automatic && (!h.is_nan() || g.y[a.row].fraction > 0.0) {
             fmax(or_else(c.height_limits(a.b,h).0,0.0),c.bp_y(a.b))

@@ -7,6 +7,10 @@ on:
       release:
         required: true
         type: string
+      publish:
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       programs_run:
@@ -61,7 +65,7 @@ jobs:
             sha256sum "blood-browser-$system" >"SHA256SUMS-$system"
           done
       - if: inputs.release == ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: blood-browser-${{ matrix.system }}
           path: programs
@@ -77,9 +81,9 @@ jobs:
     needs: test
     # Manual runs can test any release or build. Only the serialized main workflow can push.
     if: >-
-      !cancelled() && needs.test.result == 'success' && inputs.release != '' &&
+      !cancelled() && needs.test.result == 'success' && inputs.release != '' && inputs.publish &&
       github.repository == 'context-dot-dev/blood-browser' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'push'
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: jog-4vcpu
     timeout-minutes: 20
     permissions:

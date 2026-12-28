@@ -216,6 +216,23 @@ priv fn gl_run(mut rt: js.Runtime, r: Ref, name: str, args: webgl.Args) -> webgl
     }
     // A frame has to follow, to empty the drawing buffer.
     if drew && rt.host.tools.browser { rt.host.request_frame(0.0) }
+    if gl_of(rt,r).state.draw_cut_off && !gl_of(rt,r).state.warned_draw_cut_off {
+        let limit = if gl_of(rt,r).state.generous_draw_limit { "1.2 s" } else { "350 ms" }
+        let text = "WebGL draw was cut off by the $limit renderer safety limit; partial output may be visible"
+        // Report through both the browser console and the inspector. This is not
+        // a JS call, so page code cannot intercept or suppress the warning.
+        console_line(mut rt,"warn",text)
+        if rt.host.tools.on && rt.host.tools.events.len() < 10_000 {
+            let value = rt.str(text)
+            let args: Vec<js.Root> = [rt.root(value)]
+            let stack = stack_here(mut rt)
+            let doc = rt.host.at
+            let world = world_key(rt)
+            let at = rt.host.io.now_ms()
+            rt.host.tools.events.push(.Console { doc, world, kind:"warn", args, stack, at })
+        }
+        edit_cv(mut rt.host.slots,r) { mut c => c.gl[0].state.warned_draw_cut_off = true }
+    }
     // A blit or an upload can take seconds, and `poll` reads the clock only every few thousand calls.
     if rt.deadline_ns != 0 && std.perf.now_ns() >= rt.deadline_ns { rt.terminated = true }
     move reply

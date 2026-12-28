@@ -120,7 +120,7 @@ priv fn holds(d: dom.Document, n: base.NodeId, to: base.NodeId) -> bool {
 }
 priv fn rand_edit(mut r: Dice, mut d: dom.Document, mut made: Vec<base.NodeId>) {
     let n = made[r.roll(made.len())]
-    match r.roll(12) {
+    match r.roll(14) {
         0 | 1 | 2 | 3 | 4 => rand_attr(mut r, mut d, n)
         5 | 6 => {
             let c = rand_node(mut r, mut d, mut made)
@@ -142,6 +142,19 @@ priv fn rand_edit(mut r: Dice, mut d: dom.Document, mut made: Vec<base.NodeId>) 
             let bit = [dom.F_FOCUS, dom.F_HOVER, dom.F_CHECKED | dom.F_CHECKED_DIRTY, dom.F_CUSTOM_DEFINED][r.roll(4)]
             d.nodes[n.ix].flags ^= bit
             d.note_state(n)
+        }
+        12 | 13 => {
+            // Text, then another child of the same list: of a host if there is one, whose slots look at that.
+            for x in made { if d.at(x).shadow.is_some() && d.is_connected(x) && r.roll(4) != 0 { n = x } }
+            let text = d.at(n).first
+            while text.is_some() && !(d.at(text).kind is .Text) { text = d.at(text).next }
+            if text.is_some() { d.set_text(text, r.pick(["", "y", "z"])) }
+            let c = d.at(n).first
+            while c.is_some() && !(d.at(c).kind is .Element) { c = d.at(c).next }
+            if c.is_some() && r.roll(2) == 0 { d.remove(c); return }
+            let more = rand_node(mut r, mut d, mut made)
+            if d.at(more).kind is .Element && r.roll(2) == 0 { d.set_attr(more, base.atom.SLOT, "s") }
+            d.append(n, more)
         }
         _ => {
             let c = d.at(n).first
@@ -215,7 +228,18 @@ priv fn restyle_case(seed: u64) -> str {
                 let c = rand_node(mut r, mut d, mut made)
                 d.append(root, c)
             }
+            let slotted = r.roll(2) == 0
+            if slotted {
+                // A slot that children of the host can come to, and a text beside those.
+                let slot = d.create_element("slot")
+                d.set_attr(slot, base.atom.NAME, "s")
+                made.push(slot)
+                d.append(root, slot)
+                let text = d.create_text("x")
+                d.append(host, text)
+            }
             inner = rand_sheet(mut r, true)
+            if slotted { inner.push("slot:has-slotted { ${r.pick(["width:41px", "height:42px", "order:43"])} }\n") }
             let sh = parse_sheet(inner, "")
             sh.in_tree(root)
             sheets.push(move sh)
@@ -287,7 +311,7 @@ priv fn restyle_case(seed: u64) -> str {
                 .Attr { target, name, .. } => " attr ${target.ix}.${d.atoms.text(name)}"
                 .Children { target, added, removed, .. } => " kids ${target.ix}+${added.len()}-${removed.len()}"
                 .Text { target, .. } => " text ${target.ix}"
-                .State { target } => " state ${target.ix}"
+                .State { target,.. } => " state ${target.ix}"
             }) }
             return "$why\nversion $before\n$source\nSHADOW $inner\nBEFORE$old\nLOG$log\nSTEPS$steps\nAFTER$now"
         }

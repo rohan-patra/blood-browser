@@ -97,22 +97,36 @@ priv fn field_value(d: dom.Document, styles: Option<view css.Styles>, n: base.No
     let key = option(v, "attr")
     let s: str = ""
     if !key.is_empty() {
-        let a = d.atoms.find(key) ?? return "null"
+        let node: view dom.Node = d.nodes[n.ix]
+        let a = if node.ns is .Html && d.is_html(node.owner) {
+            d.atoms.find(std.text.ascii_lower_str(key))
+        } else { d.atoms.find(key) } ?? return "null"
         let attr = d.attr(n, a) ?? return "null"
         s = base.own(attr)
-        if enabled(v, "absolute") { s = url_value(base_of(d, ""), s) }
+        if enabled(v, "absolute") {
+            // A missing attribute returned null above. An empty reference still names the document.
+            let out = std.bytes.Bytes.new()
+            if resolve(mut out, base_of(d, ""), s) is .Inert { s = "" }
+            else { s = out.into_str_lossy() }
+        }
     } else if kind == "html" || kind == "outer_html" {
         s = webhtml.serialize(d, n, kind == "outer_html")
     } else if kind == "markdown" {
         s = markdown_at(d, styles, Options {}, n)
     } else if kind == "text" || kind == "number" || kind.is_empty() {
-        s = text_at(d, styles, Options {}, n)
+        let node: view dom.Node = d.nodes[n.ix]
+        if node.kind is .Element && node.name == base.atom.TITLE {
+            s = collapse(d.text_content(n))
+        } else {
+            s = text_at(d, styles, Options {}, n)
+        }
     } else { return "null" }
     let pattern = option(v, "regex")
     if !pattern.is_empty() { s = clean_field(s, pattern, v) ?? return "null" }
     if kind == "number" {
         let value = s.trim()
         if (try std.num.parse_i64(value)).ok() is .Some(i) { return std.json.encode(i) }
+        if (try std.num.parse_u64(value)).ok() is .Some(u) { return std.json.encode(u) }
         let f = std.num.parse_f64(value) ?? return "null"
         return std.json.Value.from_f64(f).encode()
     }

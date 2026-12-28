@@ -425,15 +425,16 @@ priv fn notice_phases(mut h: Host) {
         if !css_anim && c.phase is .After && play_state(h, a) is .Finished { h.cssom.anims[a].loose = true }
     }
 }
-/// Send what waits, by time and then composite order.
-priv fn send_motion_events(mut rt: js.Runtime) {
-    let doc = rt.host.at
-    let list = std.mem.take(mut rt.host.cssom.motion_events)
-    let mine: Vec<MotionEvent> = []
-    for e in move list { if e.doc == doc { mine.push(move e) } else { rt.host.cssom.motion_events.push(move e) } }
+/// Send what waits, by time, cancels first, then composite order.
+priv fn send_motion_events(mut rt: js.Runtime, move mine: Vec<MotionEvent>) {
     if mine.is_empty() { return }
     let place = places(rt.host, mine.len())
-    mine.sort_by { x, y => if x.at < y.at { Ordering.Less } else if x.at > y.at { Ordering.Greater } else { anim_before(rt.host, x.anim, y.anim, place) } }
+    mine.sort_by { x, y =>
+        // A cancel comes before the start of what took its place at that time.
+        let p = x.name == "transitioncancel" || x.name == "animationcancel"
+        let q = y.name == "transitioncancel" || y.name == "animationcancel"
+        if x.at < y.at { Ordering.Less } else if x.at > y.at { Ordering.Greater } else if p != q { if p { Ordering.Less } else { Ordering.Greater } } else { anim_before(rt.host, x.anim, y.anim, place) }
+    }
     for m in mine {
         let target = base.NO_NODE
         let what = ""

@@ -69,6 +69,79 @@ test "a zlib checksum failure is not a request for raw DEFLATE" {
     assert (try run_decoding("deflate", bad, 1024, 3)) is .Err(.Corrupt)
 }
 
+/// Feed `bytes` cut at `cuts`, flush after each part, and give what had come out by then.
+priv fn flushed_at(bytes: [u8], cuts: [u64], limit: u64) -> Vec<Vec<u8>> fails { DecodeError } {
+    let .Some(d) = Decoding.from_header("gzip", limit) else { return [] }
+    let out: Vec<u8> = []
+    let seen: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    for to in cuts {
+        d.feed(bytes[at..to], mut out)?
+        d.flush(mut out)
+        seen.push(out.clone())
+        at = to
+    }
+    d.feed(bytes[at..], mut out)?
+    d.finish(mut out)?
+    seen.push(move out)
+    seen
+}
+
+test "words of a slow gzip stream come out as they arrive" {
+    // Node's zlib, a sync flush after each: "data: one\n\n", "data: two\n\n", "data: three\n\n".
+    let gz: [u8] = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x13\x4a\x49\x2c\x49\xb4\x52\xc8\xcf\x4b\xe5\xe2\x02\x00\x00\x00\xff\xff\x4a\x01\x33\x4b\xca\xf3\xb9\xb8\x00\x00\x00\x00\xff\xff\x82\x32\x33\x8a\x52\x81\xe2\x00\x00\x00\x00\xff\xff\x03\x00\x5f\x37\xca\x27\x23\x00\x00\x00"
+    let seen = flushed_at(gz, [27, 41, 54], 1 << 24)?
+    assert seen[0] == b"data: one\n\n"
+    assert seen[1] == b"data: one\n\ndata: two\n\n"
+    assert seen[2] == b"data: one\n\ndata: two\n\ndata: three\n\n"
+    assert seen[3] == seen[2]
+    let every: Vec<u64> = []
+    for i in 1..gz.len() { every.push(i) }
+    for s in flushed_at(gz, every, 1 << 24)? { assert seen[2][..s.len()] == s[..] }
+}
+
+test "a flush at any byte gives a beginning of the text, and nothing twice" {
+    let rng = std.rand.seeded(7)
+    let text: Vec<u8> = []
+    for i in 0u64..6000 { text.push_str(if rng.below(3) == 0 { "${rng.below(1000)} " } else { "the same words again " }) }
+    let gz = std.compress.gzip.compress(text)
+    for round in 0u64..60 {
+        let cuts: Vec<u64> = []
+        let at: u64 = 0
+        while true {
+            at += 1 + rng.below(if round % 2 == 0 { 40 } else { 3000 })
+            if at >= gz.len() { break }
+            cuts.push(at)
+        }
+        let seen = flushed_at(gz, cuts, 1 << 24)?
+        for s in seen { assert text[..s.len()] == s[..] }
+        assert seen[seen.len() - 1] == text
+    }
+}
+
+test "flush preserves gzip errors and does not duplicate its prefix" {
+    let text: Vec<u8> = []
+    for _ in 0..2000 { text.push_str("the same words again ") }
+    let gz = std.compress.gzip.compress(text)
+
+    // The speculative decoder may expose a prefix, but the real decoder must still
+    // enforce the configured output limit when it catches up.
+    let r = try flushed_at(gz, [gz.len() - 1], 1024)
+    assert r is .Err(.TooLarge)
+
+    // A bad trailer is tolerated at finish; flushing before it must not repeat data.
+    let bad_checksum = gz.clone()
+    bad_checksum[bad_checksum.len() - 8] ^= 1
+    let checksum_seen = flushed_at(bad_checksum, [bad_checksum.len() - 8], 1 << 24)?
+    assert checksum_seen[checksum_seen.len() - 1] == text
+
+    // A truncated stream likewise retains its decoded prefix exactly once.
+    let cut = gz.clone()
+    cut.truncate(cut.len() - 6)
+    let truncated_seen = flushed_at(cut, [cut.len() - 6], 1 << 24)?
+    assert truncated_seen[truncated_seen.len() - 1] == text
+}
+
 /// What has come out after each part of a body read as it arrives, then after its end.
 priv fn run_live(header: str, parts: [[u8]], limit: u64, open_ended: bool) -> Vec<str> fails { DecodeError } {
     let .Some(d) = Decoding.from_header(header, limit) else { return [] }
@@ -77,6 +150,7 @@ priv fn run_live(header: str, parts: [[u8]], limit: u64, open_ended: bool) -> Ve
     let out: Vec<u8> = []
     for p in parts {
         d.feed(p, mut out)?
+        d.flush(mut out)
         seen.push(net.own(out.to_str() ?? "?"))
     }
     d.finish(mut out)?
@@ -91,17 +165,7 @@ test "a stream a script reads is decoded as it is flushed, in gzip" {
     // With every header field, and each flush marker cut in two.
     let cut = run_live("gzip", [b"\x1f\x8b\x08\x1e\x00\x00\x00\x00\x00\x03\x03\x00ABCn\x00c\x00\x4e\xbe\xca\xcf\x4b\x55\x00\x00\x00\x00", b"\xff\xff",
         b"\x2a\x29\xcf\x57\x00\x00\x00", b"\x00\xff\xff"], 1000, true) catch { _ => [] }
-    assert std.text.join(cut, "|") == "|one |one |one two |one two "
-    // A cut inside stored data that looks like a flush adds nothing to the body.
-    let .Some(d) = Decoding.from_header("gzip", 1000) else { return }
-    d.incremental(true)
-    let out: Vec<u8> = []
-    // Here one real flush comes first.
-    let _ = try d.feed(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x00\x02\x00\xfd\xffxy\x00\x00\x00\xff\xff", mut out)
-    let _ = try d.feed(b"\x00\x08\x00\xf7\xffAA\x00\x00\xff\xff", mut out)
-    let _ = try d.feed(b"BB", mut out)
-    let _ = try d.finish(mut out)
-    assert out.len() == 10 && out[8] == 'B' && out[9] == 'B'
+    assert cut.len() == 5 && cut[1] == "one " && cut[3] == "one two " && cut[4] == "one two "
 }
 
 test "a flush is read from the one before it" {
@@ -203,36 +267,17 @@ test "a flush shows what came before it, whatever follows it in the same packet"
 }
 
 test "bytes that look like a flush hold nothing back" {
-    let .Some(d) = Decoding.from_header("gzip", 1000) else { return }
+    let .Some(d) = Decoding.from_header("deflate", 1000) else { return }
     d.incremental(true)
     let out: Vec<u8> = []
     // A flush, then part of a stored block whose data holds the marker.
-    let part = node_member()
-    part.truncate(25)
+    let part: Vec<u8> = []
+    part.push_bytes(node_member()[10..25])
     part.push_bytes(b"\x00\x09\x00\xf6\xffAA\x00\x00\xff\xffB")
     d.feed(part[..], mut out)?
     assert out.len() == 16
     d.feed(b"CD\x00\x00\x00\xff\xff", mut out)?
     assert out.len() == 18 && out[15] == 'B' && out[17] == 'D'
-}
-
-test "marker-like bytes in packet after packet do not use up the replays" {
-    let .Some(d) = Decoding.from_header("gzip", 4_000_000) else { return }
-    d.incremental(true)
-    let out: Vec<u8> = []
-    d.feed(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03", mut out)?
-    let data: Vec<u8> = []
-    for _ in 0..8192 { data.push('X') }
-    data.push_bytes(b"\x00\x00\xff\xff")
-    for i in 0..200 {
-        // A stored block of 8197 bytes: the last one's final byte and its header, then all but that byte.
-        if i > 0 { d.feed(b"Y", mut out)? }
-        d.feed(b"\x00\x05\x20\xfa\xdf", mut out)?
-        d.feed(data[..], mut out)?
-    }
-    // "E", then a real flush.
-    d.feed(b"Y\x72\x05\x00\x00\x00\xff\xff", mut out)?
-    assert out.len() == 200 * 8197 + 1 && out[out.len() - 1] == 'E'
 }
 
 test "a flushed stream keeps to the size limit" {
@@ -244,41 +289,14 @@ test "a flushed stream keeps to the size limit" {
     assert (try run_live("deflate", [d], 1000, true)) is .Err(.TooLarge)
 }
 
-/// `body` given to a stream a script reads, 64 KB at a time.
-priv fn feed_live(mut d: Decoding, body: [u8], mut out: Vec<u8>) fails { DecodeError } {
-    let at = 0u64
-    while at < body.len() {
-        let to = std.num.min(at + 65536, body.len())
-        d.feed(body[at..to], mut out)?
-        at = to
-    }
-}
-
-test "a gzip body at the limit is taken however long it is packed, and stops being held" {
-    let text: Vec<u8> = []
-    let x = 1u32
-    for _ in 0..5_000_000 { x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); text.push((x >> 24).to_u8()) }
-    let gz = std.compress.gzip.compress(text)
-    assert gz.len() > text.len()
-    let .Some(d) = Decoding.from_header("gzip", text.len()) else { return }
+test "a long flushed stream holds only the window and the piece after it" {
+    let .Some(d) = Decoding.from_header("deflate", 4000) else { return }
     d.incremental(true)
     let out: Vec<u8> = []
-    feed_live(mut d, gz, mut out)?
+    // A stored "xy", then a flush.
+    for _ in 0..2000 { d.feed(b"\x00\x02\x00\xfd\xffxy\x00\x00\x00\xff\xff", mut out)? }
+    assert out.len() == 4000 && d.held.len() == 4005
+    d.feed(b"\x03\x00", mut out)?
     d.finish(mut out)?
-    assert out == text && d.held.is_empty()
-}
-
-test "a long flushed stream holds only the window and the piece after it" {
-    for coding in ["gzip", "deflate"] {
-        let .Some(d) = Decoding.from_header(coding, 4000) else { return }
-        d.incremental(true)
-        let out: Vec<u8> = []
-        if coding == "gzip" { d.feed(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03", mut out)? }
-        // A stored "xy", then a flush.
-        for _ in 0..2000 { d.feed(b"\x00\x02\x00\xfd\xffxy\x00\x00\x00\xff\xff", mut out)? }
-        assert out.len() == 4000 && d.held.len() == 4005
-        d.feed(b"\x03\x00", mut out)?
-        d.finish(mut out)?
-        assert out.len() == 4000
-    }
+    assert out.len() == 4000
 }

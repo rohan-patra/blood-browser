@@ -243,6 +243,7 @@ priv fn top_scope(rt: Runtime, env: Value, c: u32) -> u32 {
 /// Heap address of a top-level name's value, or 0 when it has to be searched for.
 @inline(always)
 priv fn top_slot(rt: Runtime, unit: u32, env: Value, name: u32, c: u32) -> u32 {
+    if rt.units[unit].bindings.is_empty() { return 0 }
     let hit = rt.units[unit].bindings[name]
     if hit.scope == 0 { return 0 }
     let at = top_scope(rt, env, c)
@@ -280,6 +281,11 @@ priv fn remember_top(mut rt: Runtime, unit: u32, name: u32, start: Value, obj: V
         hit.owner = shape
     }
     if rt.shapes[shape].flags & SF_DICT != 0 { rt.shapes[shape].flags |= SF_CACHED }
+    if rt.units[unit].bindings.is_empty() {
+        let n = rt.units[unit].names.len()
+        rt.units[unit].bindings = Vec.filled(n, NameIC {})
+        charge_metadata(mut rt, n * 24)
+    }
     rt.units[unit].bindings[name] = hit
 }
 
@@ -290,7 +296,7 @@ priv fn top_slow(mut rt: Runtime, frame: Frame, op: u32, dst: u32, name: u32, c:
     let strict = rt.funcs[frame.func].strict
     let env = rt.stack[frame.base + 1]
     let key = rt.unit_key(unit, name)
-    if op == TOP && rt.units[unit].bindings[name].accessor {
+    if op == TOP && !rt.units[unit].bindings.is_empty() && rt.units[unit].bindings[name].accessor {
         let at = top_slot(rt, unit, env, name, c)
         if at != 0 {
             let pair = rt.heap[at].to_u32()

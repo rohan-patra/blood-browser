@@ -90,6 +90,8 @@ make('flags','Command-line flags','Options from the built-in help for each mode.
   '## HTTP service','',code('serve'),'',...options(serve),'',
   ...automationHelp(dev===wd?'DevTools and WebDriver':'DevTools',dev),
   ...(dev===wd?[]:['',...automationHelp('WebDriver',wd)]),'',
+  '## DNS on Unix','',
+  'There is no CLI flag for DNS servers, retry count, or resolver timeout. Direct Unix lookups read `/etc/resolv.conf` and `/etc/hosts` once per worker. For each name, Blood Browser sends A and AAAA questions together over UDP. It waits up to 1.5 seconds per attempt and makes up to two attempts per resolver, using at most three resolvers. With one resolver, a timeout after three seconds includes a retry. If both queries return NXDOMAIN, the lookup ends without a retry. Use your system resolver configuration to choose DNS servers. `--host-resolver-rules` only maps or excludes names for browser-controlled testing and routing.','',
   'See [MCP commands and options](/docs/mcp-tools#commands) for the two MCP transports.'
 ]);
 const api = await schema();
@@ -119,7 +121,7 @@ const {environment,errors} = JSON.parse(cli('reference'));
 const sources = dir=>fs.readdirSync(dir).filter(f=>f.endsWith('.blood')&&!f.endsWith('_tests.blood'))
   .map(f=>read(path.join(dir,f))).join('\n');
 const src = sources(app);
-const envNames = [...(src+sources(path.join(app,'../netio'))).matchAll(/(?:Env\.var|os\.env)\("([A-Z_0-9]+)"\)/g)].map(m=>m[1]);
+const envNames = [...(src+sources(path.join(app,'../netio'))).matchAll(/(?:Env\.var|os\.env)\("([A-Za-z_0-9]+)"\)/g)].map(m=>m[1]);
 assert.deepEqual(environment.map(p=>p.name).sort(),[...new Set(envNames)].sort(),'update reference_json environment');
 const kinds = src.match(/enum FailKind\s*\{([^}]+)\}/)[1].match(/\b[A-Z]\w*/g).filter(k=>k!=='None');
 assert.deepEqual(errors.map(e=>e.kind.split('.').at(-1)).sort(),kinds.sort(),'update reference_json job errors');
@@ -142,7 +144,9 @@ function agentVariables() {
     'Use '+settings.map(code).join(' and ')+' to select the provider and model. Keep keys out of prompts and arguments. Only use trusted endpoints.','',
     ...table(['Provider','Key','API prefix'],providers.map(row=>row.map(code))),'',
     code(fallback[1])+' also checks '+code(fallback[2])+' if its primary key is missing.','',
-    ...table(['Search service','Key'],search.map(row=>row.map(code))),'',
+    ...table(['Search service','Key'],search.map(([name,key])=>[
+      name==='context.dev'?'['+code(name)+'](https://link.context.dev/blood)':code(name),code(key)
+    ])),'',
     'See the [agent quickstart](/docs/agent) for the local setup and test coverage.'];
 }
 make('environment','Environment variables','Settings read by the browser and its doctor command.',[

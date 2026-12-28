@@ -122,7 +122,7 @@ priv fn agent_poll(mut f:Front,signals:std.sys.SignalWatcher,wait:u64) -> bool n
     true
 }
 
-priv fn agent_call(mut f:Front,mut a:Agent,signals:std.sys.SignalWatcher,name:str,args:std.json.Value) -> ToolResult needs { std.tasks.Tasks, std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
+priv fn agent_call(mut f:Front,mut a:Agent,signals:std.sys.SignalWatcher,name:str,args:std.json.Value,original:std.json.Value = .Null) -> ToolResult needs { std.tasks.Tasks, std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
     let start = std.perf.now_ns()
     a.calls += 1
     let seq = a.calls
@@ -159,7 +159,11 @@ priv fn agent_call(mut f:Front,mut a:Agent,signals:std.sys.SignalWatcher,name:st
     let raw = std.mem.take(mut f.local_result) ?? return tool_bad("Missing result")
     let r = tool_output(a.browser,raw)
     if !a.hidden.is_empty() { r.text = tool_mask(r.text,a.hidden) }
-    if !r.failed && a.recording { agent_record(mut a,name,args,r.replay) }
+    if !r.failed && a.recording {
+        // Record the caller's arguments once, before any tab or selector normalization.
+        if original.is_object() { agent_record(mut a,name,original,r.replay) }
+        else { agent_record(mut a,name,args,r.replay) }
+    }
     if a.trace {
         let label = if tool_named(name).is_some() { base.own(name) } else { "unknown" }
         std.sys.Stdio.eprintln("{\"step\":$seq,\"tool\":${q(label)},\"ok\":${!r.failed},\"ms\":${(std.perf.now_ns()-start)/1000000}}")
@@ -173,10 +177,9 @@ priv fn agent_whole(mut f:Front,mut a:Agent,signals:std.sys.SignalWatcher,name:s
     let t = tool_named(name) ?? return agent_call(mut f,mut a,signals,name,args)?
     if !t.fields.contains("limit") || !args.is_object() || j_has(args,"limit") { return agent_call(mut f,mut a,signals,name,args)? }
     // evaluate runs again on every read, so it gets one large window.
-    let first = agent_call(mut f,mut a,signals,name,args_with(args,j_num(args,"offset",0.0).to_u64()))?
+    let first = agent_call(mut f,mut a,signals,name,args_with(args,j_num(args,"offset",0.0).to_u64()),args)?
     let (record,trace) = (a.recording,a.trace)
     // One call for the user is one step in the recording and in the trace.
-    if !first.failed && a.recording && !a.steps.is_empty() && !j_has(args,"ref") && !j_has(args,"tab") { a.steps[a.steps.len()-1].json = tool_mask(args.encode(),a.hidden) }
     let text = ""
     let page = first.text.clone()
     let failed = first.failed

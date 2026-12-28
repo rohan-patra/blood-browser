@@ -45,3 +45,16 @@ test "tool windows and grants do not leak the unmasked value" {
     assert !tool_admit(mut rate,300)
     assert tool_admit(mut rate,1_000_000_000)
 }
+
+test "tab continuations record a read without the previous tab binding" {
+    let a = Agent { browser:ToolBrowser { context:"test" } }
+    for args in [r#"{"action":"close","tab":"old","offset":20,"limit":10}"#,r#"{"action":"switch","tab":"old","offset":20,"limit":10}"#] {
+        agent_record(mut a,"tabs",std.json.Value.parse(args)?,"")
+    }
+    assert a.steps.len() == 2
+    for step in a.steps {
+        let saved = std.json.Value.parse(step.json)?
+        assert step.read && j_str(saved,"action") == "list" && !j_has(saved,"tab")
+        assert j_num(saved,"offset",0.0) == 20.0 && j_num(saved,"limit",0.0) == 10.0
+    }
+}

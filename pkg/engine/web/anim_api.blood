@@ -20,7 +20,6 @@ pub fn Animation.trace(a: Animation, mut m: Trace) {
     m.value(a.timeline)
 }
 priv fn state_error(mut rt: js.Runtime, e: AnimError) -> js.Throw { dom_error(mut rt, e.name, e.message) }
-
 // -- Timelines --------------------------------------------------------------------------------------------
 
 pub fn DocumentTimeline_new(mut rt: js.Runtime, options: DocumentTimelineOptions) -> Handle {
@@ -34,7 +33,7 @@ pub fn AnimationTimeline_current_time(mut rt: js.Runtime, this: Handle) -> js.Va
         let .Some(t) = scroll_progress(rt.host, spec) else { return js.NULL }
         return scroll_percent(mut rt, t)
     }
-    js.Value.num(rt.host.cssom.clock - rt.host.slots.animation_timeline.at[this.ix].origin)
+    js.Value.num(document_clock(rt.host, rt.host.cssom.clock) - rt.host.slots.animation_timeline.at[this.ix].origin)
 }
 pub fn Document_timeline(mut rt: js.Runtime, this: base.NodeId) -> Handle {
     let _ = this
@@ -173,11 +172,34 @@ priv fn playback_event(mut rt: js.Runtime, id: u32, name: str, at: Option<f64>) 
     rt.host.cssom.playback.push(PlaybackNote { doc, anim: id, name: base.own(name), at, clock })
 }
 pub struct PlaybackNote { pub doc: u32, pub anim: u32, pub name: str, pub at: Option<f64>, pub clock: f64 }
-priv fn send_playback_events(mut rt: js.Runtime) {
+/// Sends what waits; what its listeners cause waits for the next frame. The first `asked` were there before this frame
+/// looked at its animations. What it found comes after the first `css` events of CSS: a short one starts before it
+/// finishes. Those after them came from promises.
+priv fn send_events(mut rt: js.Runtime, asked: u64, css: u64) {
     let doc = rt.host.at
-    let list = std.mem.take(mut rt.host.cssom.playback)
+    let motion: Vec<MotionEvent> = []
+    let late: Vec<MotionEvent> = []
+    let k: u64 = 0
+    let events = std.mem.take(mut rt.host.cssom.motion_events)
+    for e in move events {
+        if e.doc != doc { rt.host.cssom.motion_events.push(move e) } else if k < css { motion.push(move e) } else { late.push(move e) }
+        k += 1
+    }
+    let first: Vec<PlaybackNote> = []
+    let last: Vec<PlaybackNote> = []
+    let i: u64 = 0
+    let notes = std.mem.take(mut rt.host.cssom.playback)
+    for n in move notes {
+        if n.doc != doc { rt.host.cssom.playback.push(move n) } else if i < asked { first.push(move n) } else { last.push(move n) }
+        i += 1
+    }
+    send_playback_events(mut rt, move first)
+    send_motion_events(mut rt, move motion)
+    send_playback_events(mut rt, move last)
+    send_motion_events(mut rt, move late)
+}
+priv fn send_playback_events(mut rt: js.Runtime, move list: Vec<PlaybackNote>) {
     for n in move list {
-        if n.doc != doc { rt.host.cssom.playback.push(move n); continue }
         let h = anim_handle(mut rt, n.anim)
         let init = AnimationPlaybackEventInit { current_time: n.at, timeline_time: .Some(n.clock), ..AnimationPlaybackEventInit {} }
         let e = AnimationPlaybackEvent_new(mut rt, n.name, init)
@@ -206,6 +228,8 @@ pub fn AnimationPlaybackEvent_timeline_time(mut rt: js.Runtime, this: Handle) ->
 pub fn motion_step(mut rt: js.Runtime, stamp: f64) {
     if stamp > rt.host.cssom.clock { rt.host.cssom.clock = stamp }
     if rt.host.cssom.anims.is_empty() && rt.host.cssom.playback.is_empty() { return }
+    flush_notes(mut rt)
+    let asked = rt.host.cssom.playback.len()
     // A script may await ready before reading any geometry. Discover the
     // scroll range on this frame, then let an inactive timeline sleep.
     if pending_range(rt.host) { rt.host.layout_for("scroll timeline") }
@@ -217,18 +241,19 @@ pub fn motion_step(mut rt: js.Runtime, stamp: f64) {
     replace_covered(mut rt)
     notice_phases(mut rt.host)
     flush_notes(mut rt)
+    let css = rt.host.cssom.motion_events.len()
     settle(mut rt)
-    send_playback_events(mut rt)
-    send_motion_events(mut rt)
+    send_events(mut rt, asked, css)
     release_ended(mut rt)
 }
-pub fn begin_pending(mut h: Host) {
+pub fn begin_pending(mut h: Host, scrolled: bool = true) {
     let doc = h.at
     let clock = h.cssom.clock
     for a in 0..h.cssom.anims.len().to_u32() {
         if h.cssom.anims[a].doc == doc && !(h.cssom.anims[a].pending is .None) && h.cssom.anims[a].timeline {
             let time = clock
             if h.cssom.anims[a].scroll.is_some() {
+                if !scrolled { continue }
                 let .Some(progress) = timeline_time(h, a) else { continue }
                 // Initial playback is anchored at the start of the scroll range.
                 time = if h.cssom.anims[a].pending is .Play { 0.0 } else { progress }
@@ -323,10 +348,11 @@ pub fn motion_due(rt: js.Runtime) -> Option<f64> {
         }
         if !(x.pending is .None) { return .Some(0.0) }
         let .Some(t) = current_time(h, a) else { continue }
-        if x.start is .None || x.rate == 0.0 { continue }
         let e: view Effect = h.cssom.effects[x.effect]
         let c = compute_timing(e, .Some(t), x.rate < 0.0)
+        // One that is paused still has to say that it started.
         if !(x.kind is .Script) && !x.loose && c.phase != x.phase { return .Some(0.0) }
+        if x.start is .None || x.rate == 0.0 { continue }
         if x.ended { continue }
         let end = effect_end_time(e)
         // The next edge in the direction it plays.
@@ -411,13 +437,21 @@ pub fn Animation_set_timeline(mut rt: js.Runtime, this: Handle, v: js.Value) {
 pub fn Animation_start_time(mut rt: js.Runtime, this: Handle) -> Option<f64> {
     let a = aid(rt, this)
     styled(mut rt, a)
-    rt.host.cssom.anims[a].start
+    rt.host.cssom.anims[a].start.map({ move t => if rt.host.cssom.anims[a].scroll.is_some() { t } else { document_clock(rt.host, t) } })
 }
 pub fn Animation_set_start_time(mut rt: js.Runtime, this: Handle, v: Option<f64>) {
     let a = aid(rt, this)
     styled(mut rt, a)
     rt.host.cssom.anims[a].ruled = true
-    anim_set_start(mut rt.host, a, v)
+    // When the value came from this document timeline, preserve its scheduler
+    // coordinate instead of converting through two independently rounded
+    // epoch offsets.  Other (including intentionally past/future) values use
+    // the ordinary affine conversion unchanged.
+    let start = v.map({ move t => if rt.host.cssom.anims[a].scroll.is_some() { t } else {
+        let now = document_clock(rt.host, rt.host.cssom.clock)
+        if t == now { rt.host.cssom.clock } else { scheduler_clock(rt.host, t) }
+    } })
+    anim_set_start(mut rt.host, a, start)
     flush_notes(mut rt)
 }
 pub fn Animation_current_time(mut rt: js.Runtime, this: Handle) -> js.Value {

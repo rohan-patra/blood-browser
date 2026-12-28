@@ -1,7 +1,7 @@
 /// The walk: stacking contexts, the painting order inside them, clips and layers.
 namespace paint
 
-/// What carries over from one render to the next: glyph masks and decoded images. Keep one per page.
+/// What carries over from one render to the next: glyph masks, decoded images, and cached scene. Keep one per page.
 pub struct Cache {
     /// Selected byte interval for each text node; refreshed by the page before painting.
     pub selection: Map<u32,(u32,u32)> = Map.new()
@@ -12,6 +12,13 @@ pub struct Cache {
     priv decoded: Map<u32, raster.Bitmap>
     priv pending: Map<u32,Decoded> = Map.new()
     priv vectors: Map<u32, StyledVector> = Map.new()
+    priv cached_scene: Option<Scene> = .None
+    priv scene_key: u64 = 0
+    /// The document and style pass `cached_scene` was built from.
+    priv scene_doc: u32 = 0
+    priv scene_pass: u64 = 0
+    /// Only callers that invalidate via `scene_for` / `forget_scene` opt into Scene reuse.
+    priv scene_armed: bool = false
 }
 
 pub fn Cache.new() -> Cache { Cache { glyphs: new_glyphs(), decoded: Map.new() } }
@@ -21,6 +28,22 @@ pub fn Cache.decoded_bytes_capacity(c: Cache) -> u64 {
     let bytes: u64 = 0
     for image in c.decoded.values_view() { bytes += image.px.cap() }
     bytes
+}
+
+/// Layout can change without a new document version, as when an image or font arrives.
+pub fn Cache.forget_scene(mut c: Cache) {
+    c.cached_scene = .None
+    c.scene_armed = false
+}
+
+/// Documents share a cache, and animations restyle without a new version.
+/// Opts `c` into Scene reuse; direct `render_with` callers without layout/style
+/// invalidation leave the cache unarmed and rebuild the Scene on each call.
+pub fn Cache.scene_for(mut c: Cache, doc: u32, style_pass: u64) {
+    if c.scene_doc != doc || c.scene_pass != style_pass { c.cached_scene = .None }
+    c.scene_doc = doc
+    c.scene_pass = style_pass
+    c.scene_armed = true
 }
 
 @derive(Copy)
@@ -60,6 +83,50 @@ pub fn render_with(mut cache: Cache, tree: layout.Tree, doc: dom.Document, style
     render_jobs(mut cache,tree,doc,styles,mut db,images,o,false,{ _,_,mut _out => () })
 }
 
+/// Fast invariant fingerprint for reusing `Scene` across top-level scroll frames.
+/// Returns `0` when caching is unsafe (synthetic fixtures with `doc.version == 0` or active animations).
+priv fn scene_cache_key(tree: layout.Tree, doc: dom.Document, styles: css.Styles) -> u64 {
+    if doc.version == 0 || styles.motion != 0 { return 0 }
+    let h: u64 = 0x9E37_79B9_7F4A_7C15
+    h = (h ^ doc.version).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ doc.root.ix.to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ styles.version).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ styles.local_edits.to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ styles.pool.len()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ styles.texts.len()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ styles.resolved.len()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.boxes.len()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.lines.len()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.frags.len()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.version).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.viewport.w.to_bits().to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.viewport.h.to_bits().to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.page.w.to_bits().to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.page.h.to_bits().to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.awake.len()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ if tree.all_awake { 1u64 } else { 0u64 }).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.resumed.to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.republished.to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.resumed_boxes.to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    h = (h ^ tree.pins.len()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    // A new intrinsic image size can move ordinary boxes without changing
+    // the document version, box count or page size. Include pinned boxes here too.
+    for i in 0..tree.boxes.len() {
+        let bx: view layout.LBox = tree.boxes[i]
+        h = (h ^ bx.origin.to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        h = (h ^ bx.x.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        h = (h ^ bx.y.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        h = (h ^ bx.w.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        h = (h ^ bx.h.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        if bx.scroll_x != 0.0 || bx.scroll_y != 0.0 {
+            h = (h ^ i).wrapping_mul(0x94D0_49BB_1331_11EB)
+            h = (h ^ bx.scroll_x.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+            h = (h ^ bx.scroll_y.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        }
+    }
+    if h == 0 { 1 } else { h }
+}
+
 /// Give the caller a bounded visible decode batch. A scheduler may opt out
 /// of any job. Only exact-size requests can consume a result at draw time.
 pub fn render_jobs(mut cache:Cache,tree:layout.Tree,doc:dom.Document,styles:css.Styles,mut db:fonts.FontDb,images:Images,o:Options,
@@ -80,7 +147,16 @@ pub fn render_jobs(mut cache:Cache,tree:layout.Tree,doc:dom.Document,styles:css.
         raster.Canvas.over(raster.Bitmap { w, h, px: Vec.filled(w.to_u64() * h.to_u64() * 4, 255) })
     } else { raster.Canvas.new(w, h) }
     canvas.bound_work()
-    let scene = build(tree, doc, styles)
+    let key = if cache.scene_armed { scene_cache_key(tree, doc, styles) } else { 0 }
+    let scene = if key != 0 && key == cache.scene_key && cache.cached_scene.is_some() {
+        match std.mem.replace(mut cache.cached_scene, .None) {
+            .Some(sc) => move sc
+            .None => build(tree, doc, styles)
+        }
+    } else {
+        cache.cached_scene = .None
+        build(tree, doc, styles)
+    }
     let v = View { tree, doc, css: styles, images, scene, scale }
     let p = Painter {
         c: Device { canvas: move canvas }, cache: std.mem.replace(mut cache, Cache.new()), m: base.IDENTITY
@@ -110,6 +186,10 @@ pub fn render_jobs(mut cache:Cache,tree:layout.Tree,doc:dom.Document,styles:css.
     }
     p.cache.pending.clear()
     cache = move p.cache
+    if key != 0 {
+        cache.scene_key = key
+        cache.cached_scene = .Some(move scene)
+    }
     p.c.canvas.finish()
 }
 

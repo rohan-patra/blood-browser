@@ -24,7 +24,9 @@
     });
     const copy = box.querySelector('[data-copy]'), said = document.getElementById('said');
     copy?.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(box.querySelector('[role=tabpanel].on')?.textContent.trim() ?? ''); } catch { return; }
+      const text = box.querySelector('[role=tabpanel].on')?.textContent ?? '';
+      const value = box.closest('#install') ? text.split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n').trim() : text.trim();
+      try { await navigator.clipboard.writeText(value); } catch { return; }
       copy.classList.add('done'); if (said) said.textContent = 'Copied';
       setTimeout(() => { copy.classList.remove('done'); if (said) said.textContent = ''; }, 1600);
     });

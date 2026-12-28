@@ -32,7 +32,9 @@ pub fn Io.ws_open(mut io: Io, inspect: bool, id: ReqId, url: str, protocols: Vec
     }
     let port = u.port ?? (if secure { 443 } else { 80 })
     for b in BAD_PORTS { if b == port { io.refuse(id, .Blocked, "blocked port"); return } }
-    if !origin_allowed(io.config,u) || io.config.block.contains(.WebSocket) || host_in_list(bare_host(u.host), io.config.block_hosts) || io.open >= MAX_SOCKETS {
+    if !origin_allowed(io.config,u) || io.config.block.contains(.WebSocket) ||
+        host_in_list(bare_host(u.host), io.config.block_hosts) || request_blocked(io.config, u.host, "GET", .WebSocket) ||
+        io.open >= MAX_SOCKETS {
         io.refuse(id, .Blocked, "WebSocket refused by policy")
         return
     }

@@ -7,11 +7,11 @@ test "window names stay live across rename, reordering, shadowing and removal" {
     install_bindings(mut rt, false)
     assert win_eval(mut rt, """
         let f=document.querySelector('form'), d=document.querySelector('div'), im=document.querySelector('img');
-        let ok=window.whichOne===f && window.last===im && !('xyzMissing' in window);
+        let ok=window.whichOne.length===2 && window.whichOne[0]===f && window.whichOne[1]===d && window.last===im && !('xyzMissing' in window);
         f.setAttribute('name','xyzMissing');
         ok=ok && window.whichOne===d && window.xyzMissing===f;
         im.name='whichOne';document.body.prepend(im);
-        ok=ok && window.whichOne===im;
+        ok=ok && window.whichOne.length===2 && window.whichOne[0]===im;
         im.remove();d.id='anotherName';f.remove();
         ok && window.anotherName===d && !('whichOne' in window) && !('xyzMissing' in window)
         """)? == js.TRUE

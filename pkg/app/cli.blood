@@ -94,6 +94,7 @@ priv fn page_spec() -> cli.Spec {
     option(mut s, "cookie-jar", "", "Read and update a JSON cookie jar (one URL)")
     option(mut s, "clock-ms", "", "The date pages see, in Unix milliseconds, for repeatable runs")
     option(mut s, "seed", "", "Text that fixes Math.random, for repeatable runs")
+    option(mut s, "timezone", "", "Time zone for Date and Intl: an IANA name, UTC or a numeric offset")
     flag(mut s, "json", "JSON envelope with data, content or base64")
     flag(mut s, "timings", "Include stage timings in JSON")
     cli.with_after_help(move s, EXIT_HELP)
@@ -146,7 +147,7 @@ priv struct Batch {
 
 priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs, std.sys.Env } fails { ApiError, std.sys.IoError } {
     let r = ApiRequest { job: Job { what, native_depth: NATIVE_DEPTH } }
-    for name in ["paper","margin","page-ranges","html","width","height","scale","selector","format","text-aa","fixed-font","quality","animations","wait-until","wait-for","wait-function","delay-ms","advance-ms","settle-ms","timeout","header","cookie","user-agent","profile","language","proxy","no-proxy","script","spec","clock-ms","seed"] {
+    for name in ["paper","margin","page-ranges","html","width","height","scale","selector","format","text-aa","fixed-font","quality","animations","wait-until","wait-for","wait-function","delay-ms","advance-ms","settle-ms","timeout","header","cookie","user-agent","profile","language","proxy","no-proxy","script","spec","clock-ms","seed","timezone"] {
         let key = if name == "timeout" { "timeout_ms" } else { name.replace("-", "_") }
         for v in values(m, name) { set_field(mut r, key, .Str(v.clone()), true)? }
     }
@@ -210,7 +211,13 @@ priv fn page_exit(kind: FailKind) -> u8 {
 
 priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError } {
     let code = page_exit(o.fail)
-    if !b.json && o.notes.contains("page did not settle") { std.sys.Stdio.eprintln("blood-browser: page did not settle") }
+    if !b.json {
+        for note in o.notes {
+            if note == "page did not settle" { std.sys.Stdio.eprintln("blood-browser: $note") }
+        }
+        let pending = pending_request_note(o.pending_requests)
+        if pending != "" { std.sys.Stdio.eprintln("blood-browser: $pending") }
+    }
     if code != 0 {
         std.sys.Stdio.eprintln("blood-browser: page $n: ${fail_code(o.fail)}: ${o.message}")
         if !b.json { return code }
@@ -258,12 +265,91 @@ priv fn parse_batch(what: What, args: Vec<str>) -> Batch needs { std.sys.Fs, std
     move b
 }
 
+/// Translate one-shot Chrome PDF launches before remote-debugging flags
+/// can start a server. A native command may contain a flag as a literal.
+priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
+    let first = args.get(0) ?? return .None
+    if what_of(first).is_some() || first is "serve" | "help" | "doctor" | "version" | "reference" | "profiles" { return .None }
+    let output: Option<str> = .None
+    let header = true
+    let flag = "--print-to-pdf="
+    let budget_flag = "--virtual-time-budget="
+    let budget: str = ""
+    let profile_flag: str = ""
+    let urls: Vec<str> = []
+    let options = true
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if !a.starts_with("-") {
+            if a.starts_with("/") && !a.starts_with("//") {
+                // Escape the filename before URL trimming or parsing. Only path separators stay literal.
+                let path: str = ""
+                std.url.encode_component(mut path, a)
+                let escaped = path.replace("%2F", "/")
+                urls.push("file://$escaped")
+            } else { urls.push(a) }
+            continue
+        }
+        if !options { continue }
+        if a == "--" { options = false; continue }
+        // Do not treat a launcher's next argument as either a URL or a switch.
+        if launch_takes_value(a) {
+            if i < args.len() {
+                if a == "--profile" { profile_flag = "--profile=${args[i]}" }
+                i += 1
+            }
+            continue
+        }
+        if a.starts_with("--profile=") { profile_flag = base.own(a) }
+        if a == "--print-to-pdf" { output = .Some("output.pdf") }
+        if a.starts_with(flag) {
+            if a.len() == flag.len() { fail bad("--print-to-pdf needs a nonempty output path after =") }
+            output = .Some(base.own(a[flag.len()..]))
+        }
+        if a == "--no-pdf-header-footer" { header = false }
+        if a.starts_with(budget_flag) { budget = base.own(a[budget_flag.len()..]) }
+    }
+    let .Some(path) = output else { return .None }
+    let out: Vec<str> = ["pdf", "-o", path]
+    if budget != "" {
+        let ms = std.num.min(number_in("--virtual-time-budget", budget, std.u64.MAX)?, 600_000)
+        out.push("--advance-ms=$ms")
+    }
+    if profile_flag != "" { out.push(profile_flag) }
+    for url in urls { out.push(url.clone()) }
+    if header { out.push("--header-footer") }
+    out.push("--print-background")
+    .Some(out)
+}
+
+/// Only the network flags of a Chrome launch. One for a server must not stop a one-shot PDF,
+/// and Chrome on Linux and macOS leaves `--lang` out of Accept-Language.
+priv fn chrome_network(args: Vec<str>) -> CdpPageConfig fails { ApiError } {
+    let kept: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() && args[i] != "--" {
+        let a = args[i].clone()
+        i += 1
+        let name = base.own(a[..a.find("=") ?? a.len()])
+        let network = name is "--user-agent" | "--proxy-server" | "--no-proxy-server" | "--proxy-bypass-list" | "--host-resolver-rules" | "--ignore-certificate-errors"
+        if network { kept.push(a.clone()) }
+        if launch_takes_value(a) && i < args.len() {
+            if network { kept.push(args[i].clone()) }
+            i += 1
+        }
+    }
+    let c = cdp_config(kept, "")?
+    c.page.clone()
+}
+
 priv fn command(args: Vec<str>, entered: u64) -> u8 needs { std.sys.Host, std.tasks.Tasks, Sys, std.os.Libc, std.sys.ProcSys } fails { ApiError, cli.Usage, std.sys.IoError } {
     let cmd = args.get(0) ?? "help"
     match cmd {
         "version" | "--version" | "-V" => { std.sys.Stdio.write_out("blood-browser $VERSION\n")?; return 0 }
         "serve" => {
-            if std.os.target() is .Windows { std.sys.Stdio.eprintln("blood-browser: serve is not available in the experimental Windows build"); return 2 }
+            if std.os.target() is .Windows { std.sys.Stdio.eprintln("blood-browser: serve is not available in the experimental Windows build. Use WSL: https://github.com/context-dot-dev/blood-browser/blob/main/docs/WINDOWS.md"); return 2 }
             return serve(config(cli.matches(service_spec(), args.slice(1, args.len()))?)?)?
         }
         "reference" => { std.sys.Stdio.write_out(reference_json())?; return 0 }
@@ -277,7 +363,10 @@ priv fn command(args: Vec<str>, entered: u64) -> u8 needs { std.sys.Host, std.ta
         _ => ()
     }
     let what = what_of(cmd) ?? fail bad("unknown command: $cmd")
-    let b = parse_batch(what, args)?
+    run_batch(parse_batch(what, args)?, entered)?
+}
+
+priv fn run_batch(b: Batch, entered: u64) -> u8 needs { std.sys.Host, std.tasks.Tasks, Sys, std.os.Libc, std.sys.ProcSys } fails { ApiError, std.sys.IoError } {
     let jar: view str = b.jar
     if b.urls.len() == 1 {
         let setup_us = (std.perf.now_ns() - entered) / 1000

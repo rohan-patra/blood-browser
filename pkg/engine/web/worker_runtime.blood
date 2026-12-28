@@ -1,5 +1,10 @@
 namespace web
 
+/// Workers share the page process. 128 MiB admits substantial application
+/// workers while keeping each realm bounded; the existing worker-count and
+/// process page-memory limits still constrain aggregate use.
+priv const WORKER_HEAP_LIMIT: u64 = 134_217_728
+
 /// A hidden document gives each worker the page loop's existing realm swap,
 /// timer queue and lifetime. Only the worker interfaces go on its global.
 priv struct WorkerInfo {
@@ -21,12 +26,16 @@ priv struct WorkerInfo {
     url: str
     origin: str
     creator_origin: str = ""
+    /// The origin that owns an inherited blob/data worker CSP.
+    policy_origin: str = ""
     name: str
     shared: bool
     module: bool
     credentials: RequestCredentials
     extended: bool
     stopped: bool = false
+    /// Earliest time at which this worker may draw another frame after a slow one.
+    frame_after: u64 = 0
     /// Its script is here and starts to run.
     loaded: bool = false
     source: Option<str> = .None
@@ -54,15 +63,19 @@ priv fn mail_size(mail: WorkerMail) -> u64 {
 }
 
 priv fn post_worker(mut h: Host, doc: u32, move mail: WorkerMail) {
-    if h.platform.mail.len() >= 4096 || doc >= h.documents() { return }
+    if h.platform.mail.len() >= 4096 || doc >= h.documents() || frame_view(h,doc).gone { return }
     let size = mail_size(mail)
     if h.platform.mail_bytes + size > 67108864 { h.note("Worker queue full"); return }
-    h.platform.mail_bytes += size
     let old = h.at
     h.enter(doc)
+    let index = h.platform.realm.worker_ix
+    if index < h.platform.workers.len() && h.platform.workers[index].stopped {
+        h.enter(old)
+        return
+    }
+    h.platform.mail_bytes += size
     h.platform.mail_id = h.platform.mail_id.wrapping_add(1)
     let id = h.platform.mail_id | 0x80000000
-    let index = h.platform.realm.worker_ix
     let hold = index < h.platform.workers.len() && !h.platform.workers[index].started && !(mail.kind is .Start)
     h.platform.mail.insert(id, move mail)
     if hold { h.platform.workers[index].inbox.push(id) }
@@ -81,6 +94,9 @@ priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, modu
         if !rt.host.tools.browser { return NO_SLOT }
         fail win_error(mut rt, "SecurityError", "Script at '$script' cannot be accessed from origin '$origin'.")
     }
+    // The worker's hidden document has no policy of its own yet, so the
+    // creator's worker-src has to decide before any request starts.
+    if !csp_worker_source(mut rt.host, script) { return NO_SLOT }
     // Windows of two profiles never have a worker in common.
     let profile = rt.host.state_profile()
     if shared {
@@ -114,8 +130,13 @@ priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, modu
     // A data: worker has its own opaque global. Only matching a shared
     // worker uses the constructor's origin; nested fetches must not.
     let principal = if script.starts_with("data:") { "null" } else { origin.clone() }
+    // A worker created from another local URL inherits the same policy owner.
+    let parent = rt.host.platform.realm.worker_ix
+    let policy_origin = if (script.starts_with("blob:") || script.starts_with("data:")) && parent < rt.host.platform.workers.len() {
+        rt.host.platform.workers[parent].policy_origin.clone()
+    } else { origin.clone() }
     let clients: Vec<u32> = if shared { [owner] } else { [] }
-    rt.host.platform.workers.push(WorkerInfo { serial, paused, doc, owner, clients: move clients, endpoint, url: script.clone(), origin:move principal, creator_origin:move origin, name: base.own(name), shared, module, credentials, extended, source: move source, profile: move profile })
+    rt.host.platform.workers.push(WorkerInfo { serial, paused, doc, owner, clients: move clients, endpoint, url: script.clone(), origin:move principal, creator_origin:move origin, policy_origin:move policy_origin, name: base.own(name), shared, module, credentials, extended, source: move source, profile: move profile })
     // One without an address of its own has the policies of who makes it; `worker_load.blood` reads the others.
     let policies = if script.starts_with("blob:") || script.starts_with("data:") { rt.host.view.csp.clone() } else { [] }
     rt.host.enter(doc)
@@ -308,7 +329,7 @@ priv fn install_worker(mut rt: js.Runtime) {
     let key = rt.key("responseXML")
     let _ = try rt.delete(xhr,key)
     install_loop(mut rt, js.NULL)
-    rt.set_heap_limit(67108864)
+    rt.set_heap_limit(WORKER_HEAP_LIMIT)
     if rt.host.tools.zone is .Some(z) { rt.date_zone = z.clone() }
     tools_world(mut rt)
 }

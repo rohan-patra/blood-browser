@@ -69,6 +69,7 @@ priv fn put_tex(mut w: Out, tex: str, block: bool) {
 }
 
 priv fn enter_mjx(mut k: Walk, doc: dom.Document, n: base.NodeId) -> bool {
+    if k.mute { return false }
     let m = find_math(doc, n)
     let display = math_block(k, doc, n)
     if m.is_some() {
@@ -110,7 +111,26 @@ priv fn mathml(d: dom.Document, root: base.NodeId) -> str {
             else if v == "∑" { out.push_str(r"\sum ") }
             else if v == "≤" { out.push_str(r"\le ") }
             else if v == "≥" { out.push_str(r"\ge ") }
-            else { out.push_str(v) }
+            else {
+                // On their own these group, comment or align in TeX.
+                let text_mode = stack.len() > 0 && d.atoms.text(d.nodes[stack[stack.len()-1].n.ix].name) == "mtext"
+                for c in std.bytes.of_str(v).view_of() {
+                    if text_mode {
+                        if c == '\\' { out.push_str(r"\textbackslash ") }
+                        else if c is '^' | '~' { out.push_byte('\\'); out.push_byte(c); out.push_str("{}") }
+                        else {
+                            if c is '{' | '}' | '%' | '#' | '&' | '_' | '$' { out.push_byte('\\') }
+                            out.push_byte(c)
+                        }
+                    } else if c == '\\' { out.push_str(r"\backslash{}") }
+                    else if c == '^' { out.push_str(r"\hat{\phantom{0}}") }
+                    else if c == '~' { out.push_str(r"\tilde{\phantom{0}}") }
+                    else {
+                        if c is '{' | '}' | '%' | '#' | '&' | '_' | '$' { out.push_byte('\\') }
+                        out.push_byte(c)
+                    }
+                }
+            }
         } else if x.kind is .Element {
             let tag: view str = d.atoms.text(x.name)
             if tag == "annotation" || tag == "annotation-xml" { at = x.next; continue }

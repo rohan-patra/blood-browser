@@ -26,21 +26,21 @@ pub struct Watcher { pub doc: u32, pub kind: WatchKind, pub handle: Handle, pub 
 
 /// Ask for a frame of the current document `ms` from now, unless one is due by then.
 pub fn Host.request_frame(mut h: Host, ms: f64) {
-    let t = now()
+    let t = h.page_now()
     let wait = (std.num.clamp(ms, 0.0, 1.0e9) * 1000000.0).to_u64()
     let to = t + wait
-    let at = to + FRAME_NS - (to - std.num.min(to, h.scheduler.epoch)) % FRAME_NS
+    let at = if ms <= 0.0 { frame_slot(h, t) } else { to + FRAME_NS - (to - std.num.min(to, h.scheduler.epoch)) % FRAME_NS }
     let doc = h.at
     // Nobody watches a screen here. While scripts keep changing a large page,
     // a frame that only checks styles and observers could take longer than the
     // scripts between two of them, so a costly one is followed by a pause of
     // four times its length. Callbacks the page asked for have their own alarm.
-    if ms <= 0.0 && h.scheduler.frames.lookup(doc) is .Some(last) && last.1 > FRAME_NS / 2 {
+    if h.scheduler.virtual_ns == 0 && ms <= 0.0 && h.scheduler.frames.lookup(doc) is .Some(last) && last.1 > FRAME_NS / 2 {
         at = std.num.max(at,last.0 + std.num.min(last.1 * 4,250_000_000))
     }
     for a in h.scheduler.alarms { if a.doc == doc && a.kind is .Animation && a.at <= at { return } }
     h.scheduler.alarms.retain { a => !(a.doc == doc && a.kind is .Animation && a.handle == FRAME_ONLY) }
-    h.scheduler.alarms.push(Alarm { doc, kind: .Animation, handle: FRAME_ONLY, at, interval: 0 })
+    h.scheduler.alarms.push(Alarm { doc, kind: .Animation, handle: FRAME_ONLY, at, rank: if at < t { t } else { 0 }, interval: 0 })
 }
 
 priv fn watched(h: Host) -> bool {
@@ -145,8 +145,11 @@ pub fn run_frame(mut rt: js.Runtime, handles: [u32], stamp: f64) {
     media_events(mut rt)
     motion_step(mut rt, stamp)
     let called = now()
+    // Frame mechanics use the scheduler timestamp; callbacks receive the
+    // document performance timestamp exactly once at the JS boundary.
+    let callback_stamp = document_clock(rt.host, stamp)
     for handle in handles {
-        timer_call(mut rt, .Animation, handle, stamp) catch { js.Throw { v } => report_event_error(mut rt, v) }
+        timer_call(mut rt, .Animation, handle, callback_stamp) catch { js.Throw { v } => report_event_error(mut rt, v) }
         settle(mut rt)
     }
     let calls = now() - called
@@ -173,8 +176,13 @@ pub fn run_frame(mut rt: js.Runtime, handles: [u32], stamp: f64) {
     }
     if watched(rt.host) {
         resize_step(mut rt)
-        intersection_step(mut rt, stamp)
     }
+    // What this frame plays or pauses counts from it. Were it to begin with the next one, it would be seen twice where
+    // it starts, like something that stands still.
+    begin_pending(mut rt.host, false)
+    flush_notes(mut rt)
+    if watched(rt.host) { intersection_step(mut rt, stamp) }
+    settle(mut rt)
     focus_fixup(mut rt)
     cv_shown(mut rt)
     let end = now()

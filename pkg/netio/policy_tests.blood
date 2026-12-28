@@ -47,7 +47,7 @@ test "per-browser network grants compare the whole normalized origin" {
 
 test "a secure page's plain http request fails as blocked, before any network" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let ok = with_io(net.Config { profile: "chrome_154" }, { move h =>
+        let ok = with_io(net.Config {}, { move h =>
             let id = h.start(net.Request { url: "http://b.test/x.js", dest: .Script, mode: .NoCors, referrer: "https://a.test/" })
             let got = h.next(3000000000)
             h.close()
@@ -90,4 +90,35 @@ test "mixed content: blocked, upgraded and let through as Chrome does" {
     assert verdict("http://b.test/", net.Request { url: "", dest: .Frame, referrer: "http://c.test/", top: page.clone() }) == "block"
     // upgrade-insecure-requests upgrades what would otherwise be blocked.
     assert verdict("http://b.test/x.js", net.Request { url: "", dest: .Script, referrer: page.clone(), upgrade_insecure: true }) == "https://b.test/x.js"
+    for dest in [net.Dest.Style, .Frame, .Font, .Fetch, .Xhr, .Worker] { assert verdict("http://b.test/x", net.Request { url: "", dest, referrer: page.clone() }) == "block" }
+    for near in ["http://localhost:8080/x", "http://[::1]:8080/x"] { assert verdict(near, script) == "pass" }
+    assert verdict("http://127.0.0.1.evil.test/x", script) == "block"
+    // An inherited secure context holds on a blank page, and a form's navigation stays checked, redirects included.
+    assert verdict("http://b.test/x.js", net.Request { url: "", dest: .Script, referrer: "about:blank", chain: net.Chain { secure_context: true } }) == "block"
+    let form = net.Request { url: "", dest: .Document, chain: net.Chain { secure_context: true, form_submission: true, hops: 1 } }
+    assert verdict("http://b.test/", form) == "block"
+    assert verdict("http://192.168.1.2/", form) == "block"
+    assert verdict("http://localhost/x", form) == "pass"
+    assert verdict("http://b.test/", net.Request { url: "", dest: .Document, chain: net.Chain { secure_context: true, hops: 1 } }) == "pass"
+}
+
+test "request blocking matches host, method and resource type together" {
+    let c = Config { block_requests: [
+        RequestBlock { host: "shop.test", method: "POST", dest: .Some(.Fetch) }
+        RequestBlock { host: "cdn.test", method: "*", dest: .None }
+        RequestBlock { host: "*", method: "*", dest: .Some(.WebSocket) }
+    ] }
+    assert request_blocked(c, "shop.test", "POST", .Fetch)
+    assert request_blocked(c, "api.SHOP.test.", "post", .Fetch)
+    assert !request_blocked(c, "badshop.test", "POST", .Fetch)
+    assert !request_blocked(c, "shop.test", "GET", .Fetch)
+    assert !request_blocked(c, "shop.test", "POST", .Xhr)
+    assert request_blocked(c, "cdn.test", "GET", .Script)
+    assert request_blocked(c, "elsewhere.test", "GET", .WebSocket)
+    assert !request_blocked(Config {}, "shop.test", "POST", .Fetch)
+    let ip = Config { block_requests: [RequestBlock { host: "[::1]", method: "*", dest: .None }] }
+    assert request_blocked(ip, "[::1]", "DELETE", .Xhr)
+    assert !request_blocked(ip, "[::2]", "DELETE", .Xhr)
+    assert !reusable_policy(c, Config {})
+    assert reusable_policy(c, c)
 }

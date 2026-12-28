@@ -57,7 +57,9 @@ priv fn install_collection(mut rt: Runtime, m: u32, name: str, offset: u32) {
     rt.define_flags(proto, js.sym.AT_ITERATOR, if set { values } else { entries }, HIDDEN)
     let ip = rt.proto(if set { P_SET_ITERATOR } else { P_MAP_ITERATOR })
     rt.set_tag(ip, "$name Iterator")
-    rt.install(ip, m, [Def { name: "next", id: offset + 14 }])
+    let next = rt.new_native(m, offset + 14, "next", 0)
+    rt.define_flags(ip, js.sym.NEXT, next, HIDDEN)
+    rt.set_intrinsic(if set { F_SET_ITERATOR_NEXT } else { F_MAP_ITERATOR_NEXT }, next)
 }
 
 priv fn collection_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
@@ -95,7 +97,8 @@ priv fn fill_collection(mut rt: Runtime, o: Value, input: Value, set: bool) -> V
     o
 }
 
-priv fn collection_next(mut rt: Runtime, this: Value, kind: u32) -> Value fails { Throw } {
+/// The next value of a map or set iterator.
+priv fn collection_next(mut rt: Runtime, this: Value, kind: u32) -> Option<Value> fails { Throw } {
     if !rt.is_state(this, kind) { fail rt.type_error("Incompatible iterator receiver") }
     let o = rt.hidden(this, 1)
     if !o.is_undefined() {
@@ -106,16 +109,15 @@ priv fn collection_next(mut rt: Runtime, this: Value, kind: u32) -> Value fails 
             rt.set_hidden(this, 3, Value.raw(cursor.serial))
             let k = rt.val(p)
             let v = rt.val(p + 1)
-            let item = match rt.hidden(this, 4).bits {
+            return .Some(match rt.hidden(this, 4).bits {
                 11 => rt.new_array([k, v])
                 12 => v
                 _ => k
-            }
-            return rt.iter_result(item, false)
+            })
         }
         rt.set_hidden(this, 1, UNDEFINED)
     }
-    rt.iter_result(UNDEFINED, true)
+    .None
 }
 
 priv fn collection_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
@@ -138,7 +140,12 @@ priv fn collection_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Thro
     }
     if op == 22 || op == 23 { return group_items(mut rt, x, y, op == 22)? }
     if op == 7 { return this }
-    if op == 14 { return collection_next(mut rt, this, kind)? }
+    if op == 14 {
+        return match collection_next(mut rt, this, kind)? {
+            .Some(v) => rt.iter_result(v, false)
+            .None => rt.iter_result(UNDEFINED, true)
+        }
+    }
     if rt.class_of(this) != class {
         let m = rt.method_name(a)
         let kind = if class == CLASS_MAP { "Map" } else { "Set" }

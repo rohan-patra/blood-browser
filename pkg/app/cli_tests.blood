@@ -90,3 +90,57 @@ test "a page of a profile that nobody sized is the one in its controlled window"
         assert sized_height(["a.test", "--profile", "chrome", "--height", "720"])? == 720
     }
 }
+
+test "CLI passes timezone to the job" {
+    provide { std.sys.Host } {
+        let b = batch(.Evaluate, cli.matches(page_spec(), ["--html","<p>x","--script","1","--timezone","Asia/Tokyo"])?)?
+        assert b.job.timezone == "Asia/Tokyo"
+    }
+}
+
+test "Chrome print-to-pdf flags translate to native PDF defaults" {
+    let .Some(translated) = chrome_pdf_args(["--headless", "--no-sandbox", "--no-pdf-header-footer", "--print-to-pdf=invoice.pdf", "file:///tmp/invoice.html"])? else { assert false; return }
+    assert translated == ["pdf", "-o", "invoice.pdf", "file:///tmp/invoice.html", "--print-background"]
+    let .Some(default_path) = chrome_pdf_args(["--print-to-pdf", "--disable-gpu", "file:///tmp/invoice.html"])? else { assert false; return }
+    assert default_path == ["pdf", "-o", "output.pdf", "file:///tmp/invoice.html", "--header-footer", "--print-background"]
+    assert chrome_pdf_args(["--headless", "file:///tmp/invoice.html"])?.is_none()
+    assert (try chrome_pdf_args(["--print-to-pdf="])).is_err()
+    assert chrome_pdf_args(["pdf", "--html", "--print-to-pdf"])?.is_none()
+    assert chrome_pdf_args(["--headless", "--", "--print-to-pdf"])?.is_none()
+    assert chrome_pdf_args(["--user-data-dir", "--print-to-pdf", "file:///tmp/invoice.html"])? == .Some(default_path.clone())
+    assert chrome_pdf_args(["--remote-debugging-address", "--", "--print-to-pdf"])?.is_none()
+    assert chrome_pdf_args(["--remote-debugging-port=0", "--print-to-pdf", "file:///tmp/invoice.html"])? == .Some(default_path.clone())
+    assert chrome_pdf_args(["--remote-debugging-port", "0", "--print-to-pdf", "--window-size", "800,600", "file:///tmp/invoice.html"])? == .Some(default_path)
+    assert chrome_pdf_args(["--user-agent", "--print-to-pdf", "about:blank"])?.is_none()
+    assert (try chrome_pdf_args(["--headless", "--print-to-pdf=", "--remote-debugging-port=0", "about:blank"])).is_err()
+}
+
+test "Chrome PDF launches keep the network flags" {
+    let job = Job {}
+    set_network(mut job, chrome_network(["--headless", "--proxy-server=http://p.test:80", "--proxy-bypass-list=a.test;b.test", "--user-agent", "X/1", "--lang=id", "--host-resolver-rules=MAP a.test 127.0.0.1", "--ignore-certificate-errors", "--print-to-pdf", "about:blank"])?)
+    assert job.proxy == "http://p.test:80" && job.no_proxy == ["a.test", "b.test"] && job.user_agent == "X/1"
+    assert job.accept_language == "" && job.host_rules == "MAP a.test 127.0.0.1" && job.insecure
+    assert net_config(job)?.browser_proxy && !net_config(Job {})?.browser_proxy
+    assert (try chrome_network(["--proxy-server=bogus://x", "--print-to-pdf"])).is_err()
+    assert chrome_network(["--no-proxy-server", "--proxy-server=bogus://x", "--print-to-pdf"])?.proxy == ""
+    assert chrome_network(["--window-size", "--proxy-server=bogus://x", "--print-to-pdf", "--", "--proxy-server=bogus://x"])?.proxy == ""
+    assert chrome_network(["--remote-debugging-address=0.0.0.0", "--print-to-pdf"])?.proxy == ""
+}
+
+test "Chrome PDF launches take a time budget and a file's path" {
+    let .Some(late) = chrome_pdf_args(["--print-to-pdf", "--no-pdf-header-footer", "--virtual-time-budget=5000", "/tmp/50% #1?.html"])? else { assert false; return }
+    assert late == ["pdf", "-o", "output.pdf", "--advance-ms=5000", "file:///tmp/50%25%20%231%3F.html", "--print-background"]
+    let .Some(long) = chrome_pdf_args(["--print-to-pdf", "--no-pdf-header-footer", "--virtual-time-budget=1000000", "about:blank"])? else { assert false; return }
+    assert long == ["pdf", "-o", "output.pdf", "--advance-ms=600000", "about:blank", "--print-background"]
+    assert (try chrome_pdf_args(["--print-to-pdf", "--virtual-time-budget=soon", "about:blank"])).is_err()
+    assert chrome_pdf_args(["--remote-debugging-port=0", "--virtual-time-budget=soon"])?.is_none()
+    let .Some(host) = chrome_pdf_args(["--print-to-pdf", "--no-pdf-header-footer", "//a.test/"])? else { assert false; return }
+    assert host == ["pdf", "-o", "output.pdf", "//a.test/", "--print-background"]
+}
+
+test "Chrome PDF preserves the exact local filename before URL cleanup" {
+    let .Some(args) = chrome_pdf_args(["--print-to-pdf", "/tmp/report.html ", "/tmp/a\tb\nc%2F.html", "file:///tmp/report%20one.html"])? else { assert false; return }
+    assert tidy_url(args[3])? == "file:///tmp/report.html%20"
+    assert tidy_url(args[4])? == "file:///tmp/a%09b%0Ac%252F.html"
+    assert args[5] == "file:///tmp/report%20one.html"
+}

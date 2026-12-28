@@ -448,6 +448,12 @@ priv fn paint_emphasis(mut p:Painter,mut db:fonts.FontDb,v:View,ts:css.TextStyle
     }
 }
 
+priv fn stroke_text(mut p:Painter,mut db:fonts.FontDb,run:fonts.Run,x:f32,y:f32,ts:css.TextStyle) {
+    let q = raster.Path.new()
+    run_path(mut db,run,x,y,mut q)
+    p.c.stroke(q,raster.Stroke { width:ts.stroke_width },.Solid(ts.stroke ?? ts.color),.SrcOver)
+}
+
 /// The text of a fragment whose corner is at `x` and `top`, in a line that covers `band`.
 priv fn paint_words(mut p:Painter,mut db:fonts.FontDb,v:View,f:u32,l:u32,block:u32,fr:layout.Frag,x:f32,top:f32,band:(f32,f32),stands:bool) {
     let ts = text_style(v,fr.box)
@@ -489,6 +495,7 @@ priv fn paint_words(mut p:Painter,mut db:fonts.FontDb,v:View,f:u32,l:u32,block:u
             deco_line(mut p, v, d, x, y - fr.ascent - line_height_px(t, v.scale), fr.w, t, d.d.color, 0.0 - 1.0)
         }
     }
+    if ts.stroke_width > 0.0 && ts.stroke_order == 0 { stroke_text(mut p,mut db,run,x,y,ts) }
     if p.c.record {
         // Ink culling is deliberately loose. PDF readers can extract even
         // clipped glyphs, so assign each run to just one page at its centre.
@@ -522,11 +529,7 @@ priv fn paint_words(mut p:Painter,mut db:fonts.FontDb,v:View,f:u32,l:u32,block:u
     } else if stands && fr.text_from <= fr.text_to && fr.text_to <= v.tree.text.len() {
         draw_standing(mut p,mut db,run,v.tree.text.view_of()[fr.text_from..fr.text_to],ts.orientation is .Upright,x,y,fr.h / 2.0,color)
     } else { draw_run(mut p, mut db, run, x, y, color) }
-    if ts.stroke_width > 0.0 {
-        let q = raster.Path.new()
-        run_path(mut db,run,x,y,mut q)
-        p.c.stroke(q,raster.Stroke { width:ts.stroke_width },.Solid(ts.stroke ?? ts.color),.SrcOver)
-    }
+    if ts.stroke_width > 0.0 && ts.stroke_order != 0 { stroke_text(mut p,mut db,run,x,y,ts) }
     if !ts.emphasis.is_empty() { paint_emphasis(mut p,mut db,v,ts,fr,run,x,top,stands,if p.text_mask { base.BLACK } else { ts.emphasis_color ?? ts.color }) }
     if span.1 > span.0 && fg != color {
         save(mut p)
@@ -801,17 +804,26 @@ priv fn paint_inline_box(mut p: Painter, mut db: fonts.FontDb, v: View, f: u32, 
     let ts = text_style(v, fr.box)
     if !visible(ts) { return }
     let bx: view layout.LBox = v.tree.boxes[fr.box]
-    let rtl = ts.direction is .Rtl
-    let left = if rtl { fr.ends } else { fr.starts }
-    let right = if rtl { fr.starts } else { fr.ends }
+    let rtl = (ts.direction is .Rtl) != (ts.writing_mode is .SidewaysLr)
+    let starts = if rtl { fr.ends } else { fr.starts }
+    let ends = if rtl { fr.starts } else { fr.ends }
+    let vertical = !(ts.writing_mode is .HorizontalTb)
     let whole = rect(ox + fr.x, oy + fr.y, fr.w, fr.h)
     if !sees(p, own_ink(s, whole)) { return }
     let r = snap(whole, v.scale)
     let e = snapped_border(v, fr.box)
     let pad = bx.padding
     let shape = radii(v.css, s, whole, r)
-    if !left { e.l = 0.0; pad.l = 0.0; shape.rx[0] = 0.0; shape.rx[3] = 0.0; shape.ry[0] = 0.0; shape.ry[3] = 0.0 }
-    if !right { e.r = 0.0; pad.r = 0.0; shape.rx[1] = 0.0; shape.rx[2] = 0.0; shape.ry[1] = 0.0; shape.ry[2] = 0.0 }
+    // `shape` was fitted before we clear fragment sides. Keep the matching
+    // top/bottom sides in vertical writing modes.
+    if !starts {
+        if vertical { e.t = 0.0; pad.t = 0.0; shape.rx[0] = 0.0; shape.rx[1] = 0.0; shape.ry[0] = 0.0; shape.ry[1] = 0.0 }
+        else { e.l = 0.0; pad.l = 0.0; shape.rx[0] = 0.0; shape.rx[3] = 0.0; shape.ry[0] = 0.0; shape.ry[3] = 0.0 }
+    }
+    if !ends {
+        if vertical { e.b = 0.0; pad.b = 0.0; shape.rx[2] = 0.0; shape.rx[3] = 0.0; shape.ry[2] = 0.0; shape.ry[3] = 0.0 }
+        else { e.r = 0.0; pad.r = 0.0; shape.rx[1] = 0.0; shape.rx[2] = 0.0; shape.ry[1] = 0.0; shape.ry[2] = 0.0 }
+    }
     let box = BgBox { r, border: e, padding: pad, shape }
     paint_box(mut p, mut db, v, s, box, painted, bordered, fr.box,.Some((l,ox,oy)))
     if outlined { outline_box(mut p, v.scale, s, shape) }

@@ -75,6 +75,10 @@ pub linear struct Tools {
     pub net_down: f64 = 0.0
     pub grants: Vec<PermissionOverride> = []
     pub on: bool = false
+    /// All windows of this page share a clock for precise coverage. Sessions
+    /// keep their own starting epochs, even when they share a JS heap.
+    pub coverage_epoch: u64 = 0
+    pub recording_coverage: bool = false
     /// Scripts for every new document, before its own.
     pub preload: Vec<ToolScript> = []
     /// Names of functions that report their call as `ToolEvent.Binding`.
@@ -86,6 +90,8 @@ pub linear struct Tools {
     /// Origins of `localStorage` that changed, each with its profile.
     pub storage_dirty: Vec<(str, str)> = []
     pub databases: Vec<DatabaseImage> = []
+    /// Stays with the live page across restores, including database deletions.
+    pub database_revision: u64 = 0
     /// Pages to open in processes of their own.
     pub popups: Vec<Detached> = []
     /// A window whose script closed it, though no script had opened it: its context.
@@ -397,9 +403,7 @@ pub fn Page.read_upload(mut p: Page, path: str) -> Option<Vec<net.UploadFile>> {
     p.host.io.send(.ReadUpload { id, path: base.own(path) })
     let until = now() + 20_000_000_000
     loop {
-        let t = now()
-        if t >= until { return .None }
-        let .Some(ev) = p.host.io.next(until - t) else { return .None }
+        let .Some(ev) = p.host.io.next_until(until) else { return .None }
         match move ev {
             .Uploads { id: x, files } if x == id => return .Some(move files)
             .Failed { id: x, .. } if x == id => return .None
@@ -410,13 +414,11 @@ pub fn Page.read_upload(mut p: Page, path: str) -> Option<Vec<net.UploadFile>> {
 
 /// A local file, through the I/O thread and its rules. Waits for it.
 pub fn Page.read_file(mut p: Page, path: str) -> Option<Vec<u8>> {
-    let id = p.host.io.fresh_id()
+    let id = p.host.io.local_id()
     p.host.io.send(.ReadFile { id, path: base.own(path) })
     let until = now() + 10_000_000_000
     loop {
-        let t = now()
-        if t >= until { return .None }
-        let .Some(ev) = p.host.io.next(until - t) else { return .None }
+        let .Some(ev) = p.host.io.next_until(until) else { return .None }
         match ev {
             .Done { id: x, bytes } if x == id => return .Some(bytes.clone())
             .Failed { id: x, .. } if x == id => return .None
@@ -495,7 +497,6 @@ const TOOL_REQUEST_DEVICE: u32 = 202
 
 /// A heap was just set up: dialogs, bindings, then the preload scripts.
 priv fn tools_fresh(mut rt: js.Runtime) {
-    if rt.host.tools.zone is .Some(z) { rt.date_zone = z.clone() }
     if !rt.host.tools.on { return }
     tools_world(mut rt)
     let window = rt.host.window_of(rt.host.at)
@@ -688,7 +689,7 @@ pub fn ask_dialog(mut h: Host, kind: str, message: str, fallback: str) -> Dialog
     let answered = false
     let preloads: u64 = 0
     while !answered {
-        let ev = match move h.io.next(3_600_000_000_000) { .Some(e) => move e, .None => break }
+        let ev = match move h.io.next_until(now() + 3_600_000_000_000) { .Some(e) => move e, .None => break }
         match move ev {
             .WsMessage { id, text, bytes } => {
                 if id != net.WIRE { h.backlog.push(.WsMessage { id, text, bytes: move bytes }); continue }
@@ -815,7 +816,7 @@ priv fn hold_window(mut h: Host, window: u32) {
     if !announce_window(mut h, window) { return }
     let preloads: u64 = 0
     loop {
-        let ev = match move h.io.next(3_600_000_000_000) { .Some(e) => move e, .None => break }
+        let ev = match move h.io.next_until(now() + 3_600_000_000_000) { .Some(e) => move e, .None => break }
         match move ev {
             .WsMessage { id, text, bytes } => {
                 if id != net.WIRE { h.backlog.push(.WsMessage { id, text, bytes: move bytes }); continue }

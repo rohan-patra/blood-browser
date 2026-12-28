@@ -9,6 +9,7 @@ description: Settings read by the browser and its doctor command.
 | --- | --- |
 | `BLOOD_BROWSER_TOKEN` | Bearer token for HTTP, DevTools and WebDriver. A token file (HTTP only) or explicit token takes precedence. |
 | `BLOOD_PROFILE` | Browser to look like when no --profile, field or capability says: a name from blood-browser profiles, or none. |
+| `TZ` | Default time zone for command-line and HTTP page jobs when no timezone field or --timezone is supplied. Takes an IANA name, UTC or a numeric offset. |
 | `BLOOD_TRACE_CLI` | Set to 1 with --timings for CLI start and finish timestamps in nanoseconds on stderr (one page). |
 | `BLOOD_LOAD_TRACE` | Set to 1 with --timings to list the order of page tasks and network turns, for diagnosis. |
 | `BLOOD_DATA_CAP` | Milliseconds the default wait gives an answer that can hardly change a finished page. Defaults to 150. |
@@ -17,6 +18,9 @@ description: Settings read by the browser and its doctor command.
 | `BLOOD_REPLAY_TASKS` | Experimental: set to 1 to break ties between tasks in a fixed order. Only with a fixed clock and random seed. |
 | `BLOOD_REPLAY_IO` | Experimental: set to 1 to take ready network answers in a fixed order. Only with a fixed clock and random seed. |
 | `BLOOD_CC` | Clang executable for the build and doctor check. |
+| `USERPROFILE` | Windows user home directory. |
+| `LOCALAPPDATA` | Windows user data directory for fonts and the blood-browser profile directory. |
+| `SystemRoot` | Windows system directory for font discovery. Defaults to C:/Windows. |
 | `HOME` | Base directory for user fonts and default cache paths. |
 | `XDG_DATA_HOME` | User data directory for font discovery. Defaults to .local/share under HOME. |
 | `XDG_CACHE_HOME` | Cache root. Defaults to Library/Caches on macOS, .cache elsewhere, under HOME. |

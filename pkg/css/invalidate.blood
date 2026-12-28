@@ -26,6 +26,9 @@ priv fn may_escape(m:Escapes, name:str) -> bool {
 /// Attributes that a pseudo-class reads. STATE stands for everything that isn't an attribute:
 /// focus, hover, checkedness, `:defined` and the like, which the DOM logs as `Change.State`.
 priv const STATE: str = ":state"
+/// The name under which `reads` has who looks at the focus, hovering or pressing of elements with this one:
+/// `tr:hover td` is nothing to a hovered <main>.
+priv fn state_on(name:u32) -> u32 { hash_lower(STATE) ^ name.wrapping_mul(31) }
 priv fn add_all(mut m:Vec<str>, names:[str]) { for name in names { m.push(name.clone()) } }
 priv fn collect_reads(mut m:Vec<str>, k:u16) {
     match k {
@@ -156,7 +159,10 @@ priv fn other_names(mut out:Vec<(u32,u8)>, s:Selector, own:bool, place:u8) {
             // Its argument can still ask about what is around, though.
             if t.k == kw.HAS { for sub in t.sub.items { for x in reaching_out(sub) { other_names(mut out,x,false,INSIDE) } }
                 continue }
-            if other {
+            if other && t.k is kw.HOVER | kw.ACTIVE | kw.FOCUS | kw.FOCUS_VISIBLE && key_of(c) != 0 {
+                // A name that comes or goes together with the state is a change of its own.
+                out.push((state_on(key_of(c)),at))
+            } else if other {
                 let read:Vec<str> = []
                 collect_reads(mut read,t.k)
                 for name in read { out.push((hash_lower(name),at)) }
@@ -310,7 +316,7 @@ pub fn Engine.unchanged(e:Engine, d:dom.Document, mut st:Styles) -> bool {
             }
             .Text { target,.. } => target
             .Children { target,.. } => target
-            .State { target } => target
+            .State { target,.. } => target
         }
         if d.is_connected(n) { return false }
     }
@@ -616,7 +622,7 @@ priv fn change_root(e:Engine, d:dom.Document, c:dom.Change, w:Concerned, mut tur
                 if name == base.atom.SLOT && d.at(up).shadow.is_some() { n = up }
             }
         }
-        .State { target } => {
+        .State { target,.. } => {
             n = target
             turns = false
             family = may_escape(e.escapes,STATE)
@@ -742,12 +748,23 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
     let seen:Set<u32> = Set.new()
     for name in w.subjects { plan.only.insert(name) }
     let added = added_nodes(changes)
+    // Lists where children came or went, and those where only text changed: that says less, for slots.
+    let told:Set<u32> = Set.new()
+    let worded:Set<u32> = Set.new()
     for i in 0..changes.len() {
-        let own = match changes[i] { .Attr { target,.. } => target, .State { target } => target, _ => base.NO_NODE }
+        let own = match changes[i] { .Attr { target,.. } => target, .State { target,.. } => target, _ => base.NO_NODE }
         if own.is_some() && unseen(d,styled,added,own) { continue }
+        // All that a list of children says is the same for the next child that comes or goes there.
+        let kids = match changes[i] { .Children { target,.. } => target, .Text { target,.. } => d.at(target).parent, _ => base.NO_NODE }
+        if kids.is_some() && (told.contains(kids.ix) || changes[i] is .Text { .. } && worded.contains(kids.ix)) {
+            plan.why |= if changes[i] is .Text { .. } { 4 } else { 8 }
+            if changes[i] is .Children { added,.. } { for x in added { plan.deep.insert(x.ix); if e.explaining && d.at(x).first.is_some() { plan.why |= W_ADDED } } }
+            continue
+        }
         let turned = false
         let n = change_root(e,d,changes[i],w,mut turned)
         if n.is_none() { continue }
+        if kids.is_some() { if changes[i] is .Text { .. } { worded.insert(kids.ix) } else { told.insert(kids.ix) } }
         // Subjects that can't be named: nobody can be passed over where this change can be seen.
         let deep = w.blunt || turned
         if w.blunt { plan.why |= W_UNNAMED }
@@ -763,10 +780,13 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
                 if !(ns is .None) || !attr_names(d,target,name,old,mut names) { deep = true; plan.why |= W_MEANING }
                 if name == base.atom.SRCSET && d.is_element(target,base.atom.SOURCE) { deep = true }
             }
-            .State { target } => {
+            .State { target,.. } => {
                 plan.forced.insert(target.ix)
                 here = target
                 if d.at(target).shadow.is_some() { deep = true; plan.why |= W_HOST }
+                let own:Set<u32> = Set.new()
+                names_of(d,target,mut own)
+                for name in own.items_view() { names.insert(state_on(name)) }
                 names.insert(hash_lower(STATE))
             }
             .Text { target,.. } => { here = d.at(target).parent; structural = true }
@@ -918,11 +938,11 @@ priv struct Outline {
     insides:Vec<u32> = []
 }
 
-priv fn outline(sh:Sheet) -> Outline {
+priv fn outline(sh:Sheet, held:Sheet) -> Outline {
     let out = Outline { edition:sh.edition,tree:sh.tree }
-    for at in sh.at_rules { if at.name is "property" | "counter-style" { out.general = true } }
-    if !sh.layers.is_empty() { out.layered = true }
-    for rule in sh.rules {
+    for at in held.at_rules { if at.name is "property" | "counter-style" { out.general = true } }
+    if !held.layers.is_empty() { out.layered = true }
+    for rule in held.rules {
         if !rule.layer_name.is_empty() { out.layered = true }
         if out.general { break }
         if out.whole { continue }
@@ -1001,7 +1021,7 @@ priv fn note_sheets(mut e:Engine) {
             kept.insert(j)
             now.push(Outline { edition:sh.edition,tree:sh.tree,general:old[j].general,layered:old[j].layered,whole:old[j].whole,names:std.mem.take(mut old[j].names),insides:std.mem.take(mut old[j].insides) })
         } else {
-            let o = outline(sh)
+            let o = outline(sh,e.sheets[holder(e.sheets,i.to_u32(),e.author_start)])
             note_outline(mut e,o)
             now.push(move o)
         }

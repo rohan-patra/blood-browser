@@ -21,12 +21,37 @@ priv fn worker_mime(kind:WorkerLoad, mime:str) -> bool {
     worker_javascript(mime)
 }
 
+/// Carry the worker's enforced script policies across both ordinary and
+/// inspected redirects. The initial URL has already passed the full check.
+priv fn worker_redirect_policy(h: Host, policy_origin: str) -> Option<net.CspRedirectPolicy> {
+    if h.view.csp.is_empty() { return .None }
+    let policy = net.CspRedirectPolicy { own: net.csp_origin(policy_origin) ?? net.CspOrigin {} }
+    for p in h.view.csp {
+        if p.report { continue }
+        let k = csp_rule(p, "script-src") ?? continue
+        let rule: view CspRule = p.rules[k]
+        if csp_strict(rule, "script-src") { continue }
+        let sources: Vec<str> = []
+        for s in rule.sources {
+            let from = if (try s.find("://")) is .Ok(i) { i + 3 } else { 0 }
+            let end = s.find_from("/", from) ?? s.len()
+            sources.push(base.own(s[..end]))
+        }
+        policy.sources.push(move sources)
+    }
+    if policy.sources.is_empty() { .None } else { .Some(move policy) }
+}
+
 /// Only the I/O thread fetches external bytes. Defer unrelated events
 /// while a synchronous import is waiting, just as for document.cookie.
 priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<SyncHook>) -> Option<WorkerText> {
     let ix = h.platform.realm.worker_ix
     if ix >= h.platform.workers.len() { return .None }
     let url = strip_fragment(address)
+    let policy_origin = h.platform.workers[ix].policy_origin.clone()
+    // A data worker is opaque, but inherits its creator's policy and its
+    // origin for 'self'. Its imports and redirect checks must keep that origin.
+    if !(kind is .Entry) && !csp_url_from(mut h, "script-src", url, net.csp_origin(policy_origin) ?? net.CspOrigin {}, base.NO_NODE, false, false) { return .None }
     if url.starts_with("data:") {
         let comma = url.find(",") catch { NotFound {} => return .None }
         if comma < 5 || url.len() > 33554432 { return .None }
@@ -55,9 +80,6 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     }
     if h.io.waker.is_none() || !(url.starts_with("https://") || url.starts_with("http://")) { return .None }
     if kind is .Entry && fetch_origin(url) != origin { return .None }
-    // Without a profile's mixed content rules, this one holds on its own.
-    let downgrade = !h.tools.browser && kind is .Classic && origin.starts_with("https:")
-    if downgrade && url.starts_with("http:") { return .None }
     let credentials: net.Credentials = if kind is .Classic { .Include }
         else if worker.module { match worker.credentials { .Omit => .Omit, .Include => .Include, _ => .SameOrigin } }
         else { .SameOrigin }
@@ -65,7 +87,8 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     let dest: net.Dest = if kind is .Entry { .Worker } else { .Script }
     let fetch_dest = if kind is .Entry | .Module { worker_fetch_dest(worker) } else { "" }
     let referrer = if h.doc.url.starts_with("blob:") { "$origin/" } else { h.doc.url.clone() }
-    let req = net.Request { url: move url, dest, fetch_dest, mode, credentials, referrer: move referrer,
+    let policy: Option<net.CspRedirectPolicy> = if kind is .Entry { .None } else { worker_redirect_policy(h, policy_origin) }
+    let req = net.Request { url: move url, dest, fetch_dest, mode, credentials, referrer: move referrer, worker_policy: move policy,
         referer_policy: "no-referrer", timeout_ms: 5000, hints: .Some(net.Hints { none: true }) }
     h.stamp_security(mut req)
     let id = h.io.start(move req)
@@ -81,19 +104,25 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
             .Head { head, .. } => {
                 if kind is .Entry { h.platform.script_url = head.url.clone(); csp_document(mut h, head) }
                 let mime = essence(header(head,"content-type"))
-                if kind is .Entry { h.platform.script_url = head.url.clone() }
                 let cross = head.opaque || fetch_origin(head.url) != origin
                 muted = kind is .Classic && cross
                 let allowed = match kind {
                     .Entry => !cross
                     .Module | .Json => !head.opaque
-                    .Classic => !head.corp_blocked && !(downgrade && head.url.starts_with("http:"))
+                    .Classic => !head.corp_blocked
                 }
                 ok = allowed && head.status >= 200 && head.status < 300 && worker_mime(kind,mime)
             }
             .Done { bytes, .. } => {
                 if !ok || bytes.len() > 8388608 { return .None }
                 return .Some(WorkerText { source:std.text.from_utf8_lossy(bytes),muted })
+            }
+            .Failed { kind: .Blocked, blocked_url, .. } => {
+                if blocked_url != "" {
+                    // The network layer already stopped the redirect. Report it in this worker.
+                    let _ = csp_url_from(mut h, "script-src", blocked_url, net.csp_origin(policy_origin) ?? net.CspOrigin {}, base.NO_NODE, false, false, true)
+                }
+                return .None
             }
             .Failed { .. } => return .None
             _ => ()

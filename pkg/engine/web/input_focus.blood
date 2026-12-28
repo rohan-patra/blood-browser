@@ -67,6 +67,20 @@ priv fn input_focus_options(mut rt: js.Runtime, n: base.NodeId, visible: bool, r
     if input_focused(rt.host) == n { focus_event(mut rt, n, "focusin", true, old) }
 }
 
+/// What has the focus here loses it. For a frame's element, what has it inside comes first. A listener can give the
+/// focus to something else in a document in `between`, but not in the one that asked.
+priv fn focus_lost(mut rt: js.Runtime, between: bool = false) {
+    let at = input_focused(rt.host)
+    if rt.host.view.frames.lookup(at.ix) is .Some(d) && rt.host.html_api.focused.contains(d) && d < rt.host.documents() && !frame_view(rt.host, d).retired {
+        if (try peer_enter(mut rt, d)).ok() is .Some(back) {
+            focus_lost(mut rt, true)
+            peer_leave(mut rt, back)
+        }
+        if between && input_focused(rt.host) != at { return }
+    }
+    input_focus(mut rt, base.NO_NODE)
+}
+
 /// One element of a window has the focus. Documents around this one show the frame it's in as active,
 /// and in the others whatever had it loses it.
 priv fn focus_window(mut rt: js.Runtime) {
@@ -111,9 +125,20 @@ priv fn can_focus(d: dom.Document, n: base.NodeId) -> bool {
     HTMLOrSVGOrMathMLElement_tab_index(d, n) >= 0 || editing_host(d, n) == n
 }
 
+priv fn focus_text_control(d: dom.Document, n: base.NodeId) -> bool {
+    html_tag(d, n) == "textarea" || (html_tag(d, n) == "input" &&
+        input_type(d, n) is "text" | "search" | "tel" | "url" | "password" | "number" | "email")
+}
+
 priv fn focus_mouse(mut rt: js.Runtime, n: base.NodeId) {
     let at = n
     while at.is_some() && !can_focus(rt.host.doc, at) { at = rt.host.doc.at(at).parent }
-    let ring = at.is_some() && (html_tag(rt.host.doc, at) is "input" | "textarea" || ElementContentEditable_is_content_editable(rt.host.doc, at))
+    // Clicking an editable link places the caret in the editing host.
+    if at.is_some() && rt.host.doc.is_element(at, base.atom.A) {
+        let host = editing_host(rt.host.doc, at)
+        if host.is_some() && can_focus(rt.host.doc, host) { at = host }
+    }
+    let ring = at.is_some() && (focus_text_control(rt.host.doc, at) || ElementContentEditable_is_content_editable(rt.host.doc, at))
+    rt.host.events.input.pointer_focus = true
     input_focus_options(mut rt, at, ring)
 }

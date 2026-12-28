@@ -57,7 +57,8 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     }
     // Clients hear that it starts before the page may object to leaving.
     let loader = c.fresh_id()
-    let said = force_load || !same_but_fragment(c.frames[0].url, target)
+    let form_navigation = c.form.is_some()
+    let said = force_load || form_navigation || !same_but_fragment(c.frames[0].url, target)
     if said {
         if cmd == 0 && c.form is .Some(req) {
             let reason = if req.method == "POST" { "formSubmissionPost" } else { "anchorClick" }
@@ -101,7 +102,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
             return .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$saved\"}")
         }
     }
-    if !force_load && same_but_fragment(c.frames[0].url, target) && !(p.host.view.arrival is .Reload | .Traverse) {
+    if !force_load && !form_navigation && same_but_fragment(c.frames[0].url, target) && !(p.host.view.arrival is .Reload | .Traverse) {
         return .Some(go_within(mut c, mut p, 0, target))
     }
     if !said { c.started(0, target, loader) }
@@ -197,6 +198,9 @@ priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str, who
     } else if !keep || !p.park_history(old, url) { p.fresh_document(url) }
     c.parkable = c.restoring
     p.top = p.host.at
+    // The top frame survives navigation. A fresh document starts at zero;
+    // a restored document may already have been opened before it was parked.
+    c.frames[0].opens = p.host.view.scripts.opens
     c.frames[0].doc = p.top
     c.window = p.host.window_of(p.top)
     p.host.tools.names.insert(c.window, c.id.clone())
@@ -409,7 +413,12 @@ priv fn sync_phases(mut c: Cdp, mut p: web.Page) {
         if !c.frames[i].seen.commit { continue }
         if f == 0 && stopped { continue }
         // `document.open` starts a finished document again.
-        if opens != c.frames[i].opens { c.frames[i].opens = opens; c.frames[i].seen = Steps { commit: true }; c.start_loading(f) }
+        if opens != c.frames[i].opens {
+            c.frames[i].opens = opens
+            c.frames[i].seen = Steps { commit: true }
+            c.start_loading(f)
+            c.lifecycle(f, "init")
+        }
         if (dom_ready || phase is .Failed) && !c.frames[i].seen.dom {
             c.frames[i].seen.dom = true
             addon_content(mut c,mut p,f)
@@ -540,6 +549,10 @@ priv fn history_to(mut c: Cdp, mut p: web.Page, n: u64) fails { CdpError } {
 priv fn redirect_status(code: u16) -> bool { code is 301 | 302 | 303 | 307 | 308 }
 
 priv fn take_body(mut to: net.Request, from: net.Request) {
+    // A navigation controlled by DevTools rebuilds the request, including
+    // for an embedded frame. Preserve the initiating client's restrictions.
+    to.chain.secure_context = from.chain.secure_context
+    to.chain.form_submission = from.chain.form_submission
     to.body = from.body.clone()
     to.blob_upload = from.blob_upload
     to.disk_parts = from.disk_parts.clone()
@@ -547,6 +560,8 @@ priv fn take_body(mut to: net.Request, from: net.Request) {
 
 priv fn redirect_upload(mut next: net.Request, old: net.Request, status: u16) {
     next.cache = old.cache
+    // A redirect may drop the body without changing who submitted it.
+    next.chain.secure_context = old.chain.secure_context
     next.chain.dropped_body = old.chain.dropped_body
     if status == 303 && old.method != "HEAD" || ((status == 301 || status == 302) && old.method == "POST") {
         next.chain.dropped_body = next.chain.dropped_body || old.method != "GET"
@@ -554,6 +569,8 @@ priv fn redirect_upload(mut next: net.Request, old: net.Request, status: u16) {
     }
     next.method = old.method.clone()
     take_body(mut next, old)
+    // Past the form's own address, Chrome checks only a POST that still carries its body.
+    next.chain.form_submission = old.method == "POST" && old.chain.form_submission
     // Never replay client credentials or interception headers across origins.
     for h in old.headers {
         if std.text.eq_ignore_ascii_case(h.name, "content-type") || std.text.eq_ignore_ascii_case(h.name, "content-encoding") {

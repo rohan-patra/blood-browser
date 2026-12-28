@@ -175,7 +175,10 @@ priv fn optimize(mut s: Stage) {
         for _ in 0..8 { if !drop_unread(mut s) { break } }
         join_steps(mut s)
     }
-    if !s.vertex { draw_constants(mut s) }
+    if !s.vertex {
+        s.sets_depth = uses_of(s).writes[17] != 0
+        draw_constants(mut s)
+    }
 }
 
 /// Pure expressions of constants and uniforms have the same value for

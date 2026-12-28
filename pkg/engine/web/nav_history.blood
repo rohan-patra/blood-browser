@@ -98,8 +98,15 @@ pub fn Window_navigation(mut rt: js.Runtime) -> js.Value {
     rt.host.bindings.singletons.insert(CLS_NAVIGATION, v)
     v
 }
-/// The page's Navigation object if a script has asked for it.
-priv fn nav_object(rt: js.Runtime) -> Option<js.Value> { rt.host.bindings.singletons.lookup(CLS_NAVIGATION) }
+/// The page Navigation is shared by browser changes. An isolated script falls
+/// back to its own object only when the page has never asked for Navigation.
+priv fn nav_object(rt: js.Runtime) -> Option<js.Value> {
+    if rt.host.bindings.world != 0 {
+        let page = rt.host.bindings.parked[0].singletons.lookup(CLS_NAVIGATION)
+        if page.is_some() || rt.realm == 0 { return page }
+    }
+    rt.host.bindings.singletons.lookup(CLS_NAVIGATION)
+}
 
 /// The first empty document of a frame, documents that are gone and those of nobody's origin have no entries.
 priv fn nav_off(rt: js.Runtime) -> bool { rt.host.view.retired || rt.host.view.opaque_origin || rt.host.view.blank || rt.host.doc.url.is_empty() }
@@ -386,10 +393,15 @@ priv fn travel_turn(mut rt: js.Runtime, entry: js.Value) {
     rt.host.travel(window, delta, by)
 }
 priv fn taken_travel(mut rt: js.Runtime, id: str) -> NavTravel {
-    let .Some(nav) = nav_object(rt) else { return NavTravel {} }
-    let n = unwrap(rt, nav).ix
-    let i = rt.host.slots.navigation.at[n].travels.find_index({ t => t.id == id }) ?? return NavTravel {}
-    rt.host.slots.navigation.at[n].travels.remove(i) ?? NavTravel {}
+    // A travel belongs to the Navigation that called it. Browser notifications
+    // use the page Navigation, so search every world rather than losing an
+    // isolated caller's promises.
+    for n in 0..rt.host.slots.navigation.at.len() {
+        if rt.host.slots.navigation.cls[n] != CLS_NAVIGATION { continue }
+        let i = rt.host.slots.navigation.at[n].travels.find_index({ t => t.id == id }) ?? continue
+        return rt.host.slots.navigation.at[n].travels.remove(i) ?? NavTravel {}
+    }
+    NavTravel {}
 }
 pub fn Navigation_traverse_to(mut rt: js.Runtime, this: Handle, key: str, options: NavigationOptions) -> js.Value {
     let to: Option<u64> = .None
@@ -567,8 +579,9 @@ priv fn await_handlers(mut rt: js.Runtime, n: u32, move waits: Vec<js.Value>, ne
     let mine = js.Value.uint(rt.host.slots.navigation.at[n].turn.to_u64())
     rt.host.slots.navigation.at[n].left = waits.len().to_u32()
     let m = nav_module(mut rt)
-    let done = rt.new_native_with(m, next, "", 1, [mine])
-    let failed = rt.new_native_with(m, 29, "", 1, [mine])
+    let owner = js.Value.raw(n.to_u64())
+    let done = rt.new_native_with(m, next, "", 1, [mine, owner])
+    let failed = rt.new_native_with(m, 29, "", 1, [mine, owner])
     for p in waits { let _ = rt.then(p, done, failed) }
 }
 /// The place in the history is taken, then the page's handlers do their work.
@@ -611,8 +624,9 @@ priv fn nav_module(mut rt: js.Runtime) -> u32 {
 /// A handler settled, from `win_run_job`: 28 well, 29 badly, 32 well before the commit. The navigation goes on with
 /// the last of them, or ends with the first bad one.
 priv fn navigation_settled(mut rt: js.Runtime, id: u32, f: js.Value, result: js.Value) {
-    let .Some(nav) = nav_object(rt) else { return }
-    let n = unwrap(rt, nav).ix
+    let owner = rt.hidden(f, 3)
+    let n = owner.bits.to_u32()
+    if n >= rt.host.slots.navigation.at.len() || rt.host.slots.navigation.cls[n] != CLS_NAVIGATION { return }
     let mine = rt.host.slots.navigation.at[n].turn
     if rt.hidden(f, 2) != js.Value.uint(mine.to_u64()) { return }
     if id == 29 { end_navigation(mut rt, n, result); return }

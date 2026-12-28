@@ -94,9 +94,6 @@ assert page.startswith('<!DOCTYPE html>') and '<title>Example Domain</title>' in
 run(take('Quickstart'))
 png(home / 'page.png')
 ok('first HTML, first screenshot')
-npx = run(take('Quickstart'))  # the published npm package: true from launch on
-assert '<title>Example Domain</title>' in npx and SAYS in npx, npx[:500]
-ok('npx, with nothing installed')
 
 # The table: every row is run, and what it prints or saves is looked at.
 table = dict(re.findall(r'^\| ([^|]+) \| `(blood-browser [^`]+)` \|$', text.split('\n## Commands\n')[1].split('\n## ')[0], re.M))

@@ -38,6 +38,12 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(('127.0.0.1',0),Fix
         assert 'selector' in s and 'change' in s and '"ref"' not in s,s
         r=go(lines='/load edit.js\n')
         assert 'green tea' in r.stdout,r
+        # A continuation without a limit must still verify as a read on replay.
+        r=go(lines='/tabs action=close offset=20\n/save continuation.js\n/quit\n')
+        assert 'Verified once' in r.stderr,r
+        source=(Path(d)/'continuation.js').read_text()
+        saved=json.loads(re.search(r'page\.tabs\((.*)\);',source)[1])
+        assert saved=={'action':'list','offset':20},saved
         # Bind the actual tab ID returned by this session; it won't exist on replay.
         p=subprocess.Popen([bin,'agent','--no-llm','--allow-private-networks','--download-dir',d,'--url',base],
             cwd=d,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)

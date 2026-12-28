@@ -79,3 +79,29 @@ test "deep wrappers are not call frames" {
     assert markdown(d, .None, Options { main_only: true }) == "deep\n"
     assert text(d, .None, Options {}) == "deep"
 }
+
+test "markdown ends a rowspan when an appended row changes parent" {
+    let d = dom.Document.new()
+    let table = d.create_element("table")
+    d.append(d.root, table)
+    let head = d.create_element("thead")
+    d.append(table, head)
+    let first = d.create_element("tr")
+    d.append(head, first)
+    let a = d.create_element("th")
+    d.set_attr(a, base.atom.ROWSPAN, "2")
+    d.append(first, a)
+    d.append(a, d.create_text("A"))
+    let b = d.create_element("th")
+    d.append(first, b)
+    d.append(b, d.create_text("B"))
+    let row = d.create_element("tr")
+    d.append(table, row)
+    let one = d.create_element("td")
+    d.append(row, one)
+    d.append(one, d.create_text("1"))
+    let two = d.create_element("td")
+    d.append(row, two)
+    d.append(two, d.create_text("2"))
+    assert markdown(d, .None, Options {}) == "| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+}

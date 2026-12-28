@@ -118,6 +118,60 @@ t('buttonless release clears a pending drag without clicking', async ({ cdp, eq 
   eq((await send('Runtime.evaluate', { expression: 'log.join()' })).result.value, 'mousedown');
 });
 
+t('CDP touch drags have isolated scroll default actions', async ({ cdp, eq }) => {
+  const { send } = await cdp.page();
+  const evaluate = async expression => (await send('Runtime.evaluate', { expression })).result.value;
+  const swipe = async (from = 180, to = 80, steps = 1) => {
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 80, y: from, id: 1 }] });
+    for (let i = 1; i <= steps; i++)
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 80, y: from + (to - from) * i / steps, id: 1 }] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await evaluate(`document.body.innerHTML = '<div style=\"height:2000px\"></div>'; window.wheels=0; window.cancelMove=e=>e.preventDefault(); window.cancelStart=e=>e.preventDefault(); addEventListener('wheel',()=>wheels++)`);
+  await swipe();
+  eq(await evaluate('JSON.stringify([scrollY > 0, wheels])'), '[true,0]');
+  await evaluate(`scrollTo(0,0); addEventListener('touchmove',cancelMove,{passive:false})`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`removeEventListener('touchmove',cancelMove,{passive:false}); scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY > 0'), true);
+  await evaluate(`document.body.innerHTML='<div style=\"touch-action:none;height:2000px\"></div>';scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`document.body.innerHTML='<div style=\"touch-action:auto;height:2000px\"></div>';scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY > 0'), true);
+  await evaluate(`document.body.innerHTML='<div style=\"touch-action:none\"><div style=\"height:2000px\"></div></div>';scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`document.body.innerHTML='<div id=box style=\"height:300px;overflow:auto\"><div style=\"height:1000px\"></div></div>';window.box=document.getElementById('box');scrollTo(0,0)`);
+  await swipe(100,20);
+  eq(await evaluate('box.scrollTop > 0'), true);
+  await evaluate(`document.body.innerHTML='<div style=\"height:2000px\"></div>';scrollTo(0,0);addEventListener('touchstart',cancelStart,{passive:false})`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`removeEventListener('touchstart',cancelStart,{passive:false});scrollTo(0,0)`);
+  await swipe(180,178);
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`document.body.innerHTML='<button id=button style=\"height:2000px;width:200px\">tap</button>';window.jitterClicks=0;button.onclick=()=>jitterClicks++;scrollTo(0,0)`);
+  await swipe(180,178);
+  eq(await evaluate('JSON.stringify([scrollY,jitterClicks])'), '[0,1]');
+  await evaluate(`document.body.innerHTML=''; window.frame=document.createElement('iframe'); frame.style.cssText='position:absolute;left:0;top:0;border:0;transform:scale(2);transform-origin:0 0'; document.body.append(frame); const d=frame.contentDocument; d.body.innerHTML='<button id=button style=\"height:200px;width:200px\">tap</button>'; d.defaultView.clicks=0; d.getElementById('button').onclick=()=>d.defaultView.clicks++`);
+  eq(await evaluate('frame.contentDocument.getElementById("button").textContent'), 'tap');
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 100, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  eq(await evaluate('frame.contentWindow.clicks'), 1);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 100, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 75, y: 75, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 50, y: 50, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  eq(await evaluate('frame.contentWindow.clicks'), 1);
+  await evaluate(`document.body.innerHTML='<button id=button style=\"height:2000px;width:200px\">tap</button>';window.clicks=0;button.onclick=()=>clicks++;scrollTo(0,0)`);
+  await swipe(180,160,10);
+  eq(await evaluate('JSON.stringify([scrollY > 0, clicks])'), '[true,0]');
+});
+
 t('buttonless mouse release leaves explicit touches alone', async ({ cdp, eq }) => {
   const { send } = await cdp.page();
   await send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -132,6 +186,57 @@ t('buttonless mouse release leaves explicit touches alone', async ({ cdp, eq }) 
 });
 
 t('navigation tells its story in order', async ({ cdp, base, eq }) => { const p = await cdp.page(); await p.send('Page.enable'); await p.send('Page.setLifecycleEventsEnabled', { enabled: true }); await p.send('Runtime.enable'); await p.send('Network.enable'); await sleep(50); cdp.events.length = 0; const r = await p.send('Page.navigate', { url: base + '/' }); await cdp.waitAny(m => m.method === 'Page.lifecycleEvent' && m.params.name === 'load' && m.params.loaderId === r.loaderId); const want = ['Network.requestWillBeSent', 'Network.responseReceived', 'Runtime.executionContextsCleared', 'Page.frameNavigated', 'Runtime.executionContextCreated', 'Page.domContentEventFired', 'Page.loadEventFired']; const seen = []; for (const e of cdp.events) if (want.includes(e.method) && !seen.includes(e.method)) seen.push(e.method); eq(seen, want); const q = cdp.events.find(e => e.method === 'Network.requestWillBeSent').params; eq([q.requestId, q.type, q.frameId], [r.loaderId, 'Document', p.targetId]); });
+t('navigation timing is present over CDP after initial, repeat URL, and redirect navigations', async ({ cdp, base, eq, ok }) => {
+  const p = await cdp.page();
+  const timing = async url => {
+    await p.send('Page.navigate', { url });
+    const result = await p.send('Runtime.evaluate', { expression: `JSON.stringify({entries:performance.getEntriesByType('navigation').length,named:performance.getEntriesByName(location.href).length,type:performance.getEntriesByType('navigation')[0]?.type,redirects:performance.getEntriesByType('navigation')[0]?.redirectCount})` });
+    return result.result.value;
+  };
+  eq(await timing(base + '/'), '{"entries":1,"named":1,"type":"navigate","redirects":0}');
+  eq(await timing(base + '/'), '{"entries":1,"named":1,"type":"navigate","redirects":0}');
+  eq(await timing(base + '/redirect2'), '{"entries":1,"named":1,"type":"navigate","redirects":2}');
+  await p.send('Page.navigate', { url: base + '/slow?ms=180' });
+  const slow = JSON.parse((await p.send('Runtime.evaluate', { expression: `JSON.stringify((() => { const n=performance.getEntriesByType('navigation')[0]; return {fetchStart:n.fetchStart,responseStart:n.responseStart,duration:n.duration,responseStatus:n.responseStatus} })())` })).result.value);
+  ok(slow.responseStart > slow.fetchStart, JSON.stringify(slow));
+  ok(slow.duration >= slow.responseStart, JSON.stringify(slow));
+  eq(slow.responseStatus, 200);
+  await p.send('Page.navigate', { url: base + '/slow?ms=180' });
+  const frame = JSON.parse((await p.send('Runtime.evaluate', { expression: `new Promise(resolve => requestAnimationFrame(timestamp => resolve(JSON.stringify({timestamp,now:performance.now()}))))` , awaitPromise: true })).result.value);
+  ok(frame.timestamp >= frame.now - 25, JSON.stringify(frame));
+  ok(frame.timestamp <= frame.now + 25, JSON.stringify(frame));
+  await p.send('Page.navigate', { url: base + '/slow?ms=180' });
+  const scroll = JSON.parse((await p.send('Runtime.evaluate', { expression: `new Promise(resolve => { document.body.style.height='4000px'; scrollTo({top:900,behavior:'smooth'}); requestAnimationFrame(() => { const first=scrollY; requestAnimationFrame(() => resolve(JSON.stringify({first,second:scrollY}))) }) })`, awaitPromise: true })).result.value);
+  ok(scroll.first > 0 && scroll.first < 900, JSON.stringify(scroll));
+  ok(scroll.second > scroll.first && scroll.second < 900, JSON.stringify(scroll));
+  await p.send('Page.navigate', { url: base + '/slow?ms=180' });
+  const timeline = JSON.parse((await p.send('Runtime.evaluate', { expression: `new Promise(resolve => requestAnimationFrame(timestamp => { const animation=document.body.animate({opacity:[0,1]}, {duration:1000,fill:'both'}); animation.startTime=document.timeline.currentTime; resolve(JSON.stringify({raf:timestamp,timeline:document.timeline.currentTime,start:animation.startTime,progress:animation.currentTime})) }))`, awaitPromise: true })).result.value);
+  ok(Math.abs(timeline.raf - timeline.timeline) < 25, JSON.stringify(timeline));
+  ok(Math.abs(timeline.start - timeline.timeline) < 1, JSON.stringify(timeline));
+  ok(timeline.progress >= 0 && timeline.progress < 25, JSON.stringify(timeline));
+  const starts = JSON.parse((await p.send('Runtime.evaluate', { expression: `(() => { const t=document.timeline.currentTime; const make=start => { const a=document.body.animate({opacity:[0,1]}, {duration:1000,fill:'both'}); a.startTime=start; return a.currentTime; }; return JSON.stringify({zero:make(t),past:make(t-25),future:make(t+25),reverse:(() => { const a=document.body.animate({opacity:[0,1]}, {duration:1000,fill:'both'}); a.playbackRate=-1; a.startTime=t+25; return a.currentTime; })()}) })()` })).result.value);
+  eq(starts.zero, 0);
+  ok(starts.past > 0, JSON.stringify(starts));
+  ok(starts.future < 0, JSON.stringify(starts));
+  ok(starts.reverse > 0, JSON.stringify(starts));
+  await p.send('Page.navigate', { url: base + '/slow?ms=180' });
+  const scrollTimeline = JSON.parse((await p.send('Runtime.evaluate', { expression: `(() => { document.body.style.height='4000px'; const timeline=new ScrollTimeline({source:document.scrollingElement}); const animation=document.body.animate({opacity:[0,1]}, {duration:1000,timeline,fill:'both'}); animation.startTime=0; scrollTo(0, 1200); return JSON.stringify({start:animation.startTime,progress:animation.currentTime.value}) })()`, awaitPromise: true })).result.value);
+  eq(scrollTimeline.start, 0);
+  ok(scrollTimeline.progress > 0 && scrollTimeline.progress < 100, JSON.stringify(scrollTimeline));
+});
+t('subframe navigation timing records its response before its head is dispatched', async ({ cdp, base, eq, ok }) => {
+  const p = await cdp.page();
+  await p.send('Page.enable');
+  await p.send('Page.navigate', { url: base + '/timing-parent' });
+  await p.wait('Page.loadEventFired');
+  const tree = await p.send('Page.getFrameTree');
+  const child = tree.frameTree.childFrames[0].frame.id;
+  const value = (await p.send('Runtime.evaluate', { expression: `JSON.stringify((() => { const n=performance.getEntriesByType('navigation')[0]; return {responseStart:n.responseStart,responseStatus:n.responseStatus} })())`, contextId: (await p.send('Page.createIsolatedWorld', { frameId: child, worldName: 'timing-check' })).executionContextId })).result.value;
+  const timing = JSON.parse(value);
+  ok(timing.responseStart > 0, JSON.stringify(timing));
+  eq(timing.responseStatus, 200);
+});
+
 t('a link to this URL reloads without a same-document event', async ({ cdp, base, eq }) => {
   const page = await cdp.page();
   await page.send('Page.enable');
@@ -277,4 +382,52 @@ t('Enter with a separate char event inserts one newline', async ({ cdp, eq }) =>
   await enter('keyDown', '\r');
   await enter('keyUp');
   eq(await evaluate('box.value'), '\n\n');
+});
+
+t('Security.enable explicitly reports that page security state is unsupported', async ({ cdp, eq }) => {
+  const page = await cdp.page();
+  const error = await page.send('Security.enable').catch(error => error);
+  eq([error.code, error.message], [-32601, "'Security.enable' wasn't found"]);
+  eq(await page.send('Security.disable'), {});
+});
+
+
+t('a synchronous request waits out emulated latency without Network.enable', async ({ cdp, base, eq }) => { const p = await cdp.page(base + '/'); await p.send('Page.enable'); await sleep(300); await p.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: -1, uploadThroughput: -1 }); const r = await p.send('Runtime.evaluate', { returnByValue: true, expression: `(() => { const x = new XMLHttpRequest(); x.open('GET', '/api/echo', false); try { x.send(); return x.status; } catch (e) { return e.name; } })()` }); eq(r.result.value, 200); });
+t('an isolated world can navigate a fragment without a page-world navigation object', async ({ cdp, base, eq, ok }) => {
+  const p = await cdp.page();
+  await p.send('Page.enable');
+  const { loaderId } = await p.send('Page.navigate', { url: base + '/' });
+  await p.wait('Page.loadEventFired');
+  const { frameTree } = await p.send('Page.getFrameTree');
+  const { executionContextId } = await p.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'navigation-probe' });
+  const expression = `Promise.race([
+    navigation.navigate('#isolated').finished.then(() => location.hash),
+    new Promise(resolve => setTimeout(() => resolve('timeout'), 1000)),
+  ])`;
+  const result = await p.send('Runtime.evaluate', { expression, contextId: executionContextId, awaitPromise: true, returnByValue: true });
+  eq(result.result.value, '#isolated');
+  await p.send('Runtime.evaluate', { expression: `window.seen = 0; navigation.onnavigate = () => seen++` });
+  await p.send('Runtime.evaluate', { expression: `location.hash = '#page-listener'`, contextId: executionContextId });
+  eq((await p.send('Runtime.evaluate', { expression: 'seen' })).result.value, 1);
+  const race = await cdp.page();
+  await race.send('Page.enable');
+  await race.send('Page.navigate', { url: base + '/history' });
+  await race.wait('Page.loadEventFired');
+  const raceFrame = (await race.send('Page.getFrameTree')).frameTree.frame.id;
+  const { executionContextId: isolated } = await race.send('Page.createIsolatedWorld', { frameId: raceFrame, worldName: 'navigation-race' });
+  await race.send('Runtime.evaluate', { contextId: isolated, expression: `window.started = false; window.release = null; navigation.onnavigate = e => e.intercept({ handler: () => new Promise(resolve => { started = true; release = resolve }) }); window.finished = navigation.navigate('#race').finished.then(() => location.hash)` });
+  for (let i = 0; i < 50 && !(await race.send('Runtime.evaluate', { contextId: isolated, expression: 'started' })).result.value; i++) await sleep(20);
+  eq((await race.send('Runtime.evaluate', { contextId: isolated, expression: 'started' })).result.value, true);
+  await race.send('Runtime.evaluate', { expression: 'navigation' });
+  await race.send('Runtime.evaluate', { contextId: isolated, expression: 'release()' });
+  const raced = await race.send('Runtime.evaluate', { contextId: isolated, expression: `Promise.race([finished, new Promise(resolve => setTimeout(() => resolve('timeout'), 1000))])`, awaitPromise: true, returnByValue: true });
+  eq(raced.result.value, '#race');
+  await p.send('Runtime.evaluate', { expression: `window.pageNavigations = 0; navigation.onnavigate = () => pageNavigations++` });
+  for (const method of ['back', 'forward', 'traverseTo']) {
+    const key = (await p.send('Runtime.evaluate', { expression: 'navigation.entries().find(e => e.url.endsWith("#isolated")).key' })).result.value;
+    const call = method === 'traverseTo' ? `navigation.traverseTo(${JSON.stringify(key)})` : `navigation.${method}()`;
+    const value = await p.send('Runtime.evaluate', { contextId: executionContextId, expression: `Promise.race([${call}.finished.then(() => location.hash), new Promise(resolve => setTimeout(() => resolve('timeout'), 1000))])`, awaitPromise: true, returnByValue: true });
+    ok(value.result.value !== 'timeout');
+    eq((await p.send('Runtime.evaluate', { expression: 'pageNavigations' })).result.value, method === 'back' ? 1 : method === 'forward' ? 2 : 3);
+  }
 });

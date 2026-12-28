@@ -22,7 +22,8 @@ priv fn start_async(mut rt: Runtime) -> Value {
 
 priv fn await_input(mut rt: Runtime, g: Value, x: Value) fails { Throw } {
     if !x.is_object() {
-        enqueue_reaction(mut rt, g, UNDEFINED, x, false)
+        let cause = rt.host.cause
+        enqueue_reaction(mut rt, g, UNDEFINED, x, false, cause)
         return
     }
     // PromiseResolve can run a then getter before the temporary wrapper
@@ -56,7 +57,15 @@ priv fn enqueue_generator(mut rt: Runtime, g: Value, id: u32, x: Value) -> Value
         return p
     }
     let mode = if id == 0 { UNDEFINED } else { Value.bool(id == 1) }
-    let request = rt.new_list(4)
+    let cause = rt.host.cause
+    let track = rt.host.observe && (cause.action != 0 || cause.response != 0)
+    let request = rt.new_list(if track { 8 } else { 4 })
+    if track {
+        rt.list_set(request, 4, Value.raw(cause.epoch.to_u64()))
+        rt.list_set(request, 5, Value.raw(cause.action.to_u64()))
+        rt.list_set(request, 6, Value.raw(cause.response & 0xFFFF_FFFF))
+        rt.list_set(request, 7, Value.raw(cause.response >> 32))
+    }
     rt.list_set(request, 0, p)
     rt.list_set(request, 1, mode)
     rt.list_set(request, 2, x)
@@ -74,12 +83,16 @@ priv fn drain_generator(mut rt: Runtime, g: Value, resumed: bool, mode: Value, x
     let sent = x
     let kind = mode
     let ready = resumed
+    let outer = rt.host.cause
+    defer { rt.host.cause = outer }
     while rt.hidden(g, G_HEAD).is_cell() {
         rt.poll()?
         let head = rt.hidden(g, G_HEAD).ix()
         let p = rt.list_get(head, 0)
         let state = rt.hidden(g, G_STATE).ix()
         if !ready {
+            // A queued request runs for the action that made it, not the one that resumed the generator.
+            rt.host.cause = request_cause(rt, head, outer)
             kind = rt.list_get(head, 1)
             sent = rt.list_get(head, 2)
             if kind == TRUE {
@@ -112,6 +125,17 @@ priv fn drain_generator(mut rt: Runtime, g: Value, resumed: bool, mode: Value, x
         rt.set_hidden(g, G_HEAD, next)
         if !next.is_cell() { rt.set_hidden(g, G_TAIL, UNDEFINED) }
     }
+}
+
+priv fn request_cause(rt: Runtime, request: u32, outer: web.Cause) -> web.Cause {
+    if !rt.host.observe { return outer }
+    if rt.list_cap(request) >= 8 && rt.list_get(request, 4).ix() == rt.host.observation {
+        return web.Cause {
+            epoch: rt.host.observation, action: rt.list_get(request, 5).ix()
+            response: rt.list_get(request, 6).bits | (rt.list_get(request, 7).bits << 32)
+        }
+    }
+    web.Cause { epoch: rt.host.observation }
 }
 
 priv const ASYNC_ITER: u32 = 109

@@ -17,6 +17,7 @@ priv fn install_window_core(mut rt: js.Runtime) {
 }
 
 priv fn initialize_realm(mut rt: js.Runtime) {
+    if rt.host.tools.zone is .Some(zone) { rt.date_zone = zone.clone() }
     let creating = now()
     if rt.host.bindings.proto.is_empty() { install_window_core(mut rt) }
     // Controlled pages have a larger limit.
@@ -140,8 +141,11 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
         rt.host.work.task_ns += spent
         if script { rt.host.work.script_ns += spent }
     }
+    // What a script that took too long failed with.
+    let late: Option<js.Value> = .None
     let ok = run_task(mut rt) catch {
         js.Throw { v } => {
+            if rt.terminated { late = .Some(v) }
             // Making the text can run the page's code, which mustn't get hold of another origin's error.
             let far = rt.raised == v && rt.host.events.muted.contains(rt.raised_in)
             let why = if far { "Script error." } else { rt.format_uncaught(v) }
@@ -154,7 +158,7 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
     }
     let micro = !rt.terminated && rt.next_job < rt.jobs.len()
     if !rt.terminated {
-        timed_jobs(mut rt) catch { js.Throw { v } => { if !rt.terminated { report_event_error(mut rt, v) } } }
+        timed_jobs(mut rt) catch { js.Throw { v } => { if rt.terminated { late = .Some(v) } else { report_event_error(mut rt, v) } } }
     }
     // Cleaning up after a classic script includes a microtask checkpoint.
     // Keep currentScript until those reactions have finished, not until
@@ -167,7 +171,17 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
         stop_guest(mut rt.host)
         return true
     }
-    if rt.terminated && !rt.out_of_memory && budget != 0 && now() >= budget && (budget == cutoff || !evaluation) {
+    let over = rt.terminated && !rt.out_of_memory && budget != 0 && now() >= budget && (budget == cutoff || !evaluation)
+    if over && rt.host.tools.on && now() < rt.host.deadline {
+        // Nobody waits for this page to be finished: a client is connected and goes on using it. Only the work that took
+        // too long is over, like after any other error.
+        if micro { rt.jobs.clear(); rt.next_job = 0 }
+        rt.set_deadline(std.num.min(rt.host.deadline, deadline_in(1000)))
+        if !evaluation && late is .Some(v) { report_script_error(mut rt, v, source_ix) }
+        timed_jobs(mut rt) catch { js.Throw { v } => { if !rt.terminated { report_event_error(mut rt, v) } } }
+        if rt.terminated { rt.jobs.clear(); rt.next_job = 0 }
+        rt.set_deadline(rt.host.deadline)
+    } else if over {
         // Do not resume a runaway checkpoint when eval reads the snapshot.
         rt.jobs.clear()
         rt.next_job = 0
@@ -204,6 +218,7 @@ priv fn run_task(mut rt: js.Runtime) -> bool fails { js.Throw } {
     match move task {
         .Network(e) => network_event(mut rt, move e)
         .HtmlResources => resource_events(mut rt)
+        .Print => print_events(mut rt)
         .ScriptUrl(url) => script_url(mut rt, url)?
         .Unload { ask } => unload_here(mut rt, ask)
         .Traverse { url, state } => traverse_here(mut rt, url, state)
@@ -275,6 +290,7 @@ priv fn run_callback(mut rt: js.Runtime, kind: Callback, handle: u32, stamp_ms: 
         .Rejection => notify_rejections(mut rt)
         .Handled => notify_handled(mut rt, handle)
         .Details => notify_details(mut rt, handle)
+        .Timed => timed_due(mut rt, handle)
         .ScriptFailure => script_failure(mut rt, handle)
 
         .Service => service_run(mut rt,handle)?
