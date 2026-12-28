@@ -240,6 +240,8 @@ pub linear struct Runtime {
     pub heap: Vec<u64>
     pub bump: u32
     pub bump_end: u32
+    /// Where the part of a free run begins that is used since the last `charge`, or 0 in new memory.
+    pub reused: u32
     /// Where the innermost script that a native called began, and the ranges of the heap that were
     /// handed out since. See `Runtime.collect_young`.
     priv entry: Entry = Entry {}

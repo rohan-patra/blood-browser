@@ -52,6 +52,7 @@ pub fn Runtime.trade(mut a: Runtime, mut b: Runtime) {
     swap(mut a.heap, mut b.heap)
     swap(mut a.bump, mut b.bump)
     swap(mut a.bump_end, mut b.bump_end)
+    swap(mut a.reused, mut b.reused)
     swap(mut a.entry, mut b.entry)
     swap(mut a.young, mut b.young)
     swap(mut a.handed, mut b.handed)

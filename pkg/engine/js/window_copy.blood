@@ -31,6 +31,7 @@ pub fn copy_window(mut heaps: Vec<Runtime>, source: Runtime) -> bool {
     rt.heap = source.heap.clone()
     rt.bump = source.bump
     rt.bump_end = source.bump_end
+    rt.reused = source.reused
     rt.free_lists = source.free_lists.clone()
     rt.runs = source.runs.clone()
     rt.latin = source.latin.clone()

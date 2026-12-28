@@ -37,3 +37,14 @@ test "a rooted allocation over the budget still prevents later page script execu
     rt.set_deadline(0)
     assert (try rt.eval_script("6*7","blocked")).is_err() && rt.terminated
 }
+
+test "a list that grows and is dropped again and again doesn't keep growing the heap" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let round = "for(let r=0;r<20;r++){for(let i=0;i<20000;i++)k.push({a:i}); if(k.length>300000)k=[]}"
+    let _ = rt.eval_script("var k=[]", "a")?
+    for _ in 0..10 { let _ = rt.eval_script(round, "a")? }
+    let early = rt.heap.len()
+    for _ in 0..40 { let _ = rt.eval_script(round, "a")? }
+    assert rt.heap.len() <= early + early / 8
+}
