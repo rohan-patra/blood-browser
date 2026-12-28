@@ -720,8 +720,9 @@ priv fn fork_finish(mut rt: js.Runtime, state: js.Value, error: js.Value) {
         let h = value_handle(rt,v)
         if rt.host.slots.readable_stream.at[h.ix].ended { continue }
         if !error.is_empty() {
-            // A branch fails as its source did.
-            rt.host.slots.readable_stream.at[h.ix].cut = rt.host.slots.readable_stream.at[value_handle(rt,rt.hidden(state,1)).ix].cut
+            // A branch fails as its source did, unless it is the copying that failed.
+            let from = value_handle(rt,rt.hidden(state,1)).ix
+            rt.host.slots.readable_stream.at[h.ix].cut = rt.host.slots.readable_stream.at[from].cut && rt.host.slots.readable_stream.at[from].failure == error
             read_fail(mut rt,h,error)
         }
         else { let _ = try read_close(mut rt,h) }
