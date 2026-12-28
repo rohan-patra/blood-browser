@@ -81,14 +81,16 @@ run('mixed', (g) => { var i = 0, w = [() => [2, 1].sort(g), () => '' + { toStrin
 // Data as deep as a page likes, without a script in between.
 run('deep data', () => () => { var a = [], o = {}; for (var i = 0; i < 1e5; i++) { a = [a]; o = { o } } for (var h of [() => JSON.stringify(a), () => JSON.stringify(o), () => String(a), () => a.flat(Infinity), () => structuredClone(o), () => JSON.parse('['.repeat(1e5)), () => (0, eval)('('.repeat(1e5)), () => new RegExp('('.repeat(1e5)), () => new RegExp('('.repeat(5e4) + ')'.repeat(5e4)).test('a')]) try { h() } catch (e) {} });
 run('deep page', () => () => { var d = document.createElement('div'), t = d; for (var i = 0; i < 2e4; i++) { var c = document.createElement(i % 2 ? 'span' : 'div'); t.append(c); t = c } box.replaceChildren(d); box.offsetHeight; box.innerHTML.length; box.innerText; d.cloneNode(true); box.replaceChildren() });
-document.title = 'deep done';
+// A worker gets as far as the page does.
+var w = new Worker(URL.createObjectURL(new Blob(['var n = 0; function f() { n++; [1].forEach(f) } try { f() } catch (e) { postMessage(e.name + (n > 200 ? "" : " at " + n)) }'])));
+w.onmessage = (e) => { out.push('worker ' + e.data); document.title = 'deep done' };
 </script>`;
 const EXPRESSION = `document.title + '|' + out.filter(function (l) { return !/ (RangeError|ended \\d+)$/.test(l) }).join(',') + '|' + out.length`;
 // A recursion that a client's own script starts, not the page's.
 const OWN = `(function(){var n=0;function f(){n++;return JSON.parse('[1]',f)}try{f()}catch(e){return e.name+(n>200)}})()`;
 
 export async function depth(bin, check, { stack = 6144 } = {}) {
-  const kinds = (DEEP.match(/^run\('/gm) || []).length, want = `deep done||${kinds}`;
+  const kinds = (DEEP.match(/^run\('/gm) || []).length + 1, want = `deep done||${kinds}`;
   const server = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(q.url === '/deep' ? DEEP : '<!doctype html><title>next</title>next page'); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${server.address().port}`;
   if (!Number.isSafeInteger(stack) || stack < 1024 || stack > 1048576) throw Error('invalid stack size');

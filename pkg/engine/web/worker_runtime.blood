@@ -306,6 +306,9 @@ priv fn other_client(h: Host, reg: u32, doc: u32) -> Option<u32> {
 }
 
 priv fn install_worker(mut rt: js.Runtime) {
+    // Workers run on the page's stack.
+    rt.recursion_guard = true
+    limit_depth(mut rt, rt.host.o.native_depth)
     install_bindings(mut rt, true)
     rt.module_loader = .Some(js.ModuleLoader { load: worker_dependency })
     let cls = rt.host.platform.realm.worker_cls
