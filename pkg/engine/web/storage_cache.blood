@@ -28,12 +28,27 @@ priv struct SavedResponse {
     fields: Vec<net.Header>
     present: bool
     bytes: Vec<u8> = []
+    /// Added to the size of an opaque one in the count for the limit, which would tell it otherwise.
+    pad: u64 = 0
 }
 
 /// The response whose status, headers and body are those of `h`: another one where scripts may not read them.
 priv fn real_response(rt: js.Runtime, h: Handle) -> Handle {
     let inner = rt.host.slots.response.at[h.ix].inner
     if inner.is_object() { value_handle(rt,inner) } else { h }
+}
+
+/// An opaque response is stored or passed on once.
+priv fn spend_response(mut rt: js.Runtime, h: Handle) fails { js.Throw } {
+    if !(rt.host.slots.response.at[h.ix].kind is .Opaque) { return }
+    if rt.host.slots.response.at[h.ix].spent { fail rt.type_error("Response body already used") }
+    rt.host.slots.response.at[h.ix].spent = true
+}
+
+/// Up to 2 MiB, the same each time for one address: asking often doesn't average it away.
+priv fn size_pad(h: Host, url: str) -> u64 {
+    let x = std.crypto.hmac_sha256(h.io.seed, "blood-browser/cache-size/v1 $url")
+    x[0].to_u64() | x[1].to_u64() << 8 | (x[2] & 31).to_u64() << 16
 }
 
 priv fn saved_response(rt: js.Runtime, outer: Handle) -> SavedResponse {
@@ -44,7 +59,7 @@ priv fn saved_response(rt: js.Runtime, outer: Handle) -> SavedResponse {
         kind:rt.host.slots.response.at[outer.ix].kind,fields:move fields,present:r.body.is_object() }
 }
 priv fn restore_response(mut rt: js.Runtime, move x: SavedResponse) -> js.Value fails { js.Throw } {
-    let SavedResponse {status,text,url,redirected,kind,fields,present,bytes} = move x
+    let SavedResponse {status,text,url,redirected,kind,fields,present,bytes,..} = move x
     let h = add_headers(mut rt,Headers { guard:"immutable",list:move fields })
     let headers = wrap_headers(mut rt,h)
     let body = if present {
@@ -53,7 +68,9 @@ priv fn restore_response(mut rt: js.Runtime, move x: SavedResponse) -> js.Value 
     } else { js.NULL }
     let r = add_response(mut rt,Response {status,text:move text,url:move url,redirected,kind,headers,body})
     let v = wrap_response(mut rt,r)
-    if kind is .Opaque { opaque_response(mut rt,v) } else { v }
+    if !(kind is .Opaque) { return v }
+    // A page keeps none of what is behind, so there is nothing to pass on.
+    opaque_response(mut rt,if status == 0 { js.UNDEFINED } else { v })
 }
 
 pub fn WindowOrWorkerGlobalScope_caches(mut rt: js.Runtime) -> js.Value { win_object(mut rt,CLS_CACHE_STORAGE) }
@@ -220,9 +237,9 @@ priv fn cache_commit(mut rt: js.Runtime, dest: Handle, move batch: Vec<CacheItem
     }
     let size:u64 = 0
     for cache in rt.host.services.caches {
-        for e in cache.entries { size += e.response.bytes.len()+e.url.len()+256 }
+        for e in cache.entries { size += e.response.bytes.len()+e.response.pad+e.url.len()+256 }
     }
-    for e in batch { size += e.response.bytes.len()+e.url.len()+256 }
+    for e in batch { size += e.response.bytes.len()+e.response.pad+e.url.len()+256 }
     if size > 134217728 || batch.len()+rt.host.services.caches[id].entries.len() > 4096 {
         fail dom_error(mut rt,"QuotaExceededError","Cache limit exceeded")
     }
@@ -238,7 +255,9 @@ pub fn Cache_put(mut rt: js.Runtime, this: Handle, request: RequestInfo, respons
     if method != "GET" || !(url.starts_with("https://") || url.starts_with("http://")) || Response_status(rt,response) == 206 {
         fail rt.type_error("Response cannot be cached")
     }
+    spend_response(mut rt,response)?
     let saved = saved_response(rt,response)
+    if saved.kind is .Opaque { saved.pad = size_pad(rt.host,saved.url) }
     let vary:Vec<str> = []
     if !(saved.kind is .Opaque) && fetch_header(saved.fields,"vary") is .Some(list) {
         for part in list.split(",") {

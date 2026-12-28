@@ -114,6 +114,8 @@ pub struct SheetSlot {
     pub owner: base.NodeId
     /// Absolute, "" for `<style>`.
     pub url: str
+    /// Another origin answered, which didn't allow scripts to read it, wherever `url` points.
+    pub opaque: bool = false
     pub media: str
     pub state: Ready
     pub sheet: css.Sheet

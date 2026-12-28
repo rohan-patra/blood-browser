@@ -5,6 +5,7 @@ pub fn Body_body(rt: js.Runtime, this: Ref) -> js.Value {
     else { rt.host.slots.response.at[this.ix].body }
 }
 pub fn Body_body_used(rt: js.Runtime, this: Ref) -> bool {
+    if this.cls == CLS_RESPONSE && rt.host.slots.response.at[this.ix].spent { return true }
     let v = Body_body(rt,this)
     v.is_object() && rt.host.slots.readable_stream.at[value_handle(rt,v).ix].disturbed
 }

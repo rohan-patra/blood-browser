@@ -175,6 +175,7 @@ priv fn service_result(mut rt:js.Runtime, id:u64, op:u32, v:js.Value, handled:js
             if kind is .Opaqueredirect | .Error { fail rt.type_error("Invalid response type") }
             let .Some(asked) = rt.host.services.fetches.get_view(id) else { return }
             if kind is .Opaque && !(asked.req.mode is .NoCors && rt.host.slots.response.at[h.ix].inner.is_object()) { fail rt.type_error("Invalid response type") }
+            spend_response(mut rt,h)?
             ref.ix = real_response(rt,h).ix
             let body = Body_body(rt,ref)
             if body_unusable(rt,body) { fail rt.type_error("Response body already used") }
@@ -255,8 +256,9 @@ priv fn service_answer(mut rt:js.Runtime, raw:u64, move answer:Option<SavedRespo
     }
     match move answer {
         .Some(r) => {
-            let SavedResponse {status,text,kind,fields,bytes,..} = move r
-            let head = net.Head {status,status_text:move text,url:move url,headers:move fields,redirected:false,protocol:"serviceworker",opaque:kind is .Opaque}
+            let SavedResponse {status,text,url:from,kind,fields,bytes,..} = move r
+            // What is behind an opaque response counts as from where it came, whatever address was asked for.
+            let head = net.Head {status,status_text:move text,url:if kind is .Opaque { move from } else { move url },headers:move fields,redirected:false,protocol:"serviceworker",opaque:kind is .Opaque}
             if move next is .Some(req) { service_follow(mut rt.host,id,f,move head,move req); return }
             rt.host.service_emit(.Head {id,head:move head})
             if f.req.method == "HEAD" { rt.host.service_emit(.Done {id,bytes:[]}) }
@@ -286,7 +288,7 @@ priv fn service_stream_start(mut rt:js.Runtime,raw:u64,h:Handle) fails { js.Thro
     let .Some(f) = rt.host.services.fetches.remove(raw) else { rt.unroot(root); return }
     let id = net.ReqId {raw}
     let saved = saved_response(rt,h)
-    let head = net.Head {status:saved.status,status_text:saved.text.clone(),url:strip_fragment(f.req.url),
+    let head = net.Head {status:saved.status,status_text:saved.text.clone(),url:if saved.kind is .Opaque { saved.url.clone() } else { strip_fragment(f.req.url) },
         headers:saved.fields.clone(),redirected:saved.redirected,protocol:"serviceworker",opaque:saved.kind is .Opaque}
     if rt.host.io.tap.mode != .Off {
         let at = rt.host.io.now_ms()

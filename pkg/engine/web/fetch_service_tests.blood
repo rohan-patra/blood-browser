@@ -91,7 +91,7 @@ test "a service worker passes on and keeps what another origin answers without b
           const old=await c.match(e.request); if(old) return old;
           const r=await fetch(e.request), k=r.clone();
           await say([r.type,r.status,r.url,r.body,[...r.headers].length,await r.clone().text()].join());
-          await c.put(e.request,k); return r;
+          await c.put(e.request,k); let again='kept'; try { k.clone() } catch(x) { again=x.name } await say(k.bodyUsed+again); return r;
         }));
         """)
     assert worker_wait(mut p,"ready && navigator.serviceWorker.controller")
@@ -104,10 +104,10 @@ test "a service worker passes on and keeps what another origin answers without b
         headers:[net.Header {name:"content-type",value:"text/javascript"}]}})
     p.host.on_event(.Data {id,bytes:std.bytes.of_str("n++")})
     p.host.on_event(.Done {id,bytes:[]})
-    assert worker_wait(mut p,"seen.length === 2")
-    let _ = p.evaluate(add)?
     assert worker_wait(mut p,"seen.length === 3")
-    assert p.evaluate("seen.sort().join(' ')")? == "\"load1 load2 opaque,0,,,0,\""
+    let _ = p.evaluate(add)?
+    assert worker_wait(mut p,"seen.length === 4")
+    assert p.evaluate("seen.sort().join(' ')")? == "\"load1 load2 opaque,0,,,0, trueTypeError\""
     assert p.host.io.tap.held.len() == 1
 }
 
@@ -349,4 +349,27 @@ test "control clears the shared origin cache registry even after a navigation" {
     assert p.storage_registry("https://b.test",true,.None,true).is_empty()
     assert p.storage_registry("https://a.test",true,.None,true).len() == 1
     assert p.storage_registry("https://a.test",true,.None,false).is_empty()
+}
+
+test "what another origin answers stays unreadable though the page's own address was asked for" {
+    let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<p>x","https://a.test/p")
+    let _ = p.evaluate("""
+        var said='', add=(tag,o)=>document.head.append(Object.assign(document.createElement(tag),o));
+        onerror=(m,f,l,c,e)=>{said+=[m,f,l,c,e].join(); return true};
+        add('link',{rel:'stylesheet',href:'/s.css'}); add('script',{src:'/s.js'}); void 0
+        """)?
+    for _ in 0..50 { p.pump(now() + 20_000_000) }
+    assert p.host.io.tap.held.len() == 2
+    for k in 0u64..2 {
+        let (id, req) = (p.host.io.tap.held[k].0, p.host.io.tap.held[k].1.clone())
+        let css = req.url.ends_with(".css")
+        p.host.on_event(.Head {id,head:net.Head {url:req.url.clone(),status:200,status_text:"OK",protocol:"h2",redirected:true,opaque:true,
+            headers:[net.Header {name:"content-type",value:if css { "text/css" } else { "text/javascript" }}]}})
+        p.host.on_event(.Done {id,bytes:std.bytes.of_str(if css { ".secret{color:red}" } else { "secret.x" })})
+    }
+    for _ in 0..50 { p.pump(now() + 20_000_000) }
+    assert p.evaluate("try { said+=document.styleSheets[0].cssRules[0].cssText } catch(e) { said+=' '+e.name } said")? == "\"Script error.,,0,0, SecurityError\""
 }
