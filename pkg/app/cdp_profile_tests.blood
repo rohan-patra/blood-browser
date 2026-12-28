@@ -586,6 +586,21 @@ test "what a window wrote as it closed reaches the context" {
     }
 }
 
+test "a database a popup wrote goes to the other processes, not back to its own" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let f = test_front(["serve"])?
+        f.contexts.push(Context { id: "c", storage: Map.new(), names: Map.new() })
+        for id in ["opener", "popup", "other"] { f.targets.push(unstarted(id)) }
+        f.targets[1].host = .Some(0)
+        f.targets[1].win = 1
+        f.targets[1].waiting = false
+        page_said(mut f, 0, 1, std.bytes.of_str("{\"op\":\"database\",\"profile\":\"\",\"origin\":\"https://a.test\",\"name\":\"d\",\"body\":\"x\"}"))
+        assert f.contexts[0].databases.len() == 1
+        assert !std.text.from_utf8_lossy(f.targets[0].tx).contains("database")
+        assert std.text.from_utf8_lossy(f.targets[2].tx).contains("database")
+    }
+}
+
 test "a client hears of each window a page opens, listed as Chrome lists it" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let said = net.with_io(net.Config {}, { move io =>

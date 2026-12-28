@@ -553,7 +553,7 @@ priv fn tab_for(tabs: Vec<Cdp>, f: [u8]) -> u64 {
     let op = j_str(v, "op")
     // Worker/frame removal can precede the front's detach message.
     if op == "detach" { return tabs.find_index({ c => has_session(c, n) || c.trace.on && c.trace.session == n }) ?? tabs.len() }
-    if op is "cookies" | "storage" | "storage_change" { return 0 }
+    if op is "cookies" | "storage" | "storage_change" | "database" { return 0 }
     let win = if op == "attach" { j_num(v, "win", 0.0).to_u32() } else { n }
     tabs.find_index({ c => c.win == win }) ?? tabs.len()
 }
