@@ -123,7 +123,7 @@ priv fn pump_one(mut p: Page, until: u64) -> bool {
         (p.host.o.replay_io || !p.host.scheduler.network_burst) {
         let at = now()
         for _ in 0..64 {
-            if now() >= until || now() - at >= TURN_NS || next_task(mut p,at) != 0 { break }
+            if now() >= until || !p.host.o.replay_io && now() - at >= TURN_NS || next_task(mut p,at) != 0 { break }
             if pending_navigation(mut p) || p.host.unsettled { return true }
         }
     }
@@ -147,7 +147,7 @@ priv fn pump_one(mut p: Page, until: u64) -> bool {
             // A slow frame can rearm itself already overdue. Give replies
             // that arrived during it a bounded turn before the next frame,
             // otherwise each header, chunk and completion costs a full draw.
-            if now() - started >= TURN_NS {
+            if p.host.active != 0 && now() - started >= TURN_NS {
                 collect_ready(mut p.host)
                 p.host.scheduler.network_burst = !p.host.backlog.is_empty()
             } else if move p.host.io.next(0) is .Some(ev) { p.host.backlog.push(move ev) }

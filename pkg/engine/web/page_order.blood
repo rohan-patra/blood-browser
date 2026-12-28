@@ -42,12 +42,14 @@ priv fn order_ready(mut batch: Vec<net.Event>) {
 /// task. Never block waiting for a missing id. At most one extra event can
 /// cross the byte budget; each is still a separate task with a checkpoint.
 priv fn collect_ready(mut h: Host) {
-    if h.active == 0 || !h.backlog.is_empty() || !h.o.scripts { return }
+    if h.active == 0 || !h.backlog.is_empty() || h.o.replay_io && h.tools.on || !h.o.scripts { return }
     let bytes: u64 = 0
     while h.backlog.len() < READY_LIMIT && bytes < 524288 {
         let .Some(e) = move h.io.next(0) else { break }
         let ordinary = ordinary_reply(h, e)
         bytes += reply_size(e)
+        // What a client sends doesn't wait behind scripts, which may ask it something.
+        if event_id(e) == net.WIRE.raw { let _ = try h.backlog.insert(0, move e); break }
         h.backlog.push(move e)
         if !ordinary { break }
         if h.o.replay_io { order_ready(mut h.backlog) }
