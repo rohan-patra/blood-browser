@@ -401,18 +401,18 @@ pub fn Document_scrolling_element(mut rt: js.Runtime, this: base.NodeId) -> base
 priv fn has_padding_box(h: Host, b: u32) -> bool { b != layout.NONE && !(h.view.tree.boxes[b].kind is .Inline | .Text | .Break) }
 pub fn Element_client_width(mut rt: js.Runtime, this: base.NodeId) -> i32 {
     let viewport = this == scrolling_element(rt.host)
-    if viewport && rt.host.o.layout_mode is .Demand | .Batch { sync_frame_viewport(mut rt.host); return whole(rt.host.view.size.w) }
+    if viewport && rt.host.o.layout_mode is .Demand | .Batch { sync_frame_viewport(mut rt.host); return whole(told_size(rt.host).w) }
     let b = geometry_box(mut rt.host,this,if viewport { "viewport" } else { "client size" })
-    if viewport { return whole(rt.host.view.size.w) }
+    if viewport { return whole(told_size(rt.host).w) }
     if !has_padding_box(rt.host, b) { return 0 }
     let x: view layout.LBox = rt.host.view.tree.boxes[b]
     whole((x.client_width())/local_zoom(rt.host,this))
 }
 pub fn Element_client_height(mut rt: js.Runtime, this: base.NodeId) -> i32 {
     let viewport = this == scrolling_element(rt.host)
-    if viewport && rt.host.o.layout_mode is .Demand | .Batch { sync_frame_viewport(mut rt.host); return whole(rt.host.view.size.h) }
+    if viewport && rt.host.o.layout_mode is .Demand | .Batch { sync_frame_viewport(mut rt.host); return whole(told_size(rt.host).h) }
     let b = geometry_box(mut rt.host,this,if viewport { "viewport" } else { "client size" })
-    if viewport { return whole(rt.host.view.size.h) }
+    if viewport { return whole(told_size(rt.host).h) }
     if !has_padding_box(rt.host, b) { return 0 }
     let x: view layout.LBox = rt.host.view.tree.boxes[b]
     whole((x.h - x.border.t - x.border.b)/local_zoom(rt.host,this))

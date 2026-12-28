@@ -268,6 +268,15 @@ test "a long chain of frames that take each other out ends what is in them" {
     assert live == 10
 }
 
+test "a frame measured after its removal still has its size when it unloads" {
+    let p = input_page("<iframe width=200 srcdoc='x'></iframe>")?
+    defer p.close()
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("var f = document.querySelector('iframe'), w = f.contentWindow, seen = []; w.addEventListener('unload', () => seen.push(w.innerWidth)); f.remove(); seen.push(w.innerWidth, w.document.documentElement.clientWidth); 1")?
+    p.wait(.Function("seen.length === 3"), 500)?
+    assert p.evaluate("seen.join()")? == "\"0,0,200\""
+}
+
 test "a heap a swept frame left serves the next one its parent enters" {
     let p = input_page("")?
     defer p.close()

@@ -476,7 +476,6 @@ pub fn Host.content_box(h: Host, n: base.NodeId) -> Option<base.Rect> {
 /// Changing the viewport schedules events; it must not run JS here.
 priv fn sync_frame_viewport(mut h:Host) {
     let parent = h.view.parent
-    if h.view.retired && parent != NO_SLOT { h.view.size = base.Size { w:0.0,h:0.0 } }
     let owner = h.view.owner
     if parent == NO_SLOT || owner.is_none() || parent >= h.documents() || parent == h.at ||
         h.view.retired || h.view.gone || frame_view(h,parent).frames.lookup(owner.ix) != .Some(h.at) { return }

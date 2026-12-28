@@ -123,9 +123,12 @@ priv fn phone_zoom(mut h: Host) {
 
 /// What `innerWidth` and `innerHeight` say: on a phone, all that can be seen when it's zoomed out.
 pub fn Host.inner_size(h: Host) -> base.Size {
-    let .Some(p) = h.view.phone else { return h.view.size }
+    let .Some(p) = h.view.phone else { return told_size(h) }
     base.Size { w: p.device.w / p.min, h: p.device.h / p.min }
 }
+
+/// The viewport as scripts see it: a document that was left has none, though its unload handlers still do.
+priv fn told_size(h: Host) -> base.Size { if h.view.retired { base.Size { w: 0.0, h: 0.0 } } else { h.view.size } }
 
 /// What shows now, and at which scale.
 pub fn Host.shown_size(h: Host) -> (base.Size, f32) {
