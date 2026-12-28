@@ -251,7 +251,7 @@ pub fn Runtime.end_read(mut rt: Runtime) {
 /// For a new script after one that ran out of memory and kept it, as one huge allocation does: it isn't stopped
 /// too, but gets the reserve a read gets, while that is below the page's own limit.
 pub fn Runtime.spare(mut rt: Runtime) {
-    if rt.out_of_memory && rt.live_bytes < PAGE_LIMIT { rt.set_heap_limit(std.num.max(rt.heap_limit, rt.live_bytes + READ_RESERVE)) }
+    if rt.out_of_memory && rt.live_bytes < page_limit(rt) { rt.set_heap_limit(std.num.max(rt.heap_limit, rt.live_bytes + READ_RESERVE)) }
 }
 
 /// Freeing native allocations after a failed poll need not reduce RSS. Retry

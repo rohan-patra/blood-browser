@@ -156,7 +156,7 @@ priv fn audio_decode_buffer(mut rt: js.Runtime, data: js.Value, rate: f64) -> Ha
             if shape.frames == 0 {
                 // A stream of unknown length gets what would still fit, four times over.
                 let used = std.perf.rss_bytes() ?? 0
-                limit = std.num.min(AUDIO_MAX_DECODED, js.PAGE_LIMIT.saturating_sub(used) / 16)
+                limit = std.num.min(AUDIO_MAX_DECODED, rt.host.o.memory_limit.saturating_sub(used) / 16)
             } else if shape.frames <= AUDIO_MAX_DECODED / shape.channels
                 && audio_decoded_frames(shape.frames, shape.channels, shape.rate.to_f64(), rate) is .Some(out)
             {
