@@ -679,6 +679,12 @@ pub fn Page.name_frame(mut p: Page, doc: u32, id: str) {
     if context != NO_SLOT { p.host.tools.frame_names.insert(context, base.own(id)) }
 }
 
+/// The next event for a script that waits for the client: first what the client sent already.
+priv fn next_message(mut h: Host) -> Option<net.Event> {
+    for i in 0..h.backlog.len() { if event_id(h.backlog[i]) == net.WIRE.raw { return (try h.backlog.remove(i)).ok() } }
+    h.io.next_until(now() + 3_600_000_000_000)
+}
+
 pub fn ask_dialog(mut h: Host, kind: str, message: str, fallback: str) -> Dialog {
     let d = Dialog { kind: base.own(kind), message: base.own(message), fallback: base.own(fallback) }
     let window = h.window_of(h.at)
@@ -691,7 +697,7 @@ pub fn ask_dialog(mut h: Host, kind: str, message: str, fallback: str) -> Dialog
     let answered = false
     let preloads: u64 = 0
     while !answered {
-        let ev = match move h.io.next_until(now() + 3_600_000_000_000) { .Some(e) => move e, .None => break }
+        let ev = match move next_message(mut h) { .Some(e) => move e, .None => break }
         match move ev {
             .WsMessage { id, text, bytes } => {
                 if id != net.WIRE { h.backlog.push(.WsMessage { id, text, bytes: move bytes }); continue }
@@ -818,7 +824,7 @@ priv fn hold_window(mut h: Host, window: u32) {
     if !announce_window(mut h, window) { return }
     let preloads: u64 = 0
     loop {
-        let ev = match move h.io.next_until(now() + 3_600_000_000_000) { .Some(e) => move e, .None => break }
+        let ev = match move next_message(mut h) { .Some(e) => move e, .None => break }
         match move ev {
             .WsMessage { id, text, bytes } => {
                 if id != net.WIRE { h.backlog.push(.WsMessage { id, text, bytes: move bytes }); continue }
