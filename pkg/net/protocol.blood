@@ -235,7 +235,7 @@ pub enum Cmd {
     SnapshotHttp(ReqId)
     /// Whole cookies, as `AllCookies` gives them. See `cookies_from_json`, `cookies_from_netscape`.
     LoadCookies(Vec<Cookie>)
-    /// The same for a profile that isn't the current one, in place of what it had.
+    /// The same for the profile named, in place of what it had.
     ReplaceCookies { profile: str, list: Vec<Cookie> }
     ClearCookies
     ClearHttp

@@ -301,7 +301,7 @@ priv fn service_boot(mut h: Host, reg:u32) -> bool {
     h.doc.url = move url
     h.platform.realm.worker_cls = CLS_SERVICE_WORKER_GLOBAL_SCOPE
     h.platform.realm.worker_ix = ix
-    h.platform.realm.epoch = now()
+    h.platform.realm.epoch = h.page_now()
     h.enter(owner)
     if !paused { service_post(mut h,doc,ServiceJob {reg,op:0}) }
     true

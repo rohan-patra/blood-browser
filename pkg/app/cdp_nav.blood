@@ -477,13 +477,13 @@ priv fn next_look(c: Cdp, p: web.Page) -> u64 {
 priv fn share_page_storage(mut c:Cdp,mut p:web.Page) {
     if p.host.tools.cookies_dirty {
         p.host.tools.cookies_dirty = false
-        // Each profile some window shows has a jar of its own.
-        for name in p.host.profiles_shown() {
-            p.host.show_profile(name)
-            let all = p.all_cookies()
+        // Each profile has a jar of its own.
+        let names = p.host.profiles_shown()
+        for name in std.mem.take(mut p.host.tools.cookie_profiles) { if !names.contains(name) { names.push(name.clone()) } }
+        for name in names {
+            let all = p.cookies_of_request(.Some(net.Identity { profile: name.clone(), user_agent: "" }))
             c.tell_front("{\"op\":\"cookies\",\"profile\":${q(name)},\"list\":${cookies_json(all)}}")
         }
-        p.host.apply_identity()
     }
 }
 

@@ -172,6 +172,14 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
         return true
     }
     let over = rt.terminated && !rt.out_of_memory && budget != 0 && now() >= budget && (budget == cutoff || !evaluation)
+    let live_cut = over && live && budget == cutoff
+    if live_cut {
+        // The document's next one gets half as long, or a timer could hold the page for a minute each time.
+        let doc = rt.host.at
+        rt.host.view.tasks_cut += 1
+        rt.host.scheduler.micro.retain { m => m.0 != doc }
+        rt.host.note("a script took too long and was stopped")
+    }
     if over && rt.host.tools.on && now() < rt.host.deadline {
         // Nobody waits for this page to be finished: a client is connected and goes on using it. Only the work that took
         // too long is over, like after any other error.
@@ -191,13 +199,7 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
             let step = if micro { "jobs" } else { activity }
             rt.host.clock.add("cutoff $why $step", now().saturating_sub(rt.host.clock.birth) / 1000)
         }
-        if live && budget == cutoff {
-            // The document's next one gets half as long, or a timer could hold the page for a minute each time.
-            let doc = rt.host.at
-            rt.host.view.tasks_cut += 1
-            rt.host.scheduler.micro.retain { m => m.0 != doc }
-            rt.host.note("a script took too long and was stopped")
-        } else { stop_scripts(mut rt.host) }
+        if !live_cut { stop_scripts(mut rt.host) }
         if evaluation && !ok { rt.host.result = "null" }
         return true
     }

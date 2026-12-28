@@ -146,21 +146,20 @@ priv fn cookies_changed(mut rt: js.Runtime, store: js.Value, before: str, after:
     if changed.is_empty() && deleted.is_empty() { return }
     tell_cookies(mut rt, store, move changed, move deleted)
 }
-/// Exchange all cookies for these, as automation does. Pages that listen on `cookieStore` hear what changed for them.
-pub fn Page.load_cookies(mut p: Page, move list: Vec<net.Cookie>) {
+/// Exchange all cookies of `profile` for these. Its pages that listen on `cookieStore` hear what changed for them.
+pub fn Page.load_cookies(mut p: Page, move list: Vec<net.Cookie>, profile: str) {
     let heard: Vec<(u32, str)> = []
     for doc in 0u32..p.host.documents() {
         let ix = frame_view(p.host, doc).scripts.realm
         if ix == NO_SLOT || ix >= p.runtimes.len_linear() || frame_view(p.host, doc).retired { continue }
         let h = p.open_heap(doc) ?? continue
-        if cookies_heard(p.runtimes[h.ix]) {
+        if p.runtimes[h.ix].host.tools.profile == profile && cookies_heard(p.runtimes[h.ix]) {
             let before = cookies(mut p.runtimes[h.ix].host, "")
             heard.push((doc, before))
         }
         p.close_heap(h)
     }
-    p.host.io.send(.ClearCookies)
-    p.host.io.send(.LoadCookies(move list))
+    p.host.io.send(.ReplaceCookies { profile: base.own(profile), list })
     for x in heard {
         let h = p.open_heap(x.0) ?? continue
         let after = cookies(mut p.runtimes[h.ix].host, "")

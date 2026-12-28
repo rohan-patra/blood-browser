@@ -410,8 +410,8 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         p.host.scheduler.frame_due = next_refresh
         let began = now()
         let _ = dispatch(mut p, .Frame { handles, stamp_ms })
-        let ended = now()
-        rest_worker(mut p.host, a_doc, ended, ended.saturating_sub(began))
+        let ended = p.host.page_now()
+        rest_worker(mut p.host, a_doc, ended, now().saturating_sub(began))
         p.host.scheduler.frame_doc = saved_doc
         p.host.scheduler.frame_due = saved_due
         p.host.enter(back)

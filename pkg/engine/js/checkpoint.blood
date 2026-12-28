@@ -25,6 +25,7 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.call_positions = source.call_positions.clone()
     rt.sites = source.sites.clone()
     rt.handlers = source.handlers.clone()
+    rt.natives = source.natives.clone()
     rt.consts = source.consts.clone()
     rt.funcs = source.funcs.clone()
     // Precise coverage hit epochs are runtime state, not session state. Copy
@@ -131,6 +132,9 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.thrown = source.thrown
     rt.thrown_at = source.thrown_at.clone()
     rt.made_at = source.made_at
+    rt.raised = source.raised
+    rt.raised_in = source.raised_in
+    rt.raising = source.raising
     rt.random = source.random
     rt.date_zone = source.date_zone.clone()
     rt.intl_zones = source.intl_zones.clone()

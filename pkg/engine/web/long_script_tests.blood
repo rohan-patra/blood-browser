@@ -5,7 +5,10 @@ priv fn long_script(script: str) -> str fails { std.sys.IoError, ScriptError } {
     let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true, settle_ms: 100 })
     defer p.close()
     p.host.tools.on = true
-    let _ = p.set_content("<script>var L=[];onerror=m=>{L.push(m.split(' ').pop())};setTimeout(()=>L.push('timer'),1)</script>$script<script>L.push('next')</script>", "https://long.test/")
+    p.host.set_content("<script>var L=[];onerror=m=>{L.push(m.split(' ').pop())};setTimeout(()=>L.push('timer'),1)</script>$script<script>L.push('next')</script>", "https://long.test/")
+    // As if it had been stopped before: the first script of a page gets a minute.
+    p.host.view.tasks_cut = 16
+    let _ = script_tasks(mut p)
     let _ = p.evaluate("new Promise(r=>setTimeout(r,60))")?
     p.evaluate("L.join()")?
 }
@@ -30,6 +33,7 @@ test "long-script recovery keeps its one-second deadline through same-origin err
         setTimeout(()=>{while(true){}},1);
         </script>
         """, "https://long.test/")
+    p.host.view.tasks_cut = 16
     // The child call is bounded: without preserving recovery's deadline it would
     // run for about 1.5 s; with it it is interrupted and the later timer runs.
     let start = now()

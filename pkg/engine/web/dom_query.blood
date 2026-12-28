@@ -75,7 +75,7 @@ pub fn select(mut rt: js.Runtime, root: base.NodeId, text: str, first: bool) -> 
     }
     let d: view dom.Document = rt.host.doc
     // With duplicate ids the index gives only the first match. Walk for all of them in tree order.
-    if k is .Id && (first || !d.has_duplicate_id(a)) {
+    if k is .Id && (first || !d.id_shared(a)) {
         let top = d.root_of(root)
         let n = d.by_id(top, a)
         if n.is_none() { return [] }

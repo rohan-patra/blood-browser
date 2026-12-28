@@ -734,12 +734,12 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
         }
         "cookies" => {
             let who = j_str(v, "profile")
-            let list = cookies_of(j_at(v, "list"))
-            if who == p.host.tools.profile { p.load_cookies(move list) } else { p.host.io.send(.ReplaceCookies { profile: who, list }) }
+            p.load_cookies(cookies_of(j_at(v, "list")), who)
         }
         "database" => {
-            p.host.tools.database_revision += 1
-            let _ = web.replace_image(mut p.host.tools.databases, database_image(v))
+            let image = database_image(v)
+            if image.profile == p.host.tools.profile { p.host.tools.database_revision += 1 }
+            let _ = web.replace_image(mut p.host.tools.databases, move image)
         }
         "permissions" => load_grants(mut p, v)
         "storage" => load_storage(mut p, j_str(v, "origin"), j_at(v, "items"), j_str(v, "profile"))

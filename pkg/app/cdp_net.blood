@@ -226,12 +226,20 @@ priv fn take_notes(c: Cdp, mut p: web.Page) -> Vec<net.TapNote> {
     mine
 }
 
+/// Request `id` changed cookies, those of the profile it went out with.
+priv fn cookies_came(c: Cdp, mut p: web.Page, id: net.ReqId) {
+    p.host.tools.cookies_dirty = true
+    if c.net.reqs.get_view(id.raw) is .Some(r) && r.req.who is .Some(w) && !p.host.tools.cookie_profiles.contains(w.profile) {
+        p.host.tools.cookie_profiles.push(w.profile.clone())
+    }
+}
+
 priv fn net_notes(mut c: Cdp, mut p: web.Page) {
     let notes = take_notes(c, mut p)
     for note in move notes {
         match move note {
             .Hop { id, head } => {
-                if head.cookies { p.host.tools.cookies_dirty = true }
+                if head.cookies { cookies_came(c, mut p, id) }
                 record_redirect(mut c, id, head)
             }
             .ProxyPrompt { id, challenge } => proxy_prompt(mut c, mut p, id, challenge)
@@ -240,7 +248,7 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
             .Start { id, req, held, at } => request_started(mut c, mut p, id, req, held, at)
             .Head { id, head, at } => {
                 if head.status >= 400 { c.damaged = true }
-                if head.cookies || web.header(head, "set-cookie") != "" { p.host.tools.cookies_dirty = true }
+                if head.cookies || web.header(head, "set-cookie") != "" { cookies_came(c, mut p, id) }
                 if c.net.reqs.get_view(id.raw) is .Some(r) && r.req.probe is .Some(parent) {
                     p.host.io.send(.PreflightAnswer { parent, status: head.status, headers: head.headers.clone() })
                 }
@@ -288,7 +296,7 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
                 c.emit(.Network, "Network.webSocketClosed", "{\"requestId\":\"${c.id[..6]}.${id.raw}\",\"timestamp\":${num(mono())}}")
             }
             .Failed { id, kind, message, sent, cookies, .. } => {
-                if cookies { p.host.tools.cookies_dirty = true }
+                if cookies { cookies_came(c, mut p, id) }
                 if c.net.sockets.remove(id.raw).is_some() {
                     let name = "${c.id[..6]}.${id.raw}"
                     c.emit(.Network, "Network.webSocketFrameError", "{\"requestId\":\"$name\",\"timestamp\":${num(mono())},\"errorMessage\":${q(message)}}")

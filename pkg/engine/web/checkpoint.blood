@@ -83,14 +83,17 @@ priv fn copy_document(move source: Host, move heap: js.Runtime, since: u64, move
         if p.runtimes[0].coverage_hits.len() > functions { p.runtimes[0].coverage_hits.truncate(functions) }
         let t = now()
         let elapsed = t.saturating_sub(since)
-        for alarm in mut p.host.scheduler.alarms { alarm.at = alarm.at.saturating_add(elapsed) }
-        let callbacks = p.host.view.scripts.callbacks.len()
-        for i in 0..callbacks {
-            p.host.view.scripts.callbacks.with_value_mut(i, { mut timer =>
-                if timer.kind is .Idle && timer.timeout != std.u64.MAX {
-                    timer.timeout = timer.timeout.saturating_add(elapsed)
-                }
-            })
+        // Virtual time went back with the page.
+        if p.host.scheduler.virtual_ns == 0 {
+            for alarm in mut p.host.scheduler.alarms { alarm.at = alarm.at.saturating_add(elapsed) }
+            let callbacks = p.host.view.scripts.callbacks.len()
+            for i in 0..callbacks {
+                p.host.view.scripts.callbacks.with_value_mut(i, { mut timer =>
+                    if timer.kind is .Idle && timer.timeout != std.u64.MAX {
+                        timer.timeout = timer.timeout.saturating_add(elapsed)
+                    }
+                })
+            }
         }
         p.host.quiet_since = t
         p.host.quiet_two_since = t

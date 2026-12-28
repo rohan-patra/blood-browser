@@ -82,7 +82,8 @@ pub fn Host.time_navigation(mut h: Host, id: u64, since: u64 = 0, hop: u64 = 0, 
     let clock = timing_request(h, net.Request { url: h.doc.url.clone(), dest: .Document })
     if since != 0 {
         h.platform.realm.epoch = since
-        clock.start = 0.0
+        // Getting ready to ask took a moment: Chrome never says 0.
+        clock.start = std.num.min(clock.start, 1.0)
     }
     if hop != 0 {
         if hops != 0 { clock.redirects = hops; clock.redirect_start = clock.start }

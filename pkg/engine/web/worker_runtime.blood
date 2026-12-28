@@ -144,7 +144,7 @@ priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, modu
     rt.host.doc.url = script.clone()
     rt.host.platform.realm.worker_cls = if shared { CLS_SHARED_WORKER_GLOBAL_SCOPE } else { CLS_DEDICATED_WORKER_GLOBAL_SCOPE }
     rt.host.platform.realm.worker_ix = ix
-    rt.host.platform.realm.epoch = now()
+    rt.host.platform.realm.epoch = rt.host.page_now()
     rt.host.enter(owner)
     if !paused { post_worker(mut rt.host, doc, WorkerMail { kind: .Start, worker: ix }) }
     ix

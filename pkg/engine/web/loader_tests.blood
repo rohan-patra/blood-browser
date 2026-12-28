@@ -380,16 +380,13 @@ test "a secure page's requests say so, through frames it wrote itself" {
     }
 }
 
-test "a profile's secure page cannot open a plain socket, except to this machine" {
+test "a secure page cannot open a plain socket, except to this machine" {
     let p = input_page("<div id=d></div>")?
     defer p.close()
     let _ = p.set_content("<!doctype html><body></body>", "https://events.test/")
     let _ = try p.wait(.Load, 1000)
     let opened = "['ws://b.test/', 'ws://127.0.0.1:1/', 'wss://b.test/'].map(u => { try { new WebSocket(u).close(); return 'opened' } catch (e) { return e.name } }).join()"
     let beacons = "[navigator.sendBeacon('http://b.test/x'), navigator.sendBeacon('https://b.test/x')].join()"
-    assert p.evaluate(opened)? == "\"opened,opened,opened\""
-    assert p.evaluate(beacons)? == "\"true,true\""
-    p.host.tools.browser = true
     assert p.evaluate(opened)? == "\"SecurityError,opened,opened\""
     assert p.evaluate(beacons)? == "\"false,true\""
     assert p.evaluate("try { new WebSocket('ws://b.test/', ['same', 'same']) } catch (e) { e.name }")? == "\"SyntaxError\""
