@@ -68,16 +68,21 @@ priv fn document_names(d: dom.Document, n: base.NodeId, name: str) -> bool {
 /// `document[name]`, asked for when the document has no such property. Chrome lets these hide even its own.
 pub fn document_named(mut rt: js.Runtime, doc: base.NodeId, name: str) -> js.Value fails { js.Throw } {
     if doc != rt.host.doc.root || name.is_empty() { return js.EMPTY }
+    // Nearly always decides, without a walk.
+    let known = rt.host.doc.atoms.find(name) ?? return js.EMPTY
+    if !rt.host.doc.names.contains(known.ix) { return js.EMPTY }
     list_named(rt.host.doc, mut rt.host.view.scripts)
     let first = base.NO_NODE
     for n in rt.host.view.scripts.named {
         if !document_names(rt.host.doc, n, name) { continue }
         if first.is_none() { first = n; continue }
-        let key = rt.host.doc.atoms.intern(name)
-        return wrap_html_collection(mut rt, add_html_collection(mut rt, HTMLCollection { f: Found { kind: .DocumentNamed, root: doc, name: key } }))
+        return wrap_html_collection(mut rt, add_html_collection(mut rt, HTMLCollection { f: Found { kind: .DocumentNamed, root: doc, name: known } }))
     }
     if first.is_none() { return js.EMPTY }
-    if rt.host.doc.at(first).name == base.atom.IFRAME { return frame_window(mut rt, first)? }
+    if rt.host.doc.at(first).name == base.atom.IFRAME {
+        let w = frame_window(mut rt, first)?
+        return if w == js.NULL { js.EMPTY } else { w }
+    }
     wrap_node(mut rt, first)
 }
 
