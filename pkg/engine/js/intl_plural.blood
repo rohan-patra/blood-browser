@@ -40,6 +40,8 @@ priv fn ic_category(c: IC, r: ICRounded, power: i64 = 0) -> str {
         n = n*10+(ch-'0').to_i64()
         if n >= 2000000 { n = 1000000+n%1000000 }
     }
+    // To Chrome 1E-2 is no 0: "many" in French.
+    if power < 0 { n = -1 }
     let f: i64 = 0
     for ch in fraction.chars() {
         f = f*10+(ch-'0').to_i64()
@@ -73,14 +75,11 @@ priv fn ic_plural(mut rt: Runtime, c: IC, x: Value, y: Value, range: bool) -> Va
     let b = if range { ic_input(mut rt,y)? } else { a.clone() }
     if range && (a.special == "nan" || b.special == "nan") { fail rt.range_error("Invalid range") }
     if b.special != "" { return rt.str("other") }
-    let power = ic_magnitude(c,b.point-1).0
-    let r = ic_round(c,b,power)
-    let cat = ic_category(c,r,power)
+    let (mag,r) = ic_scaled(c,b)
+    let cat = ic_category(c,r,mag.0)
     if !range { return rt.str(cat) }
-    let low = ic_magnitude(c,a.point-1).0
-    let left = ic_round(c,a,low)
-    if low == power && left.whole == r.whole && left.fraction == r.fraction && a.neg == b.neg { return rt.str(cat) }
-    let pair = "${ic_category(c,left,low)}-$cat"
+    let (low,left) = ic_scaled(c,a)
+    let pair = "${ic_category(c,left,low.0)}-$cat"
     for rule in ic_ranges(c.id).split("|") {
         let parts = rule.split(":")
         if parts.len() == 2 && parts[0] == pair { return rt.str(parts[1]) }

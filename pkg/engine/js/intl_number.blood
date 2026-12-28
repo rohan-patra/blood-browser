@@ -31,6 +31,17 @@ priv fn ic_magnitude(c: IC, power: i64) -> (i64,str) {
     (0,"")
 }
 
+/// `d` rounded for its notation, and the power of ten and the suffix written apart. 999,999 rounds up to 1M.
+priv fn ic_scaled(c: IC, d: ICDecimal) -> ((i64,str),ICRounded) {
+    let mag = ic_magnitude(c,d.point-1)
+    let r = ic_round(c,d,mag.0)
+    if r.whole.len().to_i64() > d.point-mag.0 && ic_num(c,"minimumIntegerDigits") <= 1 && !r.zero {
+        mag = ic_magnitude(c,d.point)
+        r = ic_round(c,d,mag.0)
+    }
+    (mag,r)
+}
+
 priv fn ic_mantissa(mut out: Vec<ICPart>, c: IC, p: Vec<str>, r: ICRounded) {
     let g = ic(c,"useGrouping")
     let nu = ic(c,"numberingSystem")
@@ -125,12 +136,7 @@ priv fn ic_render_number(c: IC, move d: ICDecimal) -> Vec<ICPart> {
     let style = ic(c,"style")
     let nu = ic(c,"numberingSystem")
     if style == "percent" && d.digits != "0" { d.point += 2 }
-    let mag = ic_magnitude(c,d.point-1)
-    let r = ic_round(c,d,mag.0)
-    if r.whole.len().to_i64() > d.point-mag.0 && ic_num(c,"minimumIntegerDigits") <= 1 && !r.zero {
-        mag = ic_magnitude(c,d.point)
-        r = ic_round(c,d,mag.0)
-    }
+    let (mag,r) = ic_scaled(c,d)
     let out: Vec<ICPart> = []
     if d.special != "" {
         ic_add(mut out,d.special,if d.special == "nan" { p[6].clone() } else { "∞" })

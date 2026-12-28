@@ -27,6 +27,8 @@ test "Intl decimal quantization, grouping, bound format" {
     // A widely used polyfill asks for this one, and takes over when it is wrong.
     verify_script("new Intl.NumberFormat('en',{style:'unit',unit:'bit',unitDisplay:'long',notation:'scientific'}).format(1e4)","1E4 bits")?
     verify_script("let u=n=>new Intl.NumberFormat('fr',{style:'unit',unit:'mile',unitDisplay:'long',notation:'compact'}).format(n).replace(/\\s/g,'_');[u(1),u(1000),u(NaN)].join()","1_mile,1_k_miles,NaN_miles")?
+    verify_script("['compact','scientific'].map(notation=>{let p=new Intl.PluralRules('fr',{notation});return [0.01,1,1000,999999].map(x=>p.select(x))}).join()","one,one,other,many,many,one,other,many")?
+    verify_script("['en','fr'].map(l=>new Intl.PluralRules(l).selectRange(1,1)).join()","other,one")?
     verify_script("let m=(l,n,o)=>new Intl.NumberFormat(l,{style:'currency',currency:'EUR',...o}).format(n);[m('en',NaN,{currencyDisplay:'code'}),m('en',-5000,{currencySign:'accounting'}),m('en',-5000,{currencySign:'accounting',notation:'compact'}),m('ja',2,{currencyDisplay:'name',maximumFractionDigits:0})].join('|')","EURNaN|(€5,000.00)|-€5K|2ユーロ")?
     verify_script("(0.01234).toLocaleString('en',{notation:'scientific'})","1.234E-2")?
     verify_script("Intl.NumberFormat('en',{style:'unit',unit:'kilometer-per-hour'}).format(87)","87 km/h")?
