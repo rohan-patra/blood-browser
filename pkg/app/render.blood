@@ -196,6 +196,8 @@ priv fn work(mut page: web.Page, job: Job) -> Output needs { std.tasks.Tasks } f
             .Evaluate(source) => page.execute(source)?
         }
     }
+    // An action has its own, shorter limit.
+    page.host.deadline = until
     // A paint can require render-blocking CSS even if the caller only
     // requested DOM ready. Do not wait for unrelated images or fetches.
     if page.host.o.visuals && !(job.until is .Load | .Settled | .SettledVirtual) { page.before_snapshot(until) }
