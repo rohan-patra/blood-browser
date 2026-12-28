@@ -252,13 +252,16 @@ test "a script on a timer that never ends gets less time each time, and other ti
     defer p.close()
     p.host.tools.on = true
     p.host.o.settle_ms = 50
-    // As if it had been stopped before: the first time takes a minute.
-    let _ = p.set_content("<script>var n = 0, began = 0; setInterval(() => n++, 10); setTimeout(() => setInterval(() => { began++; while (true); }, 10), 50)</script>", "https://example.test/")
-    p.host.view.tasks_cut = 9
-    p.wait(.Load, 30_000)?
+    let _ = p.set_content("<script>var n = 0; setInterval(() => n++, 10); setTimeout(() => setInterval(() => { n = 0; while (true); }, 10), 50)</script>", "https://example.test/")
+    // As if it had been stopped before: the first time takes a minute, this one a second.
+    p.host.view.tasks_cut = 6
+    p.wait(.Load, 60_000)?
     let from = now()
-    while now() < from + 20_000_000_000 && p.evaluate("began > 1 && n > 3")? != "true" { let _ = p.pump(now() + 20_000_000) }
-    assert now() < from + 10_000_000_000 && p.host.view.tasks_cut > 9 && !p.host.unsettled
+    while now() < from + 20_000_000_000 && p.host.view.tasks_cut < 10 { let _ = p.pump(now() + 20_000_000) }
+    // 0.94, 0.47, 0.23 and 0.12 s; without the halving 3.75 s.
+    assert now() < from + 3_000_000_000 && !p.host.unsettled
+    while now() < from + 20_000_000_000 && p.evaluate("n > 0")? != "true" { let _ = p.pump(now() + 20_000_000) }
+    assert now() < from + 10_000_000_000
 }
 
 test "a long task of a page that a client drives ends alone, and the page's timers go on" {
