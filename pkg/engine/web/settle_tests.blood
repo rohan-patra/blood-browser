@@ -247,6 +247,20 @@ test "settle: content that came late has to stand longer" {
     assert calm_ns(h) == 1_000_000_000
 }
 
+test "a script on a timer that never ends gets less time each time, and other timers go on" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    p.host.tools.on = true
+    p.host.o.settle_ms = 50
+    // As if it had been stopped before: the first time takes a minute.
+    let _ = p.set_content("<script>var n = 0, began = 0; setInterval(() => n++, 10); setTimeout(() => setInterval(() => { began++; while (true); }, 10), 50)</script>", "https://example.test/")
+    p.host.view.tasks_cut = 9
+    p.wait(.Load, 30_000)?
+    let from = now()
+    while now() < from + 20_000_000_000 && p.evaluate("began > 1 && n > 3")? != "true" { let _ = p.pump(now() + 20_000_000) }
+    assert now() < from + 10_000_000_000 && p.host.view.tasks_cut > 9 && !p.host.unsettled
+}
+
 test "a long task of a page that a client drives ends alone, and the page's timers go on" {
     let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
     defer p.close()

@@ -76,7 +76,7 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
     // A blocking script can enqueue microtasks forever, before EOF or the
     // next network event can be processed. Limit this turn as well.
     let live = rt.host.tools.on
-    let cap = deadline_in(if live { std.num.max(LIVE_TASK_MS, rt.host.o.settle_ms) } else { rt.host.o.settle_ms })
+    let cap = deadline_in(if live { std.num.max(LIVE_TASK_MS >> std.num.min(rt.host.view.tasks_cut.to_u64(), 5), rt.host.o.settle_ms) } else { rt.host.o.settle_ms })
     let cutoff = if live || rt.host.unsettled || rt.host.settle_until == 0 { cap } else { std.num.min(cap, rt.host.settle_until) }
     let budget = std.num.min(cutoff, rt.host.deadline)
     // A script that was stopped doesn't take the page's later ones with it. What the caller asks for gets time of its
@@ -150,7 +150,13 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
             let step = if micro { "jobs" } else { activity }
             rt.host.clock.add("cutoff $why $step", now().saturating_sub(rt.host.clock.birth) / 1000)
         }
-        if live && budget == cutoff { rt.host.note("a script took too long and was stopped") } else { stop_scripts(mut rt.host) }
+        if live && budget == cutoff {
+            // The document's next one gets half as long, or a timer could hold the page for a minute each time.
+            let doc = rt.host.at
+            rt.host.view.tasks_cut += 1
+            rt.host.scheduler.micro.retain { m => m.0 != doc }
+            rt.host.note("a script took too long and was stopped")
+        } else { stop_scripts(mut rt.host) }
         if evaluation && !ok { rt.host.result = "null" }
         return true
     }
