@@ -767,8 +767,10 @@ priv fn sweep(mut rt: Runtime) -> Vec<bool> {
         let n = cell_words(h)
         if h & HF_MARK != 0 {
             rt.heap[at] = h & ~HF_MARK
-            if (h >> 32).to_u8() == CLASS_FUNCTION { used[rt.funcs[rt.hidden(Value.object(at), 0).ix()].unit] = true }
-            if (h >> 32).to_u8() == KIND_STRING && h & HF_ROPE == 0 {
+            let kind = (h >> 32).to_u8()
+            if kind == CLASS_FUNCTION { used[rt.funcs[rt.hidden(Value.object(at), 0).ix()].unit] = true }
+            else if kind == CLASS_NATIVE { if default_class(rt, Value.object(at)) is .Some(c) { used[c.0] = true } }
+            if kind == KIND_STRING && h & HF_ROPE == 0 {
                 let e = (rt.heap[at + 1] << 32) | at.to_u64()
                 if h & HF_WIDE != 0 { rt.live_wide.push(e) } else { rt.live_chars.push(e) }
             }
