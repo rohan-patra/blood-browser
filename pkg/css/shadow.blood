@@ -109,23 +109,16 @@ priv const LOCAL_TREE:u8 = 128
 
 /// For slot::slotted(S) match S on the light child, then the prefix on
 /// the slot. For host::part(name) match the prefix on the exposing host.
-priv fn projected(d: dom.Document, n: base.NodeId, tree: base.NodeId, sh: Sheet, sel: Selector, anchor: base.NodeId, mut budget: Work, mut encapsulation:u8) -> bool {
+priv fn projected(d: dom.Document, n: base.NodeId, tree: base.NodeId, from: RuleTree, sh: Sheet, sel: Selector, anchor: base.NodeId, mut budget: Work, mut encapsulation:u8) -> bool {
     let ix = sel.parts.len() - 1
     let origin = if sh.tree.is_some() { sh.tree } else { d.root }
     let subject = base.NO_NODE
     for t in sel.parts[ix].tests {
         if t.k == kw.SLOTTED {
             if d.is_element(n,base.atom.SLOT) && d.at(tree).host.is_some() { return false }
-            let slot = assigned_slot(d, n)
-            let hops:u32 = 0
-            while slot.is_some() && d.root_of(slot) != origin {
-                if hops == 32 { return false }
-                slot = assigned_slot(d,slot)
-                hops += 1
-            }
-            if slot.is_none() || !scoped(d, n, t.sub, n) { return false }
-            encapsulation = LOCAL_TREE + 1 + hops.to_u8()
-            subject = slot
+            if from.slot.is_none() || !scoped(d, n, t.sub, n) { return false }
+            encapsulation = LOCAL_TREE + 1 + from.hops
+            subject = from.slot
         }
         if t.k == kw.PART {
             let host = d.at(tree).host

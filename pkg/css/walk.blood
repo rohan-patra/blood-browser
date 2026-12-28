@@ -428,7 +428,7 @@ priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: P
     let left = if depth == 0 { ALL } else { ALL / 64 }
     let work = Work { tree }
     let subset: Vec<Hit> = []
-    let trees: Vec<base.NodeId> = []
+    let trees: Vec<RuleTree> = []
     let masks: Vec<PathFilter> = []
     let variables = VarCache {}
     let cache: Map<u32, Entry> = Map.new()
@@ -531,7 +531,7 @@ priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: P
             if !e.index.inner.is_empty() {
                 trees_of(doc,n,tree,mut trees)
                 for t in trees {
-                    if e.index.inner.get_view(t.ix) is .Some(rs) { collect(e, doc, n, rs.view_of(), tree, masks[level], subject, ordinal, st, mut hits, mut left, mut work) }
+                    if e.index.inner.get_view(t.root.ix) is .Some(rs) { collect(e, doc, n, rs.view_of(), tree, masks[level], subject, ordinal, st, mut hits, mut left, mut work, t) }
                 }
             }
             if e.index.tags.get_view(doc.atoms.text(el.name)) is .Some(rs) {

@@ -474,7 +474,7 @@ priv fn index_other(mut idx: Index, r: Ref) {
     if r.tree.is_none() { idx.other.push(r) } else { idx.inner.push_entry(r.tree.ix,r) }
 }
 
-priv fn collect(e: Engine, d: dom.Document, n: base.NodeId, refs: [Ref], tree: base.NodeId, bloom: PathFilter, subject: u64, ordinal: u32, st: Styles, mut hits: Vec<Hit>, mut left: u64, mut budget: Work) {
+priv fn collect(e: Engine, d: dom.Document, n: base.NodeId, refs: [Ref], tree: base.NodeId, bloom: PathFilter, subject: u64, ordinal: u32, st: Styles, mut hits: Vec<Hit>, mut left: u64, mut budget: Work, from: RuleTree = RuleTree {}) {
     let root = d.at(n).parent == d.root
     let host = d.at(n).shadow.is_some()
     let flags = d.at(n).flags
@@ -520,7 +520,7 @@ priv fn collect(e: Engine, d: dom.Document, n: base.NodeId, refs: [Ref], tree: b
             while element.is_some() && !(d.at(element).kind is .Element) { element = d.at(element).next }
             if element.is_some() { anchor = element }
         }
-        let hit = if candidate.projected { projected(d, n, tree, sheet, sel, anchor, mut budget, mut encapsulation) }
+        let hit = if candidate.projected { projected(d, n, tree, from, sheet, sel, anchor, mut budget, mut encapsulation) }
             else { right_at(d, n, sel, sel.parts.len() - 1, anchor, 0, mut budget, ordinal,true) }
         left = left.saturating_sub((given - budget.left).to_u64())
         if !hit { continue }
@@ -533,18 +533,22 @@ priv fn collect(e: Engine, d: dom.Document, n: base.NodeId, refs: [Ref], tree: b
     }
 }
 
+/// A shadow tree whose rules can match an element, and its slot that shows the element, `hops` slots away.
+@derive(Copy)
+priv struct RuleTree { root: base.NodeId = base.NO_NODE, slot: base.NodeId = base.NO_NODE, hops: u8 = 0 }
+
 /// The shadow trees whose rules can match `n`: its own and the one it hosts, those it is slotted into, and those around it which see its parts.
-priv fn trees_of(d: dom.Document, n: base.NodeId, tree: base.NodeId, mut out: Vec<base.NodeId>) {
+priv fn trees_of(d: dom.Document, n: base.NodeId, tree: base.NodeId, mut out: Vec<RuleTree>) {
     out.clear()
-    if tree != d.root { out.push(tree) }
-    if d.at(n).shadow.is_some() { out.push(d.at(n).shadow) }
+    if tree != d.root { out.push(RuleTree { root:tree }) }
+    if d.at(n).shadow.is_some() { out.push(RuleTree { root:d.at(n).shadow }) }
     let slot = n
-    for _ in 0..33 {
+    for hops in 0..33 {
         let parent = d.at(slot).parent
         if parent.is_none() || d.at(parent).shadow.is_none() { break }
-        out.push(d.at(parent).shadow)
         slot = assigned_slot(d,slot)
         if slot.is_none() { break }
+        out.push(RuleTree { root:d.at(parent).shadow, slot, hops:hops.to_u8() })
     }
     if tree == d.root || attribute(d,n,"part").is_none() { return }
     let around = d.at(tree).host
@@ -552,7 +556,7 @@ priv fn trees_of(d: dom.Document, n: base.NodeId, tree: base.NodeId, mut out: Ve
         if around.is_none() { break }
         let root = d.root_of(around)
         if root == d.root { break }
-        out.push(root)
+        out.push(RuleTree { root })
         around = d.at(root).host
     }
 }

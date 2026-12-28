@@ -591,6 +591,14 @@ priv fn auto_from(d:dom.Document, n:base.NodeId) -> base.NodeId {
 
 /// The element of the document's own tree that has `n` inside its shadow trees, or `n`. NO_NODE when
 /// it isn't connected.
+priv fn holds_slot(d:dom.Document, n:base.NodeId) -> bool {
+    let at = n
+    while at.is_some() {
+        if d.is_element(at,base.atom.SLOT) { return true }
+        at = d.next_in(at,n)
+    }
+    false
+}
 priv fn outer_host(d:dom.Document, n:base.NodeId) -> base.NodeId {
     let at = n
     loop {
@@ -790,16 +798,23 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
                 names.insert(hash_lower(STATE))
             }
             .Text { target,.. } => { here = d.at(target).parent; structural = true }
-            .Children { target,added,.. } => {
+            .Children { target,added,removed,.. } => {
                 here = target
                 structural = true
                 // Slots: who is in which is no business of selectors.
-                if d.at(target).shadow.is_some() || d.at(d.root_of(target)).host.is_some() { deep = true; plan.why |= W_HOST }
+                if d.at(target).shadow.is_some() { plan.deep.insert(target.ix); plan.why |= W_HOST }
+                if d.at(d.root_of(target)).host.is_some() {
+                    plan.why |= W_HOST
+                    // Another slot takes other children of the host. Else only this list is another one.
+                    let slots = d.is_element(target,base.atom.SLOT) || added.any({ x => holds_slot(d,x) }) || removed.any({ x => holds_slot(d,x) })
+                    plan.deep.insert(if slots { d.at(d.root_of(target)).host.ix } else { target.ix })
+                }
                 for x in added { plan.deep.insert(x.ix); if e.explaining && d.at(x).first.is_some() { plan.why |= W_ADDED } }
             }
         }
-        let foreign = d.root_of(here) != d.root
-        let vague = if !deep && here.is_some() && (!w.vague_down.is_empty() || !w.vague_side.is_empty()) { if foreign { d.root } else { vague_from(e,d,here,structural,w) } } else { base.NO_NODE }
+        // What a shadow tree's rules see ends at its host.
+        let host = if here.is_some() { d.at(d.root_of(here)).host } else { base.NO_NODE }
+        let vague = if !deep && here.is_some() && (!w.vague_down.is_empty() || !w.vague_side.is_empty()) { if host.is_some() { host } else { vague_from(e,d,here,structural,w) } } else { base.NO_NODE }
         if vague.is_some() {
             plan.why |= W_UNNAMED
             if vague == d.root { deep = true } else { plan.deep.insert(vague.ix) }
@@ -839,7 +854,7 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
                 if w.path {
                     plan.forced.insert(p.ix)
                     // Slots of a host look at the focus of its children.
-                    if d.at(p).shadow.is_some() { plan.deep.insert(p.ix); plan.why |= W_SHADOW }
+                    if changes[i] is .State { .. } && d.at(p).shadow.is_some() { plan.deep.insert(p.ix); plan.why |= W_SHADOW }
                 }
                 let up = d.at(p).parent
                 if w.beside { plan.lists.insert(up.ix) }
@@ -856,7 +871,7 @@ priv fn restyle_plan(e:Engine, d:dom.Document, styled:[u32], changes:[dom.Change
             if s.beside {
                 plan.why |= W_BESIDE
                 let up = d.at(here).parent
-                if foreign || up.is_none() || up == d.root { deep = true } else { plan.deep.insert(up.ix) }
+                if host.is_some() { plan.deep.insert(host.ix) } else if up.is_none() || up == d.root { deep = true } else { plan.deep.insert(up.ix) }
             }
         }
         if !(d.at(n).kind is .Element) {
