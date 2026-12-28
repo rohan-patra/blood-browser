@@ -121,7 +121,7 @@ test "FORMERR fallback resolves an address without OPT" {
 test "FORMERR gets one plain retry on each EDNS round" {
     let d = test_dns("nameserver 10.0.0.2\n", "")
     let l = Lookup.new(d, "example.com", 0, [1, 2])
-    for _ in 0..2 {
+    for _ in 0..DNS_ROUNDS {
         let .Some((_, edns, _)) = l.ask(d, 0) else { fail std.NotFound {} }
         let e = edns.clone(); e[2] = 0x81; e[3] = 0x81
         assert l.take(e, 0) is .NextTry
@@ -247,7 +247,7 @@ test "one transient family error times out into bounded rotation" {
 test "transient failure rotation exhausts normally" {
     let d = test_dns("nameserver 10.0.0.2\n", "")
     let l = Lookup.new(d, "example.com", 0, [1, 2])
-    for _ in 0..2 {
+    for _ in 0..DNS_ROUNDS {
         let .Some((_, a, aaaa)) = l.ask(d, 0) else { fail std.NotFound {} }
         assert l.take(dns_error(a, 2), 0) is .Waiting
         assert l.take(dns_error(aaaa, 2), 0) is .NextTry
@@ -285,13 +285,14 @@ test "timeout retries are bounded, while definitive NXDOMAIN finishes" {
     let one = test_dns("nameserver 10.0.0.2\n", "")
     assert one.servers.len() == 1 && one.servers[0].text() == "10.0.0.2:53"
     let l = Lookup.new(one, "slow.example", 0, [1, 2])
-    // Two EDNS rounds are sent to the configured resolver. A timeout advances
-    // rather than ending the lookup after the first 1.5-second window.
+    // Three EDNS rounds are sent to the configured resolver, each with a longer wait than the last.
     let .Some((first, _, _)) = l.ask(one, 0) else { fail std.NotFound {} }
-    assert first == one.servers[0] && l.expired() is .NextTry
+    assert first == one.servers[0] && l.deadline_ns == DNS_TRY_NS && l.expired() is .NextTry
     let .Some((second, _, _)) = l.ask(one, DNS_TRY_NS) else { fail std.NotFound {} }
-    assert second == one.servers[0] && l.expired() is .NextTry
-    assert l.ask(one, DNS_TRY_NS * 2) is .None
+    assert second == one.servers[0] && l.deadline_ns == DNS_TRY_NS * 3 && l.expired() is .NextTry
+    let .Some((third, _, _)) = l.ask(one, DNS_TRY_NS * 3) else { fail std.NotFound {} }
+    assert third == one.servers[0] && l.deadline_ns == DNS_TRY_NS * 6 && l.expired() is .NextTry
+    assert l.ask(one, DNS_TRY_NS * 6) is .None
 
     let l = Lookup.new(one, "missing.example", 0, [3, 4])
     let .Some((server, a, aaaa)) = l.ask(one, 0) else { fail std.NotFound {} }
