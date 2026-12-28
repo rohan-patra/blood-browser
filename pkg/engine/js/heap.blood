@@ -126,31 +126,43 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
     // don't break up the room there: to miss a run is to grow. Looking costs no more than clearing the cell will.
     let n = rt.runs.len()
     let large = words >= 16384
-    for k in 0..std.num.min(n, words.to_u64() + 8) {
+    let fast = std.num.min(n, words.to_u64() + 8)
+    let i = for k in 0..fast {
         let i = if large { k } else { n - 1 - k }
+        if (rt.runs[i] >> 32) >= words.to_u64() { break i }
+    } else {
+        // Small holes can hide usable runs from the bounded search. Only
+        // take a fallback run big enough to amortize the longer search.
+        let want = std.num.max(words, REGION / 16).to_u64()
+        let from = if large { 0 } else { fast }
+        let to = if large { n - fast } else { n }
+        for k in from..to {
+            let i = n - 1 - k
+            if (rt.runs[i] >> 32) >= want { break i }
+        } else { n }
+    }
+    if i != n {
         let run = rt.runs[i]
         let len = (run >> 32).to_u32()
-        if len >= words {
-            let from = run.to_u32()
-            if large && len - words >= 2 * SMALL_LISTS {
-                let at = from + len - words
-                rt.heap[from] = (len - words).to_u64()
-                rt.runs[i] = from.to_u64() | ((len - words).to_u64() << 32)
-                hand_out(mut rt, at, at + words)
-                rt.charge(words.to_u64() * 4)
-                return at
-            }
-            let _ = try rt.runs.remove(i)
-            let taken = std.num.min(len, std.num.max(words, REGION))
-            hand_out(mut rt, from, from + taken)
-            rt.retire(rt.bump, rt.bump_end)
-            rt.reused = from + words
+        let from = run.to_u32()
+        if large && len - words >= 2 * SMALL_LISTS {
+            let at = from + len - words
+            rt.heap[from] = (len - words).to_u64()
+            rt.runs[i] = from.to_u64() | ((len - words).to_u64() << 32)
+            hand_out(mut rt, at, at + words)
             rt.charge(words.to_u64() * 4)
-            rt.bump = from + words
-            rt.bump_end = from + taken
-            rt.retire(from + taken, from + len)
-            return from
+            return at
         }
+        let _ = try rt.runs.remove(i)
+        let taken = std.num.min(len, std.num.max(words, REGION))
+        hand_out(mut rt, from, from + taken)
+        rt.retire(rt.bump, rt.bump_end)
+        rt.reused = from + words
+        rt.charge(words.to_u64() * 4)
+        rt.bump = from + words
+        rt.bump_end = from + taken
+        rt.retire(from + taken, from + len)
+        return from
     }
     let end = rt.heap.len().to_u32()
     if rt.bump_end != end {

@@ -48,3 +48,19 @@ test "a list that grows and is dropped again and again doesn't keep growing the 
     for _ in 0..40 { let _ = rt.eval_script(round, "a")? }
     assert rt.heap.len() <= early + early / 8
 }
+
+test "arena reuses a large run beyond the bounded search" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let big = rt.new_list(REGION - 1)
+    let small: Vec<u32> = []
+    for _ in 0..128 { small.push(rt.new_list(65)) }
+    rt.retire(rt.bump, rt.bump_end)
+    rt.bump = rt.heap.len().to_u32()
+    rt.bump_end = rt.bump
+    rt.retire(big, big + REGION)
+    for at in small { rt.retire(at, at + 66) }
+    let before = rt.heap.len()
+    assert rt.new_list(95) == big
+    assert rt.heap.len() == before
+}
