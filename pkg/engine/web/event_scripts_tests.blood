@@ -92,3 +92,23 @@ test "events: an error is muted by whose code threw it, however late and whoever
     for _ in 0..50 { p.pump(now() + 20_000_000) }
     assert p.evaluate("said.join('|')")? == "\"Script error.|SyntaxError\""
 }
+
+
+test "each microtask checkpoint keeps its place in the rejection task queue" {
+    let p = input_page("<div></div>")?
+    defer p.close()
+    let _ = p.evaluate(r#"
+        var order=[];
+        onunhandledrejection=e=>{e.preventDefault();order.push(e.reason)};
+        function task(f){let d=document.createElement('details');d.ontoggle=f;d.open=true}
+        Promise.reject('first');
+        task(()=>{
+            const handled=Promise.reject('handled');
+            Promise.reject('second');
+            task(()=>{order.push('task');handled.catch(()=>{})});
+        });
+        void 0
+    "#)?
+    p.wait_for_function("order.includes('second')", 1000)?
+    assert p.evaluate("order.join()")? == "\"first,task,second\""
+}

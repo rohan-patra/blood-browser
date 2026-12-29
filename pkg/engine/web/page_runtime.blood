@@ -233,8 +233,8 @@ priv fn run_task(mut rt: js.Runtime) -> bool fails { js.Throw } {
         .Script(ix) => {
             let name = rt.host.view.scripts.items[ix].url.clone()
             let module = rt.host.view.scripts.items[ix].module
-            // A JSON module's text stays: `import()` reads it from the item.
-            let source = if rt.host.view.scripts.items[ix].json { "" } else { std.mem.take(mut rt.host.view.scripts.items[ix].src) }
+            // Data modules keep their text so the JavaScript loader can read it.
+            let source = if !(rt.host.view.scripts.items[ix].kind is .JavaScript) { "" } else { std.mem.take(mut rt.host.view.scripts.items[ix].src) }
             if rt.host.view.scripts.items[ix].made && !rt.host.view.csp.is_empty() {
                 let node = rt.host.view.scripts.items[ix].node
                 let .Some(text) = move script_text(mut rt, node, source) else { return true }
@@ -295,7 +295,7 @@ priv fn run_callback(mut rt: js.Runtime, kind: Callback, handle: u32, stamp_ms: 
         .Microtask | .Timer | .Animation | .Idle | .Transfer => timer_call(mut rt, kind, handle, stamp_ms)?
 
         .Abort => timeout_signal(mut rt, handle)
-        .Rejection => notify_rejections(mut rt)
+        .Rejection => notify_rejections(mut rt, handle)
         .Handled => notify_handled(mut rt, handle)
         .Details => notify_details(mut rt, handle)
         .Select => {
