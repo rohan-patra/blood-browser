@@ -40,8 +40,8 @@ priv fn due_scripts(mut p: Page) -> bool {
 priv fn publish_parser_edits(mut rt: js.Runtime) {
     if rt.host.view.scripts.parser_edits.is_empty() { return }
     let changes = std.mem.take(mut rt.host.view.scripts.parser_edits)
-    for c in changes {
-        match c {
+    changes.drain_with { move c =>
+        match move c {
             .Children { target, added, removed, prev, next } => record_children(mut rt, target, added, removed, prev, next)
             .Text { target, old } => record_changed_text(mut rt, target, .Some(move old))
             _ => {}
