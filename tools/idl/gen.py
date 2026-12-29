@@ -1473,7 +1473,7 @@ class Gen:
                 if names:
                     out += '    if %s { return %s }\n' % (' || '.join('tag == ' + q(t) for t in names.split()), self.cls_const(i.name))
             if prefix == 'HTML':
-                out += '    if !tag.contains("-") && !" address article aside b bdi bdo big center cite code dd dfn dt em figcaption figure footer header hgroup i kbd main mark nav nobr noembed noframes noscript plaintext rp rt ruby s samp search section small strike strong sub summary sup tt u var wbr ".contains(" $tag ") { return CLS_HTML_UNKNOWN_ELEMENT }\n'
+                out += '    if !tag.contains("-") && !" abbr address article aside b bdi bdo big center cite code dd dfn dt em figcaption figure footer header hgroup i kbd main mark nav nobr noembed noframes noscript plaintext rp rt ruby s samp search section small strike strong sub summary sup tt u var wbr ".contains(" $tag ") { return CLS_HTML_UNKNOWN_ELEMENT }\n'
             out += '    CLS_%s_ELEMENT\n}\n\n' % prefix
         return out
 

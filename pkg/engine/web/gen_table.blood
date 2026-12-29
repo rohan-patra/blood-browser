@@ -2669,7 +2669,7 @@ pub fn html_class(tag: str) -> u16 {
     if tag == "title" { return CLS_HTML_TITLE_ELEMENT }
     if tag == "track" { return CLS_HTML_TRACK_ELEMENT }
     if tag == "ul" { return CLS_HTMLU_LIST_ELEMENT }
-    if !tag.contains("-") && !" address article aside b bdi bdo big center cite code dd dfn dt em figcaption figure footer header hgroup i kbd main mark nav nobr noembed noframes noscript plaintext rp rt ruby s samp search section small strike strong sub summary sup tt u var wbr ".contains(" $tag ") { return CLS_HTML_UNKNOWN_ELEMENT }
+    if !tag.contains("-") && !" abbr address article aside b bdi bdo big center cite code dd dfn dt em figcaption figure footer header hgroup i kbd main mark nav nobr noembed noframes noscript plaintext rp rt ruby s samp search section small strike strong sub summary sup tt u var wbr ".contains(" $tag ") { return CLS_HTML_UNKNOWN_ELEMENT }
     CLS_HTML_ELEMENT
 }
 

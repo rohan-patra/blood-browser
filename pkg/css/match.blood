@@ -190,10 +190,14 @@ priv fn test_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId,
             (t.sub.items.is_empty() || any_sel(d,n,t.sub,d.root,depth,mut budget))
         kw.PART => attribute(d, n, "part") is .Some(v) && word_in(v, t.arg)
         kw.SLOTTED => el.parent.is_some() && d.at(el.parent).shadow.is_some() && any_sel(d, n, t.sub, scope, depth, mut budget)
-        kw.DEFINED => !name.contains("-") || el.flags & dom.F_CUSTOM_DEFINED != 0
+        kw.DEFINED => !(el.ns is .Html) || el.flags & dom.F_CUSTOM_DEFINED != 0 ||
+            (!dom.valid_custom_name(name) && (d.is_names.is_empty() || !d.is_names.contains(n.ix)))
         kw.LANG => lang_test(d,n,t)
         kw.DIR => (t.arg == "rtl" || t.arg == "ltr") && (t.arg == "rtl") == rtl_node(d,n)
-        kw.LINK | kw.ANY_LINK => (name == "a" || name == "area" || name == "link") && has(d, n, "href")
+        kw.LINK | kw.ANY_LINK => {
+            if el.ns is .Html { (name == "a" || name == "area") && has(d, n, "href") }
+            else { el.ns is .Svg && name == "a" && (has(d, n, "href") || d.attr_in(n, base.atom.HREF, .XLink).is_some()) }
+        }
         kw.HOVER => el.flags & dom.F_HOVER != 0
         kw.ACTIVE => el.flags & dom.F_ACTIVE != 0
         kw.FOCUS => el.flags & dom.F_FOCUS != 0
