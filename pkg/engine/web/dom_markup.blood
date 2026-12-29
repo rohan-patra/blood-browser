@@ -98,11 +98,18 @@ priv fn parse_xml_fragment(mut rt: js.Runtime, context: base.NodeId, text: str) 
     source.push("</r>")
     let parsed = webhtml.parse_xml_checked(source) catch { webhtml.XmlError { .. } => { fail dom_error(mut rt, "SyntaxError", "The markup is not well-formed") } }
     let f = rt.host.doc.create_fragment()
+    let made = rt.host.doc.nodes.len()
     let c = parsed.nodes[Document_document_element(parsed, parsed.root).ix].first
     while c.is_some() {
         let x = rt.host.doc.graft(parsed, c)
         rt.host.doc.append(f, x)
         c = parsed.nodes[c.ix].next
+    }
+    for i in made..rt.host.doc.nodes.len() {
+        let e: view dom.Node = rt.host.doc.nodes[i]
+        if e.name == base.atom.SCRIPT && e.kind is .Element && e.ns is .Html | .Svg {
+            rt.host.doc.nodes[i].flags |= dom.F_SCRIPT_STARTED
+        }
     }
     f
 }
