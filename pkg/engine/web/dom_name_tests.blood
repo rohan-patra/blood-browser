@@ -1,0 +1,13 @@
+namespace web
+
+test "DOM: processing instruction character references follow XML Char" {
+    verify_page("", """
+        const make = v => doc.createProcessingInstruction('p', 'a="' + v + '"');
+        const pi = make('A');
+        const error = (...args) => { try { pi.setAttribute(...args); } catch (e) { return e.name; } };
+        const lone = String.fromCharCode(0xd800);
+        J(make('&#1;').hasAttributes(), make('&#xFFFE;').hasAttributes(),
+          make('&#9;').getAttribute('a').charCodeAt(0), make('&#x10FFFF;').getAttribute('a').length,
+          error(lone, 'ok'), error('a', lone))
+        """, "false,false,9,2,InvalidCharacterError,InvalidCharacterError")?
+}

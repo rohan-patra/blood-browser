@@ -64,13 +64,18 @@ priv fn entity_value(s: str) -> Option<str> {
                     n = n * (if hex { 16 } else { 10 }) + v
                     if n > 0x10FFFF { return .None }
                 }
-                if n == 0 || (n >= 0xD800 && n < 0xE000) { return .None }
+                if !xml_value_char(n) { return .None }
                 std.text.push_scalar(mut out, n)
             }
         }
         at = end + 1
     }
     .Some(move out)
+}
+
+priv fn xml_value_char(n: u32) -> bool {
+    n is 9 | 10 | 13 || (n >= 32 && n <= 0xD7FF) || (n >= 0xE000 && n <= 0xFFFD) ||
+        (n >= 0x10000 && n <= 0x10FFFF)
 }
 
 priv fn pi_attrs(d: dom.Document, n: base.NodeId) -> Vec<(str, str)> { pseudo_attrs(d.nodes[n.ix].text) }
@@ -100,12 +105,26 @@ pub fn ProcessingInstruction_get_attribute(d: dom.Document, this: base.NodeId, n
     .None
 }
 pub fn ProcessingInstruction_has_attribute(d: dom.Document, this: base.NodeId, name: str) -> bool { ProcessingInstruction_get_attribute(d, this, name).is_some() }
-pub fn ProcessingInstruction_set_attribute(mut rt: js.Runtime, this: base.NodeId, name: str, value: str) fails { js.Throw } {
+/// Ordinary DOM text conversion would hide lone surrogates from XML validation.
+priv fn pi_text(mut rt: js.Runtime, v: js.Value) -> Option<str> fails { js.Throw } {
+    let s = rt.to_string(v)?
+    std.text.from_utf8(rt.to_wtf8(s))
+}
+
+pub fn ProcessingInstruction_set_attribute(mut rt: js.Runtime, this: base.NodeId, name: js.Value, value: js.Value) fails { js.Throw } {
+    let n = pi_text(mut rt, name)?
+    let v = pi_text(mut rt, value)?
+    let .Some(key) = n else { fail dom_error(mut rt, "InvalidCharacterError", "Invalid attribute name") }
+    let .Some(text) = v else { fail dom_error(mut rt, "InvalidCharacterError", "The value has a character XML can't hold") }
+    set_pi_attribute(mut rt, this, key, text)?
+}
+
+priv fn set_pi_attribute(mut rt: js.Runtime, this: base.NodeId, name: str, value: str) fails { js.Throw } {
     if !valid_xml_name(name) { fail dom_error(mut rt, "InvalidCharacterError", "'$name' is not a valid attribute name") }
     let i: u64 = 0
     while i < value.len() {
         let c = std.text.decode_char(value, i)
-        if (c.c < 32 && c.c != 9 && c.c != 10 && c.c != 13) || c.c == 0xFFFE || c.c == 0xFFFF { fail dom_error(mut rt, "InvalidCharacterError", "The value has a character XML can't hold") }
+        if !xml_value_char(c.c) { fail dom_error(mut rt, "InvalidCharacterError", "The value has a character XML can't hold") }
         i += c.len
     }
     let list = pi_attrs(rt.host.doc, this)
@@ -128,7 +147,7 @@ pub fn ProcessingInstruction_toggle_attribute(mut rt: js.Runtime, this: base.Nod
     if !valid_xml_name(name) { fail dom_error(mut rt, "InvalidCharacterError", "'$name' is not a valid attribute name") }
     let has = ProcessingInstruction_has_attribute(rt.host.doc, this, name)
     let want = force ?? !has
-    if want && !has { ProcessingInstruction_set_attribute(mut rt, this, name, "")? }
+    if want && !has { set_pi_attribute(mut rt, this, name, "")? }
     if !want && has { ProcessingInstruction_remove_attribute(mut rt, this, name) }
     want
 }
