@@ -15,13 +15,14 @@ priv fn selection(rt: js.Runtime, n: base.NodeId) -> (u32, u32, str) {
     (std.num.min(len, f.start), std.num.min(len, f.end), f.direction.clone())
 }
 
-priv fn select_range(mut rt: js.Runtime, n: base.NodeId, start: u32, end: u32, dir: str) fails { js.Throw } {
+priv fn select_range(mut rt: js.Runtime, n: base.NodeId, start: u32, end: u32, dir: str, previous: Option<(u32, u32, str)> = .None) fails { js.Throw } {
     if !text_control(rt.host.doc, n) { let why = "The input element's type ('${input_type(rt.host.doc, n)}') does not support selection."; fail dom_error(mut rt, "InvalidStateError", why) }
     let i = field_ix(mut rt.host, n)
     let b = std.num.min(end, html_units(control_text(rt, n)))
     let a = std.num.min(b, start)
     let direction = if dir is "forward" | "backward" { base.own(dir) } else { "none" }
-    let changed = rt.host.html_api.data[i].start != a || rt.host.html_api.data[i].end != b || rt.host.html_api.data[i].direction != direction
+    let changed = if previous is .Some(old) { old.0 != a || old.1 != b || old.2 != direction }
+        else { rt.host.html_api.data[i].start != a || rt.host.html_api.data[i].end != b || rt.host.html_api.data[i].direction != direction }
     rt.host.html_api.data[i].start = a
     rt.host.html_api.data[i].end = b
     rt.host.html_api.data[i].direction = move direction
@@ -82,7 +83,8 @@ priv fn replace_range(mut rt: js.Runtime, n: base.NodeId, s: str, start: u32, en
             else if old.1 <= a { y = old.1 }
         }
     }
-    select_range(mut rt, n, x, y, "none")?
+    // Setting the value moves the internal caret, but only the final range is observable.
+    select_range(mut rt, n, x, y, old.2, .Some(old.clone()))?
 }
 
 pub fn HTMLInputElement_selection_start(rt: js.Runtime, this: base.NodeId) -> Option<u32> {

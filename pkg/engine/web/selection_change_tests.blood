@@ -22,4 +22,7 @@ test "compatibility: selectionchange on text controls is asynchronous, coalesced
         """)? == "0"
     p.wait(.Function("seen.length===2"), 500)?
     assert p.evaluate("seen.every(Boolean)")? == "true"
+    let _ = p.evaluate("var empty=t.cloneNode(); empty.value=''; empty.onselectionchange=()=>seen.push(false); empty.setRangeText('insert'); 1")?
+    p.wait(.Advance(20), 500)?
+    assert p.evaluate("seen.length")? == "2"
 }
