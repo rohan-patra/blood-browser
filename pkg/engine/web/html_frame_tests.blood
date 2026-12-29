@@ -337,7 +337,7 @@ test "frames: a page that has loaded stays while its new `src` is on the way, wh
     assert p.host.io.tap.held.len() == 1 && p.host.io.tap.held[0].1.referrer == "https://events.test/top"
 }
 
-test "frames: the initial blank document loads only the element, during insertion" {
+test "compatibility: frames: the initial blank document loads only the element, during insertion" {
     let p = input_page("")?
     defer p.close()
     assert p.evaluate("""
@@ -351,7 +351,7 @@ test "frames: the initial blank document loads only the element, during insertio
                 f.contentWindow.onpageshow = () => windowLoads++;
             };
             document.body.append(f);
-            if (f.contentDocument.URL !== (src || 'about:blank')) throw Error(f.contentDocument.URL);
+            if (f.contentDocument.URL !== (src || 'about:blank') || f.contentDocument.referrer !== location.href) throw Error(f.contentDocument.URL);
         }
         count
         """)? == "5"
@@ -359,9 +359,17 @@ test "frames: the initial blank document loads only the element, during insertio
     assert p.evaluate("windowLoads")? == "0"
 }
 
-test "frames: changing the container name does not rename its window" {
+test "compatibility: frames: changing the container name does not rename its window" {
     let p = input_page("<iframe id=f name=first></iframe>")?
     defer p.close()
     assert p.evaluate("f.name='second'; f.contentWindow.name")? == "\"first\""
     assert p.evaluate("f.contentWindow.name='third'; f.removeAttribute('name'); f.contentWindow.name")? == "\"third\""
+}
+
+test "compatibility: frames: a later about:blank inherits a base but no longer replaces history" {
+    let p = input_page("<iframe id=f></iframe>")?
+    defer p.close()
+    let _ = p.evaluate("var old = f.contentDocument, count = history.length; f.contentWindow.location.href = 'about:blank'; 1")?
+    p.wait(.Function("f.contentDocument !== old"), 500)?
+    assert p.evaluate("history.length === count && f.contentDocument.baseURI === document.baseURI")? == "true"
 }

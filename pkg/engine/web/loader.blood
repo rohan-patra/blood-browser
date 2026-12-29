@@ -191,8 +191,8 @@ pub fn Host.navigate(mut h: Host, url: str, referrer: str, frame_blob: bool = fa
     h.view.phase = .Requested
     h.view.referrer = base.own(referrer)
     h.doc.url = base.own(url)
-    if url == "about:blank" || url.is_empty() {
-        h.set_content("", "about:blank")
+    if blank_address(url) || url.is_empty() {
+        h.set_content("", if url.is_empty() { "about:blank" } else { url })
         return
     }
     if url == "about:srcdoc" && h.view.parent == NO_SLOT {
