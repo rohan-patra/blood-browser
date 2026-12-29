@@ -36,3 +36,17 @@ test "one file named for two densities counts for the higher, as it does in Chro
     rt.host.doc.nodes[n.ix].flags |= dom.F_SCRIPT_MADE
     assert source_of(rt.host,n) is .Some(s) && s.1 == 1.0
 }
+
+
+test "SVG image density does not scale sizes invented by the browser" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    for (attrs, w, height) in [("", 300u32, 150u32), ("width='60'", 30u32, 150u32),
+        ("viewBox='0 0 600 200'", 300u32, 100u32), ("width='60' viewBox='0 0 600 200'", 30u32, 10u32)] {
+        let url = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' $attrs/>".replace(" ", "%20")
+        let n = rt.host.doc.create_element("img")
+        rt.host.doc.set_attr(n, base.atom.SRCSET, "$url 2x")
+        image_element(mut rt.host, n)
+        assert html_natural(rt.host, n, true) == w && html_natural(rt.host, n, false) == height
+    }
+}

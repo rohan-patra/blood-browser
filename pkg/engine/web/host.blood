@@ -428,6 +428,8 @@ pub struct ImageSlot {
     pub h: f32
     pub ratio: f32
     pub svg: bool
+    /// SVG axes that come from intrinsic dimensions, including through a ratio.
+    pub svg_density: u8 = 0
     /// Documents to lay out again when it arrives.
     pub users: Vec<u32>
 }
