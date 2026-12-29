@@ -223,6 +223,7 @@ priv fn run_task(mut rt: js.Runtime) -> bool fails { js.Throw } {
     match move task {
         .Network(e) => network_event(mut rt, move e)
         .HtmlResources => resource_events(mut rt)
+        .MediaNotice { ix, node, kind } => media_notice(mut rt,ix,node,kind)
         .Drawings(list) => drawings_loaded(mut rt, list)
         .Slots => slots_parsed(mut rt)
         .Print => print_events(mut rt)
@@ -317,6 +318,8 @@ priv fn run_callback(mut rt: js.Runtime, kind: Callback, handle: u32, stamp_ms: 
         .Platform | .DatabaseCommit => platform_task(mut rt, handle)?
         .FrameMessage => receive_frame_message(mut rt, handle)?
         .HtmlToggle => deliver_toggle(mut rt, handle)
+        .MediaTick => media_tick(mut rt,handle)
+        .MediaSeek => { let n = rt.host.html_api.media[handle].node; media_seeked(mut rt.host,handle,n) }
         .FullscreenLeft => { let root = rt.host.doc.root; screen_event(mut rt, root, false, "fullscreenchange") }
         .Breach => csp_event(mut rt, handle)
     }

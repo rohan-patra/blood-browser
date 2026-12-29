@@ -19,3 +19,10 @@ test "a form field or a picture that is styled as a cell stands in one" {
     defer p.close()
     assert p.evaluate("[i,s,m,t].map(e=>[e.offsetWidth,e.offsetHeight].join('x')).join()")? == "\"255x45,45x45,50x20,45x34\""
 }
+
+
+test "image inputs keep authored display and input buttons clip at their UA edge" {
+    let p = input_page("<input id=i type=IMAGE style='display:inline;overflow:visible!important'><input id=s type=submit style='display:ruby;overflow:visible!important'><button id=b style='display:ruby'></button>")?
+    defer p.close()
+    assert p.evaluate("[getComputedStyle(i).display,getComputedStyle(i).overflow,getComputedStyle(i).overflowClipMargin,getComputedStyle(s).display,getComputedStyle(s).overflow,getComputedStyle(b).display].join()")? == "\"inline,clip,content-box,ruby,clip,ruby\""
+}

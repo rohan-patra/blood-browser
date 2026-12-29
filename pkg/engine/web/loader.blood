@@ -144,6 +144,7 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
         h.enter(h.view.parent)
         req.object_policy = object_redirect_policy(h)
         h.enter(child)
+        req.fetch_dest = h.frame_request_dest(child)
     }
     if h.view.parent != NO_SLOT && req.dest is .Frame && req.top.is_empty() {
         req.top = request_client(h, frame_top(h, h.at))
@@ -164,9 +165,12 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
     if h.css_pictures { req.from_css = true }
     if h.image_set && what is .Image(_) { req.image_set = true }
     h.stamp_hints(mut req)
-    let timing = timing_request(h, req)
+    let timing = timing_request(h, req, what)
     let reg = service_route(mut h,req)
     let id = if h.active >= MAX_OPEN || !csp_request(mut h, req, what) { refuse_request(mut h) } else if reg != NO_SLOT { service_request(mut h,reg,move req) } else if req.url.starts_with("blob:") { blob_request(mut h, req, frame_blob) } else { h.io.start(move req) }
+    if !timing.initiator.is_empty() && what is .Document && h.view.parent != NO_SLOT {
+        timing_frame(mut h,id.raw,timing.url)
+    }
     timing_start(mut h, id.raw, move timing)
     h.loads.insert(id.raw, Pending { doc: h.at, what: move what })
     h.active += 1
@@ -191,8 +195,8 @@ pub fn Host.navigate(mut h: Host, url: str, referrer: str, frame_blob: bool = fa
     h.view.phase = .Requested
     h.view.referrer = base.own(referrer)
     h.doc.url = base.own(url)
-    if url == "about:blank" || url.is_empty() {
-        h.set_content("", "about:blank")
+    if blank_address(url) || url.is_empty() {
+        h.set_content("", if url.is_empty() { "about:blank" } else { url })
         return
     }
     if url == "about:srcdoc" && h.view.parent == NO_SLOT {
@@ -220,10 +224,15 @@ priv fn guess_for(url: str) -> webhtml.Guess { if url.starts_with("file:") { .Fi
 priv fn encoding_around(h: Host) -> str {
     if h.view.parent == NO_SLOT { return "" }
     let up: view dom.Document = frame_tree(h, h.view.parent)
-    if up.encoding_named && same_origin_url(up.url, h.doc.url) { up.encoding.clone() } else { "" }
+    if up.encoding_named && !(up.encoding is "UTF-16LE" | "UTF-16BE") && same_origin_url(up.url, h.doc.url) {
+        up.encoding.clone()
+    } else { "" }
 }
 
 priv fn begin_parse(mut h: Host, charset: str) {
+    if blank_document(h.doc.url) && h.platform.realm.timing.dom_loading.is_none() {
+        h.platform.realm.timing.dom_loading = .Some(elapsed_ms(h))
+    }
     h.view.phase = .Loading
     h.view.parser = [webhtml.Parser.new(webhtml.Options { scripting: h.o.scripts && !h.tools.scripts_off && !h.view.sandbox_scripts, charset: base.own(charset)
         guess: guess_for(h.doc.url), around: encoding_around(h), srcdoc: h.doc.url == "about:srcdoc" })]

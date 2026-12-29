@@ -49,7 +49,7 @@ priv fn option_select(d: dom.Document, option: base.NodeId, allow_group: bool = 
     base.NO_NODE
 }
 
-priv fn option_disabled(d: dom.Document, n: base.NodeId) -> bool {
+pub fn option_disabled(d: dom.Document, n: base.NodeId) -> bool {
     if has_html(d, n, "disabled") { return true }
     let p = d.at(n).parent
     while p.is_some() {

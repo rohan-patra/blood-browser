@@ -130,6 +130,18 @@ test "selective reading values prose over link lists, but not a tiny teaser over
     assert text(short, .None, o).contains("actual post")
 }
 
+test "links compare numeric ports before deciding origin and duplicates" {
+    let d = page("<a href='https://example.org:0443/tea'>First</a><a href='/tea'>Second</a>")
+    let ls = links(d, .None, Options {})
+    assert ls.len() == 1 && ls[0].internal && ls[0].text == "First"
+    assert ls[0].url == "https://example.org/tea"
+    assert absolute("http://[::1]:00080/a", "") == "http://[::1]/a"
+    assert absolute("https://User:007@host:008080/", "") == "https://User:007@host:8080/"
+    assert absolute("https://[::1]:008080/", "") == "https://[::1]:8080/"
+    assert absolute("https://münchen.test:008080/", "") == "https://xn--mnchen-3ya.test:8080/"
+    assert absolute("https://host:000/", "") == "https://host:0/"
+}
+
 test "links distinguish a cross-origin base, deduplicate resolved URLs and skip inert schemes" {
     let d = page("<base href='https://cdn.org/'><a href='about' rel='nofollow'>About</a><a href='/about'>duplicate</a><a href='https://example.org/'><img alt=Home></a><a href='java&#9;script:void(0)'>inert</a>")
     let ls = links(d, .None, Options {})

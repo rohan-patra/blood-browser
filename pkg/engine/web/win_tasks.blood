@@ -54,6 +54,7 @@ priv fn win_run_job(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 let p = rt.hidden(f, 2)
                 rt.reject(p, e.v)
             }
+            37 => rt.resolve(rt.hidden(f, 2), rt.hidden(f, 3))
             33 => transition_start(mut rt, f)
             34 | 35 => transition_settle(mut rt, id, f, result)
             28 | 29 | 32 => navigation_settled(mut rt, id, f, result)

@@ -39,7 +39,9 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         }
         c.frames[frame].loading = false
         c.start_loading(frame)
-        let req = net.Request { url: target, dest: .Frame, mode: .Navigate, stream: true, referrer: if referrer == "" { c.frames[c.frames[frame].parent].url.clone() } else { base.own(referrer) } }
+        let parent = c.frames[c.frames[frame].parent].doc
+        let from = if referrer == "" { p.host.peek(parent, { d, _v => d.url.clone() }) } else { base.own(referrer) }
+        let req = net.Request { url: target, dest: .Frame, fetch_dest: p.host.frame_request_dest(c.frames[frame].doc), mode: .Navigate, stream: true, referrer: from }
         if cmd != 0 && referrer != "" { req.referer_policy = "unsafe-url" }
         if c.form is .Some(f) {
             req.method = f.method.clone()
@@ -529,9 +531,11 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
             let url = g.1.clone()
             c.frames[i].go = .None
             if i == 0 && c.nav is .Some(active) && active.cmd != 0 { continue }
-            let from = c.frames[i].url.clone()
+            // History can change the document URL before these frame records are synchronized.
+            let doc = c.frames[i].doc
+            let from = p.host.peek(doc, { d, _v => d.url.clone() })
             let repeat = url == from
-            let by = if p.sent_by_parent(c.frames[i].doc) { "" } else { from }
+            let by = if p.sent_by_parent(doc) { "" } else { from }
             let _ = try navigate(mut c, mut p, i.to_u32(), url, by, 0, 0, repeat)
         }
     }

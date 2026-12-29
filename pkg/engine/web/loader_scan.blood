@@ -144,9 +144,6 @@ pub fn Host.attr_changed(mut h: Host, n: base.NodeId, name: base.Atom) {
         wake_frame(mut h, n)
         return
     }
-    if name == base.atom.NAME && (tag == base.atom.IFRAME || tag == base.atom.FRAME) && h.view.frames.lookup(n.ix) is .Some(child) {
-        h.window_names.insert(context_of(h, child), base.own(attr_or_empty(h.doc, n, name)))
-    }
     if name == base.atom.MEDIA && (tag == base.atom.STYLE || (tag == base.atom.LINK && has_sheet(h.view, n))) {
         let media = attr_or_empty(h.doc,n,name)
         for i in 0..h.view.sheets.len() {
@@ -472,7 +469,8 @@ priv fn sheet_text(mut h: Host, ix: u32, text: str, base_url: str) {
     let start = now()
     if h.o.visuals { h.view.sheets[ix].faces = face_rules(text, base_url) }
     let depth = h.view.sheets[ix].depth
-    let wanted = import_urls(text)
+    let (wanted, order) = import_urls(text)
+    h.view.sheets[ix].import_order = move order
     h.view.sheets[ix].cascade_index = NO_SLOT
     h.view.sheets[ix].sheet = memo_sheet(mut h.font.assets,text,base_url,h.doc.quirks,h.o.reader)
     h.cssom.editions += 1
@@ -488,7 +486,7 @@ priv fn sheet_text(mut h: Host, ix: u32, text: str, base_url: str) {
             h.view.sheets[ix].imports.push(NO_SLOT)
             continue
         }
-        if depth + 1 >= MAX_IMPORT_DEPTH || h.view.sheets.len() >= 4096 || !media_ok(h, media) {
+        if depth + 1 >= MAX_IMPORT_DEPTH || h.view.sheets.len() >= 4096 || !h.o.scripts && !media_ok(h, media) {
             h.view.sheets[ix].imports.push(NO_SLOT)
             continue
         }
@@ -564,6 +562,11 @@ priv fn note_sandbox(mut h: Host, doc: u32) {
     h.view_at(doc) { v => v.sent_sandbox = .Some(attr.clone()) }
 }
 
+priv fn blank_address(url: str) -> bool {
+    let end = std.num.min(url.find("?") ?? url.len(), url.find("#") ?? url.len())
+    url[..end] == "about:blank"
+}
+
 priv fn add_frame(mut h: Host, n: base.NodeId) {
     // A document that was left gets no more frames: nothing would end them.
     if !h.o.visuals && !h.o.scripts || h.view.retired { return }
@@ -587,6 +590,7 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
             url = "about:blank"
         } else {
             url = h.resolve(src) ?? ""
+            if blank_address(url) { text = .Some("") }
         }
     }
     let up = h.at
@@ -629,10 +633,19 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
     let frame_blob = url.starts_with("blob:") && blob_access(h,strip_fragment(url))
     h.view.frames.insert(n.ix, ix)
     h.view.pending += 1
-    journal_begin(mut h, ix, url, if url == "about:srcdoc" { text.clone() } else { .None })
-    if url == "about:blank" { h.parked[ix].view.blank = true }
+    let network = h.o.scripts && !object && text.is_none() && (url.starts_with("http:") || url.starts_with("https:"))
+    journal_begin(mut h, ix, if network { "about:blank" } else { url }, if url == "about:srcdoc" { text.clone() } else { .None })
+    if network || blank_address(url) { h.parked[ix].view.blank = true }
     h.enter(ix)
-    if text is .Some(t) {
+    if network {
+        h.view.referrer = referrer.clone()
+        h.view.sent_sandbox = .Some(sandbox_attr(frame_tree(h, parent), n))
+        h.view.csp = frame_view(h, parent).csp.clone()
+        h.doc.base_url = move fallback
+        h.set_content("", "about:blank")
+        complete_initial_blank(mut h.view)
+        h.view.initial_request = h.request(net.Request { url, dest: .Frame, mode: .Navigate, stream: true, referrer }, .Document).raw
+    } else if text is .Some(t) {
         h.view.referrer = referrer.clone()
         h.doc.base_url = move fallback
         h.set_content(t, url)
@@ -700,9 +713,11 @@ priv fn may_import(text: str) -> bool {
     false
 }
 
-priv fn import_urls(text: str) -> Vec<(str, str, css.ImportParts)> {
+priv fn import_urls(text: str) -> (Vec<(str, str, css.ImportParts)>, Vec<(u32, Vec<css.LayerDecl>)>) {
     let out: Vec<(str, str, css.ImportParts)> = []
-    if !may_import(text) { return out }
+    let order: Vec<(u32, Vec<css.LayerDecl>)> = []
+    if !may_import(text) { return (move out, move order) }
+    let layers: Vec<css.LayerDecl> = []
     let s = css.tokenize(text)
     let end = s.toks.len().to_u32() - 1
     let i = unspace(s, 0, end)
@@ -712,15 +727,17 @@ priv fn import_urls(text: str) -> Vec<(str, str, css.ImportParts)> {
         let a = unspace(s, i + 1, end)
         while i < end && !(s.toks[i].kind is .Semi | .LBrace) { i = css.skip_one(s, i, end) }
         if s.toks[i].kind is .LBrace { break }
+        if name == "layer" { layers.append_move(css.layer_statement(s, a, i)) }
         if name == "import" && a < i {
             let z = css.skip_one(s, a, i)
             let path = if s.toks[a].kind is .Func && lower(css.tok_text(s, a)) == "url" { unspace(s, a + 1, z) } else { a }
             if path < z && s.toks[path].kind is .Url | .Str {
                 let parts = css.import_parts(s.text[s.toks[a].ufrom_start()..s.toks[i].ufrom_start()])
+                if !layers.is_empty() { order.push((out.len().to_u32(), std.mem.take(mut layers))) }
                 out.push((css.tok_text(s, path), parts.media.clone(), move parts))
             }
         }
         i = unspace(s, i + 1, end)
     }
-    out
+    (move out, move order)
 }

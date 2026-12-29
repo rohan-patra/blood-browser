@@ -190,3 +190,13 @@ test "summary retains attachments in the current request and removes stale reaso
         }
     }
 }
+
+test "viewport flag aliases window-size in agent, run and mcp" {
+    provide { std.sys.Host } {
+        let opts = agent_options(["run","script.js","--viewport","1440x900"],2)?
+        let cfg = tool_config(opts.flags)?
+        assert cfg.page.width == 1440 && cfg.page.height == 900
+        let mcp_cfg = tool_config(["mcp","--viewport=1024x768"])?
+        assert mcp_cfg.page.width == 1024 && mcp_cfg.page.height == 768
+    }
+}

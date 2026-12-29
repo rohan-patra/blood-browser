@@ -145,8 +145,16 @@ pub fn CSSStyleRule_set_selector_text(mut rt: js.Runtime, this: Handle, text: st
     // Use the same nearest grouping context as insertRule: a scoped
     // selector can begin with a combinator but needs no nesting prefix.
     let context = grouping_context(rt.host,up)
-    if css.valid_selector(text,context == "style" || context == "scope") {
-        let sel = css.normal_selector(text)
+    let namespaces = ""
+    let sheet = rt.host.cssom.rules[id].sheet
+    if sheet != NO_SLOT {
+        for at in rt.host.cssom.sheets[sheet].rules {
+            let rule: view RuleNode = rt.host.cssom.rules[at]
+            if rule.name == "namespace" { namespaces.push("@namespace "); namespaces.push(rule.prelude); namespaces.push(";") }
+            else if rule.name != "import" && !(rule.name == "layer" && !rule.block) { break }
+        }
+    }
+    if css.selector_in_sheet(text,context == "style" || context == "scope",namespaces) is .Some(sel) {
         if context == "style" { sel = css.relative_selector(sel) }
         set_prelude(mut rt.host,id,move sel)
     }

@@ -49,6 +49,15 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
     } else {
         return
     }
+    if frame_view(h, doc).initial_request == id && id != 0 && (ev is .Head | .Failed | .Done) {
+        if ev is .Head { head, .. } && head.status is 204 | 205 {
+            cancel_initial_frame(mut h, doc)
+            return
+        }
+        let url = if ev is .Head { head, .. } { head.url.clone() } else { "" }
+        doc = commit_initial_frame(mut h, doc, id, url)
+        if doc == NO_SLOT { return }
+    }
     timing_event(mut h, id, doc, ev)
     if bound is .Some(b) {
         if ev is .Head { head, .. } && essence(header(head, "content-type")) == "text/event-stream" {
@@ -414,6 +423,7 @@ priv fn document_parsed(mut h: Host) {
     restore_history_form_state(mut h)
     h.view.phase = .Interactive
     h.platform.realm.timing.interactive = milestone(h, h.platform.realm.timing.interactive)
+    if blank_document(h.doc.url) { h.platform.realm.timing.nav.finish = h.platform.realm.timing.interactive }
     h.view.scripts.dom_ready = !h.o.scripts
     maybe_complete(mut h)
 }
@@ -510,6 +520,14 @@ priv fn xml_document(mut h: Host, bytes: [u8]) -> bool {
     h.doc.encoding = webhtml.encoding_name(label) ?? "UTF-8"
     let parsed = webhtml.parse_xml_checked(webhtml.decode(bytes, h.doc.encoding)) catch { webhtml.XmlError { .. } => return false }
     h.doc.quirks = .No
+    let owner = object_owner(h)
+    if owner.is_some() && h.doc.content_type == "image/svg+xml" {
+        h.view.svg_intrinsic = paint.svg_document_size(parsed)
+        let child = h.at
+        h.view_at(h.view.parent) { mut parent =>
+            if parent.frames.lookup(owner.ix) == .Some(child) { parent.layout_dirty = true }
+        }
+    }
     if h.view.parent == NO_SLOT && unstyled_xml(parsed) { xml_source(mut h, parsed); return true }
     let root = h.doc.root
     let c = parsed.nodes[parsed.root.ix].first

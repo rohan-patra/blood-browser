@@ -149,7 +149,7 @@ pub struct Frame {
 
 pub const FRAME_ENTRY: u32 = 1
 pub const FRAME_CONSTRUCT: u32 = 2
-/// Nesting that `JSON` and `structuredClone` follow.
+/// Limit for recursive data walks such as the JSON reviver.
 pub const MAX_DATA_NESTING: u32 = 1500
 /// How far `instanceof` and `isPrototypeOf` follow a chain: V8 gives up on a proxy's after 100 * 1024.
 pub const MAX_PROTO_WALK: u32 = 102_400
@@ -318,6 +318,9 @@ pub linear struct Runtime {
     /// Tells this heap from others of the page, before and after it: see `Root`.
     pub serial: u32
     pub free_roots: Vec<u32>
+    pub frame_proxies: Vec<web.WeakPeer>
+    pub frame_exports: Vec<u32>
+    pub frame_debt: u32
 
     // -- Jobs (promise.blood)
     pub jobs: Vec<Job>

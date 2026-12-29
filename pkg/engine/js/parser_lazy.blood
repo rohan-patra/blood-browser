@@ -129,6 +129,23 @@ priv fn reclose_scope(mut p: Parser) -> bool {
 
 /// Lists of the bindings of the scopes that were opened, in the order they were declared.
 priv fn relist(mut p: Parser, first: u32, end: u32) {
+    if first == end { return }
+    // A flat function needs neither a scope search per binding nor
+    // scratch vectors. Exclude bindings in skipped nested functions.
+    if p.undo.scopes.len() == 1 {
+        let sid = p.undo.scopes[0].0
+        let list = p.lists.len()
+        for b in first..end {
+            if p.bindings[b].scope != sid { continue }
+            if p.lists.len() == list {
+                p.scopes[sid].bindings = list.to_u32()
+                p.lists.push(0)
+            }
+            p.lists.push(b)
+            p.lists[list] += 1
+        }
+        return
+    }
     let at: Vec<u32> = Vec.filled(p.undo.scopes.len(), 0)
     let find = Vec.with_capacity<u32>((end - first).to_u64())
     for b in first.to_u64()..end.to_u64() {

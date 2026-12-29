@@ -21,3 +21,30 @@ test "navigation keeps charset only across matching types and ignores quoted com
     let b = response_types(["text/plain; charset=UTF-8, text/html, text/plain"])
     assert b.0 == "text/plain" && b.1.is_empty()
 }
+
+test "byte parser ignores charset inside raw text or beyond a closed head" {
+    let raw = "<script><meta charset=windows-1251></script><title><meta charset=windows-1251></title>"
+    let first = webhtml.parse(raw, webhtml.Options { around: "windows-1253", scripting: true })
+    assert first.encoding == "windows-1253"
+    let pad = ""
+    for _ in 0..1100 { pad.push(" ") }
+    let later = webhtml.parse("<head>$pad</head><meta charset=windows-1251>", webhtml.Options { around: "windows-1253" })
+    assert later.encoding == "windows-1253"
+    let early = webhtml.parse("<head>$pad<meta charset=windows-1251></head>", webhtml.Options { around: "windows-1253" })
+    assert early.encoding == "windows-1251"
+}
+
+test "a same-origin frame inherits a named single-byte encoding, not UTF-16" {
+    let h = Host.offline()?
+    defer h.close()
+    h.set_content("<iframe></iframe>", "https://example.test/")
+    h.doc.encoding = "UTF-16LE"
+    h.doc.encoding_named = true
+    h.enter(1)
+    h.doc.url = "https://example.test/frame"
+    assert encoding_around(h) == ""
+    h.enter(0)
+    h.doc.encoding = "windows-1253"
+    h.enter(1)
+    assert encoding_around(h) == "windows-1253"
+}

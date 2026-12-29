@@ -115,6 +115,9 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.roots = source.roots.clone()
     rt.serial = source.serial
     rt.free_roots = source.free_roots.clone()
+    rt.frame_proxies = source.frame_proxies.clone()
+    rt.frame_exports = source.frame_exports.clone()
+    rt.frame_debt = source.frame_debt
     rt.jobs = source.jobs.clone()
     rt.promise_mod = source.promise_mod
     rt.private_slots = source.private_slots.clone()

@@ -1,7 +1,6 @@
 // Device and permission interfaces that hang off `navigator`, from the standards of the same names. A headless
 // browser has none of the devices, and says so the way Chrome does without them.
-// Left out on purpose, because scripts test for them and then need them to work: WebAuthn's PublicKeyCredential,
-// FedCM's IdentityCredential, WebGPU, WebUSB, WebHID, Web Serial, WebXR, MIDI, storage buckets.
+// Left out: FedCM's IdentityCredential, WebGPU, WebUSB, WebHID, Web Serial, WebXR, MIDI, storage buckets.
 
 // ---- web-locks ----
 interface mixin NavigatorLocks {
@@ -63,6 +62,48 @@ interface CredentialsContainer {
   Promise<any> store(any credential);
   Promise<any> create(optional object options);
   Promise<undefined> preventSilentAccess();
+};
+
+// ---- webauthn ----
+[SecureContext, Exposed=Window]
+interface Credential {
+  readonly attribute DOMString id;
+  readonly attribute DOMString type;
+  static Promise<boolean> isConditionalMediationAvailable();
+};
+[SecureContext, Exposed=Window]
+interface PublicKeyCredential : Credential {
+  readonly attribute ArrayBuffer rawId;
+  readonly attribute AuthenticatorResponse response;
+  readonly attribute DOMString? authenticatorAttachment;
+  object getClientExtensionResults();
+  object toJSON();
+  static Promise<record<DOMString, boolean>> getClientCapabilities();
+  static Promise<boolean> isConditionalMediationAvailable();
+  static Promise<boolean> isUserVerifyingPlatformAuthenticatorAvailable();
+  static object parseCreationOptionsFromJSON(object options);
+  static object parseRequestOptionsFromJSON(object options);
+  static Promise<undefined> signalAllAcceptedCredentials(object options);
+  static Promise<undefined> signalCurrentUserDetails(object options);
+  static Promise<undefined> signalUnknownCredential(object options);
+};
+[SecureContext, Exposed=Window]
+interface AuthenticatorResponse {
+  readonly attribute ArrayBuffer clientDataJSON;
+};
+[SecureContext, Exposed=Window]
+interface AuthenticatorAssertionResponse : AuthenticatorResponse {
+  readonly attribute ArrayBuffer authenticatorData;
+  readonly attribute ArrayBuffer signature;
+  readonly attribute ArrayBuffer? userHandle;
+};
+[SecureContext, Exposed=Window]
+interface AuthenticatorAttestationResponse : AuthenticatorResponse {
+  readonly attribute ArrayBuffer attestationObject;
+  ArrayBuffer getAuthenticatorData();
+  ArrayBuffer? getPublicKey();
+  long getPublicKeyAlgorithm();
+  sequence<DOMString> getTransports();
 };
 
 // ---- screen-wake-lock ----

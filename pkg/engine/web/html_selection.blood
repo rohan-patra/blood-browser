@@ -28,11 +28,28 @@ priv fn select_range(mut rt: js.Runtime, n: base.NodeId, start: u32, end: u32, d
     // A successful explicit request matters to the pointer default even if it
     // repeats the current range; only the event depends on a visible change.
     rt.host.html_api.data[i].selection_moves += 1
-    if changed { queue_select(mut rt.host, n) }
+    if changed { control_selection_change(mut rt, n); queue_select(mut rt.host, n) }
 }
 
 priv fn queue_select(mut h: Host, n: base.NodeId) {
     if h.scheduler.alarms.len() < 4096 { h.schedule(.Select, n.ix, 0, false) }
+}
+
+/// Changes in one task produce one bubbling event on each control, even if it is detached.
+priv fn control_selection_change(mut rt: js.Runtime, n: base.NodeId) {
+    let i = field_ix(mut rt.host, n)
+    if rt.host.html_api.data[i].selection_queued { return }
+    rt.host.html_api.data[i].selection_queued = true
+    let m = dom_module(mut rt)
+    let f = rt.new_native_with(m, JOB_CONTROL_SELECTION, "", 0, [js.Value.raw(n.ix.to_u64())])
+    run_later(mut rt, f)
+}
+
+priv fn fire_control_selection_change(mut rt: js.Runtime, a: js.Args) {
+    let n = base.NodeId { ix: rt.hidden(rt.callee(a), 2).bits.to_u32() }
+    let i = rt.host.html_api.fields.lookup(html_key(rt.host, n)) ?? return
+    rt.host.html_api.data[i].selection_queued = false
+    let _ = fire_event(mut rt, node_target(rt.host.doc, n), "selectionchange", true, false, false)
 }
 
 priv fn replace_range(mut rt: js.Runtime, n: base.NodeId, s: str, start: u32, end: u32, mode: SelectionMode) fails { js.Throw } {

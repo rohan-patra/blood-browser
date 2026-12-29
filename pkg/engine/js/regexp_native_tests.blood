@@ -273,3 +273,19 @@ test "replace and match find all places without result objects, and notice who c
     verify_script("let r=/a/g,n=0;r.exec=function(s){n++;return RegExp.prototype.exec.call(this,s)};'aba'.replace(r,'x')+n","xbx3")?
     verify_script("[['ABC','aBc1Z[`{@','','xyz'].map(s=>s.toLowerCase()+s.toUpperCase()).join('|'),'I'.toLocaleLowerCase('tr')].join('|')","abcABC|abc1z[`{@ABC1Z[`{@||xyzXYZ|ı")?
 }
+
+test "regexp results keep fresh captures, writable metadata and group indices" {
+    verify_script("""
+        let r=/(?<x>a)(b)?(c)(d)(e)/d;
+        let a=r.exec('!acde'), keys=Object.keys(a).join();
+        a.index=5; a.groups.x='edit'; a.indices[1][0]=42;
+        let b=r.exec('!acde');
+        [keys,a.index,b.index,b.input,b.groups.x,b.indices.groups.x===b.indices[1],
+         b.indices[1][0],b[2]===undefined,2 in b.indices,RegExp.lastParen].join('/')
+        """, "0,1,2,3,4,5,index,input,groups,indices/5/1/!acde/a/true/1/true/true/e")?
+    verify_script("""
+        let r=/(a)/g, log=[];
+        let out='aba'.replace(r, (m,c,i)=>{log.push(c+i+':'+r.lastIndex);return 'x'});
+        out+' '+log
+        """, "xbx a0:0,a2:0")?
+}

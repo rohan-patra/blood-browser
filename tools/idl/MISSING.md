@@ -47,7 +47,7 @@ Written by `tools/idl/gen.py`: members of `tools/idl/*.idl` with no Blood functi
 - **PerformanceEventTiming**: targetSelector, toJSON()
 - **PerformanceLongTaskTiming**: startTime, duration, name, entryType, toJSON()
 - **PerformancePaintTiming**: toJSON(), presentationTime, renderTime
-- **PerformanceResourceTiming**: workerRouterEvaluationStart, workerCacheLookupStart, workerMatchedSourceType, workerFinalSourceType, renderBlockingStatus, contentType, contentEncoding
+- **PerformanceResourceTiming**: workerRouterEvaluationStart, workerCacheLookupStart, workerMatchedSourceType, workerFinalSourceType, renderBlockingStatus
 - **PerformanceNavigationTiming**: criticalCHRestart, confidence
 - **TaskAttributionTiming**: startTime, duration, name, entryType, toJSON()
 - **PerformanceTimingConfidence**: randomizedTriggerRate, value, toJSON()

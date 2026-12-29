@@ -268,31 +268,46 @@ pub fn OffscreenCanvas_transfer_to_image_bitmap(mut rt: js.Runtime, this: Handle
 }
 
 priv fn cv_bitmap_promise(mut rt: js.Runtime, move b: ImageBitmap, rect: base.Rect, options: ImageBitmapOptions) -> js.Value fails { js.Throw } {
-    if rect.is_empty() || b.bm.w == 0 || options.resize_width == .Some(0) || options.resize_height == .Some(0) { fail rt.range_error("Empty bitmap") }
+    if rect.is_empty() { fail rt.range_error("Empty crop rectangle") }
+    if b.bm.w == 0 { fail cv_error(mut rt, "InvalidStateError") }
     let w = options.resize_width ?? (if options.resize_height is .Some(h) { (rect.w*h.to_f32()/rect.h).ceil().to_u32() } else { rect.w.to_u32() })
     let h = options.resize_height ?? (rect.h*w.to_f32()/rect.w).ceil().to_u32()
     let flip = options.image_orientation is .FlipY
     if flip || rect != cv_image_rect(b.bm) || w != b.bm.w || h != b.bm.h {
+        let bytes = (w.to_u64() * h.to_u64()).saturating_mul(4)
+        if bytes <= 268435456 { rt.room(bytes) catch { js.Throw { .. } => fail cv_error(mut rt, "InvalidStateError") } }
         let temp = raster.Canvas.new(w,h)
-        if temp.w == 0 || temp.h == 0 { fail rt.range_error("Invalid bitmap dimensions") }
+        if temp.w == 0 || temp.h == 0 { fail cv_error(mut rt, "InvalidStateError") }
         if flip { temp.set_transform(base.Affine { d:-1.0, f:h.to_f32(), ..base.IDENTITY }) }
         let q: raster.Sampling = match options.resize_quality { .Pixelated => .Nearest, .Low => .Linear, .Medium => .Smooth, .High => .Cubic }
         temp.image(b.bm,rect,base.Rect { x:0.0,y:0.0,w:w.to_f32(),h:h.to_f32() },q,1.0,.SrcOver)
         b.bm = temp.finish()
     }
+    rt.charge(b.bm.px.len())
     let id = add_image_bitmap(mut rt,move b)
     let obj = wrap_image_bitmap(mut rt,id)
     let p = rt.new_promise()
-    rt.resolve(p,obj)
+    win_job(mut rt, 37, [p, obj], 0)
     p
 }
 
+priv fn cv_bitmap_options(mut rt: js.Runtime, value: js.Value, w: i32, h: i32, options: ImageBitmapOptions) fails { js.Throw } {
+    let cls = cv_class(mut rt, value)
+    if !(cls is CLS_HTML_CANVAS_ELEMENT | CLS_HTML_IMAGE_ELEMENT | CLS_SVG_IMAGE_ELEMENT | CLS_HTML_VIDEO_ELEMENT | CLS_IMAGE_BITMAP | CLS_OFFSCREEN_CANVAS | CLS_IMAGE_DATA | CLS_BLOB | CLS_FILE) {
+        fail rt.type_error("The provided value is not an ImageBitmapSource")
+    }
+    if w == 0 || h == 0 { fail rt.range_error("Empty crop rectangle") }
+    if options.resize_width == .Some(0) || options.resize_height == .Some(0) { fail cv_error(mut rt, "InvalidStateError") }
+}
+
 pub fn WindowOrWorkerGlobalScope_create_image_bitmap(mut rt: js.Runtime, value: js.Value, options: ImageBitmapOptions) -> js.Value fails { js.Throw } {
+    cv_bitmap_options(mut rt, value, 1, 1, options)?
     let .Some(src) = cv_bitmap_source(mut rt,value)? else { return cv_undecoded(mut rt) }
     let rect = cv_image_rect(src.bm)
     cv_bitmap_promise(mut rt,move src,rect,options)?
 }
 pub fn WindowOrWorkerGlobalScope_create_image_bitmap_2(mut rt: js.Runtime, value: js.Value, x: i32, y: i32, w: i32, h: i32, options: ImageBitmapOptions) -> js.Value fails { js.Throw } {
+    cv_bitmap_options(mut rt, value, w, h, options)?
     let .Some(src) = cv_bitmap_source(mut rt,value)? else { return cv_undecoded(mut rt) }
     let rect = cv_rect(x.to_f64(),y.to_f64(),w.to_f64(),h.to_f64()) ?? cv_image_rect(src.bm)
     cv_bitmap_promise(mut rt,move src,rect,options)?

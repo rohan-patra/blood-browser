@@ -1,6 +1,6 @@
 namespace web
 
-pub struct CustomStateSet { pub values: Vec<str> = [] }
+pub struct CustomStateSet { on: base.NodeId = base.NO_NODE }
 
 pub fn ElementInternals_validity(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw } {
     let owner = need_form(mut rt, this)?
@@ -23,27 +23,47 @@ pub fn ElementInternals_set_form_value(mut rt: js.Runtime, this: Handle, value: 
     rt.host.slots.element_internals.at[this.ix].value = v
     rt.host.slots.element_internals.at[this.ix].state = if state.is_undefined() { v } else { state }
 }
-pub fn ElementInternals_states(mut rt: js.Runtime) -> Handle { add_custom_state_set(mut rt, CustomStateSet {}) }
-pub fn CustomStateSet_size(rt: js.Runtime, this: Handle) -> u32 { rt.host.slots.custom_state_set.at[this.ix].values.len().to_u32() }
+pub fn ElementInternals_states(mut rt: js.Runtime, this: Handle) -> Handle {
+    let on = rt.host.slots.element_internals.at[this.ix].on
+    add_custom_state_set(mut rt,CustomStateSet { on })
+}
+priv fn custom_state_owner(rt: js.Runtime, this: Handle) -> base.NodeId { rt.host.slots.custom_state_set.at[this.ix].on }
+pub fn CustomStateSet_size(rt: js.Runtime, this: Handle) -> u32 {
+    if rt.host.doc.custom_states.get_view(custom_state_owner(rt,this).ix) is .Some(states) { states.len().to_u32() } else { 0 }
+}
 pub fn CustomStateSet_pair_at(rt: js.Runtime, this: Handle, i: u32) -> Option<(str, str)> {
-    let .Some(s) = rt.host.slots.custom_state_set.at[this.ix].values.get_view(i.to_u64()) else { return .None }
+    let .Some(states) = rt.host.doc.custom_states.get_view(custom_state_owner(rt,this).ix) else { return .None }
+    let .Some(s) = states.get_view(i.to_u64()) else { return .None }
     .Some((base.own(s), base.own(s)))
 }
-pub fn CustomStateSet_has(rt: js.Runtime, this: Handle, key: str) -> bool { rt.host.slots.custom_state_set.at[this.ix].values.contains(key) }
+pub fn CustomStateSet_has(rt: js.Runtime, this: Handle, key: str) -> bool {
+    if rt.host.doc.custom_states.get_view(custom_state_owner(rt,this).ix) is .Some(states) { states.contains(key) } else { false }
+}
 pub fn CustomStateSet_add(mut rt: js.Runtime, this: Handle, key: str) -> js.Value {
-    if !CustomStateSet_has(rt, this, key) {
-        rt.host.slots.custom_state_set.at[this.ix].values.push(base.own(key))
-        rt.host.doc.version += 1
+    let n = custom_state_owner(rt,this)
+    let cost = key.len() + 64
+    if key.len() <= 4096 && cost + rt.host.doc.custom_state_bytes <= 4_194_304 && CustomStateSet_size(rt,this) < 1024 && !CustomStateSet_has(rt,this,key) {
+        let i = rt.host.doc.custom_states.ensure_default(n.ix)
+        rt.host.doc.custom_states.with_value_mut(i,{ mut states => states.push(base.own(key)) })
+        rt.host.doc.custom_state_bytes += cost
+        rt.host.doc.note_state(n)
     }
-    wrap_custom_state_set(mut rt, this)
+    wrap_custom_state_set(mut rt,this)
 }
 pub fn CustomStateSet_delete(mut rt: js.Runtime, this: Handle, key: str) -> bool {
-    if !CustomStateSet_has(rt, this, key) { return false }
-    rt.host.slots.custom_state_set.at[this.ix].values.retain { v => v != key }
-    rt.host.doc.version += 1
+    if !CustomStateSet_has(rt,this,key) { return false }
+    let n = custom_state_owner(rt,this)
+    let i = rt.host.doc.custom_states.ensure_default(n.ix)
+    rt.host.doc.custom_states.with_value_mut(i,{ mut states => states.retain { v => v != key } })
+    if CustomStateSet_size(rt,this) == 0 { let _ = rt.host.doc.custom_states.remove(n.ix) }
+    rt.host.doc.custom_state_bytes -= key.len() + 64
+    rt.host.doc.note_state(n)
     true
 }
 pub fn CustomStateSet_clear(mut rt: js.Runtime, this: Handle) {
-    rt.host.slots.custom_state_set.at[this.ix].values.clear()
-    rt.host.doc.version += 1
+    let n = custom_state_owner(rt,this)
+    if rt.host.doc.custom_states.remove(n.ix) is .Some(states) {
+        for key in states { rt.host.doc.custom_state_bytes -= key.len() + 64 }
+        rt.host.doc.note_state(n)
+    }
 }

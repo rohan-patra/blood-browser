@@ -314,3 +314,26 @@ test "Chrome worker structuredClone uses the web binding for Errors and Blobs" {
     p.wait_for_function("answer !== undefined", 2000)?
     assert p.evaluate("answer")? == "[true,false,true,\"ok\",false]"
 }
+
+test "compatibility: workers report exceptions locally before forwarding them without the error value" {
+    let p = input_page("")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var seen=[];
+        var code=`
+            onerror=(message, file, line, column, error)=>{
+                postMessage(error.message);
+                if (error.message==='handled') return true;
+                throw new Error('second');
+            };
+            setTimeout(()=>{throw new Error('handled')},0);
+            setTimeout(()=>{throw new Error('first')},0);
+        `;
+        var worker=new Worker(URL.createObjectURL(new Blob([code])));
+        worker.onmessage=e=>seen.push(e.data);
+        worker.onerror=e=>{ e.preventDefault(); if(e.error===null) seen.push(e.message); };
+        1
+        """)?
+    p.wait(.Function("seen.length===4"), 1000)?
+    assert p.evaluate("seen[0]==='handled' && seen[1]==='first' && seen.some(s=>s.includes('second')) && seen.filter(s=>s.includes('first')).length===2")? == "true"
+}

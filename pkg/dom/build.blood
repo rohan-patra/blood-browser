@@ -22,8 +22,13 @@ pub fn Document.create_element_with(mut d: Document, name: base.Atom, ns: Ns, pr
     let id = d.create_element_ns(name, ns)
     if attrs.len() > 0 {
         for i in 0..attrs.len() {
-            if attrs[i].ns is .None && (attrs[i].name == base.atom.ID || attrs[i].name == base.atom.CLASS || attrs[i].name == base.atom.NAME) {
-                index_attr(mut d, id, attrs[i].name, attrs[i].value)
+            if !(attrs[i].ns is .None) { continue }
+            let name = attrs[i].name
+            if name == base.atom.ID || name == base.atom.CLASS || name == base.atom.NAME {
+                index_attr(mut d, id, name, attrs[i].value)
+            } else if ns is .Html && name == base.atom.IS {
+                let is = d.atoms.intern(attrs[i].value)
+                d.is_names.insert(id.ix, is)
             }
         }
         d.nodes[id.ix].attrs = move attrs
@@ -87,4 +92,15 @@ pub fn Document.registry(d: Document, n: base.NodeId) -> u32 {
     let owner = if node.kind is .Document { n } else { node.owner }
     if owner == PAGE { return 0 }
     d.registries.lookup(owner.ix) ?? std.u32.MAX
+}
+
+/// HTML's valid custom element local name, also used to match :defined.
+pub fn valid_custom_name(s: str) -> bool {
+    if s.is_empty() || s.byte(0) < 'a' || s.byte(0) > 'z' || !s.contains("-") { return false }
+    let bytes: [u8] = s
+    for c in bytes {
+        if c is 0 | 9 | 10 | 12 | 13 | 32 | '/' | '>' || (c >= 'A' && c <= 'Z') { return false }
+    }
+    !(s is "annotation-xml" | "color-profile" | "font-face" | "font-face-src" | "font-face-uri" |
+        "font-face-format" | "font-face-name" | "missing-glyph")
 }

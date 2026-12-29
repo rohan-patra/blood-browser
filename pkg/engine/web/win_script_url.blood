@@ -38,6 +38,7 @@ priv fn script_url(mut rt: js.Runtime, url: str) fails { js.Throw } {
     let text = rt.to_utf8(v)
     // The new page has the old one's address and window.
     release_errors(mut rt)
+    media_dropped(mut rt)
     reopen(mut rt.host)
     document_write(mut rt, text)?
     document_close(mut rt)
@@ -49,7 +50,7 @@ priv fn sent_here(mut rt: js.Runtime, url: str) {
     let from = rt.host.view.initiator
     let old = rt.host.doc.url.clone()
     let same = fragment_only(old, url)
-    let kind: NavigationType = if old == url || !rt.host.view.load_over { .Replace } else { .Push }
+    let kind: NavigationType = if old == url || rt.host.view.blank || !rt.host.view.load_over { .Replace } else { .Push }
     // A page doesn't hear where strangers send it.
     let known = same || from >= rt.host.documents() || frame_access(rt.host, from, rt.host.at)
     let go = !known || (navigate_turn(mut rt, NavAsk { kind, url: base.own(url), same, hash: same }) catch { js.Throw { v } => { report_event_error(mut rt, v); false } })

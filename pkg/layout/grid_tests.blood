@@ -553,3 +553,24 @@ test "ordinary automatic grid rows keep their content height" {
     assert t.grids[0].rows[0] == 2000.0
     assert rect(t,pane).h == 2000.0
 }
+
+test "a percentage row gap is part of the height that the rows gave the grid" {
+    // Chrome's numbers: rows of 50, the height without a gap, and the offsets of the second and third row.
+    for (gap,low,want) in [(css.Dim.Len(css.Len.Pct(10.0)),0.0f32,(150.0f32,65.0f32,130.0f32)), (css.Dim.Len(css.Len.Pct(10.0)),200.0,(200.0,70.0,140.0)),
+            (css.Dim.Len(css.Len.Calc { px:5.0,pct:10.0 }),0.0,(160.0,71.0,142.0)), (px(5.0),0.0,(160.0,55.0,110.0))] {
+        let p = page()
+        let g = grid_spec([.Fr(1.0)])
+        g.auto_rows = [.Size(px(50.0))]
+        let s = grid_box(move g)
+        s.row_gap = gap
+        s.min_height = px(low)
+        let root = add(mut p,0,move s)
+        let _ = add(mut p,root,style(.Block))
+        let second = add(mut p,root,style(.Block))
+        let third = add(mut p,root,style(.Block))
+        let t = solve(p)
+        assert rect(t,root).h == want.0
+        assert rect(t,second).y == want.1 && rect(t,third).y == want.2
+        assert rect(t,second).h == 50.0
+    }
+}

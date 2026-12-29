@@ -176,12 +176,15 @@ priv fn xhr_xml_encoding(bytes: [u8]) -> str {
     if std.bytes.starts_with(bytes[i..],"?>") { label } else { "utf-8" }
 }
 
+/// An override without a charset changes the MIME type but not the response encoding.
+priv fn xhr_charset(x: XMLHttpRequest, response: str) -> str {
+    mime_param(x.mime,"charset") ?? mime_param(response,"charset") ?? ""
+}
+
 priv fn xhr_text(x: XMLHttpRequest) -> str {
     if x.state < 3 { return "" }
-    // An override without a charset changes the MIME type but not the
-    // response encoding. An explicit unknown label blocks that fallback.
     let response = fetch_mime(x.fields) ?? "text/xml"
-    let label = mime_param(x.mime,"charset") ?? mime_param(response,"charset") ?? ""
+    let label = xhr_charset(x,response)
     if webhtml.encoding_name(label) is .Some(name) { return webhtml.decode(x.data,name) }
     let mime = if x.mime.is_empty() { response.clone() } else { x.mime.clone() }
     if x.kind is .Empty | .Document && is_xml_type(mime_essence(mime)) {
@@ -200,9 +203,18 @@ pub fn XMLHttpRequest_response_xml(mut rt: js.Runtime, this: Handle) -> js.Value
     if !is_xml_type(mime) && !(mime == "text/html" && XMLHttpRequest_response_type(rt,this) is .Document) { return js.NULL }
     let cached = rt.host.slots.xml_http_request.at[this.ix].result
     if !cached.is_empty() { return cached }
-    let s = xhr_text(rt.host.slots.xml_http_request.at[this.ix])
-    let kind = DOMParserSupportedType.parse(mime) ?? .ApplicationXml
-    let doc = DOMParser_parse_from_string(mut rt,NO_HANDLE,s,kind)
+    let doc = base.NO_NODE
+    if mime == "text/html" {
+        let x: view XMLHttpRequest = rt.host.slots.xml_http_request.at[this.ix]
+        let charset = xhr_charset(x,fetch_mime(x.fields) ?? "text/xml")
+        let data = std.mem.take(mut rt.host.slots.xml_http_request.at[this.ix].data)
+        doc = parse_html_document(mut rt, "", webhtml.Options { charset, around: "UTF-8", shadow_roots: false }, .Some(data.view_of()))
+        rt.host.slots.xml_http_request.at[this.ix].data = move data
+    } else {
+        let s = xhr_text(rt.host.slots.xml_http_request.at[this.ix])
+        let kind = DOMParserSupportedType.parse(mime) ?? .ApplicationXml
+        doc = DOMParser_parse_from_string(mut rt,NO_HANDLE,s,kind)
+    }
     let result = wrap_node(mut rt,doc)
     rt.host.slots.xml_http_request.at[this.ix].result = result
     result

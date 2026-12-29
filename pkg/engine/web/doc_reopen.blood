@@ -19,6 +19,7 @@ pub fn document_open(mut rt: js.Runtime) {
     }
     for r in gone { target_free(mut rt.host, r) }
     release_errors(mut rt)
+    media_dropped(mut rt)
     let removed: Vec<base.NodeId> = []
     let root = rt.host.doc.root
     if rt.host.observe || rt.host.view.scripts.watch_parser {
@@ -38,7 +39,7 @@ priv fn release_errors(mut rt: js.Runtime) {
 
 priv fn reopen(mut h: Host) {
     let doc = h.at
-    media_dropped(mut h)
+    cancel_initial_frame(mut h, doc)
     let gone: Vec<u64> = []
     h.loads.for_each { id, l => if l.doc == doc && !(l.what is .FontFile(_) | .FontIndex | .Bound { .. }) { gone.push(id) } }
     for id in gone {

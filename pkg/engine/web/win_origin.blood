@@ -25,10 +25,6 @@ pub fn Origin_from(mut rt: js.Runtime, value: js.Value) -> Handle fails { js.Thr
         }
         CLS_WINDOW | CLS_DEDICATED_WORKER_GLOBAL_SCOPE | CLS_SHARED_WORKER_GLOBAL_SCOPE | CLS_SERVICE_WORKER_GLOBAL_SCOPE => text = .Some(WindowOrWorkerGlobalScope_origin(rt))
         CLS_URL => text = .Some(URL_origin(rt, Handle { ix: r.ix }))
-        CLS_HTML_ANCHOR_ELEMENT | CLS_HTML_AREA_ELEMENT => {
-            let n = r.as_node()
-            if rt.host.doc.has_attr(n, base.atom.HREF) { text = .Some(fetch_origin(rt.host.resolve(ha(rt.host.doc, n, "href")) ?? fail rt.type_error("Not a valid URL"))) }
-        }
         CLS_MESSAGE_EVENT => {
             let v = MessageEvent_origin(mut rt, Handle { ix: r.ix })
             if v.is_string() { text = .Some(rt.to_utf8(v)) }
@@ -36,11 +32,22 @@ pub fn Origin_from(mut rt: js.Runtime, value: js.Value) -> Handle fails { js.Thr
         _ => if value.is_string() {
             let s = rt.to_utf8(value)
             if (try std.url.parse(s)) is .Ok(_) { text = .Some(fetch_origin(s)) }
+        } else {
+            text = hyperlink_origin(rt.host.doc, r.as_node())
         }
     }
     let .Some(t) = text else { fail rt.type_error("Failed to execute 'from' on 'Origin': the value has no origin") }
     let o = if t is "null" | "" { opaque_origin(mut rt) } else { Origin { text: t.clone() } }
     add_origin(mut rt, move o)
+}
+
+priv fn hyperlink_origin(d: dom.Document, n: base.NodeId) -> Option<str> {
+    if n.is_none() { return .None }
+    let e = d.at(n)
+    if !(e.name == base.atom.A && e.ns is .Html | .Svg | .MathMl || e.ns is .Html && e.name == base.atom.AREA) { return .None }
+    let .Some(href) = if e.ns is .Svg && !d.has_attr(n, base.atom.HREF) { d.attr_in(n, base.atom.HREF, .XLink) } else { d.attr(n, base.atom.HREF) } else { return .None }
+    let url = (try std.url.resolve(base_of(d, doc_of(d, n)), href)).ok() ?? return .None
+    .Some(fetch_origin(url.text))
 }
 
 pub fn Origin_opaque(rt: js.Runtime, this: Handle) -> bool { rt.host.slots.origin.at[this.ix].text.is_empty() }

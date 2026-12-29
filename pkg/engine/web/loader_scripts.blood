@@ -41,6 +41,7 @@ pub struct Scripts {
     pub resources: Vec<(base.NodeId, bool)> = []
     /// Media events belong to this document, never the currently-entered sibling frame.
     pub media_events: Vec<(u32, u64, base.NodeId, str)> = []
+    priv media_video: Vec<u32> = []
     pub images: Map<u32, Vec<base.NodeId>> = Map.new()
     pub callbacks: Map<u32, Timer> = Map.new()
     /// Child-list records between parser yields. Empty on pages without
@@ -291,7 +292,16 @@ priv fn script_tasks(mut p: Page) -> bool {
             if p.host.view.scripts.opens != opened { break }
             // A durationchange handler can start a different load before loadedmetadata.
             if ix >= p.host.html_api.media.len() || p.host.html_api.media[ix].generation != generation { continue }
-            if kind == "" { media_select(mut p.host, ix) } else { fire(mut p, kind, n) }
+            if kind == "" { media_select(mut p.host, ix) }
+            else if kind == "@ready" { media_ready(mut p.host,ix,n) }
+            else if kind == "@duration" {
+                if p.host.html_api.media[ix].play.info is .Some(info) { p.host.html_api.media[ix].duration = info.later; fire(mut p,"durationchange",n) }
+            }
+            else if kind == "@autoplay" { media_visibility(mut p.host,ix) }
+            else if kind == "@removed" { if !connected(p.host.doc,n) { media_pause(mut p.host,ix,n,false) } }
+            else if kind == "@seek" { p.host.schedule(.MediaSeek,ix,0,false) }
+            else if kind.starts_with("@") { let _ = dispatch(mut p,.MediaNotice { ix, node: n, kind: kind.clone() }); }
+            else { fire(mut p, kind, n) }
             changed = true
         }
         let finished = std.mem.take(mut p.host.view.scripts.resources)
@@ -385,9 +395,6 @@ priv fn script_tasks(mut p: Page) -> bool {
                 if p.host.view.pending != 0 { p.host.view.phase = .Interactive; continue }
             }
             p.host.view.scripts.loaded = true
-            if p.host.view.scroll_due.is_none() && !p.host.view.manual_scroll && at_scroll_origin(p.host) {
-                if fragment_target(p.host.doc) is .Some(on) && on.is_some() { scroll_into_view(mut p.host, on, .Start, .Nearest, false) }
-            }
             reload_scroll(mut p.host)
             let root = p.host.doc.root
             fire(mut p, "readystatechange", root)
@@ -396,7 +403,8 @@ priv fn script_tasks(mut p: Page) -> bool {
             load_drawings(mut p)
             if p.host.view.scripts.opens != opens { changed = true; continue }
             p.host.platform.realm.timing.load_start = milestone(p.host, p.host.platform.realm.timing.load_start)
-            fire(mut p, "load", base.NO_NODE)
+            let initial_blank = p.host.view.blank && opens == 0
+            if !initial_blank { fire(mut p, "load", base.NO_NODE) }
             if p.host.view.scripts.opens == opens {
                 start_timers(mut p.host)
                 p.host.view.load_over = true
@@ -416,7 +424,7 @@ priv fn script_tasks(mut p: Page) -> bool {
             // Initial page transition: after the window load checkpoint
             // and the frame element's load, before releasing the parent.
             if !p.host.view.retired && p.host.view.scripts.opens == opens {
-                fire(mut p, "pageshow", base.NO_NODE)
+                if !initial_blank { fire(mut p, "pageshow", base.NO_NODE) }
                 // After what the page asks for there, as in Chrome.
                 ask_for_icon(mut p.host)
             }

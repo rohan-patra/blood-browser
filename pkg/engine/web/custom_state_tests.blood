@@ -1,0 +1,14 @@
+namespace web
+
+test "custom states keep identity, match case-sensitively and invalidate style" {
+    let p = input_page("<style>x-toggle{color:red} x-toggle:state(Ready){color:green}</style><x-toggle id=x></x-toggle>")?
+    defer p.close()
+    assert p.evaluate("""
+        customElements.define('x-toggle',class extends HTMLElement { constructor(){super();this.ins=this.attachInternals()} });
+        var s=x.ins.states, before=getComputedStyle(x).color;
+        s.add('ready'); var wrong=x.matches(':state(Ready)');
+        s.add('Ready'); var active=x.matches(':state(Ready)') && getComputedStyle(x).color==='rgb(0, 128, 0)';
+        s.delete('Ready'); var removed=getComputedStyle(x).color===before;
+        s.clear(); s===x.ins.states && !wrong && active && removed && s.size===0
+        """)? == "true"
+}

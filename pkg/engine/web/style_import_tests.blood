@@ -59,3 +59,43 @@ test "styles: nested imports load their owner once after the child succeeds" {
     p.wait_for_function("L.length===1", 1500)?
     assert p.evaluate("L.join()")? == "\"1\""
 }
+
+
+test "styles: layer statements order imports and inactive media layers do not rank" {
+    let p = input_page("""
+        <style>
+        @layer early;
+        @import 'https://events.test/layer.css' layer(later);
+        @media (max-width: 5px) { @layer chosen; }
+        @layer early { #a { color:red } }
+        @layer first { #b { color:red } }
+        @layer chosen { #b { color:green } }
+        </style><div id=a></div><div id=b></div>
+        """)?
+    defer p.close()
+    let id = import_id(p)
+    assert id != 0
+    p.host.on_event(.Done { id: net.ReqId { raw: id }, bytes: std.bytes.of_str("#a {color:green}") })
+    assert p.evaluate("[getComputedStyle(a).color,getComputedStyle(b).color].join()")? == "\"rgb(0, 128, 0),rgb(0, 128, 0)\""
+}
+
+
+test "styles: a failed named import still establishes the layer" {
+    let p = input_page("<style>@import 'https://events.test/missing.css' layer(first);@layer second { #a { color: green } } @layer first { #a { color: red } }</style><div id=a></div>")?
+    defer p.close()
+    let id = import_id(p)
+    assert id != 0
+    p.host.on_event(.Failed { id: net.ReqId { raw: id }, kind: .Connect, message: "refused" })
+    assert p.evaluate("getComputedStyle(a).color")? == "\"rgb(0, 128, 0)\""
+}
+
+test "styles: frame media and imports follow the frame width during style reads" {
+    let p = input_page("<iframe id=f width=100 srcdoc='<style>@import url(&quot;https://events.test/wide.css&quot;) (min-width:200px); @media (min-width:200px){p{font-size:30px}}</style><p>text</p>'></iframe>")?
+    defer p.close()
+    p.wait_for_function("!!f.contentDocument?.querySelector('p')", 1500)?
+    assert p.evaluate("var cl=()=>getComputedStyle(f.contentDocument.querySelector('p'));cl().fontSize")? == "\"16px\""
+    let id = import_id(p)
+    assert id != 0
+    p.host.on_event(.Done { id:net.ReqId { raw:id }, bytes:std.bytes.of_str("p {color:green}") })
+    assert p.evaluate("f.width=300;[cl().fontSize,cl().color].join()")? == "\"30px,rgb(0, 128, 0)\""
+}

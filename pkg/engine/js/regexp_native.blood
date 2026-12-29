@@ -222,7 +222,10 @@ pub fn Runtime.new_regexp(mut rt: Runtime, pattern: Value, flags: Value) -> Valu
 /// Each evaluation of a literal makes an object of its own.
 priv fn regexp_literal(mut rt: Runtime, pattern: Value, flags: Value) -> Value {
     // The parser has checked it. Many are never used, so compiling waits for the first use.
-    let o = rt.new_object_with(rt.proto(P_REGEXP), CLASS_REGEXP, 4)
+    // Every instance has lastIndex. Reserve an inline slot rather
+    // than allocating a separate property list for every literal.
+    let shape = rt.root_shape(rt.proto(P_REGEXP).ix(), CLASS_REGEXP, 4, 1)
+    let o = Value.object(rt.new_cell(shape))
     rt.set_hidden(o, 0, pattern)
     rt.set_hidden(o, 1, flags)
     rt.set_hidden(o, 3, rt.proto(F_REGEXP))
@@ -391,7 +394,7 @@ priv fn rx_builtin_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -
     if result != .Match { return NULL }
     let owner = rt.hidden(o, 3)
     if testing {
-        rx_statics(mut rt, r, text, caps, owner, [])
+        rx_statics(mut rt, r, text, caps, owner, 0)
         return TRUE
     }
     rx_result(mut rt, r, text, caps, owner)
@@ -399,36 +402,49 @@ priv fn rx_builtin_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -
 
 priv fn rx_result(mut rt: Runtime, r: js.regexp.Regex, text: Value, caps: [i64], owner: Value) -> Value {
     let from = caps[0].to_u32()
-    let items: Vec<Value> = []
-    let pairs: Vec<Value> = []
-    for g in 0..caps.len() / 2 {
-        let a = caps[g * 2]
-        let b = caps[g * 2 + 1]
-        let part = if a < 0 { UNDEFINED } else { rt.substring(text, a.to_u32(), b.to_u32()) }
-        items.push(part)
+    // The result always has these three own data properties, in
+    // order. Use the same shape transitions as define, with inline
+    // room after the array length, and fill the elements directly.
+    let shape = rt.root_shape(rt.proto(P_ARRAY).ix(), CLASS_ARRAY, 1, 3)
+    shape = rt.shape_with(shape, js.sym.INDEX, PLAIN)
+    shape = rt.shape_with(shape, js.sym.INPUT, PLAIN)
+    shape = rt.shape_with(shape, js.sym.GROUPS, PLAIN)
+    let a = Value.object(rt.new_cell(shape))
+    let n = (caps.len() / 2).to_u32()
+    rt.set_array_len(a.ix(), n)
+    let items = rt.new_list(n)
+    set_elems(mut rt, a.ix(), items)
+    // Capture count is capped at 65535, so n fits a dense list.
+    let d = if r.flags.indices { rt.new_array_sized(n) } else { UNDEFINED }
+    let pairs = if r.flags.indices { rt.elems(d.ix()) } else { 0 }
+    for g in 0u32..n {
+        let start = caps[g * 2]
+        let end = caps[g * 2 + 1]
+        let part = if start < 0 { UNDEFINED } else { rt.substring(text, start.to_u32(), end.to_u32()) }
+        rt.list_set(items, g, part)
         if r.flags.indices {
-            pairs.push(if a < 0 { UNDEFINED } else { rt.new_array([Value.uint(a.to_u64()), Value.uint(b.to_u64())]) })
+            let pair = if start < 0 { UNDEFINED } else { rt.new_array([Value.uint(start.to_u64()), Value.uint(end.to_u64())]) }
+            rt.list_set(pairs, g, pair)
         }
     }
     rx_statics(mut rt, r, text, caps, owner, items)
-    let a = rt.new_array(items)
-    rt.define(a, js.sym.INDEX, Value.uint(from.to_u64()))
-    rt.define(a, js.sym.INPUT, text)
-    rt.define(a, js.sym.GROUPS, rx_groups(mut rt, r, items))
+    rt.set_val(rt.slot_at(a.ix(), shape, 0), Value.uint(from.to_u64()))
+    rt.set_val(rt.slot_at(a.ix(), shape, 1), text)
+    let groups = rx_groups(mut rt, r, items)
+    rt.set_val(rt.slot_at(a.ix(), shape, 2), groups)
     if r.flags.indices {
-        let d = rt.new_array(pairs)
         rt.define(d, js.sym.GROUPS, rx_groups(mut rt, r, pairs))
         rt.define(a, js.sym.INDICES, d)
     }
     a
 }
 
-priv fn rx_groups(mut rt: Runtime, r: js.regexp.Regex, items: [Value]) -> Value {
+priv fn rx_groups(mut rt: Runtime, r: js.regexp.Regex, items: u32) -> Value {
     if r.group_names.is_empty() { return UNDEFINED }
     let groups = rt.new_object_with(NULL, CLASS_OBJECT, 0)
     for g in r.group_names {
         let key = rt.key(g.name)
-        let item = items[g.group]
+        let item = rt.list_get(items, g.group)
         if !item.is_undefined() || ordinary_get_own(mut rt, groups.ix(), key).is_none() {
             rt.define(groups, key, item)
         }
@@ -513,7 +529,7 @@ priv fn rx_source(mut rt: Runtime, x: Value) -> Value fails { Throw } {
 
 /// With test() there are no result items; materialize at most the groups
 /// observable through the legacy properties, even for /d.
-priv fn rx_statics(mut rt: Runtime, r: js.regexp.Regex, text: Value, caps: [i64], owner: Value, items: [Value]) {
+priv fn rx_statics(mut rt: Runtime, r: js.regexp.Regex, text: Value, caps: [i64], owner: Value, items: u32) {
     let statics = rt.proto(REGEXP_STATICS)
     let from = caps[0].to_u32()
     let to = caps[1].to_u32()
@@ -523,12 +539,12 @@ priv fn rx_statics(mut rt: Runtime, r: js.regexp.Regex, text: Value, caps: [i64]
         rt.set_hidden(statics, 0, text)
         rt.set_hidden(statics, 3, rt.substring(text, 0, from))
         rt.set_hidden(statics, 4, rt.substring(text, to, rt.str_len(text)))
-        rt.set_hidden(statics, 1, if items.is_empty() { rt.substring(text, from, to) } else { items[0] })
+        rt.set_hidden(statics, 1, if items == 0 { rt.substring(text, from, to) } else { rt.list_get(items, 0) })
         for i in 0u32..10 {
             let g = if i == 0 { r.group_count } else { i }
             let v = UNDEFINED
             if g > 0 && g <= r.group_count {
-                if !items.is_empty() { v = items[g] }
+                if items != 0 { v = rt.list_get(items, g) }
                 else if caps[g * 2] >= 0 {
                     v = rt.substring(text, caps[g * 2].to_u32(), caps[g * 2 + 1].to_u32())
                 }

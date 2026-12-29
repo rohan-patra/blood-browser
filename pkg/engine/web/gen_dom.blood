@@ -667,8 +667,7 @@ pub fn call_dom(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             // MutationObserver.takeRecords
             327 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_MUTATION_OBSERVER, web.CLS_MUTATION_OBSERVER)?
-                let r = web.MutationObserver_take_records(mut rt, this)
-                rt.ret = web.gen.from_mutation_record_list(mut rt, r)
+                rt.ret = web.MutationObserver_take_records(mut rt, this)?
             }
             // MutationRecord.type
             328 => {
@@ -1671,9 +1670,9 @@ priv fn dom_138(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_PROCESSING_INSTRUCTION, web.CLS_PROCESSING_INSTRUCTION)?
     web.bind.need(mut rt, a, 2, "ProcessingInstruction.setAttribute")?
     let v0 = web.bind.arg(rt, a, 0)
-    let x0: str = web.bind.to_text(mut rt, v0)?
+    let x0: js.Value = v0
     let v1 = web.bind.arg(rt, a, 1)
-    let x1: str = web.bind.to_text(mut rt, v1)?
+    let x1: js.Value = v1
     web.ProcessingInstruction_set_attribute(mut rt, this, x0, x1)?
     rt.ret = js.UNDEFINED
 }
