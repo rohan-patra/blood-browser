@@ -65,6 +65,7 @@ pub struct HtmlMedia {
     /// The request under way, and what of the file has come so far.
     pub id: u64 = 0
     pub data: Vec<u8> = []
+    priv attached: bool = false
     priv offset: u64 = 0
     priv sparse: bool = false
     priv ogg: OggAudio = OggAudio {}
@@ -396,7 +397,9 @@ pub fn Host.media_found(mut h: Host, node: base.NodeId) {
     if !h.tools.browser || !h.o.scripts { return }
     let n = if h.doc.is_element(node, base.atom.SOURCE) { h.doc.at(node).parent } else { node }
     if n.is_none() || !(h.doc.is_element(n, base.atom.AUDIO) || h.doc.is_element(n, base.atom.VIDEO)) || !of_page(h.doc, n) { return }
-    if media_network_state(h, n) == 0 { media_request(mut h, n) }
+    let i = media_ix(mut h,n)
+    h.html_api.media[i].attached = connected(h.doc,n)
+    if h.html_api.media[i].network == 0 { media_request(mut h, n) }
 }
 
 /// `src` or `preload` of a media element changed.
@@ -419,6 +422,7 @@ priv fn preload_none(d: dom.Document, n: base.NodeId) -> bool { has_html(d, n, "
 /// The element load algorithm: what was asked for is given up, and a new choice is made.
 priv fn media_request(mut h: Host, n: base.NodeId) {
     let i = media_ix(mut h, n)
+    h.html_api.media[i].attached = connected(h.doc,n)
     media_stop(mut h, i)
     let was = h.html_api.media[i].network
     h.html_api.media[i].generation += 1
@@ -514,6 +518,7 @@ priv fn next_media_source(mut h: Host, i: u32, from: base.NodeId) {
             h.html_api.media[i].part = ""
             h.html_api.media[i].segment = false
             h.html_api.media[i].offset = 0
+            h.html_api.media[i].asks = 0
             h.html_api.media[i].sparse = false
             h.html_api.media[i].ogg = OggAudio {}
             h.html_api.media[i].hls_duration = std.f64.NAN
@@ -609,8 +614,8 @@ priv fn media_head(mut h: Host, i: u32, generation: u64, head: net.Head) {
 
 /// The range ended before what tells about the file did: ask for what comes next, as Chrome does.
 priv fn media_more(mut h: Host, i: u32, generation: u64) {
-    // Not for ever, should the server give a few bytes at a time, or none.
-    if h.html_api.media[i].asks >= 64 { media_failed(mut h, i, generation, BAD_ANSWER); return }
+    // One initial request and at most seven continuations per source, including HLS redirects between playlists.
+    if h.html_api.media[i].asks >= 7 { media_failed(mut h, i, generation, BAD_ANSWER); return }
     h.html_api.media[i].asks += 1
     media_cancel(mut h, i)
     media_fetch(mut h, i)

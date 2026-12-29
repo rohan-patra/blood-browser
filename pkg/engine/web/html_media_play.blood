@@ -7,6 +7,8 @@ priv struct MediaPlayback {
     seeking: bool = false
     ended: bool = false
     notified: bool = false
+    explicit: bool = false
+    resume: bool = false
     start: Option<u64> = .None
     plays: Vec<(f64,f64)> = []
     pending: Vec<js.Root> = []
@@ -168,7 +170,10 @@ priv fn media_ready(mut h: Host, i: u32, n: base.NodeId) {
     if !h.html_api.media[i].play.paused { media_notify(mut h,i,n) }
     media_event(mut h,i,n,"canplaythrough")
     if info.later.is_finite() { media_event(mut h,i,n,"@duration") }
-    if has_html(h.doc,n,"autoplay") && media_allowed(h,i) { media_event(mut h,i,n,"@autoplay") }
+    if has_html(h.doc,n,"autoplay") && media_allowed(h,i) {
+        media_watch(mut h,i,n)
+        media_event(mut h,i,n,"@autoplay")
+    }
     media_release(mut h,i)
 }
 
@@ -205,17 +210,28 @@ pub fn HTMLMediaElement_play(mut rt: js.Runtime, this: base.NodeId) -> js.Value 
         rt.host.html_api.media[i].deferred = false
         media_fetch(mut rt.host,i)
     }
+    rt.host.html_api.media[i].play.explicit = true
+    media_watch(mut rt.host,i,this)
     media_begin(mut rt.host,i,this)
+    if rt.host.minimized() && rt.host.doc.is_element(this,base.atom.VIDEO) { media_pause(mut rt.host,i,this,true) }
     p
 }
 pub fn HTMLMediaElement_pause(mut rt: js.Runtime, this: base.NodeId) {
     let i = media_ix(mut rt.host,this)
-    if rt.host.html_api.media[i].play.paused { return }
-    media_freeze(mut rt.host,i)
-    rt.host.html_api.media[i].play.paused = true
-    media_event(mut rt.host,i,this,"timeupdate")
-    media_event(mut rt.host,i,this,"pause")
-    if !rt.host.html_api.media[i].play.notified { media_interrupt(mut rt.host,i,"pause") }
+    media_pause(mut rt.host,i,this,false)
+}
+priv fn media_pause(mut h: Host, i: u32, n: base.NodeId, resume: bool) {
+    h.html_api.media[i].play.resume = resume
+    if !resume {
+        h.html_api.media[i].play.explicit = true
+        h.view.scripts.media_video.retain { at => at != i }
+    }
+    if h.html_api.media[i].play.paused { return }
+    media_freeze(mut h,i)
+    h.html_api.media[i].play.paused = true
+    media_event(mut h,i,n,"timeupdate")
+    media_event(mut h,i,n,"pause")
+    if !h.html_api.media[i].play.notified { media_interrupt(mut h,i,"pause") }
 }
 
 priv fn media_notice(mut rt: js.Runtime, i: u32, n: base.NodeId, kind: str) {
@@ -238,8 +254,7 @@ priv fn media_loaded(mut h: Host, i: u32, info: MediaInfo) {
 priv fn hls_duration(lines: str) -> f64 {
     let sum = 0.0
     let ended = false
-    for raw in lines.split("
-") {
+    for raw in lines.split("\n") {
         let line = raw.trim()
         if line.starts_with("#EXTINF:") {
             let d = std.num.parse_f64(line[8..line.find(",") ?? line.len()]) ?? std.f64.NAN
@@ -248,4 +263,44 @@ priv fn hls_duration(lines: str) -> f64 {
         } else if line == "#EXT-X-ENDLIST" { ended = true }
     }
     if ended && sum > 0.0 { sum } else { std.f64.NAN }
+}
+
+priv fn media_removed(mut h: Host) {
+    let gone: Vec<u32> = []
+    let doc = h.at
+    h.html_api.media_ix.for_each { key,i =>
+        if (key >> 32).to_u32() == doc && h.html_api.media[i].attached && !connected(h.doc,h.html_api.media[i].node) { gone.push(i) }
+    }
+    for i in gone {
+        h.html_api.media[i].attached = false
+        media_event(mut h,i,h.html_api.media[i].node,"@removed")
+    }
+}
+priv fn media_watch(mut h: Host, i: u32, n: base.NodeId) {
+    if h.doc.is_element(n,base.atom.VIDEO) && !h.view.scripts.media_video.contains(i) {
+        h.view.scripts.media_video.push(i)
+        frame_state(mut h)
+    }
+}
+priv fn media_visibility(mut h: Host, i: u32) {
+    let m: view HtmlMedia = h.html_api.media[i]
+    let n = m.node
+    if m.duration.is_nan() || m.play.ended || !connected(h.doc,n) { return }
+    let video = h.doc.is_element(n,base.atom.VIDEO)
+    let auto = !m.play.explicit && has_html(h.doc,n,"autoplay") && media_allowed(h,i)
+    let paused = m.play.paused
+    let resume = auto || m.play.resume
+    if video && (h.view.hidden || h.minimized()) {
+        if !paused { media_pause(mut h,i,n,true) }
+        return
+    }
+    let visible = !auto || !video || media_in_view(mut h,n)
+    if visible && resume && paused { media_begin(mut h,i,n) }
+    else if !visible && !paused { media_pause(mut h,i,n,true) }
+}
+priv fn media_in_view(mut h: Host, n: base.NodeId) -> bool {
+    h.layout_for("media autoplay")
+    if css_box(h,n) == layout.NONE { return false }
+    let .Some(port) = seen_window(mut h,0) else { return false }
+    shared_rect(h,IntersectionObserver {},n,port).is_some()
 }

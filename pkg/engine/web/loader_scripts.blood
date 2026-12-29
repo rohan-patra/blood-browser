@@ -41,6 +41,7 @@ pub struct Scripts {
     pub resources: Vec<(base.NodeId, bool)> = []
     /// Media events belong to this document, never the currently-entered sibling frame.
     pub media_events: Vec<(u32, u64, base.NodeId, str)> = []
+    priv media_video: Vec<u32> = []
     pub images: Map<u32, Vec<base.NodeId>> = Map.new()
     pub callbacks: Map<u32, Timer> = Map.new()
     /// Child-list records between parser yields. Empty on pages without
@@ -279,7 +280,8 @@ priv fn script_tasks(mut p: Page) -> bool {
             else if kind == "@duration" {
                 if p.host.html_api.media[ix].play.info is .Some(info) { p.host.html_api.media[ix].duration = info.later; fire(mut p,"durationchange",n) }
             }
-            else if kind == "@autoplay" { if has_html(p.host.doc,n,"autoplay") && media_allowed(p.host,ix) { media_begin(mut p.host,ix,n) } }
+            else if kind == "@autoplay" { media_visibility(mut p.host,ix) }
+            else if kind == "@removed" { if !connected(p.host.doc,n) { media_pause(mut p.host,ix,n,false) } }
             else if kind == "@seek" { p.host.schedule(.MediaSeek,ix,0,false) }
             else if kind.starts_with("@") { let _ = dispatch(mut p,.MediaNotice { ix, node: n, kind: kind.clone() }); }
             else { fire(mut p, kind, n) }
