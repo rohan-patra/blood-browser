@@ -274,7 +274,15 @@ priv fn script_tasks(mut p: Page) -> bool {
             if p.host.view.scripts.opens != opened { break }
             // A durationchange handler can start a different load before loadedmetadata.
             if ix >= p.host.html_api.media.len() || p.host.html_api.media[ix].generation != generation { continue }
-            if kind == "" { media_select(mut p.host, ix) } else { fire(mut p, kind, n) }
+            if kind == "" { media_select(mut p.host, ix) }
+            else if kind == "@ready" { media_ready(mut p.host,ix,n) }
+            else if kind == "@duration" {
+                if p.host.html_api.media[ix].play.info is .Some(info) { p.host.html_api.media[ix].duration = info.later; fire(mut p,"durationchange",n) }
+            }
+            else if kind == "@autoplay" { if has_html(p.host.doc,n,"autoplay") && media_allowed(p.host,ix) { media_begin(mut p.host,ix,n) } }
+            else if kind == "@seek" { p.host.schedule(.MediaSeek,ix,0,false) }
+            else if kind.starts_with("@") { let _ = dispatch(mut p,.MediaNotice { ix, node: n, kind: kind.clone() }); }
+            else { fire(mut p, kind, n) }
             changed = true
         }
         let finished = std.mem.take(mut p.host.view.scripts.resources)

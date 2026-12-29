@@ -1,8 +1,7 @@
-/// Media loads as in Chrome, as far as it can without a decoder: only PCM WAV tells what it holds. Without a profile
+/// Media loads without decoding. Without a profile
 /// nothing is asked for but by `load()`.
 namespace web
 
-pub struct TimeRanges {}
 pub struct MediaError { pub message: str = "" }
 
 pub fn Audio_new(mut rt: js.Runtime, src: Option<str>) -> base.NodeId {
@@ -19,7 +18,8 @@ pub fn HTMLMediaElement_current_src(mut rt: js.Runtime, this: base.NodeId) -> st
 }
 pub fn HTMLMediaElement_ready_state(mut rt: js.Runtime, this: base.NodeId) -> u16 {
     let i = media_ix(mut rt.host, this)
-    if rt.host.html_api.media[i].duration.is_finite() { 1 } else { 0 }
+    let m: view HtmlMedia = rt.host.html_api.media[i]
+    if m.duration.is_nan() { 0 } else if m.play.info.is_none() || m.play.seeking { 1 } else { 4 }
 }
 pub fn HTMLMediaElement_network_state(rt: js.Runtime, this: base.NodeId) -> u16 { media_network_state(rt.host, this) }
 priv fn media_network_state(h: Host, this: base.NodeId) -> u16 {
@@ -33,37 +33,16 @@ pub fn HTMLMediaElement_error(mut rt: js.Runtime, this: base.NodeId) -> Handle {
 }
 pub fn MediaError_code() -> u16 { 4 }
 pub fn MediaError_message(rt: js.Runtime, this: Handle) -> str { rt.host.slots.media_error.at[this.ix].message.clone() }
-pub fn HTMLMediaElement_seeking() -> bool { false }
-pub fn HTMLMediaElement_ended() -> bool { false }
-pub fn HTMLMediaElement_paused() -> bool { true }
 pub fn HTMLMediaElement_duration(mut rt: js.Runtime, this: base.NodeId) -> f64 {
     let i = media_ix(mut rt.host, this)
     rt.host.html_api.media[i].duration
 }
-pub fn HTMLMediaElement_pause() {}
-/// Nothing can be played: rejected with what Chrome says of one that it can't play.
-pub fn HTMLMediaElement_play(mut rt: js.Runtime, this: base.NodeId) -> js.Value fails { js.Throw } {
-    let i = media_ix(mut rt.host, this)
-    if rt.host.tools.browser && !rt.host.html_api.media[i].muted && !rt.host.html_api.ever_active {
-        fail dom_error(mut rt, "NotAllowedError", "play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD")
-    }
-    let why = if rt.host.html_api.media[i].error.is_empty() { "Failed to load because no supported source was found." } else { "The element has no supported sources." }
-    fail dom_error(mut rt, "NotSupportedError", why)
-}
 pub fn HTMLMediaElement_load(mut rt: js.Runtime, this: base.NodeId) {
-    HTMLMediaElement_set_current_time(mut rt, this, 0.0)
     let i = media_ix(mut rt.host, this)
+    rt.host.html_api.media[i].time = 0.0
     rt.host.html_api.media[i].forced = true
     media_request(mut rt.host, this)
 }
-pub fn HTMLVideoElement_video_width() -> u32 { 0 }
-pub fn HTMLVideoElement_video_height() -> u32 { 0 }
-pub fn HTMLMediaElement_buffered(mut rt: js.Runtime) -> Handle { add_time_ranges(mut rt, TimeRanges {}) }
-pub fn HTMLMediaElement_played(mut rt: js.Runtime) -> Handle { add_time_ranges(mut rt, TimeRanges {}) }
-pub fn HTMLMediaElement_seekable(mut rt: js.Runtime) -> Handle { add_time_ranges(mut rt, TimeRanges {}) }
-pub fn TimeRanges_length() -> u32 { 0 }
-pub fn TimeRanges_start(mut rt: js.Runtime, i: u32) -> f64 fails { js.Throw } { let _ = i; fail html_error(mut rt, "IndexSizeError") }
-pub fn TimeRanges_end(mut rt: js.Runtime, i: u32) -> f64 fails { js.Throw } { let _ = i; fail html_error(mut rt, "IndexSizeError") }
 
 pub struct HtmlMedia {
     pub volume: f64 = 1.0
@@ -86,6 +65,12 @@ pub struct HtmlMedia {
     /// The request under way, and what of the file has come so far.
     pub id: u64 = 0
     pub data: Vec<u8> = []
+    priv offset: u64 = 0
+    priv sparse: bool = false
+    priv ogg: OggAudio = OggAudio {}
+    priv play: MediaPlayback = MediaPlayback {}
+    priv replies: Vec<(js.Root,str)> = []
+    priv hls_duration: f64 = std.f64.NAN
     /// Where the answer under way ends, how much there is in all, and how often more was asked for.
     pub end: u64 = 0
     pub total: u64 = 0
@@ -144,19 +129,27 @@ pub fn HTMLMediaElement_set_muted(mut rt: js.Runtime, this: base.NodeId, v: bool
 pub fn HTMLMediaElement_fast_seek(mut rt: js.Runtime, this: base.NodeId, time: f64) { HTMLMediaElement_set_current_time(mut rt, this, time) }
 pub fn HTMLMediaElement_current_time(mut rt: js.Runtime, this: base.NodeId) -> f64 {
     let i = media_ix(mut rt.host, this)
-    rt.host.html_api.media[i].time
+    media_time(rt.host,i)
 }
 pub fn HTMLMediaElement_set_current_time(mut rt: js.Runtime, this: base.NodeId, value: f64) {
     let i = media_ix(mut rt.host, this)
-    rt.host.html_api.media[i].time = value
+    if rt.host.tools.browser { media_seek(mut rt.host,i,value) } else { rt.host.html_api.media[i].time = value }
 }
 pub fn HTMLMediaElement_playback_rate(mut rt: js.Runtime, this: base.NodeId) -> f64 {
     let i = media_ix(mut rt.host, this)
     rt.host.html_api.media[i].rate
 }
-pub fn HTMLMediaElement_set_playback_rate(mut rt: js.Runtime, this: base.NodeId, value: f64) {
+priv fn media_rate_valid(rate: f64) -> bool { rate == 0.0 || rate >= 0.0625 && rate <= 16.0 }
+pub fn HTMLMediaElement_set_playback_rate(mut rt: js.Runtime, this: base.NodeId, value: f64) fails { js.Throw } {
     let i = media_ix(mut rt.host, this)
+    if !rt.host.tools.browser { rt.host.html_api.media[i].rate = value; return }
+    if !media_rate_valid(value) { fail dom_error(mut rt,"NotSupportedError","Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate ($value) is not in the supported playback range.") }
+    if value == rt.host.html_api.media[i].rate { return }
+    let running = rt.host.html_api.media[i].play.start.is_some()
+    media_freeze(mut rt.host,i)
     rt.host.html_api.media[i].rate = value
+    if running { media_run(mut rt.host,i) }
+    media_event(mut rt.host,i,this,"ratechange")
 }
 pub fn HTMLMediaElement_default_playback_rate(mut rt: js.Runtime, this: base.NodeId) -> f64 {
     let i = media_ix(mut rt.host, this)
@@ -164,7 +157,9 @@ pub fn HTMLMediaElement_default_playback_rate(mut rt: js.Runtime, this: base.Nod
 }
 pub fn HTMLMediaElement_set_default_playback_rate(mut rt: js.Runtime, this: base.NodeId, value: f64) {
     let i = media_ix(mut rt.host, this)
+    if value == rt.host.html_api.media[i].default_rate || rt.host.tools.browser && !media_rate_valid(value) { return }
     rt.host.html_api.media[i].default_rate = value
+    if rt.host.tools.browser { media_event(mut rt.host,i,this,"ratechange") }
 }
 pub fn HTMLMediaElement_preserves_pitch(mut rt: js.Runtime, this: base.NodeId) -> bool {
     let i = media_ix(mut rt.host, this)
@@ -376,16 +371,23 @@ priv fn media_cancel(mut h: Host, i: u32) {
 }
 
 /// The document is written anew: what its media asked for is given up, and they hold its `load` no longer.
-priv fn media_dropped(mut h: Host) {
+priv fn media_dropped(mut rt: js.Runtime) {
     let mine: Vec<u32> = []
-    let doc = h.at
-    h.html_api.media_ix.for_each { key, i => if (key >> 32).to_u32() == doc { mine.push(i) } }
+    let doc = rt.host.at
+    rt.host.html_api.media_ix.for_each { key, i => if (key >> 32).to_u32() == doc { mine.push(i) } }
     for i in mine {
         // One that was on its way starts again should it come back.
-        if h.html_api.media[i].id != 0 || h.html_api.media[i].held { h.html_api.media[i].network = 0 }
-        media_stop(mut h, i)
-        h.html_api.media[i].held = false
-        h.html_api.media[i].waiting = false
+        if rt.host.html_api.media[i].id != 0 || rt.host.html_api.media[i].held { rt.host.html_api.media[i].network = 0 }
+        media_stop(mut rt.host,i)
+        media_freeze(mut rt.host,i)
+        rt.host.cancel_callback(.MediaSeek,i)
+        media_interrupt(mut rt.host,i,"load")
+        media_replies(mut rt,i)
+        rt.host.html_api.media[i].play.paused = true
+        rt.host.html_api.media[i].play.seeking = false
+        rt.host.html_api.media[i].play.notified = false
+        rt.host.html_api.media[i].held = false
+        rt.host.html_api.media[i].waiting = false
     }
 }
 
@@ -420,6 +422,19 @@ priv fn media_request(mut h: Host, n: base.NodeId) {
     media_stop(mut h, i)
     let was = h.html_api.media[i].network
     h.html_api.media[i].generation += 1
+    if h.tools.browser {
+        media_freeze(mut h,i)
+        h.cancel_callback(.MediaSeek,i)
+        let why = if h.html_api.media[i].play.notified { "" } else { "load" }
+        media_interrupt(mut h,i,why)
+        h.html_api.media[i].play = MediaPlayback {}
+        h.html_api.media[i].time = 0.0
+        let rate = h.html_api.media[i].default_rate
+        if h.html_api.media[i].rate != rate {
+            h.html_api.media[i].rate = rate
+            media_event(mut h,i,n,"ratechange")
+        }
+    }
     h.html_api.media[i].duration = std.f64.NAN
     h.html_api.media[i].url = ""
     h.html_api.media[i].network = 0
@@ -498,7 +513,11 @@ priv fn next_media_source(mut h: Host, i: u32, from: base.NodeId) {
             h.html_api.media[i].url = url.clone()
             h.html_api.media[i].part = ""
             h.html_api.media[i].segment = false
-            if h.tools.browser && !h.html_api.media[i].forced && preload_none(h.doc, n) {
+            h.html_api.media[i].offset = 0
+            h.html_api.media[i].sparse = false
+            h.html_api.media[i].ogg = OggAudio {}
+            h.html_api.media[i].hls_duration = std.f64.NAN
+            if h.tools.browser && !h.html_api.media[i].forced && !(has_html(h.doc,n,"autoplay") && media_allowed(h,i)) && preload_none(h.doc, n) {
                 h.html_api.media[i].network = 1
                 h.html_api.media[i].deferred = true
                 media_event(mut h, i, n, "suspend")
@@ -510,6 +529,7 @@ priv fn next_media_source(mut h: Host, i: u32, from: base.NodeId) {
     }
     h.html_api.media[i].network = 3
     h.html_api.media[i].waiting = h.tools.browser && h.html_api.media[i].error.is_empty()
+    if !h.html_api.media[i].waiting { media_interrupt(mut h,i,"source") }
     media_release(mut h, i)
 }
 
@@ -521,7 +541,7 @@ priv fn media_fetch(mut h: Host, i: u32) {
     let generation = h.html_api.media[i].generation
     h.html_api.media[i].end = std.u64.MAX
     h.html_api.media[i].total = 0
-    let from = h.html_api.media[i].data.len()
+    let from = h.html_api.media[i].offset + h.html_api.media[i].data.len()
     let id = h.request(net.Request {
         url: if h.html_api.media[i].part.is_empty() { h.html_api.media[i].url.clone() } else { h.html_api.media[i].part.clone() }, dest: .Media, mode: if cors { .Cors } else { .NoCors }, stream: true,
         fetch_dest: if h.doc.is_element(n, base.atom.AUDIO) { "audio" } else { "" }
@@ -572,6 +592,9 @@ priv fn media_head(mut h: Host, i: u32, generation: u64, head: net.Head) {
     h.html_api.media[i].answered = head.url.clone()
     // The whole file, though only its rest was asked for, serves too.
     if head.status == 200 {
+        h.html_api.media[i].offset = 0
+        h.html_api.media[i].ogg = OggAudio {}
+        h.html_api.media[i].total = std.num.parse_u64(header(head,"content-length")) ?? 0
         h.html_api.media[i].data = []
         h.html_api.media[i].read = 0
         h.html_api.media[i].master = false
@@ -579,7 +602,7 @@ priv fn media_head(mut h: Host, i: u32, generation: u64, head: net.Head) {
     // A worker's answer from another origin under CORS keeps `Content-Range` to itself.
     let hidden = head.protocol == "serviceworker" && h.doc.has_attr(h.html_api.media[i].node, base.atom.CROSSORIGIN) && header(head, "content-range").is_empty()
     if head.status != 206 || hidden { return }
-    let .Some(range) = net.range_at(head.headers, h.html_api.media[i].data.len()) else { media_failed(mut h, i, generation, BAD_ANSWER); return }
+    let .Some(range) = net.range_at(head.headers, h.html_api.media[i].offset + h.html_api.media[i].data.len()) else { media_failed(mut h, i, generation, BAD_ANSWER); return }
     h.html_api.media[i].end = range.0
     h.html_api.media[i].total = range.1
 }
@@ -610,6 +633,8 @@ priv fn hls_plays(mut h: Host, i: u32) {
     media_stop(mut h, i)
     // Chrome is done with a playlist that it read as a file first, and keeps at one that the address names.
     if !hls_address(h.html_api.media[i].url) { h.html_api.media[i].network = 1 }
+    let duration = h.html_api.media[i].hls_duration
+    if duration.is_finite() { media_loaded(mut h,i,MediaInfo { duration }); return }
     media_release(mut h, i)
 }
 
@@ -621,7 +646,8 @@ priv fn media_playlist(mut h: Host, i: u32, generation: u64, spent: bool) {
     let file = h.html_api.media[i].part.is_empty() && !hls_address(h.html_api.media[i].url)
     let data: view Vec<u8> = h.html_api.media[i].data
     // `spent` can be the end of a range only.
-    let whole = spent && data.len() >= h.html_api.media[i].total
+    let total = h.html_api.media[i].total
+    let whole = (spent || total != 0) && data.len() >= total
     if starts(data[..], b"#EXTM3U") || data.len() < 7 && !whole {
         // Only lines that have ended count until all has come.
         let from = h.html_api.media[i].read
@@ -630,6 +656,14 @@ priv fn media_playlist(mut h: Host, i: u32, generation: u64, spent: bool) {
         let (address, master) = hls_next(webhtml.decode(data[from..end], "utf-8"), h.html_api.media[i].master)
         h.html_api.media[i].read = end
         h.html_api.media[i].master = master
+        if !master && !address.is_empty() {
+            if !whole && total != 0 && data.len() < net.MEDIA_HEADER {
+                h.html_api.media[i].read = from
+                if spent { media_more(mut h,i,generation) }
+                return
+            }
+            h.html_api.media[i].hls_duration = hls_duration(webhtml.decode(data[..],"utf-8"))
+        }
         if !address.is_empty() && (try std.url.resolve(h.html_api.media[i].answered, address)) is .Ok(u) {
             if file { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
             h.html_api.media[i].part = u.text.clone()
@@ -657,30 +691,60 @@ priv fn media_playlist(mut h: Host, i: u32, generation: u64, spent: bool) {
 priv fn media_data(mut h: Host, i: u32, generation: u64, bytes: [u8], done: bool) {
     if media_stale(h, i, generation) { return }
     // Chrome takes an answer that holds more than it says for broken.
-    if bytes.len() > h.html_api.media[i].end - h.html_api.media[i].data.len() { media_failed(mut h, i, generation, BAD_ANSWER); return }
+    let offset = h.html_api.media[i].offset
+    if bytes.len() > h.html_api.media[i].end.saturating_sub(offset + h.html_api.media[i].data.len()) { media_failed(mut h, i, generation, BAD_ANSWER); return }
     h.html_api.media[i].data.push_bytes(bytes)
     let data: view Vec<u8> = h.html_api.media[i].data
-    let spent = done || data.len() == h.html_api.media[i].end
+    if done && offset == 0 && h.html_api.media[i].total == 0 && data.len() < net.MEDIA_HEADER { h.html_api.media[i].total = data.len() }
+    let spent = done || offset + data.len() == h.html_api.media[i].end
     if data.len() < 12 && !spent { return }
     if h.tools.browser && (!h.html_api.media[i].part.is_empty() || starts(data[..], b"#EXTM3U")) { media_playlist(mut h, i, generation, spent); return }
-    let info = pcm_wav_metadata(data[..])
-    if info.is_none() && (data.len() < 12 || starts(data[..], b"RIFF") && data.len() < net.MEDIA_HEADER) {
+    let wav = pcm_wav_metadata(data[..])
+    if h.tools.browser && (offset != 0 || known_media(data[..])) {
+        let total = h.html_api.media[i].total
+        let a = h.html_api.media[i].ogg
+        let info = if wav is .Some(w) { MediaHeader.Known(MediaInfo { duration: w.duration }) }
+            else if a.rate != 0 { ogg_tail(data[..],a) }
+            else { media_header(data[..],offset,total) }
+        if info is .Known(found) {
+            media_loaded(mut h,i,found)
+            return
+        }
+        let skip = if info is .Skip(to) { to }
+            else if info is .Ogg(track) && total > data.len() && total > 65_536 && !h.html_api.media[i].sparse {
+                h.html_api.media[i].ogg = track
+                total - 65_536
+            } else { 0 }
+        if skip > offset && !(offset == 0 && h.html_api.media[i].sparse) {
+            h.html_api.media[i].offset = skip
+            h.html_api.media[i].sparse = true
+            h.html_api.media[i].data = []
+            media_more(mut h,i,generation)
+            return
+        }
+        if !(info is .Unknown) && data.len() < net.MEDIA_HEADER {
+            if !spent { return }
+            if offset + data.len() < total && h.html_api.media[i].end != std.u64.MAX { media_more(mut h,i,generation); return }
+        }
+        media_stop(mut h,i)
+        h.html_api.media[i].play.paused = true
+        media_interrupt(mut h,i,"source")
+        media_release(mut h,i)
+        return
+    }
+    if wav.is_none() && (data.len() < 12 || starts(data[..], b"RIFF") && data.len() < net.MEDIA_HEADER) {
         if spent && data.len() < h.html_api.media[i].total { media_more(mut h, i, generation); return }
         if !spent { return }
     }
-    let known = known_media(data[..])
     let empty = data.is_empty()
     let n = h.html_api.media[i].node
-    if info is .Some(found) {
+    if wav is .Some(found) {
         media_stop(mut h, i)
         h.html_api.media[i].duration = found.duration
         h.html_api.media[i].network = 1
         if h.tools.browser { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }
         media_event(mut h, i, n, "durationchange")
         media_event(mut h, i, n, "loadedmetadata")
-    } else if h.tools.browser && known {
-        // Chrome would play it: it stays loading, and nothing more is said of it.
-        media_stop(mut h, i)
     } else {
         // Chrome took these bytes in before it found that it couldn't read them.
         if h.tools.browser && !empty && !hls_address(h.html_api.media[i].url) { media_event(mut h, i, n, "progress"); media_event(mut h, i, n, "suspend") }

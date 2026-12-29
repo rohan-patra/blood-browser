@@ -1,0 +1,52 @@
+namespace web
+
+priv const MEDIA_MP4_HEAD: [u8] = b"\x00\x00\x00\x0cftypisom\x00\x01\x86\xa8mdat"
+priv const MEDIA_MP4_MOOV: [u8] = b"\x00\x00\x00\x88\x6d\x6f\x6f\x76\x00\x00\x00\x1c\x6d\x76\x68\x64\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\xe8\x00\x00\x05\xdc\x00\x00\x00\x64\x74\x72\x61\x6b\x00\x00\x00\x5c\x74\x6b\x68\x64\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x40\x00\x00\x00\xb4\x00\x00"
+
+test "MP4 skips a large payload but does not trust a box extending past its file" {
+    let total = 100020 + MEDIA_MP4_MOOV.len()
+    assert media_header(MEDIA_MP4_HEAD,0,total) is .Skip(100020)
+    assert media_header(MEDIA_MP4_HEAD,0,100019) is .Unknown
+    assert media_header(MEDIA_MP4_HEAD[..16],0,total) is .More
+    assert media_header(MEDIA_MP4_MOOV[..20],100020,total) is .More
+    let .Known(m) = media_header(MEDIA_MP4_MOOV,100020,total) else { assert false; return }
+    assert m.duration == 1.5 && m.w == 320 && m.h == 180
+    let bad = MEDIA_MP4_MOOV.to_vec()
+    bad[8] = 127
+    assert media_header(bad[..],100020,total) is .Unknown
+}
+
+test "WebM reads Info and bounds its elements by their parent" {
+    let b = b"\x1aE\xdf\xa3\x80\x18S\x80g\x98\x15I\xa9f\x87D\x89\x84D\xbb\x80\x00\x16T\xaek\x87\xae\x85\xe0\x83\xb0\x81\xa0"
+    let .Known(m) = media_header(b,0,b.len()) else { assert false; return }
+    assert m.duration == 1.5
+    assert media_header(b[..19],0,b.len()) is .More
+    assert media_header(b,0,b.len()-1) is .Unknown
+    let bad = b.to_vec(); bad[17] = 255
+    assert media_header(bad[..],0,b.len()) is .Unknown
+}
+
+test "audio headers reject truncated or mis-sized tables" {
+    let b = b"fLaC\x80\x00\x00\x22\0\0\0\0\0\0\0\0\0\0\x01\xf4\0\0\0\0\x3e\x80\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    assert media_header(b[..41],0,100) is .More
+    let .Known(m) = media_header(b,0,100) else { assert false; return }
+    assert m.duration == 2.0
+    let bad = b.to_vec(); bad[7] = 99
+    assert media_header(bad[..],0,100) is .Unknown
+    assert media_header(b"OggS\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\xff",0,27) is .More
+    assert media_header(b"ID3\x04\0\0\xff\xff\xff\xff\0\0",0,12) is .Unknown
+}
+
+test "an MP4 moov at the back is fetched as a new range" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<video id=v src=v></video>", "https://a.test/")
+    p.wait(.Function("v.networkState === 2"),1000)?
+    let total = 100020 + MEDIA_MP4_MOOV.len()
+    assert media_serve(mut p,206,"bytes 0-${MEDIA_MP4_HEAD.len()-1}/$total",MEDIA_MP4_HEAD.to_vec())
+    assert p.host.html_api.media[0].offset == 100020
+    assert media_serve(mut p,206,"bytes 100020-${total-1}/$total",MEDIA_MP4_MOOV.to_vec())
+    p.wait(.Load,1000)?
+    assert p.evaluate("[v.duration,v.videoWidth,v.videoHeight,v.readyState]")? == "[1.5,320,180,4]"
+}
