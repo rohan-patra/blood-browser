@@ -6,3 +6,11 @@ test "sticky insets resolve against the scrollport instead of the containing blo
     lab(mut rt, "<!doctype html><div style='width:400px;height:200px;padding:8px;border:3px solid;overflow:hidden'><div style='height:100px;width:150px'><div id=e style='position:sticky;top:10%;right:calc(10% - 1px)'></div></div></div>")
     assert run(mut rt, "var s=getComputedStyle(e);[s.top,s.right,s.bottom].join()") == "20px,39px,auto"
 }
+
+
+test "computed pseudos accept escaped names and find generated boxes of display contents" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><style>#c::after{content:' ';display:block;width:50%}</style><div style='width:100px'><div id=c style='display:contents'></div></div><div id=f style='display:flex'></div>")
+    assert run(mut rt, "[getComputedStyle(c,'::\\000041fter').width,getComputedStyle(c,'::after ').width,getComputedStyle(f,'::before').display].join()") == "50px,,block"
+}

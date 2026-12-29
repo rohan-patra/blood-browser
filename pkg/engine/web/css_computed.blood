@@ -22,6 +22,10 @@ pub fn resolved(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, p: u16) -> str 
     // A pseudo-element with no rules of its own: what it would inherit.
     if id == css.NO_STYLE {
         if pseudo is .None { return "" }
+        if p == css.prop.DISPLAY && pseudo is .Before | .After {
+            let parent = css.style_id(h.view.styles,n,.None)
+            if parent != css.NO_STYLE && h.view.styles.pool[parent].display is .Flex | .InlineFlex | .Grid | .InlineGrid { return "block" }
+        }
         return css.unstyled_text(h.view.styles, n, p)
     }
     if css.is_short(p) {
@@ -79,7 +83,15 @@ priv fn resolved_long(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, id: u32, 
 pub fn pseudo_box(h: Host, n: base.NodeId, pseudo: css.Pseudo) -> u32 {
     if n.ix >= h.view.tree.of_node.len() { return layout.NONE }
     let b = h.view.tree.of_node[n.ix]
-    if pseudo is .None || b == layout.NONE { return b }
+    if pseudo is .None { return b }
+    let parent = n
+    while b == layout.NONE {
+        let s = css.style_id(h.view.styles,parent,.None)
+        if s == css.NO_STYLE || !(h.view.styles.pool[s].display is .Contents) { return layout.NONE }
+        parent = flat_parent(h.doc,parent)
+        if parent.ix >= h.view.tree.of_node.len() { return layout.NONE }
+        b = h.view.tree.of_node[parent.ix]
+    }
     let c = h.view.tree.boxes[b].first
     while c != layout.NONE {
         if h.view.tree.boxes[c].pseudo == pseudo && h.view.tree.boxes[c].node == n { return c }

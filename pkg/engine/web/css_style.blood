@@ -32,10 +32,14 @@ pub fn add_css_style_declaration_as(mut rt: js.Runtime, move d: CSSStyleDeclarat
 
 /// `:before`, `::before` and the rest; `None` when it isn't a pseudo-element with styles.
 pub fn pseudo_named(name: str) -> Option<css.Pseudo> {
-    let t: view str = if name.starts_with("::") { name[2..] } else if name.starts_with(":") { name[1..] } else { "" }
+    if !name.starts_with(":") { return .None }
+    let double = name.starts_with("::")
+    let src = css.tokenize(if double { name[2..] } else { name[1..] })
+    if src.toks.len() != 2 || !(src.toks[0].kind is .Ident) { return .None }
+    let t = lower(css.tok_text(src,0))
     if t == "before" { return .Some(.Before) }
     if t == "after" { return .Some(.After) }
-    if !name.starts_with("::") {
+    if !double {
         if t == "first-line" { return .Some(.FirstLine) }
         if t == "first-letter" { return .Some(.FirstLetter) }
         return .None
