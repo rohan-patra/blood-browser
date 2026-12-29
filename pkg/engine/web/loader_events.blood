@@ -511,6 +511,14 @@ priv fn xml_document(mut h: Host, bytes: [u8]) -> bool {
     h.doc.encoding = webhtml.encoding_name(label) ?? "UTF-8"
     let parsed = webhtml.parse_xml_checked(webhtml.decode(bytes, h.doc.encoding)) catch { webhtml.XmlError { .. } => return false }
     h.doc.quirks = .No
+    let owner = object_owner(h)
+    if owner.is_some() && h.doc.content_type == "image/svg+xml" {
+        h.view.svg_intrinsic = paint.svg_document_size(parsed)
+        let child = h.at
+        h.view_at(h.view.parent) { mut parent =>
+            if parent.frames.lookup(owner.ix) == .Some(child) { parent.layout_dirty = true }
+        }
+    }
     if h.view.parent == NO_SLOT && unstyled_xml(parsed) { xml_source(mut h, parsed); return true }
     let root = h.doc.root
     let c = parsed.nodes[parsed.root.ix].first

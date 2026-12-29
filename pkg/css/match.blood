@@ -28,6 +28,41 @@ priv fn attr_op(v: str, op: u8, value: str) -> bool {
     }
 }
 
+priv fn matches_namespace(d:dom.Document, name:str, ns:dom.Ns, uri:base.Atom) -> bool {
+    match ns {
+        .None => name == ""
+        .Html => name == "html"
+        .Svg => name == "svg"
+        .MathMl => name == "math"
+        .Xml => name == "xml"
+        .XLink => name == "xlink"
+        .XmlNs => name == "xmlns"
+        .Other => name.starts_with("=") && name[1..] == d.atoms.text(uri)
+    }
+}
+
+priv fn matches_attribute(d:dom.Document, n:base.NodeId, a:Attribute) -> bool {
+    let el: view dom.Node = d.at(n)
+    let html = el.ns is .Html && d.is_html(el.owner)
+    let key = d.atoms.find(if !html && a.foreign_name != "" { a.foreign_name } else { a.name }) ?? return false
+    if a.ns == "" {
+        let v = d.attr(n,key) ?? return false
+        return attr_matches(v,a,html)
+    }
+    // Several attributes can have the same local name in different namespaces.
+    for attr in el.attrs {
+        if attr.name == key && (a.ns == "*" || matches_namespace(d,a.ns,attr.ns,attr.uri)) &&
+            attr_matches(attr.value,a,html && attr.ns is .None) { return true }
+    }
+    false
+}
+
+priv fn attr_matches(v:str, a:Attribute, html:bool) -> bool {
+    if a.op == 0 { return true }
+    if a.fold && (a.explicit || html) { return attr_op(to_lower(v),a.op,to_lower(a.val)) }
+    attr_op(v,a.op,a.val)
+}
+
 priv fn nth_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId, depth: u32, mut budget: Work) -> bool {
     let k = t.k
     let type_only = k is kw.FIRST_OF_TYPE | kw.LAST_OF_TYPE | kw.ONLY_OF_TYPE | kw.NTH_OF_TYPE | kw.NTH_LAST_OF_TYPE
@@ -192,6 +227,7 @@ priv fn test_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId,
         kw.SLOTTED => el.parent.is_some() && d.at(el.parent).shadow.is_some() && any_sel(d, n, t.sub, scope, depth, mut budget)
         kw.DEFINED => !(el.ns is .Html) || el.flags & dom.F_CUSTOM_DEFINED != 0 ||
             (!dom.valid_custom_name(name) && (d.is_names.is_empty() || !d.is_names.contains(n.ix)))
+        kw.STATE => if d.custom_states.get_view(n.ix) is .Some(states) { states.contains(t.arg) } else { false }
         kw.LANG => lang_test(d,n,t)
         kw.DIR => (t.arg == "rtl" || t.arg == "ltr") && (t.arg == "rtl") == rtl_node(d,n)
         kw.LINK | kw.ANY_LINK => {
@@ -260,7 +296,7 @@ priv fn right_at(d: dom.Document, n: base.NodeId, s: Selector, ix: u64, scope: b
             if name != c.foreign_tag { return false }
         } else if name != c.tag { return false }
     }
-    if c.ns != "*" && !((c.ns == "svg" && el.ns is .Svg) || (c.ns == "html" && el.ns is .Html) || (c.ns == "" && el.ns is .None) || (c.ns == "math" && el.ns is .MathMl)) { return false }
+    if c.ns != "*" && !matches_namespace(d,c.ns,el.ns,el.uri) { return false }
     if !indexed && c.id != "" && !selector_name(d, d.atoms.text(el.id), c.id) { return false }
     // Of several classes the index knows one, but not which.
     let first:u64 = if indexed && c.id == "" && c.classes.len() == 1 { 1 } else { 0 }
@@ -279,13 +315,7 @@ priv fn right_at(d: dom.Document, n: base.NodeId, s: Selector, ix: u64, scope: b
             if !el.classes.contains(atom) { return false }
         }
     }
-    for a in c.attrs {
-        let .Some(v) = attribute(d, n, a.name) else { return false }
-        if a.op == 0 { continue }
-        if a.fold && (a.explicit || (el.ns is .Html && d.is_html(el.owner))) {
-            if !attr_op(to_lower(v), a.op, to_lower(a.val)) { return false }
-        } else if !attr_op(v, a.op, a.val) { return false }
-    }
+    for a in c.attrs { if !matches_attribute(d,n,a) { return false } }
     let last = false
     for t in c.tests {
         // Only the subject of the style walk has a known sibling index.

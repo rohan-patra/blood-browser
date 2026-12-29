@@ -4,12 +4,16 @@ namespace web
 /// All values of a header, as one list.
 priv fn joined_header(head: net.Head, name: str) -> str {
     let out = ""
-    for h in head.headers {
+    join_fields(mut out,head.headers,name)
+    join_fields(mut out,head.timing_headers,name)
+    out
+}
+priv fn join_fields(mut out:str, fields:[net.Header], name:str) {
+    for h in fields {
         if h.name != name { continue }
         if !out.is_empty() { out.push(", ") }
         out.push(h.value)
     }
-    out
 }
 
 pub fn PerformanceResourceTiming_delivery_type(rt: js.Runtime, this: Handle) -> str {

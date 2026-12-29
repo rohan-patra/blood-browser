@@ -22,6 +22,10 @@ pub fn resolved(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, p: u16) -> str 
     // A pseudo-element with no rules of its own: what it would inherit.
     if id == css.NO_STYLE {
         if pseudo is .None { return "" }
+        if p == css.prop.DISPLAY && pseudo is .Before | .After {
+            let parent = css.style_id(h.view.styles,n,.None)
+            if parent != css.NO_STYLE && h.view.styles.pool[parent].display is .Flex | .InlineFlex | .Grid | .InlineGrid { return "block" }
+        }
         return css.unstyled_text(h.view.styles, n, p)
     }
     if css.is_short(p) {
@@ -79,7 +83,15 @@ priv fn resolved_long(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, id: u32, 
 pub fn pseudo_box(h: Host, n: base.NodeId, pseudo: css.Pseudo) -> u32 {
     if n.ix >= h.view.tree.of_node.len() { return layout.NONE }
     let b = h.view.tree.of_node[n.ix]
-    if pseudo is .None || b == layout.NONE { return b }
+    if pseudo is .None { return b }
+    let parent = n
+    while b == layout.NONE {
+        let s = css.style_id(h.view.styles,parent,.None)
+        if s == css.NO_STYLE || !(h.view.styles.pool[s].display is .Contents) { return layout.NONE }
+        parent = flat_parent(h.doc,parent)
+        if parent.ix >= h.view.tree.of_node.len() { return layout.NONE }
+        b = h.view.tree.of_node[parent.ix]
+    }
     let c = h.view.tree.boxes[b].first
     while c != layout.NONE {
         if h.view.tree.boxes[c].pseudo == pseudo && h.view.tree.boxes[c].node == n { return c }
@@ -155,6 +167,20 @@ priv fn used_value(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, id: u32, p: 
         })/z))
     }
     let parent = x.parent
+    if s.position is .Sticky {
+        let .Len(l) = s.inset[side] else { return .Some("auto") }
+        parent = x.origin
+        while parent != layout.NONE && parent != 0 {
+            let node = h.view.tree.boxes[parent].node
+            if node.is_some() && scroll_container(h,node) { break }
+            parent = h.view.tree.boxes[parent].origin
+        }
+        if parent == layout.NONE { return .None }
+        let port: view layout.LBox = h.view.tree.boxes[parent]
+        let extent = if side == 0 || side == 2 { port.h - port.border.t - port.border.b - port.padding.t - port.padding.b }
+            else { port.client_width() - port.padding.l - port.padding.r }
+        return .Some(px(h.view.styles.resolve(l, extent)/z))
+    }
     if parent == layout.NONE { return .None }
     let o: view layout.LBox = h.view.tree.boxes[parent]
     let vertical = side == 0 || side == 2
@@ -162,7 +188,6 @@ priv fn used_value(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, id: u32, p: 
     let mine = s.inset[side]
     let other = s.inset[(side + 2) % 4]
     if mine is .Len(l) { return .Some(px(h.view.styles.resolve(l, whole)/z)) }
-    if s.position is .Sticky { return .Some("auto") }
     if other is .Len(l) { return .Some(px(0.0 - h.view.styles.resolve(l, whole)/z)) }
     .Some("0px")
 }

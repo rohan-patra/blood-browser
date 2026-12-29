@@ -328,3 +328,25 @@ test "a frame observer reports handle exhaustion as a RangeError" {
     while p.host.html_api.bridge.refs.len() < FRAME_HANDLE_LIMIT { p.host.html_api.bridge.refs.push(PeerRef {}) }
     assert p.evaluate("try { o.observe(d,{attributes:true}) } catch(e) { e.name+': '+e.message }")? == "\"RangeError: Frame handle limit\""
 }
+
+test "observers: resize measures SVG geometry and reports CSS sizes without zoom" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><svg width=200 height=100><circle id=c cx=20 cy=20 r=10 /></svg><div id=d style='width:80px;height:40px;padding:5px;zoom:2'></div>")
+    assert run(mut rt, "var out=[];var ro=new ResizeObserver(es=>out.push(es.map(e=>[e.target.id,e.contentRect.x,e.contentRect.width,e.devicePixelContentBoxSize[0].inlineSize].join(':')).join(',')));ro.observe(c);ro.observe(d);1") == "1"
+    run_frame(mut rt, [], 16.0)
+    assert run(mut rt, "out.join()") == "c:0:20:20,d:5:80:160"
+    assert run(mut rt, "c.setAttribute('r',15);1") == "1"
+    run_frame(mut rt, [], 32.0)
+    assert run(mut rt, "out.at(-1)") == "c:0:30:30"
+}
+
+
+test "observers: an SVG graphics element intersects with fractional viewBox dimensions" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><svg width=100 height=100 viewBox='0 0 100000 100000'><rect id=r width=4 height=4 /></svg>")
+    assert run(mut rt, "var seen;new IntersectionObserver(([e])=>seen=e).observe(r);1") == "1"
+    run_frame(mut rt, [], 16.0)
+    assert run(mut rt, "seen.isIntersecting && Math.abs(seen.boundingClientRect.width-.004)<.0001 && seen.intersectionRatio===1") == "true"
+}

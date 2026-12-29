@@ -129,7 +129,9 @@ priv fn rebuild_sheets(mut h: Host) {
     }
     let order = slot_order(h)
     let out: Vec<css.Sheet> = Vec.with_capacity(order.len())
-    for ix in order {
+    for entry in order {
+        let (ix, before) = entry
+        if before != NO_SLOT { out.push(opening_layers(h,ix,before)); continue }
         if h.view.sheets[ix].depth != 0 {
             // include_in rewrites import layers and scopes. Do not feed
             // those edits back into the original for the next cascade.
@@ -155,13 +157,15 @@ priv fn rebuild_sheets(mut h: Host) {
 /// Sheets in cascade order, including imported, scoped and adopted sheets.
 pub fn sheets_in_order(h: Host) -> Vec<css.Sheet> {
     let out: Vec<css.Sheet> = []
-    for ix in slot_order(h) { out.push(copy_sheet(h, ix)) }
+    for entry in slot_order(h) {
+        out.push(if entry.1 == NO_SLOT { copy_sheet(h, entry.0) } else { opening_layers(h,entry.0,entry.1) })
+    }
     adopted_sheets(h, mut out)
     out
 }
 
-priv fn slot_order(h: Host) -> Vec<u32> {
-    let out: Vec<u32> = []
+priv fn slot_order(h: Host) -> Vec<(u32,u32)> {
+    let out: Vec<(u32,u32)> = []
     let root = h.doc.root
     for s in ordered_slots(h, root) { push_sheet(h, s, mut out) }
     // Each shadow sheet retains its tree scope and owner for matching.
@@ -192,15 +196,33 @@ priv fn adopted_sheets(h: Host, mut out: Vec<css.Sheet>) {
         }
     }
 }
-priv fn push_sheet(h: Host, ix: u32, mut out: Vec<u32>) {
+priv fn push_sheet(h: Host, ix: u32, mut out: Vec<(u32,u32)>) {
     if ix == NO_SLOT { return }
-    if h.view.sheets[ix].dead || h.view.sheets[ix].disabled || !media_ok(h, h.view.sheets[ix].media) { return }
-    for i in 0..h.view.sheets[ix].imports.len() { push_sheet(h, h.view.sheets[ix].imports[i], mut out) }
-    if h.view.sheets[ix].state is .Done { out.push(ix) }
+    let slot: view SheetSlot = h.view.sheets[ix]
+    if slot.dead || slot.disabled || !media_ok(h, slot.media) { return }
+    let before: u32 = 0
+    for i in 0..slot.imports.len() {
+        if before < slot.import_order.len() && slot.import_order[before].0 == i {
+            out.push((ix,before))
+            before += 1
+        }
+        push_sheet(h, slot.imports[i], mut out)
+    }
+    if slot.state is .Done || !slot.import_layer.is_empty() { out.push((ix,NO_SLOT)) }
+}
+
+/// These layer names precede the imported rules but have no rules of their own.
+priv fn opening_layers(h: Host, ix: u32, before: u32) -> css.Sheet {
+    let slot: view SheetSlot = h.view.sheets[ix]
+    let sh = css.Sheet { owner: slot.owner, base_url: "", source: "", layers: slot.import_order[before].1.clone() }
+    if slot.depth != 0 { sh.include_in([],slot.import_layer) }
+    scope_sheet(h.doc,mut sh)
+    sh
 }
 
 priv fn copy_sheet(h: Host, ix: u32) -> css.Sheet {
-    let sh = h.view.sheets[ix].sheet.clone()
+    let slot: view SheetSlot = h.view.sheets[ix]
+    let sh = if slot.state is .Done { slot.sheet.clone() } else { css.Sheet { base_url: "", source: "" } }
     sh.edition = h.view.sheets[ix].edition
     if h.view.sheets[ix].cascade_index != NO_SLOT {
         h.view.css.copy_rules(h.view.sheets[ix].cascade_index, mut sh)

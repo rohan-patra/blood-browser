@@ -326,7 +326,10 @@ priv fn natural_sizes(h: Host) -> Map<u32, layout.Replaced> {
     for x in h.view.undecided {
         if !out.contains(x.0.ix) && h.view.images.lookup(x.0.ix).is_none() && source_of(h, x.0).is_some() { out.insert(x.0.ix, layout.Replaced { w: 0.0, h: 0.0, ratio: 0.0 }) }
     }
-    h.view.frames.for_each { node, _ => out.insert(node, layout.Replaced { w: 300.0, h: 150.0, ratio: 0.0 }) }
+    h.view.frames.for_each { node, doc =>
+        let natural = frame_view(h,doc).svg_intrinsic ?? layout.Replaced { w:300.0, h:150.0, ratio:0.0 }
+        out.insert(node,natural)
+    }
     cv_sizes(h, mut out)
     out
 }

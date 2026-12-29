@@ -165,7 +165,8 @@ priv fn element_display(d: dom.Document, n: base.NodeId, k: u16) -> Option<u16> 
             || a == base.atom.BR || a == base.atom.AUDIO || a == base.atom.EMBED || a == base.atom.WBR
         return if shown { .Some(kw.NONE) } else { .None }
     }
-    if !field { return .None }
+    if !field || k == kw.RUBY && (button || a == base.atom.INPUT) { return .None }
+    if a == base.atom.INPUT && d.attr(n,base.atom.TYPE) is .Some(t) && std.text.eq_ignore_ascii_case(t,"image") { return .None }
     .Some(if k is kw.TABLE | kw.LIST_ITEM { kw.BLOCK } else { kw.INLINE_BLOCK })
 }
 

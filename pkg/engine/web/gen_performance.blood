@@ -301,6 +301,18 @@ pub fn call_performance(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bo
                 let this = web.bind.this_slot(mut rt, a, web.CLS_PERFORMANCE_RESOURCE_TIMING, web.CLS_PERFORMANCE_RESOURCE_TIMING_END)?
                 rt.ret = web.bind.int(web.PerformanceResourceTiming_response_status(rt, this).to_i32())
             }
+            // PerformanceResourceTiming.contentType
+            166 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_PERFORMANCE_RESOURCE_TIMING, web.CLS_PERFORMANCE_RESOURCE_TIMING_END)?
+                let r = web.PerformanceResourceTiming_content_type(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // PerformanceResourceTiming.contentEncoding
+            168 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_PERFORMANCE_RESOURCE_TIMING, web.CLS_PERFORMANCE_RESOURCE_TIMING_END)?
+                let r = web.PerformanceResourceTiming_content_encoding(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
             // PerformanceResourceTiming.toJSON
             170 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_PERFORMANCE_RESOURCE_TIMING, web.CLS_PERFORMANCE_RESOURCE_TIMING_END)?

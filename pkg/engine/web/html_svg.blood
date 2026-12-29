@@ -92,8 +92,9 @@ priv fn geometry_path(d: dom.Document, n: base.NodeId) -> raster.Path {
 }
 
 /// The box around what an element and those inside it draw, in the element's own coordinates.
-priv fn svg_drawn(mut rt: js.Runtime, n: base.NodeId, m: base.Affine, depth: u32, mut out: Vec<base.Rect>) {
-    if depth > 64 || out.len() > 20_000 || !(rt.host.doc.at(n).ns is .Svg) { return }
+priv fn svg_drawn(mut rt: js.Runtime, n: base.NodeId, m: base.Affine, depth: u32, mut budget: u32, mut out: Vec<base.Rect>) {
+    if depth > 64 || budget == 0 || out.len() > 20_000 || !(rt.host.doc.at(n).ns is .Svg) { return }
+    budget -= 1
     let tag = base.own(rt.host.doc.atoms.text(rt.host.doc.at(n).name))
     if tag is "defs" | "symbol" | "clipPath" | "mask" | "marker" | "pattern" | "linearGradient" | "radialGradient" | "title" | "desc" | "style" | "script" { if depth != 0 { return } }
     if tag is "text" | "tspan" | "textPath" {
@@ -108,14 +109,15 @@ priv fn svg_drawn(mut rt: js.Runtime, n: base.NodeId, m: base.Affine, depth: u32
             let to = html_by_id(rt.host.doc, rt.host.doc.root, link[1..])
             if to.is_some() && !rt.host.doc.is_inclusive_ancestor(to, n) {
                 let at = m.mul(moved(svg_number(rt.host.doc, n, "x"), svg_number(rt.host.doc, n, "y"))).mul(svg_local(rt.host.doc, to))
-                svg_drawn(mut rt, to, at, depth + 1, mut out)
+                svg_drawn(mut rt, to, at, depth + 1, mut budget, mut out)
             }
         }
         return
     }
     let c = rt.host.doc.at(n).first
-    while c.is_some() {
-        if rt.host.doc.at(c).kind is .Element { let at = m.mul(svg_local(rt.host.doc, c)); svg_drawn(mut rt, c, at, depth + 1, mut out) }
+    while c.is_some() && budget > 0 {
+        budget -= 1
+        if rt.host.doc.at(c).kind is .Element { let at = m.mul(svg_local(rt.host.doc, c)); svg_drawn(mut rt, c, at, depth + 1, mut budget, mut out) }
         c = rt.host.doc.at(c).next
     }
 }
@@ -128,10 +130,15 @@ priv fn svg_local(d: dom.Document, n: base.NodeId) -> base.Affine {
 }
 pub fn SVGGraphicsElement_get_b_box(mut rt: js.Runtime, this: base.NodeId, options: SVGBoundingBoxOptions) -> Handle {
     let _ = options
-    let rects: Vec<base.Rect> = []
-    svg_drawn(mut rt, this, base.IDENTITY, 0, mut rects)
-    let r = bounds_of(rects)
+    let r = svg_geometry_bounds(mut rt, this)
     new_rect(mut rt, r, CLS_DOM_RECT)
+}
+
+priv fn svg_geometry_bounds(mut rt: js.Runtime, n: base.NodeId) -> base.Rect {
+    let rects: Vec<base.Rect> = []
+    let budget: u32 = 20_000
+    svg_drawn(mut rt,n,base.IDENTITY,0,mut budget,mut rects)
+    bounds_of(rects)
 }
 
 priv fn path_measure(path: raster.Path, at: f64) -> (f64, base.Point) {

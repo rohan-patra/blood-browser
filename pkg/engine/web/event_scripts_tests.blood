@@ -112,3 +112,15 @@ test "each microtask checkpoint keeps its place in the rejection task queue" {
     p.wait_for_function("order.includes('second')", 1000)?
     assert p.evaluate("order.join()")? == "\"first,task,second\""
 }
+
+test "a script whose text is replaced runs once with the new text, also with an observer on the page" {
+    let p = input_page("<div></div>")?
+    defer p.close()
+    assert p.evaluate("""
+    var log='', s=document.createElement('script');
+    s.type='text/plain'; s.append('log+=1', document.createElement('i'), 'log+=2');
+    document.body.append(s); s.type='';
+    new MutationObserver(()=>{}).observe(document, {childList:true, subtree:true});
+    s.textContent="log+='new'"; log
+    """)? == "\"new\""
+}

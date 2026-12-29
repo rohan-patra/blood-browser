@@ -164,9 +164,12 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
     if h.css_pictures { req.from_css = true }
     if h.image_set && what is .Image(_) { req.image_set = true }
     h.stamp_hints(mut req)
-    let timing = timing_request(h, req)
+    let timing = timing_request(h, req, what)
     let reg = service_route(mut h,req)
     let id = if h.active >= MAX_OPEN || !csp_request(mut h, req, what) { refuse_request(mut h) } else if reg != NO_SLOT { service_request(mut h,reg,move req) } else if req.url.starts_with("blob:") { blob_request(mut h, req, frame_blob) } else { h.io.start(move req) }
+    if !timing.initiator.is_empty() && what is .Document && h.view.parent != NO_SLOT {
+        timing_frame(mut h,id.raw,timing.url)
+    }
     timing_start(mut h, id.raw, move timing)
     h.loads.insert(id.raw, Pending { doc: h.at, what: move what })
     h.active += 1
