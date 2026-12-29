@@ -15,3 +15,12 @@ test "a window's numbers are its frames and nothing else" {
     let same = p.evaluate("(()=>{const a=document.getElementsByName('q'),n=a.length;const e=document.createElement('i');e.setAttribute('name','q');document.body.append(e);return [n,a.length,a===document.getElementsByName('q'),a===document.getElementsByName('z')].join()})()")?
     assert same == "\"1,2,true,false\""
 }
+
+test "the prototypes of the window, its location and EventTarget stay" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    let got = p.evaluate("[window,Window.prototype,Object.getPrototypeOf(Window.prototype),EventTarget.prototype,location,Location.prototype,document,Document.prototype].map(x=>+Reflect.setPrototypeOf(x,{})).join('')")?
+    assert got == "\"00000011\""
+    let said = p.evaluate("[()=>Object.setPrototypeOf(window,{}),()=>Object.setPrototypeOf(Object.prototype,{}),()=>Object.freeze(window)].map(f=>{try{f()}catch(e){return e.message}}).join()+Object.isExtensible(window)")?
+    assert said == "\"Immutable prototype object '#<Window>' cannot have their prototype set,Immutable prototype object 'Object.prototype' cannot have their prototype set,Cannot freezetrue\""
+}

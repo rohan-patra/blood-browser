@@ -7,6 +7,7 @@ pub fn install_window_names(mut rt: js.Runtime, p: js.Value) {
     rt.set_hidden(names, 0, js.Value.raw(CLS_WINDOW.to_u64() << 32))
     rt.set_tag(names, "WindowProperties")
     rt.change_proto(p.ix(), names.ix())
+    rt.pin_host_prototype(names)
 }
 
 priv fn win_named_element(d: dom.Document, n: base.NodeId) -> bool {

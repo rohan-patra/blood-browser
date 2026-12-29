@@ -229,8 +229,8 @@ priv fn child_windows(h: Host) -> Vec<u32> {
     out
 }
 
-/// Is this the realm of a window, not of a worker?
-pub fn is_page(h: Host) -> bool { h.platform.realm.worker_cls == 0 }
+/// Is this the realm of a window, not of a worker or a ShadowRealm?
+pub fn is_page(rt: js.Runtime) -> bool { rt.host.platform.realm.worker_cls == 0 && world_index(rt, rt.realm) != NO_SLOT }
 
 pub fn child_count(h: Host) -> u32 { if h.view.frames.is_empty() { 0 } else { child_windows(h).len().to_u32() } }
 

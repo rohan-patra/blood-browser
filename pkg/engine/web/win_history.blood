@@ -21,6 +21,8 @@ pub fn Window_location(mut rt: js.Runtime) -> js.Value {
     let h = add_location(mut rt, Location {})
     let v = wrap_location(mut rt, h)
     rt.pin_host_prototype(v)
+    let p = prototype(mut rt, CLS_LOCATION)
+    rt.pin_host_prototype(p)
     rt.define_flags(v, js.sym.AT_TO_PRIMITIVE, js.UNDEFINED, 0)
     rt.define_flags(v, js.sym.VALUE_OF, rt.proto(js.F_OBJECT_VALUE_OF), 0)
     let _ = rt.root(v)

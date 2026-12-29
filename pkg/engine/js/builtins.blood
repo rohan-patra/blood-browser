@@ -287,7 +287,7 @@ priv fn integrity(mut rt: Runtime, id: u32, o: Value) -> Value fails { Throw } {
         if extensible { return FALSE }
     } else {
         if !rt.prevent_extensions(o.ix())? {
-            fail rt.type_error(if rt.class_of(o) == CLASS_PROXY { "'preventExtensions' on proxy: trap returned falsish" } else { "Cannot prevent extensions" })
+            fail rt.type_error(if rt.class_of(o) == CLASS_PROXY { "'preventExtensions' on proxy: trap returned falsish" } else if id == 26 { "Cannot prevent extensions" } else if id == 28 { "Cannot freeze" } else { "Cannot seal" })
         }
         if id == 26 { return o }
     }
