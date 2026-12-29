@@ -414,6 +414,7 @@ priv fn document_parsed(mut h: Host) {
     restore_history_form_state(mut h)
     h.view.phase = .Interactive
     h.platform.realm.timing.interactive = milestone(h, h.platform.realm.timing.interactive)
+    if blank_document(h.doc.url) { h.platform.realm.timing.nav.finish = h.platform.realm.timing.interactive }
     h.view.scripts.dom_ready = !h.o.scripts
     maybe_complete(mut h)
 }

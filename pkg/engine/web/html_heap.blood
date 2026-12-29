@@ -107,7 +107,7 @@ priv fn peer_switch(mut rt: js.Runtime, doc: u32, pos: u32) {
 
 @derive(Copy)
 /// `depth`: what the entered heap had counted. Meanwhile it goes on from the caller's count, as they share the stack.
-priv struct ReturnTo { doc: u32, pos: u32, depth: u32 }
+priv struct ReturnTo { doc: u32, pos: u32, depth: u32, nesting: u32 }
 
 /// In calls through natives: see `js.Runtime.native_limit`. tests/smoke/depth.mjs measures whether it is enough.
 priv const CROSSING: u32 = 1
@@ -147,14 +147,16 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
     let caller_deadline = rt.deadline_ns
     rt.host.html_api.bridge.depth += 1
     let depth = rt.depth
+    let nesting = rt.nesting
     peer_switch(mut rt, target, pos)
     let own = std.mem.replace(mut rt.depth, depth + CROSSING)
+    let own_nesting = std.mem.replace(mut rt.nesting, nesting)
     rt.no_gc += 1
     if fresh { initialize_realm(mut rt) }
     let host_deadline = rt.host.deadline
     let deadline = if caller_deadline == 0 { host_deadline } else if host_deadline == 0 { caller_deadline } else { std.num.min(caller_deadline, host_deadline) }
     rt.set_deadline(deadline)
-    ReturnTo { doc, pos, depth: own }
+    ReturnTo { doc, pos, depth: own, nesting: own_nesting }
 }
 priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {
     ask_frame(mut rt)
@@ -162,6 +164,7 @@ priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {
     // Promises settled there go on in a task of that document: this one that does nothing else.
     if rt.next_job < rt.jobs.len() && rt.host.html_api.bridge.depth == 1 { rt.host.schedule(.Details, NO_SLOT, 0, false) }
     rt.depth = back.depth
+    rt.nesting = back.nesting
     peer_switch(mut rt, back.doc, back.pos)
     rt.host.html_api.bridge.depth -= 1
 }
