@@ -213,10 +213,12 @@ priv fn corp_refused(mode:Mode, page:Option<std.url.Url>, url:std.url.Url, field
 /// Header-only portion of opaque response blocking. A normal opaque
 /// response remains unreadable; an explicitly protected response fails
 /// the request rather than reaching script or an image decoder.
-priv fn opaque_refused(status:u16,fields:Vec<Header>) -> bool {
+priv fn opaque_refused(status:u16,fields:Vec<Header>, dest: Dest = .Image, fetch_dest: str = "") -> bool {
     let kind = header_all(fields,"content-type")
     let mime = net.lower(kind[..kind.find(";") ?? kind.len()].trim())
-    if mime == "image/svg+xml" { return false }
+    if mime == "image/svg+xml" || mime == "text/vtt" && fetch_dest == "track" { return false }
+    let playlist = mime is "application/dash+xml" | "audio/mpegurl" | "application/vnd.apple.mpegurl"
+    if playlist { return dest != .Media }
     let protected = mime is "text/html" | "application/xml" | "text/xml" | "application/json" | "text/json" ||
         mime.ends_with("+json") || mime.ends_with("+xml")
     if protected && (status == 206 || status < 200 || status >= 300) { return true }
@@ -227,7 +229,6 @@ priv fn opaque_refused(status:u16,fields:Vec<Header>) -> bool {
         | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.openxmlformats-officedocument.wordprocessingml.template" { return true }
     if mime is "application/pdf" | "application/zip" | "application/gzip" | "application/x-gzip" | "application/x-protobuf" | "application/x-protobuffer"
         | "text/csv" | "text/event-stream" | "text/vtt" | "multipart/byteranges" | "multipart/signed"
-        | "audio/mpegurl" | "application/vnd.apple.mpegurl"
         | "application/msexcel" | "application/mspowerpoint" | "application/msword" | "application/msword-template"
         | "application/vnd.ces-quickpoint" | "application/vnd.ces-quicksheet" | "application/vnd.ces-quickword"
         | "application/vnd.ms-excel" | "application/vnd.ms-excel.sheet.macroenabled.12" | "application/vnd.ms-powerpoint"
@@ -247,7 +248,7 @@ pub fn Io.check_opaque(mut io:Io,j:u32,status:u16,fields:Vec<Header>) -> bool ne
         io.job_fail(j,.Blocked,"Blocked by Cross-Origin-Resource-Policy: ${header_all(fields,"cross-origin-resource-policy").trim()}")
         return false
     }
-    if io.jobs[i].rel != .Same && !cache_redirect(status,fields) && opaque_refused(status,fields) {
+    if io.jobs[i].rel != .Same && !cache_redirect(status,fields) && opaque_refused(status, fields, io.jobs[i].req.dest, io.jobs[i].req.fetch_dest) {
         // As in Chrome, only elements see a failure. A script's `fetch` can't read the answer in any case.
         if io.jobs[i].req.dest == .Fetch { io.jobs[i].hollow = true; return true }
         io.job_fail(j,.Blocked,"Blocked by opaque response blocking")

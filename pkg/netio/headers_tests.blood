@@ -184,4 +184,7 @@ test "opaque blocking rejects office documents and text tracks without sniffing"
     for mime in ["application/msexcel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/vtt"] {
         assert opaque_refused(200, [Header { name: "content-type", value: mime.clone() }])
     }
+    let playlist = [Header { name: "content-type", value: "application/vnd.apple.mpegurl" }]
+    assert opaque_refused(200, playlist) && !opaque_refused(200, playlist, .Media)
+    assert !opaque_refused(200, [Header { name: "content-type", value: "text/vtt" }], .Media, "track")
 }
