@@ -11,6 +11,8 @@ test "MP4 skips a large payload but does not trust a box extending past its file
     assert media_header(head[..],0,100019) is .Unknown
     assert media_header(head[..16],0,total) is .More
     assert media_header(moov[..20],100020,total) is .More
+    assert media_header(moov[..],std.u64.MAX-20,std.u64.MAX) is .Unknown
+    assert media_header(moov[..],std.u64.MAX,100) is .More
     let .Known(m) = media_header(moov[..],100020,total) else { assert false; return }
     assert m.duration == 1.5 && m.w == 320 && m.h == 180
     let bad = moov.clone()

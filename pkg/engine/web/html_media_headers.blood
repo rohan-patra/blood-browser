@@ -23,14 +23,15 @@ priv fn mp4_box(b: [u8], at: u64, limit: u64) -> Option<(u64, u64)> {
     .Some((at + head, at + size))
 }
 
-priv fn mp4_children(b: [u8], kind: [u8]) -> Option<[u8]> {
-    let at: u64 = 0
-    while mp4_box(b, at, b.len()) is .Some((body, end)) {
-        if b[at+4..at+8] == kind { return .Some(b[body..end]) }
+priv fn mp4_find(b: [u8], kind: [u8], mut at: u64) -> Option<[u8]> {
+    while mp4_box(b,at,b.len()) is .Some((body,end)) {
+        let found = b[at+4..at+8] == kind
         at = end
+        if found { return .Some(b[body..end]) }
     }
     .None
 }
+priv fn mp4_children(b: [u8], kind: [u8]) -> Option<[u8]> { let at: u64 = 0; mp4_find(b,kind,mut at) }
 
 priv fn mp4_moov(b: [u8]) -> MediaHeader {
     let .Some(m) = mp4_children(b, b"mvhd") else { return .Unknown }
@@ -50,9 +51,9 @@ priv fn mp4_moov(b: [u8]) -> MediaHeader {
     if scale == 0 { return .Unknown }
     let info = MediaInfo { duration: std.f64.INFINITY, live: true }
     let fallback: u64 = 0
-    let box: u64 = 0
-    while mp4_box(b, box, b.len()) is .Some((body, end)) {
-        if b[box+4..box+8] == b"trak" && mp4_children(b[body..end], b"tkhd") is .Some(t) && t.len() >= 84 && t[0] <= 1 {
+    let at: u64 = 0
+    while mp4_find(b,b"trak",mut at) is .Some(trak) {
+        if mp4_children(trak,b"tkhd") is .Some(t) && t.len() >= 84 && t[0] <= 1 {
             let a: u64 = if t[0] == 1 { 88 } else { 76 }
             let d = if t[0] == 1 { media_be(t,28,8) } else { media_be(t,20,4) }
             if d < (if t[0] == 1 { std.u64.MAX } else { 0xffff_ffff }) { fallback = std.num.max(fallback,d) }
@@ -62,7 +63,6 @@ priv fn mp4_moov(b: [u8]) -> MediaHeader {
                 if w != 0 && h != 0 { info.w = w; info.h = h }
             }
         }
-        box = end
     }
     if units == 0 || units == (std.u64.MAX >> (64 - 8*n)) { units = fallback }
     if units != 0 { info.duration = units.to_f64() / scale.to_f64(); info.live = false }
@@ -80,7 +80,7 @@ priv fn mp4_header(b: [u8], offset: u64, total: u64) -> MediaHeader {
             if result is .Known(info) && mp4_children(init,b"mvex").is_some() {
                 let d = mp4_fragments(init,b[end..])
                 if d > 0.0 && (info.live || d > info.duration) { return .Known(MediaInfo { duration: d, w: info.w, h: info.h }) }
-                if info.live && end < limit && offset + b.len() < total { return .More }
+                if info.live && b.len() < limit && total != 0 { return .More }
             }
             return result
         }
@@ -167,6 +167,8 @@ priv fn webm_header(b: [u8], total: u64) -> MediaHeader {
 }
 
 priv fn media_header(b: [u8], offset: u64, total: u64) -> MediaHeader {
+    let available = if total == 0 { net.MEDIA_HEADER } else { std.num.min(net.MEDIA_HEADER,total.saturating_sub(offset)) }
+    let b = b[..std.num.min(b.len(),available)]
     if b.len() < 12 { return .More }
     if offset != 0 || b[4..8] == b"ftyp" { return mp4_header(b, offset, total) }
     if b[..4] == b"\x1A\x45\xDF\xA3" { return webm_header(b,total) }
@@ -281,52 +283,36 @@ priv fn adts_header(b: [u8], total: u64) -> MediaHeader {
     .Known(MediaInfo { duration: samples.to_f64() * total.to_f64() / (p.to_f64()*rate.to_f64()) })
 }
 
-/// Complete fragment headers can refine a movie duration rounded to the movie timescale.
+/// Scan fragments for one track so many tracks and fragments cannot multiply the work.
 priv fn mp4_fragments(init: [u8], b: [u8]) -> f64 {
+    let track: u64 = 0
     let at: u64 = 0
-    let duration = 0.0
-    while mp4_box(b,at,b.len()) is .Some((body,end)) {
-        if b[at+4..at+8] == b"moof" { duration = std.num.max(duration,mp4_fragment(init,b[body..end])) }
-        at = end
+    while mp4_find(init,b"trak",mut at) is .Some(trak) {
+        let t = mp4_children(trak,b"tkhd") ?? b""
+        let d = mp4_children(mp4_children(trak,b"mdia") ?? b"",b"mdhd") ?? b""
+        if t.len() < 24 || d.len() < 24 { continue }
+        let scale = media_be(d,if d[0] == 1 { 20 } else { 12 },4)
+        if scale == 0 { continue }
+        let id = media_be(t,if t[0] == 1 { 20 } else { 12 },4)
+        let end: u64 = 0
+        while mp4_find(b,b"moof",mut end) is .Some(fragment) { track = std.num.max(track,mp4_run_time(fragment,id)) }
+        return track.to_f64()/scale.to_f64()
     }
-    duration
-}
-priv fn mp4_fragment(init: [u8], b: [u8]) -> f64 {
-    let duration = 0.0
-    let at: u64 = 0
-    while mp4_box(init,at,init.len()) is .Some((body,end)) {
-        if init[at+4..at+8] == b"trak" {
-            let trak = init[body..end]
-            if mp4_children(trak,b"tkhd") is .Some(t) && t.len() >= 24 && mp4_children(trak,b"mdia") is .Some(m) && mp4_children(m,b"mdhd") is .Some(d) && d.len() >= 24 {
-                let id = media_be(t,if t[0] == 1 { 20 } else { 12 },4)
-                let scale = media_be(d,if d[0] == 1 { 20 } else { 12 },4)
-                if scale != 0 { duration = std.num.max(duration,mp4_run_time(b,id).to_f64()/scale.to_f64()) }
-            }
-        }
-        at = end
-    }
-    duration
+    0.0
 }
 priv fn mp4_run_time(b: [u8], id: u64) -> u64 {
     let at: u64 = 0
-    while mp4_box(b,at,b.len()) is .Some((body,end)) {
-        let traf = b[body..end]
-        if b[at+4..at+8] == b"traf" && mp4_children(traf,b"tfhd") is .Some(f) && f.len() >= 8 && media_be(f,4,4) == id {
-            let flags = media_be(f,1,3)
-            let p: u64 = 8 + (if flags & 1 != 0 { 8 } else { 0 }) + (if flags & 2 != 0 { 4 } else { 0 })
-            let fallback = if flags & 8 != 0 && f.len() >= p+4 { media_be(f,p,4) } else { 0 }
-            let ticks: u64 = 0
-            if mp4_children(traf,b"tfdt") is .Some(t) && t.len() >= 8 {
-                ticks = if t[0] == 0 { media_be(t,4,4) } else if t[0] == 1 && t.len() >= 12 { media_be(t,4,8) } else { 0 }
-            }
-            let r: u64 = 0
-            while mp4_box(traf,r,traf.len()) is .Some((p,e)) {
-                if traf[r+4..r+8] == b"trun" { ticks = ticks.saturating_add(mp4_samples(traf[p..e],fallback)) }
-                r = e
-            }
-            return ticks
-        }
-        at = end
+    while mp4_find(b,b"traf",mut at) is .Some(traf) {
+        let f = mp4_children(traf,b"tfhd") ?? b""
+        if f.len() < 8 || media_be(f,4,4) != id { continue }
+        let flags = media_be(f,1,3)
+        let p: u64 = 8 + 8*(flags & 1) + 2*(flags & 2)
+        let fallback = if flags & 8 != 0 && f.len() >= p+4 { media_be(f,p,4) } else { 0 }
+        let t = mp4_children(traf,b"tfdt") ?? b""
+        let ticks = if t.len() >= 12 && t[0] == 1 { media_be(t,4,8) } else if t.len() >= 8 && t[0] == 0 { media_be(t,4,4) } else { 0 }
+        let r: u64 = 0
+        while mp4_find(traf,b"trun",mut r) is .Some(run) { ticks = ticks.saturating_add(mp4_samples(run,fallback)) }
+        return ticks
     }
     0
 }
