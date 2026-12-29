@@ -20,6 +20,14 @@ test "browser tools share a strict model-readable contract" {
     assert tool_validate(go,std.json.Value.parse("{\"url\":\"u\",\"unknown\":true}")?) != ""
 }
 
+test "small tool limits only exceed the budget for an indivisible character" {
+    assert tool_slice("# Mint",std.json.Value.parse(r#"{"limit":1}"#)?) == "nextOffset=1\n#"
+    assert tool_slice("# Mint",std.json.Value.parse(r#"{"limit":2}"#)?) == "nextOffset=2\n# "
+    assert tool_slice("# Mint",std.json.Value.parse(r#"{"limit":3}"#)?) == "nextOffset=3\n# M"
+    assert tool_slice("a🍎b",std.json.Value.parse(r#"{"limit":3}"#)?) == "nextOffset=1\na"
+    assert tool_slice("a🍎b",std.json.Value.parse(r#"{"limit":1,"offset":1}"#)?) == "nextOffset=5\n🍎"
+}
+
 test "tool windows advance across UTF-8 boundaries and queries are data" {
     let s = "a🍎bc"
     assert tool_slice(s,std.json.Value.parse("{\"limit\":4}")?) == "nextOffset=1\na"

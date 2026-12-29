@@ -56,7 +56,12 @@ priv fn tool_slice(text:str,args:std.json.Value) -> str {
     let start = std.num.min(j_num(args,"offset",0.0).to_u64(),text.len())
     let a = text.floor_char_boundary(start)
     let size = std.num.min(j_num(args,"limit",8000.0).to_u64(),64000)
-    let b = text.floor_char_boundary(std.num.min(a+std.num.max(size,4),text.len()))
+    let b = text.floor_char_boundary(std.num.min(a+size,text.len()))
+    // If even the first character cannot fit, advance by exactly one scalar.
+    if b == a && a < text.len() {
+        b += 1
+        while b < text.len() && !text.is_char_boundary(b) { b += 1 }
+    }
     let more = if b < text.len() { "nextOffset=$b\n" } else { "" }
     "$more${text[a..b]}"
 }

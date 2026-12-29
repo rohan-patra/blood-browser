@@ -53,9 +53,10 @@ priv fn mouse_notify(mut rt: js.Runtime, node: base.NodeId, name: str, detail: i
         if quiet && name.starts_with("mouse") { return true }
     }
     let init = mouse_init(mut rt, name, detail, other)
-    let h = if name.contains("pointer") || name == "click" {
-        let pressed = name != "pointerup" && (rt.host.events.input.mask != 0 || rt.host.events.input.down) && !(name is "click" | "pointerrawupdate")
-        let more = PointerEventInit { base: move init, pointer_id: if finger != 0 { finger } else { 1 }, pointer_type: if finger != 0 { "touch" } else { "mouse" }, is_primary: name != "click", pressure: if pressed { 0.5 } else { 0.0 } }
+    let clicks = name is "click" | "auxclick" | "contextmenu"
+    let h = if name.contains("pointer") || clicks {
+        let pressed = name != "pointerup" && (rt.host.events.input.mask != 0 || rt.host.events.input.down) && !clicks && name != "pointerrawupdate"
+        let more = PointerEventInit { base: move init, pointer_id: if finger != 0 { finger } else { 1 }, pointer_type: if finger != 0 { "touch" } else { "mouse" }, is_primary: !clicks, pressure: if pressed { 0.5 } else { 0.0 } }
         if finger == 0 && rt.host.events.input.pen is .Some(pen) {
             more.pointer_type = "pen"
             if pressed { more.pressure = pen.pressure }

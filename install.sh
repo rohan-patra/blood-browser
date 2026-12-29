@@ -69,15 +69,17 @@ place() { # FILE [NOTICES]: into the prefix. Both are written beside their place
 }
 on_path() { # new terminals find it; this one needs the printed line
     case ":$PATH:" in *":$prefix/bin:"*) return ;; esac
-    line="export PATH=\"$prefix/bin:\$PATH\""
+    # Keep the directory literal when the next shell reads the command.
+    quoted=$(printf '%s\n' "$prefix/bin" | sed "s/'/'\\\\''/g")
+    line="export PATH='$quoted':\"\$PATH\""
     case ${SHELL:-} in */zsh) rc=$HOME/.zshrc ;; */bash) rc=$HOME/.bashrc ;; *) rc= ;; esac
-    if test -n "$rc" && test "$prefix" = "$HOME/.local" && ! grep -qsF "$prefix/bin" "$rc"; then
+    if test -n "$rc" && test "$prefix" = "$HOME/.local" && ! grep -qsF -e "$prefix/bin" -e "$line" "$rc"; then
         printf '\n# Blood Browser\n%s\n' "$line" >>"$rc"
         echo "Added $prefix/bin to PATH in $rc. For this terminal, run:"
     else
         echo "To find it, run:"
     fi
-    echo "  $line"
+    printf '  %s\n' "$line"
 }
 
 unreleased() { # GitHub sends releases/latest to the newest tag, or to the empty list when there is none

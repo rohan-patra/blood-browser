@@ -834,3 +834,23 @@ test "XHR HTML documents sniff bytes and report their own encoding" {
     assert rt.host.doc.text_content(doc).ends_with("ж")
     assert rt.host.doc.encoding == "UTF-8"
 }
+
+test "XHR has no document for malformed XML, and one that came knows its address" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt,false)
+    rt.host.doc.url = "https://example.test/a"
+    // Each: the type, the body, and whether there is a document.
+    for v in [("text/xml","<a><b></a>",false), ("image/svg+xml","",false), ("text/xml","<a href='x'/>",true), ("text/html","<a href=x>",true)] {
+        let x = XMLHttpRequest_new(mut rt)
+        rt.host.slots.xml_http_request.at[x.ix] = XMLHttpRequest { state:4, status:200, mime:base.own(v.0), kind:.Document, response_url:"https://example.test/data/list", data:std.bytes.of_str(v.1) }
+        let got = XMLHttpRequest_response_xml(mut rt,x)?
+        assert got.is_null() == !v.2
+        // Asked again, the answer is the same one.
+        assert XMLHttpRequest_response_xml(mut rt,x)? == got
+        if !v.2 { continue }
+        let doc = unwrap(rt,got).as_node()
+        let .Some(info) = rt.host.doc.more.get_cloned(doc.ix) else { assert false; return }
+        assert info.url == "https://example.test/data/list"
+    }
+}

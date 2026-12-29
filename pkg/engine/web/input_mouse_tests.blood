@@ -317,3 +317,22 @@ test "cancelled selectstart keeps an editor caret until the next accepted click"
     p.click_at(90.0, 20.0)?
     assert p.evaluate("getSelection().anchorOffset")? == "4"
 }
+
+test "input: the context menu and clicks of other buttons are pointer events" {
+    let p = input_page("<button id=x>OK</button>")?
+    defer p.close()
+    let _ = p.evaluate("""
+    var seen=[],el=document.querySelector('#x');
+    for(let k of ['click','auxclick','contextmenu'])
+      el.addEventListener(k,e=>seen.push([k,e instanceof PointerEvent,e.pointerId,e.pointerType,e.isPrimary,e.pressure,e.button,e.isTrusted].join(':')));
+    """)?
+    let at = base.Point { x: 60.0, y: 30.0 }
+    let n = p.find("#x")?
+    let .Some(h) = p.open_heap(0) else { assert false; return }
+    for button in [0i16, 1i16, 2i16] {
+        user_down(mut p.runtimes[h.ix], n, Pointer { at, button, buttons: if button == 0 { 1 } else if button == 1 { 4 } else { 2 }, count: 1 })
+        user_up(mut p.runtimes[h.ix], n, Pointer { at, button, buttons: 0, count: 1 })
+    }
+    p.close_heap(h)
+    assert p.evaluate("seen.join(' ')")? == "\"click:true:1:mouse:false:0:0:true auxclick:true:1:mouse:false:0:1:true contextmenu:true:1:mouse:false:0:2:true auxclick:true:1:mouse:false:0:2:true\""
+}

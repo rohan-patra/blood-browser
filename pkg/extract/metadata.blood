@@ -61,12 +61,20 @@ priv fn meta_link(mut m: Meta, d: dom.Document, n: base.NodeId, b: Base) {
     }
 }
 
+// In microdata, a present empty reference names the base document. A missing attribute does not.
+priv fn micro_url(d: dom.Document, n: base.NodeId, b: Base, name: base.Atom) -> str {
+    let value = d.attr(n, name) ?? return ""
+    let out = std.bytes.Bytes.new()
+    if resolve(mut out, b, value) is .Inert { return "" }
+    out.into_str_lossy()
+}
+
 priv fn micro_value(d: dom.Document, n: base.NodeId, b: Base) -> str {
     let a = d.nodes[n.ix].name
     if a == base.atom.META { return base.own(attr_or(d, n, base.atom.CONTENT)) }
-    if a == base.atom.A || a == base.atom.LINK || a == base.atom.AREA { return url_value(b, attr_or(d, n, base.atom.HREF)) }
-    if a == base.atom.IMG || a == base.atom.VIDEO || a == base.atom.SOURCE || a == base.atom.AUDIO || a == base.atom.EMBED || a == base.atom.IFRAME || a == base.atom.TRACK { return url_value(b, attr_or(d, n, base.atom.SRC)) }
-    if a == base.atom.OBJECT { return url_value(b, attr_or(d, n, base.atom.DATA)) }
+    if a == base.atom.A || a == base.atom.LINK || a == base.atom.AREA { return micro_url(d, n, b, base.atom.HREF) }
+    if a == base.atom.IMG || a == base.atom.VIDEO || a == base.atom.SOURCE || a == base.atom.AUDIO || a == base.atom.EMBED || a == base.atom.IFRAME || a == base.atom.TRACK { return micro_url(d, n, b, base.atom.SRC) }
+    if a == base.atom.OBJECT { return micro_url(d, n, b, base.atom.DATA) }
     if a == base.atom.DATA || a == base.atom.METER { return base.own(attr_or(d, n, base.atom.VALUE)) }
     if a == base.atom.TIME && d.has_attr(n, base.atom.DATETIME) { return base.own(attr_or(d, n, base.atom.DATETIME)) }
     collapse(d.text_content(n))
@@ -85,7 +93,7 @@ priv struct MicroIndex {
 priv fn micro(d: dom.Document, root: base.NodeId, b: Base, index: MicroIndex, depth: u64, mut budget: u64) -> std.json.Value {
     if depth >= 16 || budget == 0 { return .Null }
     let item = Micro {
-        types: words(attr_or(d, root, base.atom.ITEMTYPE)), id: url_value(b, attr_or(d, root, base.atom.ITEMID)), properties: Map.new()
+        types: words(attr_or(d, root, base.atom.ITEMTYPE)), id: micro_url(d, root, b, base.atom.ITEMID), properties: Map.new()
     }
     let seen: Set<u32> = Set.new()
     let _ = seen.insert(root.ix)

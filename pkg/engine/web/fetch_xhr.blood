@@ -212,10 +212,19 @@ pub fn XMLHttpRequest_response_xml(mut rt: js.Runtime, this: Handle) -> js.Value
         rt.host.slots.xml_http_request.at[this.ix].data = move data
     } else {
         let s = xhr_text(rt.host.slots.xml_http_request.at[this.ix])
-        let kind = DOMParserSupportedType.parse(mime) ?? .ApplicationXml
-        doc = DOMParser_parse_from_string(mut rt,NO_HANDLE,s,kind)
+        // XML that is not well-formed gives no document, unlike with DOMParser.
+        if (try webhtml.parse_xml_checked(s)).is_ok() {
+            let kind = DOMParserSupportedType.parse(mime) ?? .ApplicationXml
+            doc = DOMParser_parse_from_string(mut rt,NO_HANDLE,s,kind)
+        }
     }
-    let result = wrap_node(mut rt,doc)
+    // Its links are relative to where it came from.
+    if rt.host.doc.more.get_cloned(doc.ix) is .Some(i) {
+        let info = i.clone()
+        info.url = rt.host.slots.xml_http_request.at[this.ix].response_url.clone()
+        rt.host.doc.more.insert(doc.ix, move info)
+    }
+    let result = if doc.is_none() { js.NULL } else { wrap_node(mut rt,doc) }
     rt.host.slots.xml_http_request.at[this.ix].result = result
     result
 }
