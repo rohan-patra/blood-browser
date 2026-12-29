@@ -40,6 +40,7 @@ priv struct ResourceBuffer {
     interaction: u64 = 0
     nav: ResourceClock = ResourceClock {}
     nav_handle: Handle = NO_HANDLE
+    dom_loading: Option<f64> = .None
     interactive: f64 = 0.0
     complete: f64 = 0.0
     content_start: f64 = 0.0
@@ -49,8 +50,12 @@ priv struct ResourceBuffer {
 }
 
 priv fn elapsed_ms(h: Host) -> f64 { (h.page_now().saturating_sub(performance_epoch(h))).to_f64() / 1000000.0 }
+priv fn blank_document(url: str) -> bool {
+    let name: view str = url[..(url.find("#") ?? url.len())]
+    name is "about:blank" | "about:srcdoc"
+}
 priv fn timing_request(h: Host, req: net.Request) -> ResourceClock {
-    if !h.o.scripts { return ResourceClock {} }
+    if !h.o.scripts || (req.dest is .Document | .Frame) && blank_document(req.url) { return ResourceClock {} }
     let kind = match req.dest {
         .Document | .Frame => "navigation"
         .Script => "script"
@@ -275,7 +280,10 @@ pub fn PerformanceNavigation_to_json(mut rt: js.Runtime) -> js.Value {
     o
 }
 pub fn PerformanceTiming_fetch_start(rt: js.Runtime) -> u64 { epoch_time(rt, rt.host.platform.realm.timing.nav.start) }
-pub fn PerformanceTiming_dom_loading(rt: js.Runtime) -> u64 { PerformanceTiming_response_start(rt) }
+pub fn PerformanceTiming_dom_loading(rt: js.Runtime) -> u64 {
+    if rt.host.platform.realm.timing.dom_loading is .Some(at) { return (Performance_time_origin(rt) + at).to_u64() }
+    PerformanceTiming_response_start(rt)
+}
 pub fn PerformanceTiming_load_event_start(rt: js.Runtime) -> u64 { epoch_time(rt,rt.host.platform.realm.timing.load_start) }
 pub fn PerformanceTiming_unload_event_start(rt: js.Runtime) -> u64 { 0 }
 pub fn PerformanceTiming_unload_event_end(rt: js.Runtime) -> u64 { 0 }

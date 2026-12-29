@@ -224,6 +224,9 @@ priv fn encoding_around(h: Host) -> str {
 }
 
 priv fn begin_parse(mut h: Host, charset: str) {
+    if blank_document(h.doc.url) && h.platform.realm.timing.dom_loading.is_none() {
+        h.platform.realm.timing.dom_loading = .Some(elapsed_ms(h))
+    }
     h.view.phase = .Loading
     h.view.parser = [webhtml.Parser.new(webhtml.Options { scripting: h.o.scripts && !h.tools.scripts_off && !h.view.sandbox_scripts, charset: base.own(charset)
         guess: guess_for(h.doc.url), around: encoding_around(h), srcdoc: h.doc.url == "about:srcdoc" })]
