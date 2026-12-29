@@ -182,3 +182,16 @@ test "local binds keep a frame listener's window.event across nested dispatch" {
         seen.join(' ')
         """)? == "\"/direct /single /double /single / proxy/ /\""
 }
+
+
+test "a frame's onerror handles ErrorEvents made by its parent" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate(r#"
+        let w=frames[0], seen=[];
+        w.onerror=(...args)=>{seen.push(args.length);return true};
+        w.addEventListener('error',e=>seen.push(e.defaultPrevented));
+        let e=new ErrorEvent('error',{cancelable:true});
+        [w.dispatchEvent(e), e.defaultPrevented, ...seen]
+    "#)? == "[false,true,5,true]"
+}

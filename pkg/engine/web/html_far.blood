@@ -73,13 +73,16 @@ priv fn far_retry(mut rt: js.Runtime, a: js.Args) -> Option<js.Value> fails { js
     let k = rt.host.bindings.modules.find_index({ m => m.to_u64() == raw & 4095 }) ?? return .None
     let name = rt.to_utf8(rt.hidden(callee, 1))
     let ref = unwrap(rt, this)
+    // Keep dispatch in the receiver's realm, including when it is a Window.
+    if !itself && name == "dispatchEvent" && to.1.cls >= CLS_EVENT && to.1.cls <= CLS_EVENT_END {
+        return .Some(far_event(mut rt, a, to.1.cls)?)
+    }
     let on: FarThis = if itself { .Itself(peer_export(mut rt, this)) }
         else if this.is_nullish() || ref.cls == CLS_WINDOW { .Window }
         else if ref.cls >= CLS_DOCUMENT && ref.cls <= CLS_DOCUMENT_END && name is "createTreeWalker" | "createNodeIterator" | "evaluate" { .Document }
         else if ref.cls is CLS_MUTATION_OBSERVER | CLS_RESIZE_OBSERVER | CLS_INTERSECTION_OBSERVER { .Observer }
         else if ref.cls == CLS_XML_SERIALIZER { .Serializer }
         else if ref.cls == CLS_X_PATH_EVALUATOR { .Evaluator }
-        else if name == "dispatchEvent" && to.1.cls >= CLS_EVENT && to.1.cls <= CLS_EVENT_END { return .Some(far_event(mut rt, a, to.1.cls)?) }
         else if ref.cls >= CLS_NODE && ref.cls <= CLS_NODE_END && name is "contains" | "isSameNode" { return .Some(js.FALSE) }
         // Disconnected, and in some order that stays the same.
         else if ref.cls >= CLS_NODE && ref.cls <= CLS_NODE_END && name == "compareDocumentPosition" { return .Some(js.Value.int(if doc > rt.host.at { 37 } else { 35 })) }
