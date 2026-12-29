@@ -80,12 +80,13 @@ priv fn attr_sel(s: Src, start: u32, end: u32) -> Option<Attribute> {
     let i = start
     skip_ws(s, mut i, end)
     let ns = ""
-    if i + 1 < end && is_delim(s, i + 1, '|') && !is_delim(s, i + 2, '=') {
+    if i < end && is_delim(s,i,'|') { i += 1 }
+    else if i + 2 < end && is_delim(s,i+1,'|') && s.toks[i+2].kind is .Ident {
         if s.toks[i].kind is .Ident { ns = namespace_name(s,tok_text(s,i))? }
         else if is_delim(s,i,'*') { ns = "*" }
         else { return .None }
         i += 2
-    } else if i < end && is_delim(s,i,'|') { i += 1 }
+    }
     if i >= end || !(s.toks[i].kind is .Ident) { return .None }
     let original = tok_text(s,i)
     let a = Attribute { name:to_lower(original), ns:move ns }
@@ -327,9 +328,8 @@ priv fn complex_sel(s: Src, start: u32, end: u32, d: u32, relative: bool) -> Opt
         }
         let a = i
         let qualified = false
-        if i + 1 < end && is_delim(s, i + 1, '|') {
+        if i + 1 < end && is_delim(s,i+1,'|') && (s.toks[i].kind is .Ident || is_delim(s,i,'*')) {
             if s.toks[i].kind is .Ident { c.ns = namespace_name(s,tok_text(s,i))? }
-            else if !is_delim(s,i,'*') { return .None }
             i += 2
             qualified = true
         } else if i < end && is_delim(s, i, '|') {

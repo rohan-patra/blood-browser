@@ -169,4 +169,6 @@ test "selector serialization canonicalizes nth formulas without accepting split 
 test "selector serialization keeps explicit namespaces when needed" {
     assert selector_in_sheet("*|*.x, |*, prefix|*",false,"@namespace prefix url(urn:test);") == .Some(".x, |*, prefix|*")
     assert selector_in_sheet("*|*.x, *.y",false,"@namespace url(urn:test);") == .Some("*|*.x, .y")
+    assert selector_in_sheet("p|*.x, p|e",false,"@namespace url(urn:test);@namespace p url(urn:test);") == .Some(".x, e")
+    assert valid_selector("[|foo=bar i]",false)
 }
