@@ -6,7 +6,8 @@ namespace net
 priv const DNS_TRY_NS: u64 = 1_500_000_000
 /// How often each server is asked before a name counts as unknown. A connection waits 10 s, name included.
 priv fn dns_rounds(servers: u64) -> u64 { if servers == 1 { 3 } else { 2 } }
-/// After the A answer, how long the AAAA one may take (RFC 8305 §3).
+/// After the A answer, how long the AAAA one may take (RFC 8305 §3). The A answer itself gets the full time:
+/// without IPv6 a host is out of reach by AAAA alone.
 priv const DNS_GRACE_NS: u64 = 50_000_000
 priv const DNS_MIN_TTL: u64 = 5
 priv const DNS_MAX_TTL: u64 = 600
@@ -267,12 +268,14 @@ pub fn Lookup.take(mut l: Lookup, m: [u8], now_ns: u64) -> LookupState {
         if l.failed && l.addrs.is_empty() { return .NextTry }
         return .Done
     }
-    if !l.addrs.is_empty() || l.missing { l.deadline_ns = now_ns + DNS_GRACE_NS }
+    if l.got[0] && !l.addrs.is_empty() || l.missing { l.deadline_ns = now_ns + DNS_GRACE_NS }
     .Waiting
 }
 
 /// The time ran out: whether what has arrived will do.
 pub fn Lookup.expired(l: Lookup) -> LookupState {
+    // The A answer may be lost: it is asked for once more.
+    if !l.got[0] && !l.missing && l.tries < 2 { return .NextTry }
     if !l.addrs.is_empty() || (l.missing && (l.got[0] || l.got[1])) { .Done } else { .NextTry }
 }
 
@@ -305,6 +308,9 @@ priv fn dns_skip_name(m: [u8], from: u64) -> u64 {
     m.len()
 }
 
+/// An answer may come again when the other one was lost.
+priv fn Lookup.add(mut l: Lookup, a: std.sys.IpAddr) { if !l.addrs.contains(a) { l.addrs.push(a) } }
+
 priv fn dns_answers(mut l: Lookup, m: [u8]) {
     let questions: u64 = std.bytes.load_u16_be(m, 4).to_u64()
     let answers: u64 = std.bytes.load_u16_be(m, 6).to_u64()
@@ -319,10 +325,10 @@ priv fn dns_answers(mut l: Lookup, m: [u8]) {
         at += 10
         if at + n > m.len() { return }
         if kind == 1 && n == 4 {
-            l.addrs.push(.V4(std.sys.Ipv4Addr { addr: std.bytes.load_u32_be(m, at) }))
+            l.add(.V4(std.sys.Ipv4Addr { addr: std.bytes.load_u32_be(m, at) }))
             l.ttl = std.num.min(l.ttl, ttl)
         } else if kind == 28 && n == 16 {
-            l.addrs.push(.V6(std.sys.Ipv6Addr { hi: std.bytes.load_u64_be(m, at), lo: std.bytes.load_u64_be(m, at + 8) }))
+            l.add(.V6(std.sys.Ipv6Addr { hi: std.bytes.load_u64_be(m, at), lo: std.bytes.load_u64_be(m, at + 8) }))
             l.ttl = std.num.min(l.ttl, ttl)
         }
         at += n
