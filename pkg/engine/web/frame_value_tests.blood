@@ -125,6 +125,17 @@ test "frame imports keep an export until its last live proxy is gone and reuse i
     assert p.host.html_api.bridge.exported.len() < still_exported
 }
 
+test "cross-frame ownKeys never exports the trap result array" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("var w=frames[0], box=w.eval('({x:1,[Symbol.for(\"tag\")]:2})'); Reflect.ownKeys(box)[1]===Symbol.for('tag')")? == "true"
+    let refs = p.host.html_api.bridge.refs.len()
+    let exports = p.host.html_api.bridge.exported.len()
+    assert p.evaluate("for(let i=0;i<50;i++) Reflect.ownKeys(box); 0")? == "0"
+    assert p.host.html_api.bridge.refs.len() == refs
+    assert p.host.html_api.bridge.exported.len() == exports
+}
+
 test "an exhausted frame handle table requests GC so the next turn can reuse slots" {
     let p = input_page("<iframe></iframe>")?
     defer p.close()
