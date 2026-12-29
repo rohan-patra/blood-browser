@@ -195,3 +195,17 @@ test "a frame's onerror handles ErrorEvents made by its parent" {
         [w.dispatchEvent(e), e.defaultPrevented, ...seen]
     "#)? == "[false,true,5,true]"
 }
+
+
+test "an EventTarget stops invoking listeners if its frame is removed during dispatch" {
+    let p = input_page("<iframe id=child></iframe>")?
+    defer p.close()
+    assert p.evaluate(r#"
+        let target=child.contentWindow.eval('new EventTarget()'), seen=[];
+        target.addEventListener('probe',()=>{seen.push('first');child.remove()});
+        target.addEventListener('probe',e=>{seen.push('second');e.preventDefault()});
+        let e=new Event('probe',{cancelable:true});
+        let ok=target.dispatchEvent(e);
+        ok && e.target===target && !e.defaultPrevented && seen.join()==='first'
+    "#)? == "true"
+}

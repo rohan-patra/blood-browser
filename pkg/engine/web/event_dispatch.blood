@@ -193,6 +193,19 @@ priv fn matching_listener(l: EventListenerRecord, capture: bool, name: str, time
     .Some((l.callback, l.handler, l.once, l.passive))
 }
 
+priv fn listeners_active(h: Host) -> bool {
+    if h.view.leaving { return true }
+    if h.view.retired { return false }
+    let doc = h.view.parent
+    for _ in 0..MAX_FRAME_DEPTH {
+        if doc == NO_SLOT { return true }
+        let parent: view View = frame_view(h, doc)
+        if parent.retired { return false }
+        doc = parent.parent
+    }
+    doc == NO_SLOT
+}
+
 priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, pos: u64, capture: bool) {
     let i = h.ix
     let step = rt.host.slots.event.at[i].path[pos]
@@ -230,6 +243,8 @@ priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, p
         // `document.open()` in a listener takes all listeners away.
         if j >= rt.host.events.lists[k].len() || rt.host.events.index.lookup(key) != .Some(k) { break }
         let .Some((cb, handler, once, passive)) = matching_listener(rt.host.events.lists[k][j], capture, delivered, timed) else { continue }
+        // A listener that ran just before this one may have removed the frame.
+        if !listeners_active(rt.host) { break }
         rt.host.slots.event.at[i].passive = passive
         if !hears(rt, rt.host.slots.event.at[i].only, cb) { continue }
         if once { forget_listener(mut rt.host.events, k, j) }
