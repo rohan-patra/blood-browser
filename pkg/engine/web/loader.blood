@@ -144,6 +144,7 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
         h.enter(h.view.parent)
         req.object_policy = object_redirect_policy(h)
         h.enter(child)
+        req.fetch_dest = h.frame_request_dest(child)
     }
     if h.view.parent != NO_SLOT && req.dest is .Frame && req.top.is_empty() {
         req.top = request_client(h, frame_top(h, h.at))
