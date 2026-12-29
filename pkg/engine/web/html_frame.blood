@@ -187,7 +187,7 @@ priv fn commit_initial_frame(mut h: Host, old: u32, id: u64, url: str) -> u32 {
     h.enter(old)
     let (parent, owner, context) = (h.view.parent, h.view.owner, h.view.context)
     let observed = h.view.scripts.realm != NO_SLOT || h.tools.frame_names.contains(context)
-    if h.view.retired || (observed && h.crowded()) {
+    if h.view.retired || frame_view(h, parent).retired || (observed && h.crowded()) {
         cancel_initial_frame(mut h, old)
         h.enter(back)
         return NO_SLOT
