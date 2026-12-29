@@ -1,12 +1,12 @@
 namespace web
 
 /// The parser edits the tree directly, outside the JS bindings. Capture
-/// only its child-list changes, not earlier script edits in the style log.
+/// its child-list and text changes, not earlier script edits in the style log.
 /// The log itself belongs to style and may be cleared by a layout read.
 priv fn parser_edits(mut h: Host, first: u64) {
     if !h.view.scripts.watch_parser { return }
     for i in first..h.doc.changes.len() {
-        if h.doc.changes[i] is .Children { .. } {
+        if h.doc.changes[i] is .Children { .. } | .Text { .. } {
             h.view.scripts.parser_edits.push(h.doc.changes[i].clone())
         }
     }
@@ -41,8 +41,10 @@ priv fn publish_parser_edits(mut rt: js.Runtime) {
     if rt.host.view.scripts.parser_edits.is_empty() { return }
     let changes = std.mem.take(mut rt.host.view.scripts.parser_edits)
     for c in changes {
-        if c is .Children { target, added, removed, prev, next } {
-            record_children(mut rt, target, added, removed, prev, next)
+        match c {
+            .Children { target, added, removed, prev, next } => record_children(mut rt, target, added, removed, prev, next)
+            .Text { target, old } => record_changed_text(mut rt, target, .Some(move old))
+            _ => {}
         }
     }
 }

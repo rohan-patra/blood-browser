@@ -159,6 +159,25 @@ priv fn far_observer(mut rt: js.Runtime, cls: u16, told: PeerValue, move model: 
     rt.root(o)
 }
 
+/// Drain an observer's queues in the frames it watches before returning to script.
+priv fn far_take_records(mut rt: js.Runtime, own: js.Value, mut values: Vec<js.Value>) fails { js.Throw } {
+    let at = rt.host.at
+    for i in 0..rt.host.html_api.bridge.twins.len() {
+        let t = rt.host.html_api.bridge.twins[i]
+        if t.doc != at || t.ix != own.ix() { continue }
+        let back = peer_enter(mut rt, t.there)?
+        let h = Handle { ix: unwrap(rt, rt.rooted(t.root)).ix }
+        let records = std.mem.take(mut rt.host.slots.mutation_observer.at[h.ix].queue)
+        let exports: Vec<PeerValue> = []
+        for record in records {
+            let v = wrap_mutation_record(mut rt, record)
+            exports.push(peer_export(mut rt, v))
+        }
+        peer_leave(mut rt, back)
+        for record in exports { values.push(peer_import(mut rt, record)?) }
+    }
+}
+
 /// End what an observer watches in other documents too.
 priv fn far_disconnect(mut rt: js.Runtime, own: js.Value, cls: u16) {
     let at = rt.host.at
