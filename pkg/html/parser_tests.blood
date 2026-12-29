@@ -63,12 +63,12 @@ test "sniffing: BOM wins, UTF-8 validity alone does not; tentative pieces preser
     assert serialize(large, large.root, false).ends_with("é</body></html>")
 }
 
-test "late declarations restart a whole document and written declarations request a replay" {
-    let source = "<p>é"
-    for _ in 0..1100 { source.push(" ") }
-    source.push("<meta charset=utf-8>")
-    let d = parse(source, Options {})
-    assert d.encoding == "UTF-8" && serialize(d, d.root, false).contains("<p>é")
+test "a late declaration counts in the head only, and written declarations request a replay" {
+    let gap = ""
+    for _ in 0..1100 { gap.push(" ") }
+    let d = parse("<title>é</title>$gap<meta charset=utf-8>", Options {})
+    assert d.encoding == "UTF-8" && serialize(d, d.root, false).contains("<title>é")
+    assert parse("<p>é$gap<meta charset=utf-8>", Options {}).encoding == "windows-1252"
     let p = Parser.new(Options { scripting: true })
     let doc = dom.Document.new()
     p.feed(mut doc, "<script></script>")
