@@ -137,7 +137,10 @@ export async function depth(bin, check, { stack = 6144 } = {}) {
     }),
     mode('serve --webdriver', ['serve', '--webdriver', '--host', '127.0.0.1'], async (at) => {
       const s = `${at}/session/${(await json(`${at}/session`, { capabilities: {} })).value.sessionId}`, ask = async (script) => { const r = await json(`${s}/execute/sync`, { script: `return ${script}`, args: [] }); return typeof r.value === 'string' ? r.value : JSON.stringify(r); };
-      await json(`${s}/url`, { url: `${base}/deep` }); const first = await ask(EXPRESSION), own = await ask(OWN); await json(`${s}/url`, { url: `${base}/next` });
+      await json(`${s}/url`, { url: `${base}/deep` });
+      // The worker's answer may come after the load.
+      for (let i = 0; i < 300 && await ask('document.title') === 'deep'; i++) await new Promise((r) => setTimeout(r, 100));
+      const first = await ask(EXPRESSION), own = await ask(OWN); await json(`${s}/url`, { url: `${base}/next` });
       return [['deep page', first, want], ["a client's script", own, 'RangeErrortrue'], ['the next page', await ask('document.title'), 'next']];
     }),
   ]);
