@@ -53,7 +53,11 @@ priv fn self_align(a:css.Align, parent:css.Align) -> css.Align {
 priv fn stretches(a:css.Align) -> bool { a is .Stretch | .Normal | .Auto }
 
 pub fn Ctx.flex_intrinsic(mut c:Ctx,b:u32) -> (f32,f32) {
-    if row_axis(c.st(b).flex_direction) != (c.tx(b).mode is .HorizontalTb) { return block_intrinsic(mut c,b) }
+    if row_axis(c.st(b).flex_direction) != (c.tx(b).mode is .HorizontalTb) {
+        let r = block_intrinsic(mut c,b)
+        if c.st(b).flex_wrap is .NoWrap || !(c.tx(b).mode is .HorizontalTb) { return r }
+        return (r.0,fmax(r.1,columns_width(mut c,b)))
+    }
     let wrap = !(c.st(b).flex_wrap is .NoWrap)
     let gap = c.gap(c.st(b).column_gap,0.0,0.0)
     let lo:f32 = 0.0
@@ -113,6 +117,39 @@ pub fn Ctx.flex_intrinsic(mut c:Ctx,b:u32) -> (f32,f32) {
         at = c.t.boxes[at].next
     }
     (lo,hi)
+}
+
+/// The columns of a wrapping column container side by side, when its height is known. 0 otherwise.
+priv fn columns_width(mut c:Ctx,b:u32) -> f32 {
+    let ph = percent_chain(c,c.t.boxes[b].parent)
+    // Percentages of an automatic height stay unresolved, also when a maximum decides where a column ends.
+    let height = content_basis(c,b,ph)
+    let room = or_else(height,c.height_limits(b,ph).1 - c.bp_y(b))
+    if !room.is_finite() { return 0.0 }
+    let gap = c.gap(c.st(b).row_gap,height,0.0)
+    let between = c.gap(c.st(b).column_gap,0.0,0.0)
+    ordered(mut c,b)
+    // Measuring a nested container uses the same list.
+    let items:Vec<u32> = [pair.1 for pair in c.order]
+    let total:f32 = 0.0
+    let widest:f32 = 0.0
+    let length:f32 = -gap
+    let any = false
+    for x in items {
+        if c.has(x,W_OOF) { continue }
+        let w = c.contribution(x).1
+        let a = flex_item(mut c,b,x,w,height,false,false,false)
+        let next = length + gap + a.before + a.target + a.after
+        if any && next > room + EPS {
+            total += widest + between
+            widest = 0.0
+            next = a.before + a.target + a.after
+        }
+        any = true
+        length = next
+        widest = fmax(widest,w)
+    }
+    total + widest
 }
 
 /// Use order-modified document order without changing DOM or paint links.
