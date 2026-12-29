@@ -337,3 +337,11 @@ test "compatibility: workers report exceptions locally before forwarding them wi
     p.wait(.Function("seen.length===4"), 1000)?
     assert p.evaluate("seen[0]==='handled' && seen[1]==='first' && seen.some(s=>s.includes('second')) && seen.filter(s=>s.includes('first')).length===2")? == "true"
 }
+
+test "compatibility: a worker can send from the task that called close" {
+    let p = input_page("")?
+    defer p.close()
+    let _ = p.evaluate("var seen=[]; var w=new Worker(URL.createObjectURL(new Blob([\"onmessage=()=>{close();postMessage('sent');throw Error('after close')}\"]))); w.onmessage=e=>seen.push(e.data); w.onerror=e=>{ e.preventDefault(); seen.push(e.message) }; w.postMessage(1); w.postMessage(2); 1")?
+    p.wait(.Function("seen.length===2"), 1000)?
+    assert p.evaluate("seen[0]==='sent' && seen[1].includes('after close')")? == "true"
+}
