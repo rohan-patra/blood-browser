@@ -146,9 +146,9 @@ test "events: parser load events, rejected promises and timeout on the page queu
     </script>
     """, "https://events.test/")
     p.wait(.Load, 2000)?
-    p.wait(.Function("signal.aborted"), 2000)?
+    p.wait(.Function("signal.aborted && log.endsWith('R')"), 2000)?
     let res = p.evaluate("log")?
-    assert res == "\"RDLTimeoutError\""
+    assert res == "\"DLTimeoutErrorR\""
 }
 test "events: subclass native construction and detached global listener" {
     verify_events("""
@@ -230,6 +230,7 @@ test "events: rejectionhandled only for later catches; same-turn handlers suppre
     </script>
     """, "https://events.test/")
     p.wait(.Load, 2000)?
+    p.wait_for_function("log.includes('R3')", 1000)?
     let _ = p.evaluate("c.catch(()=>{});c.catch(()=>{});")?
     p.wait_for_function("log.includes('H')", 1000)?
     assert p.evaluate("log")? == "\"R1R3R4H3\""

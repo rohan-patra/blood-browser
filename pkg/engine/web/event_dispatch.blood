@@ -333,9 +333,6 @@ pub fn lifecycle_event(mut rt: js.Runtime, name: str, target: base.NodeId) {
         return
     }
     let _ = fire_event(mut rt, r, name, name == "DOMContentLoaded", false, false)
-    // Parsing sets readyState synchronously; queued notifications run
-    // before the following DOMContentLoaded and load tasks.
-    if name == "readystatechange" && rt.host.view.phase is .Interactive { notify_rejections(mut rt) }
 }
 
 pub fn transition_event(mut rt: js.Runtime, name: str, persisted: bool) {
