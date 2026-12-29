@@ -37,6 +37,8 @@ pub fn PerformanceEntry_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
     win_put(mut rt, o, "duration", js.Value.num(PerformanceEntry_duration(rt, this)))
     if kind == "navigation" || kind == "resource" {
         win_text(mut rt, o, "initiatorType", PerformanceResourceTiming_initiator_type(rt, this))
+        win_text(mut rt, o, "contentType", PerformanceResourceTiming_content_type(rt, this))
+        win_text(mut rt, o, "contentEncoding", PerformanceResourceTiming_content_encoding(rt, this))
         win_text(mut rt, o, "nextHopProtocol", PerformanceResourceTiming_next_hop_protocol(rt, this))
         let times: Vec<(str, f64)> = [
             ("workerStart", 0.0), ("redirectStart", PerformanceResourceTiming_redirect_start(rt, this)), ("redirectEnd", PerformanceResourceTiming_redirect_end(rt, this)), ("fetchStart", PerformanceResourceTiming_fetch_start(rt, this))

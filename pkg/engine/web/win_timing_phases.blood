@@ -14,9 +14,12 @@ priv fn joined_header(head: net.Head, name: str) -> str {
 
 /// `Timing-Allow-Origin`: whether a response from elsewhere lets `origin` see its details.
 priv fn timing_allowed(head: net.Head, origin: str) -> bool {
-    for part in joined_header(head, "timing-allow-origin").split(",") {
-        let v: view str = part.trim_view()
-        if v == "*" || v == origin { return true }
+    for header in head.headers {
+        if header.name != "timing-allow-origin" { continue }
+        for part in header.value.split(",") {
+            let v: view str = part.trim_view()
+            if v == "*" || v == origin { return true }
+        }
     }
     false
 }

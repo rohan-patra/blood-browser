@@ -25,3 +25,36 @@ test "resource timing phases remain numeric for opaque, cached and compressed re
         cached.transferSize===0 && cached.encodedBodySize===32
         """)? == js.TRUE
 }
+
+
+test "resource response metadata follows CORS independently of TAO" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    rt.host.doc.url = "https://a.test/"
+    rt.host.o.scripts = true
+    for i in 0..3 {
+        let url = if i == 0 { "https://a.test/local" } else { "https://b.test/$i" }
+        let mode: net.Mode = if i == 1 { .Cors } else { .NoCors }
+        let id = rt.host.fetch(net.Request { url: url.clone(), dest: .Fetch, mode }, 0, 0)
+        let headers: Vec<net.Header> = [net.Header { name: "content-type", value: "TEXT/PLAIN; charset=utf-8" },
+            net.Header { name: "content-encoding", value: if i == 0 { "GZip " } else { "br, gzip" } }]
+        if i == 2 { headers.push(net.Header { name: "timing-allow-origin", value: "*" }) }
+        rt.host.on_event(.Head { id, head: net.Head { url: move url, status: 201, status_text: "Created", protocol: "h2", redirected: false, opaque: i == 2, headers: move headers } })
+        rt.host.on_event(.Done { id, bytes: [1,2,3] })
+    }
+    assert win_eval(mut rt, "performance.getEntriesByType('resource').map(e=>[e.contentType,e.toJSON().contentEncoding,e.responseStatus,e.nextHopProtocol].join(':')).join() === 'text/plain:gzip:201:h2,text/plain:multiple:201:,::0:h2'")? == js.TRUE
+}
+
+
+test "an iframe navigation has a resource entry in its owner document" {
+    let p = input_page("<iframe src='https://events.test/child'></iframe>")?
+    defer p.close()
+    let found: u64 = 0
+    for id in p.host.loads.keys_view() { if p.host.loads.get_view(id) is .Some(r) && r.what is .Document && r.doc != 0 { found = id } }
+    assert found != 0
+    let id = net.ReqId { raw: found }
+    p.host.on_event(.Head { id, head: net.Head { url: "https://events.test/child", status: 200, status_text: "OK", protocol: "h2", redirected: false, headers: [] } })
+    p.host.on_event(.Done { id, bytes: [] })
+    assert p.evaluate("performance.getEntriesByName('https://events.test/child')[0].initiatorType === 'iframe'")? == "true"
+}

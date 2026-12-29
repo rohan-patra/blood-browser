@@ -1135,17 +1135,17 @@ pub const IFACES: [web.Iface; 589] = [
     web.Iface { name: "PerformanceMark", parent: 475, area: 14, from: 46, to: 47, ctor: 0x120066, ctor_len: 1, flags: 6145, store: 122 },
     web.Iface { name: "PerformanceMeasure", parent: 475, area: 14, from: 47, to: 48, ctor: 0x1e3, ctor_len: 0, flags: 6145, store: 122 },
     web.Iface { name: "PerformancePaintTiming", parent: 475, area: 14, from: 48, to: 49, ctor: 0x1e4, ctor_len: 0, flags: 4097, store: 122 },
-    web.Iface { name: "PerformanceResourceTiming", parent: 475, area: 14, from: 49, to: 72, ctor: 0x1e5, ctor_len: 0, flags: 6145, store: 122 },
-    web.Iface { name: "PerformanceNavigationTiming", parent: 485, area: 14, from: 72, to: 83, ctor: 0x1e6, ctor_len: 0, flags: 4097, store: 122 },
-    web.Iface { name: "PerformanceScriptTiming", parent: 475, area: 14, from: 83, to: 83, ctor: 0x1e7, ctor_len: 0, flags: 4097, store: 122 },
-    web.Iface { name: "TaskAttributionTiming", parent: 475, area: 14, from: 83, to: 87, ctor: 0x1e8, ctor_len: 0, flags: 4097, store: 122 },
+    web.Iface { name: "PerformanceResourceTiming", parent: 475, area: 14, from: 49, to: 74, ctor: 0x1e5, ctor_len: 0, flags: 6145, store: 122 },
+    web.Iface { name: "PerformanceNavigationTiming", parent: 485, area: 14, from: 74, to: 85, ctor: 0x1e6, ctor_len: 0, flags: 4097, store: 122 },
+    web.Iface { name: "PerformanceScriptTiming", parent: 475, area: 14, from: 85, to: 85, ctor: 0x1e7, ctor_len: 0, flags: 4097, store: 122 },
+    web.Iface { name: "TaskAttributionTiming", parent: 475, area: 14, from: 85, to: 89, ctor: 0x1e8, ctor_len: 0, flags: 4097, store: 122 },
     web.Iface { name: "VisibilityStateEntry", parent: 475, area: 11, from: 1456, to: 1456, ctor: 0x1e9, ctor_len: 0, flags: 4097, store: 122 },
-    web.Iface { name: "PerformanceNavigation", parent: 0, area: 14, from: 87, to: 94, ctor: 0x1ea, ctor_len: 0, flags: 4097, store: 0 },
-    web.Iface { name: "PerformanceObserver", parent: 0, area: 14, from: 94, to: 98, ctor: 0x1200dc, ctor_len: 1, flags: 6145, store: 123 },
-    web.Iface { name: "PerformanceObserverEntryList", parent: 0, area: 14, from: 98, to: 101, ctor: 0x1ec, ctor_len: 0, flags: 6145, store: 124 },
-    web.Iface { name: "PerformanceServerTiming", parent: 0, area: 14, from: 101, to: 105, ctor: 0x1ed, ctor_len: 0, flags: 6145, store: 125 },
-    web.Iface { name: "PerformanceTiming", parent: 0, area: 14, from: 105, to: 127, ctor: 0x1ee, ctor_len: 0, flags: 4097, store: 0 },
-    web.Iface { name: "PerformanceTimingConfidence", parent: 0, area: 14, from: 127, to: 127, ctor: 0x1ef, ctor_len: 0, flags: 4096, store: 0 },
+    web.Iface { name: "PerformanceNavigation", parent: 0, area: 14, from: 89, to: 96, ctor: 0x1ea, ctor_len: 0, flags: 4097, store: 0 },
+    web.Iface { name: "PerformanceObserver", parent: 0, area: 14, from: 96, to: 100, ctor: 0x1200dc, ctor_len: 1, flags: 6145, store: 123 },
+    web.Iface { name: "PerformanceObserverEntryList", parent: 0, area: 14, from: 100, to: 103, ctor: 0x1ec, ctor_len: 0, flags: 6145, store: 124 },
+    web.Iface { name: "PerformanceServerTiming", parent: 0, area: 14, from: 103, to: 107, ctor: 0x1ed, ctor_len: 0, flags: 6145, store: 125 },
+    web.Iface { name: "PerformanceTiming", parent: 0, area: 14, from: 107, to: 129, ctor: 0x1ee, ctor_len: 0, flags: 4097, store: 0 },
+    web.Iface { name: "PerformanceTimingConfidence", parent: 0, area: 14, from: 129, to: 129, ctor: 0x1ef, ctor_len: 0, flags: 4096, store: 0 },
     web.Iface { name: "PeriodicWave", parent: 0, area: 20, from: 157, to: 157, ctor: 0x180118, ctor_len: 1, flags: 4097, store: 126 },
     web.Iface { name: "Permissions", parent: 0, area: 11, from: 1456, to: 1457, ctor: 0x1f1, ctor_len: 0, flags: 6145, store: 0 },
     web.Iface { name: "Plugin", parent: 0, area: 11, from: 1457, to: 1463, ctor: 0x1f2, ctor_len: 0, flags: 5217, store: 127 },
@@ -1229,7 +1229,7 @@ pub const IFACES: [web.Iface; 589] = [
     web.Iface { name: "WakeLock", parent: 0, area: 4, from: 40, to: 41, ctor: 0x240, ctor_len: 0, flags: 36865, store: 0 },
     web.Iface { name: "WorkerLocation", parent: 0, area: 24, from: 56, to: 66, ctor: 0x241, ctor_len: 0, flags: 2049, store: 0 },
     web.Iface { name: "WorkerNavigator", parent: 0, area: 24, from: 66, to: 88, ctor: 0x242, ctor_len: 0, flags: 2049, store: 0 },
-    web.Iface { name: "WorkletPerformance", parent: 0, area: 14, from: 127, to: 127, ctor: 0x243, ctor_len: 0, flags: 0, store: 0 },
+    web.Iface { name: "WorkletPerformance", parent: 0, area: 14, from: 129, to: 129, ctor: 0x243, ctor_len: 0, flags: 0, store: 0 },
     web.Iface { name: "WritableStream", parent: 0, area: 16, from: 38, to: 42, ctor: 0x14004a, ctor_len: 0, flags: 6145, store: 180 },
     web.Iface { name: "WritableStreamDefaultController", parent: 0, area: 16, from: 42, to: 44, ctor: 0x245, ctor_len: 0, flags: 6145, store: 181 },
     web.Iface { name: "WritableStreamDefaultWriter", parent: 0, area: 16, from: 44, to: 51, ctor: 0x140053, ctor_len: 1, flags: 6145, store: 182 },
@@ -12208,7 +12208,7 @@ pub const MEMBERS_OBSERVERS: [web.Member; 31] = [
     web.Member { name: "blockSize", kind: 1, len: 0, flags: 0, get: 0x110036, set: 0xffffffff }
 ]
 
-pub const MEMBERS_PERFORMANCE: [web.Member; 127] = [
+pub const MEMBERS_PERFORMANCE: [web.Member; 129] = [
     // EventCounts
     web.Member { name: "entries", kind: 0, len: 0, flags: 4, get: 0x30018, set: 0xffffffff },
     web.Member { name: "keys", kind: 0, len: 0, flags: 0, get: 0x30019, set: 0xffffffff },
@@ -12290,6 +12290,8 @@ pub const MEMBERS_PERFORMANCE: [web.Member; 127] = [
     web.Member { name: "encodedBodySize", kind: 1, len: 0, flags: 0, get: 0x12009e, set: 0xffffffff },
     web.Member { name: "decodedBodySize", kind: 1, len: 0, flags: 0, get: 0x1200a0, set: 0xffffffff },
     web.Member { name: "responseStatus", kind: 1, len: 0, flags: 0, get: 0x1200a2, set: 0xffffffff },
+    web.Member { name: "contentType", kind: 1, len: 0, flags: 0, get: 0x1200a6, set: 0xffffffff },
+    web.Member { name: "contentEncoding", kind: 1, len: 0, flags: 0, get: 0x1200a8, set: 0xffffffff },
     web.Member { name: "toJSON", kind: 0, len: 0, flags: 0, get: 0x1200aa, set: 0xffffffff },
     web.Member { name: "serverTiming", kind: 1, len: 0, flags: 0, get: 0x1200ab, set: 0xffffffff },
     // PerformanceNavigationTiming
@@ -14051,7 +14053,7 @@ pub const CHROME_ORDER_NAVIGATION: [u16; 83] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11
 
 pub const CHROME_ORDER_OBSERVERS: [u16; 31] = [0, 1, 2, 3, 4, 5, 8, 6, 9, 7, 10, 11, 12, 13, 14, 15, 16, 17, 19, 18, 20, 23, 21, 22, 24, 25, 27, 26, 28, 29, 30]
 
-pub const CHROME_ORDER_PERFORMANCE: [u16; 127] = [6, 0, 3, 5, 4, 1, 2, 8, 20, 15, 17, 18, 11, 13, 12, 14, 16, 19, 9, 7, 21, 22, 10, 23, 24, 26, 25, 27, 28, 29, 30, 31, 32, 39, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 50, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 64, 65, 66, 67, 68, 71, 69, 62, 63, 70, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 91, 92, 87, 88, 89, 90, 93, 97, 95, 94, 96, 98, 100, 99, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126]
+pub const CHROME_ORDER_PERFORMANCE: [u16; 129] = [6, 0, 3, 5, 4, 1, 2, 8, 20, 15, 17, 18, 11, 13, 12, 14, 16, 19, 9, 7, 21, 22, 10, 23, 24, 26, 25, 27, 28, 29, 30, 31, 32, 39, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 50, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 64, 65, 66, 67, 68, 73, 69, 70, 71, 62, 63, 72, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 93, 94, 89, 90, 91, 92, 95, 99, 97, 96, 98, 100, 102, 101, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128]
 
 pub const CHROME_ORDER_STORAGE: [u16; 129] = [2, 3, 5, 6, 0, 1, 4, 10, 8, 11, 7, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 27, 24, 25, 26, 28, 29, 30, 31, 36, 37, 38, 39, 33, 34, 35, 32, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 57, 58, 59, 56, 55, 54, 60, 61, 62, 63, 64, 65, 66, 67, 69, 68, 70, 74, 73, 72, 71, 75, 76, 77, 78, 79, 85, 80, 82, 83, 84, 81, 86, 87, 88, 95, 89, 93, 90, 92, 91, 94, 96, 97, 98, 99, 100, 101, 103, 105, 111, 115, 104, 116, 106, 108, 109, 110, 107, 114, 112, 113, 102, 117, 118, 119, 120, 125, 122, 121, 124, 123, 128, 126, 127]
 

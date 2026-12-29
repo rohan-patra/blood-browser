@@ -11,6 +11,10 @@ priv struct ResourceClock {
     protocol: str = ""
     server: str = ""
     status: u16 = 0
+    content_type: str = ""
+    content_encoding: str = ""
+    cors: bool = false
+    body_visible: bool = false
     redirects: u16 = 0
     redirect_start: f64 = 0.0
     how: NavigationTimingType = .Navigate
@@ -48,19 +52,20 @@ priv struct ResourceBuffer {
 }
 
 priv fn elapsed_ms(h: Host) -> f64 { (h.page_now().saturating_sub(performance_epoch(h))).to_f64() / 1000000.0 }
-priv fn timing_request(h: Host, req: net.Request) -> ResourceClock {
+priv fn timing_request(h: Host, req: net.Request, what: Load = .Document) -> ResourceClock {
     if !h.o.scripts { return ResourceClock {} }
     let kind = match req.dest {
         .Document | .Frame => "navigation"
         .Script => "script"
         .Image => if req.from_css { "css" } else { "img" }
-        .Style => "link"
+        .Style => if what is .Sheet(ix) && h.view.sheets[ix].depth != 0 { "css" } else { "link" }
         .Font => "css"
+        .Media => if what is .Media { ix, .. } && h.doc.is_element(h.html_api.media[ix].node,base.atom.AUDIO) { "audio" } else { "video" }
         .Fetch => "fetch"
         .Xhr => "xmlhttprequest"
         _ => "other"
     }
-    ResourceClock { initiator: kind, url: strip_fragment(req.url), start: elapsed_ms(h) }
+    ResourceClock { initiator: kind, url: strip_fragment(req.url), start: elapsed_ms(h), cors: req.mode is .Cors }
 }
 /// Why the current document was loaded, for its navigation entry.
 priv fn navigation_type(h: Host) -> NavigationTimingType {
@@ -70,7 +75,7 @@ priv fn navigation_type(h: Host) -> NavigationTimingType {
 /// Each load milestone is set once: `document.write` goes through them again.
 priv fn milestone(h: Host, old: f64) -> f64 { if old != 0.0 { old } else { elapsed_ms(h) } }
 priv fn timing_start(mut h: Host, id: u64, move clock: ResourceClock) {
-    if clock.initiator.is_empty() { return }
+    if clock.initiator.is_empty() || h.platform.realm.timing.loading.len() >= MAX_OPEN.to_u64() { return }
     if clock.initiator == "navigation" { clock.how = navigation_type(h); h.platform.realm.timing.nav = clock.clone() }
     h.platform.realm.timing.loading.insert(id, move clock)
 }
@@ -91,6 +96,16 @@ pub fn Host.time_navigation(mut h: Host, id: u64, since: u64 = 0, hop: u64 = 0, 
     }
     timing_start(mut h, id, move clock)
 }
+priv fn timing_frame(mut h: Host,id:u64,url:str) {
+    let child = h.at
+    let owner = h.view.owner
+    h.enter(h.view.parent)
+    let tag = html_tag(h.doc,owner)
+    let kind = if tag is "iframe" | "frame" | "object" | "embed" { base.own(tag) } else { "iframe" }
+    timing_start(mut h,id,ResourceClock { initiator:move kind,url:base.own(url),start:elapsed_ms(h) })
+    h.enter(child)
+}
+
 priv fn timing_event(mut h: Host, id: u64, doc: u32, event: net.Event) {
     if !h.o.scripts { return }
     let old = h.at
@@ -98,40 +113,66 @@ priv fn timing_event(mut h: Host, id: u64, doc: u32, event: net.Event) {
     defer { h.enter(old) }
     let .Some(rec) = h.platform.realm.timing.loading.remove(id) else { return }
     let clock = rec.clone()
+    if clock.initiator == "navigation" && h.view.parent != NO_SLOT {
+        timing_event(mut h, id, h.view.parent, event)
+    }
     let last = event is .Done | .Failed
     if event is .Head { head, .. } {
         clock.response = elapsed_ms(h)
-        clock.opaque = head.opaque || (clock.initiator != "navigation" && (head.cors || fetch_origin(head.url) != doc_location_origin(h.doc) || fetch_origin(clock.url) != doc_location_origin(h.doc)))
-        if !head.opaque && !h.view.opaque_origin && clock.opaque && timing_allowed(head, doc_location_origin(h.doc)) { clock.opaque = false }
-        if !clock.opaque {
+        let origin = doc_location_origin(h.doc)
+        let local = !h.view.opaque_origin && !head.cors && fetch_origin(head.url) == origin && fetch_origin(clock.url) == origin
+        let navigation = clock.initiator == "navigation"
+        clock.body_visible = !head.opaque && (navigation || local || clock.cors)
+        // TAO allows timing across origins, not the response metadata. A final
+        // header alone cannot establish that a redirect also passed TAO.
+        clock.opaque = !(navigation && !head.opaque || local && !head.opaque ||
+            !head.redirected && !h.view.opaque_origin && timing_allowed(head, origin))
+        if clock.body_visible {
+            let mime = header(head,"content-type")
+            if mime.len() <= 4096 { clock.content_type = essence(mime) }
+            clock.content_encoding = timing_encoding(head)
+            clock.status = head.status
             // Data/Done carry decoded bytes. Only trust a length for a
             // coded response that can actually carry a body.
             if head.status != 204 && head.status != 304 && !header(head,"content-encoding").is_empty() {
                 clock.encoded = (try std.num.parse_u64(header(head,"content-length"))).ok()
             }
+        }
+        if !clock.opaque {
             clock.protocol = head.protocol.clone()
-            clock.status = head.status
             if head.redirected { clock.redirects = 1 }
-            // A cross-origin resource needs an explicit Timing-Allow-Origin.
-            // Never expose headers to an opaque document or from an opaque response.
-            if !h.view.opaque_origin {
+            if !h.view.opaque_origin && !head.opaque {
                 let value = joined_header(head,"server-timing")
                 if value.len() <= 16384 { clock.server = move value }
             }
         }
         if clock.initiator == "navigation" { clock.url = head.url.clone() }
     }
-    if !clock.opaque {
+    if clock.body_visible {
         if event is .Data { bytes, .. } { clock.bytes += bytes.len() }
         if event is .Done { bytes, .. } { clock.bytes += bytes.len() }
     }
     if last { clock.finish = elapsed_ms(h) }
     if clock.initiator == "navigation" { h.platform.realm.timing.nav = clock.clone() }
     if !last { h.platform.realm.timing.loading.insert(id, move clock); return }
-    if clock.initiator != "navigation" && h.platform.realm.timing.pending.len() < 4096 {
+    if clock.initiator != "navigation" && (clock.response != 0.0 || event is .Done { .. }) && h.platform.realm.timing.pending.len() < 4096 {
         h.platform.realm.timing.pending.push(move clock)
     }
     if h.view.scripts.realm != NO_SLOT { h.schedule(.Platform, TIMING_TASK, 0, false) }
+}
+
+/// Report a normalized coding, but do not expose arbitrary header text.
+priv fn timing_encoding(head: net.Head) -> str {
+    let seen = false
+    let coding = ""
+    for h in head.headers {
+        if h.name != "content-encoding" { continue }
+        if seen || h.value.contains(",") { return "multiple" }
+        seen = true
+        let v = h.value.trim_view()
+        coding = if v.len() > 8 { "@unknown" } else { lower(v) }
+    }
+    if coding is "" | "br" | "gzip" | "deflate" | "zstd" | "dcb" | "dcz" { coding } else { "@unknown" }
 }
 
 priv const TIMING_TASK: u32 = 0x7fffffff
@@ -212,7 +253,7 @@ pub fn PerformanceResourceTiming_redirect_end(rt: js.Runtime, this: Handle) -> f
 }
 pub fn PerformanceResourceTiming_encoded_body_size(rt: js.Runtime, this: Handle) -> u64 {
     let c: view ResourceClock = rt.host.slots.performance_entry.at[this.ix].clock
-    if c.opaque || c.bytes == 0 { return 0 }
+    if !c.body_visible || c.bytes == 0 { return 0 }
     c.encoded ?? c.bytes
 }
 pub fn PerformanceResourceTiming_transfer_size(rt: js.Runtime, this: Handle) -> u64 {
@@ -229,6 +270,8 @@ pub fn PerformanceResourceTiming_response_start(rt: js.Runtime, this: Handle) ->
 }
 pub fn PerformanceResourceTiming_response_end(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.performance_entry.at[this.ix].clock.finish }
 pub fn PerformanceResourceTiming_response_status(rt: js.Runtime, this: Handle) -> u16 { rt.host.slots.performance_entry.at[this.ix].clock.status }
+pub fn PerformanceResourceTiming_content_type(rt: js.Runtime, this: Handle) -> str { rt.host.slots.performance_entry.at[this.ix].clock.content_type.clone() }
+pub fn PerformanceResourceTiming_content_encoding(rt: js.Runtime, this: Handle) -> str { rt.host.slots.performance_entry.at[this.ix].clock.content_encoding.clone() }
 pub fn PerformanceResourceTiming_decoded_body_size(rt: js.Runtime, this: Handle) -> u64 { rt.host.slots.performance_entry.at[this.ix].clock.bytes }
 pub fn PerformanceNavigationTiming_type(rt: js.Runtime) -> NavigationTimingType { rt.host.platform.realm.timing.nav.how }
 pub fn PerformanceNavigationTiming_dom_interactive(rt: js.Runtime) -> f64 { rt.host.platform.realm.timing.interactive }
