@@ -28,10 +28,11 @@ priv fn select_range(mut rt: js.Runtime, n: base.NodeId, start: u32, end: u32, d
     // A successful explicit request matters to the pointer default even if it
     // repeats the current range; only the event depends on a visible change.
     rt.host.html_api.data[i].selection_moves += 1
-    if changed {
-        let target = node_target(rt.host.doc, n)
-        let _ = fire_event(mut rt, target, "select", true, false, false)
-    }
+    if changed { queue_select(mut rt.host, n) }
+}
+
+priv fn queue_select(mut h: Host, n: base.NodeId) {
+    if h.scheduler.alarms.len() < 4096 { h.schedule(.Select, n.ix, 0, false) }
 }
 
 priv fn replace_range(mut rt: js.Runtime, n: base.NodeId, s: str, start: u32, end: u32, mode: SelectionMode) fails { js.Throw } {
@@ -107,7 +108,7 @@ pub fn HTMLInputElement_select(mut rt: js.Runtime, this: base.NodeId) fails { js
     if input_type(rt.host.doc, this) is "number" | "email" {
         let end = html_units(HTMLInputElement_value(rt, this))
         edit_set(mut rt.host, this, 0, end)
-        let _ = fire_event(mut rt, node_target(rt.host.doc, this), "select", true, false, false)
+        queue_select(mut rt.host, this)
         return
     }
     if !text_control(rt.host.doc, this) { return }

@@ -35,7 +35,7 @@ pub enum Task {
 @derive(Copy, Eq, Show)
 pub enum Callback {
     Microtask, Timer, Animation, Idle
-    Abort, Rejection, Handled, Transfer, Details, ScriptFailure
+    Abort, Rejection, Handled, Transfer, Details, Select, ScriptFailure
     Timed
     WebData, Service
     Platform, DatabaseCommit

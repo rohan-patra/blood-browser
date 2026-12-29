@@ -298,6 +298,11 @@ priv fn run_callback(mut rt: js.Runtime, kind: Callback, handle: u32, stamp_ms: 
         .Rejection => notify_rejections(mut rt)
         .Handled => notify_handled(mut rt, handle)
         .Details => notify_details(mut rt, handle)
+        .Select => {
+            if handle >= rt.host.doc.nodes.len() { return }
+            let target = node_target(rt.host.doc, base.NodeId { ix: handle })
+            let _ = fire_event(mut rt, target, "select", true, false, false)
+        }
         .Timed => timed_due(mut rt, handle)
         .ScriptFailure => script_failure(mut rt, handle)
 
