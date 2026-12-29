@@ -85,6 +85,8 @@ test "script downloads use the last valid Content-Type and inherit its charset" 
     assert h.view.scripts.items[0].state is .Failed
     head.headers = [net.Header { name: "content-type", value: "text/html, image/svg xml, bogus" }]
     assert loose_type(head) == "image/svg"
+    head.headers = [net.Header { name: "content-type", value: "text/javascript; a=\"b, image/png, c\"" }]
+    assert loose_type(head) == "text/javascript"
     head.headers = [net.Header { name: "content-type", value: "bogus" }]
     h.view.scripts.items[0].state = .Loading
     script_response(mut h, 0, 200, "bogus", "1", .Some(move head))

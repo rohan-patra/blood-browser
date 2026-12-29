@@ -352,6 +352,20 @@ test "compatibility: a worker's error stays behind what it sent before, through 
     assert p.evaluate("seen.join()")? == "\"port,own,error\""
 }
 
+test "compatibility: terminating a worker drops its messages on their way, not its error" {
+    let p = input_page("")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var seen=[];
+        var w=new Worker(URL.createObjectURL(new Blob(["onmessage=()=>{postMessage(1);postMessage(2);throw Error('x')}"])));
+        w.onmessage=e=>{ seen.push(e.data); w.terminate() };
+        w.onerror=e=>{ e.preventDefault(); seen.push('error') };
+        w.postMessage(0); 1
+        """)?
+    p.wait(.Function("seen.includes('error')"), 1000)?
+    assert p.evaluate("seen.join()")? == "\"1,error\""
+}
+
 test "compatibility: a worker can send from the task that called close" {
     let p = input_page("")?
     defer p.close()

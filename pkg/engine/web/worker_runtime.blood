@@ -54,7 +54,7 @@ priv struct WorkerMail {
     origin: str = ""
     before: u64 = 0
 }
-pub struct Worker { priv ix: u32 = NO_SLOT }
+pub struct Worker { priv ix: u32 = NO_SLOT, priv ended: bool = false }
 pub struct SharedWorker { priv port: js.Value = js.NULL }
 pub fn SharedWorker.trace(w: SharedWorker, mut m: Trace) { m.value(w.port) }
 
@@ -167,6 +167,7 @@ pub fn Worker_new(mut rt: js.Runtime, url: str, opts: WorkerOptions) -> js.Value
     v
 }
 pub fn Worker_terminate(mut rt: js.Runtime, this: Handle) {
+    rt.host.slots.worker.at[this.ix].ended = true
     let ix = rt.host.slots.worker.at[this.ix].ix
     retire_worker(mut rt.host,ix)
 }

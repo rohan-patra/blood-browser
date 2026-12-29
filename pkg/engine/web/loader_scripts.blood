@@ -186,7 +186,11 @@ priv fn loose_type(head: net.Head) -> str {
     let out = ""
     for field in head.headers {
         if field.name != "content-type" { continue }
+        let quoted = false
         for item in field.value.split(",") {
+            let inside = quoted
+            for i in 0..item.len() { if item.byte(i) == 34 { quoted = !quoted } }
+            if inside { continue }
             let t = http_trim(item)
             let end: u64 = 0
             while end < t.len() && !(t.byte(end) is 9 | 32 | 40 | 59) { end += 1 }

@@ -95,6 +95,8 @@ priv fn win_deliver(mut rt: js.Runtime, id: u32, f: js.Value) fails { js.Throw }
         let r = unwrap(rt, a)
         if r.cls == CLS_BROADCAST_CHANNEL && rt.host.slots.broadcast_channel.at[r.ix].closed { return }
         if r.cls == CLS_MESSAGE_PORT && rt.host.slots.message_port.at[r.ix].closed { return }
+        // As in Chrome, messages still on their way are dropped, and an error isn't.
+        if r.cls == CLS_WORKER && rt.host.slots.worker.at[r.ix].ended { return }
         let handler = event_handler_get(mut rt, r, name)
         if r.cls == CLS_MESSAGE_PORT && !rt.host.slots.message_port.at[r.ix].started {
             if !rt.is_callable(handler) {
