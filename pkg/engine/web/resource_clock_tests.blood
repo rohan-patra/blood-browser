@@ -42,8 +42,8 @@ test "HTTP phases are visible only to the requesting origin or with TAO" {
         let start = now() - epoch
         rt.host.on_event(.Head { id, head: net.Head {
             status:200, status_text:"OK", url:url.clone(), protocol:"h2", opaque, redirected:false, headers:[], timing_allowed:allowed,
-            phases:if reused { .None } else { .Some(net.HttpPhases { opening:epoch+start+1, resolved:epoch+start+2,
-                connected:epoch+start+3, ready:epoch+start+4, sent:epoch+start+5 }) }
+            phases:.Some(net.HttpPhases { opening:epoch+start+1, resolved:epoch+start+2,
+                connected:epoch+start+3, ready:epoch+start+4, sent:epoch+start+5, reused })
         } })
         rt.host.on_event(.Done { id,bytes:[] })
     }
@@ -53,7 +53,8 @@ test "HTTP phases are visible only to the requesting origin or with TAO" {
         fresh.domainLookupEnd===fresh.connectStart && fresh.domainLookupStart<fresh.domainLookupEnd &&
           fresh.connectStart<fresh.secureConnectionStart && fresh.secureConnectionStart<fresh.connectEnd &&
           fresh.connectEnd<fresh.requestStart && fresh.requestStart===fresh.toJSON().requestStart &&
-          fields.every(k=>reused[k]===reused.fetchStart && denied[k]===0 && allowed[k]>0 && sandbox[k]===0)
+          fields.slice(0,-1).every(k=>reused[k]===reused.fetchStart) && reused.requestStart>reused.fetchStart &&
+          fields.every(k=>denied[k]===0 && allowed[k]>0 && sandbox[k]===0)
         """)? == js.TRUE
 }
 

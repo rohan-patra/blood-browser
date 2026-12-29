@@ -490,9 +490,10 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
         })
     }
     let phases: Option<HttpPhases> = .None
-    if index < io.conns.len_linear() && protocol != "cache" && !io.jobs[ji].reused {
+    if index < io.conns.len_linear() && protocol != "cache" {
         let c: view Conn = io.conns[index]
-        phases = .Some(HttpPhases { opening: c.opening_ns, resolved: c.resolved_ns, connected: c.connected_ns, ready: c.ready_ns, sent: io.jobs[ji].sent_ns })
+        phases = .Some(HttpPhases { opening: c.opening_ns, resolved: c.resolved_ns, connected: c.connected_ns, ready: c.ready_ns,
+            sent: io.jobs[ji].sent_ns, reused: io.jobs[ji].reused })
     }
     let timing_allowed = !io.jobs[ji].req.chain.timing_denied && io.hop_timing_allowed(ji, headers)
     io.emit(.Head { id: io.jobs[ji].id, head: net.Head {

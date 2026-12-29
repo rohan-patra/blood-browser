@@ -98,7 +98,7 @@ priv fn phase_times(h: Host, clock: ResourceClock, head: net.Head) -> Option<[f6
     let values = [p.opening, p.resolved, p.resolved, p.ready, p.connected, p.sent]
     let result: [f64; 6] = [0.0; 6]
     for i in 0..6 {
-        let t = values[i].saturating_sub(time).to_f64() / 1000000.0
+        let t = if p.reused && i < 5 { clock.start } else { values[i].saturating_sub(time).to_f64() / 1000000.0 }
         result[i] = std.num.min(clock.response, std.num.max(clock.start, t))
     }
     if !head.url.starts_with("https:") { result[4] = 0.0 }
@@ -206,7 +206,7 @@ pub fn Performance_set_resource_timing_buffer_size(mut rt: js.Runtime, size: u32
 }
 pub fn PerformanceResourceTiming_initiator_type(rt: js.Runtime, this: Handle) -> str { rt.host.slots.performance_entry.at[this.ix].clock.initiator.clone() }
 pub fn PerformanceResourceTiming_next_hop_protocol(rt: js.Runtime, this: Handle) -> str { rt.host.slots.performance_entry.at[this.ix].clock.protocol.clone() }
-// Reuse and cache hits have no new connection phases.
+// A cache hit or a local answer does not have transport phases.
 priv fn resource_phase(c: ResourceClock, phase: u64) -> f64 {
     if c.opaque { return 0.0 }
     if c.phases is .Some(times) { return times[phase] }

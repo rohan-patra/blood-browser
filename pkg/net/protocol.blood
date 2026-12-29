@@ -187,10 +187,11 @@ pub struct TransferClock {
     pub hops: u32
 }
 
-/// Monotonic ns for the final HTTP exchange on a new connection.
+/// Monotonic ns for the final HTTP exchange. Connection phases may predate reuse.
 @derive(Copy)
 pub struct HttpPhases {
     pub opening: u64, pub resolved: u64, pub connected: u64, pub ready: u64, pub sent: u64
+    pub reused: bool = false
 }
 
 pub struct Head {
