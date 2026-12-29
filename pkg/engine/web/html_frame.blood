@@ -49,7 +49,7 @@ priv fn creator_document(h: Host, doc: u32, stop_at_opaque: bool) -> u32 {
         let up = if v.creator != NO_SLOT { v.creator } else { v.parent }
         if up == NO_SLOT || (stop_at_opaque && v.opaque_origin) { break }
         let url: view str = frame_tree(h, at).url
-        if !(url is "about:blank" | "about:srcdoc" | "") && !url.starts_with("about:blank#") && !url.starts_with("about:srcdoc#") { break }
+        if !(url is "about:srcdoc" | "") && !blank_address(url) && !url.starts_with("about:srcdoc#") { break }
         at = up
     }
     at
@@ -158,6 +158,14 @@ pub fn Window_frame_element(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
     peer_import(mut rt, ref)?
 }
 
+priv fn complete_initial_blank(mut v: View) {
+    v.phase = .Complete
+    v.scripts.dom_ready = true
+    v.scripts.interactive = true
+    v.scripts.loaded = true
+    v.load_over = true
+}
+
 priv fn retire_frame(mut h: Host, n: base.NodeId) {
     let .Some(child) = h.view.frames.remove(n.ix) else { return }
     will_tell(mut h, child, connected(h.doc, n))
@@ -199,6 +207,7 @@ priv fn replace_child_frame(mut h: Host, n: base.NodeId) {
         j.first.retain { x => x.context != child }
         put_journal(mut h, child, move j)
         h.parked[child].view.context = context
+        h.parked[child].view.blank = false
         let url = h.parked[child].doc.url.clone()
         let text: Option<str> = if url == "about:srcdoc" { .Some(base.own(attr_or_empty(h.doc, n, base.atom.SRCDOC))) } else { .None }
         journal_arrive(mut h, child, how, from, blank, url, text)

@@ -376,7 +376,8 @@ priv fn script_tasks(mut p: Page) -> bool {
             load_drawings(mut p)
             if p.host.view.scripts.opens != opens { changed = true; continue }
             p.host.platform.realm.timing.load_start = milestone(p.host, p.host.platform.realm.timing.load_start)
-            fire(mut p, "load", base.NO_NODE)
+            let initial_blank = p.host.view.blank && opens == 0
+            if !initial_blank { fire(mut p, "load", base.NO_NODE) }
             if p.host.view.scripts.opens == opens {
                 start_timers(mut p.host)
                 p.host.view.load_over = true
@@ -396,7 +397,7 @@ priv fn script_tasks(mut p: Page) -> bool {
             // Initial page transition: after the window load checkpoint
             // and the frame element's load, before releasing the parent.
             if !p.host.view.retired && p.host.view.scripts.opens == opens {
-                fire(mut p, "pageshow", base.NO_NODE)
+                if !initial_blank { fire(mut p, "pageshow", base.NO_NODE) }
                 // After what the page asks for there, as in Chrome.
                 ask_for_icon(mut p.host)
             }

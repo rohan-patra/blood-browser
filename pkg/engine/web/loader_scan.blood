@@ -144,9 +144,6 @@ pub fn Host.attr_changed(mut h: Host, n: base.NodeId, name: base.Atom) {
         wake_frame(mut h, n)
         return
     }
-    if name == base.atom.NAME && (tag == base.atom.IFRAME || tag == base.atom.FRAME) && h.view.frames.lookup(n.ix) is .Some(child) {
-        h.window_names.insert(context_of(h, child), base.own(attr_or_empty(h.doc, n, name)))
-    }
     if name == base.atom.MEDIA && (tag == base.atom.STYLE || (tag == base.atom.LINK && has_sheet(h.view, n))) {
         let media = attr_or_empty(h.doc,n,name)
         for i in 0..h.view.sheets.len() {
@@ -564,6 +561,11 @@ priv fn note_sandbox(mut h: Host, doc: u32) {
     h.view_at(doc) { v => v.sent_sandbox = .Some(attr.clone()) }
 }
 
+priv fn blank_address(url: str) -> bool {
+    let end = std.num.min(url.find("?") ?? url.len(), url.find("#") ?? url.len())
+    url[..end] == "about:blank"
+}
+
 priv fn add_frame(mut h: Host, n: base.NodeId) {
     // A document that was left gets no more frames: nothing would end them.
     if !h.o.visuals && !h.o.scripts || h.view.retired { return }
@@ -587,6 +589,7 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
             url = "about:blank"
         } else {
             url = h.resolve(src) ?? ""
+            if blank_address(url) { text = .Some("") }
         }
     }
     let up = h.at
@@ -630,7 +633,7 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
     h.view.frames.insert(n.ix, ix)
     h.view.pending += 1
     journal_begin(mut h, ix, url, if url == "about:srcdoc" { text.clone() } else { .None })
-    if url == "about:blank" { h.parked[ix].view.blank = true }
+    if blank_address(url) { h.parked[ix].view.blank = true }
     h.enter(ix)
     if text is .Some(t) {
         h.view.referrer = referrer.clone()
