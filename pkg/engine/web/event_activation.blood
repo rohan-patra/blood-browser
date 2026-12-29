@@ -20,7 +20,9 @@ priv fn pre_activate(mut rt: js.Runtime, h: Handle, name: str) -> Activation {
     for step in rt.host.slots.event.at[h.ix].path {
         let candidate = step.invocation.as_node()
         if svg_link(rt.host.doc, candidate) { n = candidate; break }
-        if html_tag(rt.host.doc, candidate) is "input" | "button" | "label" | "a" | "area" | "summary" | "select" | "textarea" {
+        let tag = html_tag(rt.host.doc, candidate)
+        if tag is "input" | "button" | "label" | "summary" | "select" | "textarea" ||
+            (tag is "a" | "area" && rt.host.doc.has_attr(candidate, base.atom.HREF)) {
             n = candidate
             break
         }

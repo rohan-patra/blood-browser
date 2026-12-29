@@ -203,6 +203,12 @@ priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, p
     rt.host.slots.event.at[i].target = target
     rt.host.slots.event.at[i].related = related
     if rt.host.slots.event.at[i].stopped { return }
+    // A form sees descendant submit and reset events in capture only.
+    if !capture && !at_target && name is "submit" | "reset" && step.invocation.cls == CLS_HTML_FORM_ELEMENT &&
+        rt.host.slots.event.at[i].path[0].invocation.as_node().is_some() {
+        rt.host.slots.event.at[i].stopped = true
+        return
+    }
     sync_handler(mut rt, step.invocation, handler_property(name))
     if Event_is_trusted(rt, h) && (name is "animationstart" | "animationiteration" | "animationend" | "transitionend") {
         let old = legacy_type([], name, true)
