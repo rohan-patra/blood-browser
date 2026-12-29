@@ -61,8 +61,9 @@ priv fn frame_due(rt: js.Runtime) -> bool {
     if smooth_due(h) || fonts_due(rt) || motion_waits(rt) || frames_wait(h) { return true }
     let .Some(f) = h.cssom.frames.get_view(h.at) else { return false }
     if f.size != h.view.size || f.media != h.view.css.media { return true }
-    if !watched(h) { return false }
-    f.fresh || f.version != h.doc.version || f.moves != h.cssom.moves || h.view.layout_dirty || h.view.sheets_dirty
+    let changed = f.version != h.doc.version || f.moves != h.cssom.moves
+    if !watched(h) { return !h.view.scripts.media_video.is_empty() && changed }
+    changed || f.fresh || h.view.layout_dirty || h.view.sheets_dirty
 }
 /// A change of style could start or end a transition or animation, and no script has read styles since.
 priv fn motion_waits(rt: js.Runtime) -> bool {
@@ -161,6 +162,8 @@ pub fn run_frame(mut rt: js.Runtime, handles: [u32], stamp: f64) {
     resize_frames(mut rt.host)
     fonts_step(mut rt, false)
     wake_sections(mut rt.host)
+    let video = rt.host.view.scripts.media_video.clone()
+    for i in video { media_visibility(mut rt.host,i) }
     // A layout restores scroll offsets and bumps moves, even when the only
     // change was sampling an animation. Record the layout we actually measure,
     // or a watcher requests another frame just for that bump, forever.

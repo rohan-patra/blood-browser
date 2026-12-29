@@ -110,7 +110,7 @@ test "with a profile, media load by themselves, and no more of them than tells w
     assert media_serve(mut p, 206, "bytes 0-43/64044", wav_header(1, 2, 8000, 32000, 4, 64000)[..44].to_vec())
     assert !media_serve(mut p, 200, "", [])
     p.wait(.Load, 1000)?
-    assert p.evaluate("L.slice(6).join() + [a.duration, a.readyState, a.networkState, s.error]")? == "\"a:progress,a:suspend,a:durationchange,a:loadedmetadata,LOAD2,1,1,\""
+    assert p.evaluate("L.slice(6).join() + [a.duration, a.readyState, a.networkState, s.error]")? == "\"a:progress,a:suspend,a:durationchange,a:loadedmetadata,LOAD2,4,1,\""
 
     let _ = p.evaluate("L = []; n.preload = 'auto'; a.src = 'b'; void 0")?
     p.wait(.Function("L.includes('a:loadstart')"), 1000)?
@@ -212,6 +212,8 @@ test "a media element's error and a refused play() are worded as in Chrome" {
     p.wait(.Function("d.error"), 1000)?
     assert media_serve(mut p, 200, "", std.bytes.of_str("ID3 and what follows"))
     assert media_serve(mut p, 404, "", [])
+    // A pending request can still turn out to play. Answer it before testing rejection.
+    assert media_serve(mut p, 200, "", std.bytes.of_str("ID3 and what follows"))
     let _ = p.evaluate("var R = []; for (const v of [a, b, c]) v.play().catch(e => R.push(e.name + ': ' + e.message)); void 0")?
     p.wait(.Function("R.length === 3"), 1000)?
     assert p.evaluate("[b.error.message, d.error.message, ...R].join('|')")? == "\"MEDIA_ELEMENT_ERROR: Format error|MEDIA_ELEMENT_ERROR: Empty src attribute|NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD|NotSupportedError: The element has no supported sources.|NotSupportedError: Failed to load because no supported source was found.\""
@@ -257,4 +259,109 @@ test "as in Chrome, a source taken out while it is asked for gives way to the on
     assert !media_serve(mut p, 200, "", [])
     p.wait(.Load, 1000)?
     assert p.evaluate("L.join() + b.networkState")? == "\"DCL,a:loadstart,b:loadstart,LOAD3\""
+}
+
+
+test "profile media reports readiness, seeking and simulated playback in event order" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<video id=v src=v muted></video><script>var L = []; for(const e of 'loadstart progress suspend durationchange loadedmetadata loadeddata canplay canplaythrough play playing timeupdate pause seeking seeked ended'.split(' ')) v.addEventListener(e, () => L.push(e + ':' + v.readyState)); onload = () => L.push('load')</script>", "https://a.test/")
+    p.wait(.Function("L.length > 0"),1000)?
+    assert media_serve(mut p,206,"bytes 0-43/32044",wav_header(1,1,8000,16000,2,32000)[..44].to_vec())
+    p.wait(.Load,1000)?
+    assert p.evaluate("L.join()")? == "\"loadstart:0,progress:0,suspend:0,durationchange:4,loadedmetadata:4,loadeddata:4,canplay:4,canplaythrough:4,load\""
+    assert p.evaluate("L = []; v.currentTime = 1; [v.seeking,v.readyState,v.buffered.end(0),v.seekable.end(0)]")? == "[true,1,2,2]"
+    p.wait(.Function("L.includes('canplaythrough:4')"),1000)?
+    assert p.evaluate("L.join()")? == "\"seeking:1,timeupdate:4,seeked:4,canplay:4,canplaythrough:4\""
+    let _ = p.pause_time()
+    let _ = p.evaluate("L = []; v.play().then(() => L.push('resolved')); void 0")?
+    assert p.step_time(300_000_000)
+    assert p.evaluate("[L.join(),v.currentTime > 1.25,v.played.length,v.paused]")? == "[\"play:4,playing:4,resolved,timeupdate:4\",true,1,false]"
+    assert p.step_time(850_000_000)
+    assert p.evaluate("[L.slice(-3).join(),v.ended,v.paused,v.currentTime]")? == "[\"timeupdate:4,pause:4,ended:4\",true,true,2]"
+}
+
+test "pause and load abort a play request before data arrives" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<video id=v src=v preload=none muted></video>", "https://a.test/")
+    p.wait(.Load,1000)?
+    let _ = p.evaluate("var R = []; v.play().catch(e => R.push(e.name)); v.pause(); void 0")?
+    p.wait(.Function("R.length === 1"),1000)?
+    let _ = p.evaluate("v.play().catch(e => R.push(e.name)); v.load(); void 0")?
+    p.wait(.Function("R.length === 2"),1000)?
+    assert p.evaluate("R.join()")? == "\"AbortError,AbortError\""
+}
+
+
+test "finite HLS can autoplay and loop without becoming output work" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<video id=v src=v.m3u8 muted autoplay loop></video><script>var L=[]; for(const e of ['canplaythrough','play','playing','seeked','ended']) v.addEventListener(e,() => L.push(e))</script>", "https://a.test/")
+    p.wait(.Function("v.networkState === 2"),1000)?
+    assert media_serve(mut p,200,"",std.bytes.of_str("#EXTM3U\n#EXTINF:0.1,\na.ts\n#EXTINF:0.1,\nb.ts\n#EXT-X-ENDLIST\n"))
+    assert media_serve(mut p,200,"",[])
+    p.wait(.Load,1000)?
+    assert p.evaluate("[v.duration,v.paused,L.slice(0,3).join()]")? == "[0.2,false,\"canplaythrough,play,playing\"]"
+    assert !output_pending(p.host,p.host.page_now()+1_000_000_000,p.runtimes)
+    let _ = p.pause_time()
+    assert p.step_time(500_000_000)
+    assert p.evaluate("[L.includes('seeked'),L.includes('ended'),v.paused]")? == "[true,false,false]"
+}
+
+
+test "media pauses after a real disconnect but not a move or detached play" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<div id=b><video id=v src=v muted loop></video></div><video id=w src=w muted loop></video><script>var a=new Audio('a'); a.muted=true; a.loop=true; var L=[]; for (const n of [v,w,a]) for(const e of ['pause','timeupdate']) n.addEventListener(e,()=>L.push(n.id+e));</script>","https://a.test/")
+    p.wait(.Function("a.networkState === 2 && v.networkState === 2 && w.networkState === 2"),1000)?
+    for _ in 0..3 { assert media_serve(mut p,206,"bytes 0-43/32044",wav_header(1,1,8000,16000,2,32000)[..44].to_vec()) }
+    p.wait(.Load,1000)?
+    let _ = p.evaluate("Promise.all([v.play(),w.play(),a.play()]).then(() => 0)")?
+    assert p.evaluate("w.remove(); document.body.append(w); v.remove(); b.append(v); b.remove(); [v.paused,w.paused,a.paused]")? == "[false,false,false]"
+    p.wait(.Function("L.includes('vpause')"),1000)?
+    assert p.evaluate("[v.paused,w.paused,a.paused,L.slice(0,2).join()]")? == "[true,false,false,\"vtimeupdate,vpause\"]"
+    let _ = p.evaluate("w.remove(); void 0")?
+    p.wait(.Function("L.includes('wpause')"),1000)?
+    assert p.evaluate("[w.paused,a.paused]")? == "[true,false]"
+}
+
+test "muted video autoplay follows viewport and tab visibility without playsinline" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.host.set_minimized(true)
+    let _ = p.set_content("<video id=v muted autoplay loop src=v style='position:absolute;top:4000px'></video>","https://a.test/")
+    let _ = p.host.set_minimized(true)
+    p.wait(.Function("v.networkState === 2"),1000)?
+    assert media_serve(mut p,206,"bytes 0-43/32044",wav_header(1,1,8000,16000,2,32000)[..44].to_vec())
+    p.wait(.Load,1000)?
+    assert p.evaluate("[v.paused,v.readyState]")? == "[true,4]"
+    let _ = p.host.set_minimized(false)
+    assert p.evaluate("v.paused")? == "true"
+    let _ = p.evaluate("v.style.top = '0'; v.style.visibility = 'hidden'; void 0")?
+    p.wait(.Function("!v.paused"),1000)?
+    let _ = p.evaluate("v.style.display = 'none'; void 0")?
+    p.wait(.Function("v.paused"),1000)?
+    let _ = p.evaluate("v.style.display = ''; void 0")?
+    p.wait(.Function("!v.paused"),1000)?
+    assert p.host.set_minimized(true)
+    p.wait(.Function("v.paused"),1000)?
+    assert p.host.set_minimized(false)
+    p.wait(.Function("!v.paused"),1000)?
+}
+
+test "a media source gets at most eight requests" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.set_content("<video id=v src=v></video>","https://a.test/")
+    p.wait(.Function("v.networkState === 2"),1000)?
+    for i in 0..8 { assert media_serve(mut p,206,"bytes $i-$i/200",[0]) }
+    assert !media_serve(mut p,206,"bytes 8-8/200",[0])
+    p.wait(.Function("!!v.error"),1000)?
 }

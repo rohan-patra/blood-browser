@@ -69,6 +69,15 @@ pub fn Host.minimized(h: Host) -> bool { if hides_alone(h) is .Some(i) { h.tops[
 pub fn Host.set_minimized(mut h: Host, on: bool) -> bool {
     let news = h.minimized() != on
     if hides_alone(h) is .Some(i) { h.tops[i].minimized = on } else { h.tools.minimized = on }
+    if news && h.tools.browser {
+        let back = h.at
+        let window = h.window_of(back)
+        for d in 0u32..h.documents() {
+            if h.window_of(d) != window || frame_view(h,d).scripts.media_video.is_empty() { continue }
+            h.enter(d); h.request_frame(0.0)
+        }
+        h.enter(back)
+    }
     news
 }
 

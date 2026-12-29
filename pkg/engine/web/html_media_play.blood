@@ -1,0 +1,306 @@
+/// Simulated playback uses the document clock, not the transport's wall clock.
+namespace web
+
+priv struct MediaPlayback {
+    info: Option<MediaInfo> = .None
+    paused: bool = true
+    seeking: bool = false
+    ended: bool = false
+    notified: bool = false
+    explicit: bool = false
+    resume: bool = false
+    start: Option<u64> = .None
+    plays: Vec<(f64,f64)> = []
+    pending: Vec<js.Root> = []
+}
+pub struct TimeRanges { priv ranges: Vec<(f64,f64)> = [] }
+pub fn TimeRanges_length(rt: js.Runtime, this: Handle) -> u32 { rt.host.slots.time_ranges.at[this.ix].ranges.len().to_u32() }
+pub fn TimeRanges_start(mut rt: js.Runtime, this: Handle, i: u32) -> f64 fails { js.Throw } {
+    let v = rt.host.slots.time_ranges.at[this.ix].ranges.get(i.to_u64()) catch { std.NotFound {} => fail html_error(mut rt, "IndexSizeError") }
+    v.0
+}
+pub fn TimeRanges_end(mut rt: js.Runtime, this: Handle, i: u32) -> f64 fails { js.Throw } {
+    let v = rt.host.slots.time_ranges.at[this.ix].ranges.get(i.to_u64()) catch { std.NotFound {} => fail html_error(mut rt, "IndexSizeError") }
+    v.1
+}
+
+priv fn media_full_ranges(mut rt: js.Runtime, this: base.NodeId, seekable: bool) -> Handle {
+    let i = media_ix(mut rt.host,this)
+    let m: view HtmlMedia = rt.host.html_api.media[i]
+    let ranges: Vec<(f64,f64)> = if m.play.info.is_some() && !m.duration.is_nan() && (seekable || m.duration.is_finite()) { [(0.0,m.duration)] } else { [] }
+    add_time_ranges(mut rt, TimeRanges { ranges })
+}
+pub fn HTMLMediaElement_buffered(mut rt: js.Runtime, this: base.NodeId) -> Handle { media_full_ranges(mut rt,this,false) }
+pub fn HTMLMediaElement_seekable(mut rt: js.Runtime, this: base.NodeId) -> Handle { media_full_ranges(mut rt,this,true) }
+pub fn HTMLMediaElement_played(mut rt: js.Runtime, this: base.NodeId) -> Handle {
+    let i = media_ix(mut rt.host,this)
+    let m: view HtmlMedia = rt.host.html_api.media[i]
+    let ranges = m.play.plays.clone()
+    if m.play.start.is_some() { media_record(mut ranges, m.time, media_time(rt.host,i)) }
+    add_time_ranges(mut rt, TimeRanges { ranges })
+}
+priv fn media_record(mut r: Vec<(f64,f64)>, a: f64, b: f64) {
+    let from = a
+    let to = b
+    let at: u64 = 0
+    while at < r.len() && r[at].1 < from { at += 1 }
+    while at < r.len() && r[at].0 <= to {
+        from = std.num.min(from,r[at].0); to = std.num.max(to,r[at].1)
+        let _ = (try r.remove(at)).ok()
+    }
+    if to >= from { let _ = (try r.insert(at,(from,to))).ok() }
+}
+
+priv fn media_clock(h: Host) -> u64 { h.page_now().saturating_sub(h.io.epoch_ns) }
+priv fn media_time(h: Host, i: u32) -> f64 {
+    let m: view HtmlMedia = h.html_api.media[i]
+    if m.play.start is .Some(t) { return std.num.min(m.duration, m.time + media_clock(h).saturating_sub(t).to_f64() * m.rate / 1e9) }
+    m.time
+}
+priv fn media_freeze(mut h: Host, i: u32) {
+    h.cancel_callback(.MediaTick,i)
+    if h.html_api.media[i].play.start.is_none() { return }
+    let at = media_time(h,i)
+    let was = h.html_api.media[i].time
+    media_record(mut h.html_api.media[i].play.plays,was,at)
+    h.html_api.media[i].time = at
+    h.html_api.media[i].play.start = .None
+}
+priv fn media_arm(mut h: Host, i: u32) {
+    let m: view HtmlMedia = h.html_api.media[i]
+    if m.rate <= 0.0 { return }
+    let ms = (m.duration - media_time(h,i)) * 1000.0 / m.rate
+    let delay = if ms < 249.0 { ms.to_u32() + 1 } else { 250 }
+    h.schedule(.MediaTick,i,delay,false)
+}
+priv fn media_run(mut h: Host, i: u32) {
+    let m: view HtmlMedia = h.html_api.media[i]
+    if m.duration.is_nan() || m.play.paused || m.play.seeking || m.play.start.is_some() { return }
+    h.html_api.media[i].play.start = .Some(media_clock(h))
+    media_arm(mut h,i)
+}
+priv fn media_tick(mut rt: js.Runtime, i: u32) {
+    let n = rt.host.html_api.media[i].node
+    if media_time(rt.host,i) >= rt.host.html_api.media[i].duration {
+        media_freeze(mut rt.host,i)
+        if has_html(rt.host.doc,n,"loop") && rt.host.html_api.media[i].duration > 0.0 { media_seek(mut rt.host,i,0.0); return }
+        rt.host.html_api.media[i].play.ended = true
+        rt.host.html_api.media[i].play.paused = true
+        media_event(mut rt.host,i,n,"timeupdate")
+        media_event(mut rt.host,i,n,"pause")
+        media_event(mut rt.host,i,n,"ended")
+    } else {
+        media_arm(mut rt.host,i)
+        let _ = html_event(mut rt,n,"timeupdate",false,false)
+    }
+}
+
+priv fn media_seek(mut h: Host, i: u32, at: f64) {
+    if !at.is_finite() { return }
+    let duration = h.html_api.media[i].duration
+    if h.html_api.media[i].play.info.is_none() || duration.is_nan() { h.html_api.media[i].time = at; return }
+    media_freeze(mut h,i)
+    h.html_api.media[i].time = std.num.max(0.0,std.num.min(at,duration))
+    h.html_api.media[i].play.ended = false
+    if h.html_api.media[i].play.seeking { return }
+    h.html_api.media[i].play.seeking = true
+    let n = h.html_api.media[i].node
+    media_event(mut h,i,n,"seeking")
+    media_event(mut h,i,n,"@seek")
+}
+priv fn media_seeked(mut h: Host, i: u32, n: base.NodeId) {
+    h.html_api.media[i].play.seeking = false
+    media_event(mut h,i,n,"timeupdate")
+    media_event(mut h,i,n,"seeked")
+    media_event(mut h,i,n,"canplay")
+    if !h.html_api.media[i].play.paused { media_run(mut h,i); media_notify(mut h,i,n) }
+    media_event(mut h,i,n,"canplaythrough")
+}
+
+priv fn media_reply(mut rt: js.Runtime, root: js.Root, why: str) {
+    let p = rt.rooted(root)
+    if why.is_empty() { rt.resolve(p,js.UNDEFINED) }
+    else {
+        let e = if why == "source" { dom_error(mut rt,"NotSupportedError","The element has no supported sources.") }
+            else { dom_error(mut rt,"AbortError","The play() request was interrupted by a call to $why(). https://goo.gl/LdLk22") }
+        rt.reject(p,e.v)
+    }
+    rt.unroot(root)
+}
+priv fn media_interrupt(mut h: Host, i: u32, reason: str) {
+    let roots = std.mem.take(mut h.html_api.media[i].play.pending)
+    for root in roots { h.html_api.media[i].replies.push((root,base.own(reason))) }
+    if !h.html_api.media[i].replies.is_empty() { media_event(mut h,i,h.html_api.media[i].node,"@reply") }
+}
+priv fn media_replies(mut rt: js.Runtime, i: u32) {
+    let replies = std.mem.take(mut rt.host.html_api.media[i].replies)
+    for (root,reason) in replies { media_reply(mut rt,root,reason) }
+}
+priv fn media_notify(mut h: Host, i: u32, n: base.NodeId) {
+    if h.html_api.media[i].play.notified { return }
+    h.html_api.media[i].play.notified = true
+    media_event(mut h,i,n,"@playing")
+}
+priv fn media_playing(mut rt: js.Runtime, i: u32, n: base.NodeId) {
+    rt.host.html_api.media[i].play.notified = false
+    let pending = std.mem.take(mut rt.host.html_api.media[i].play.pending)
+    media_run(mut rt.host,i)
+    let _ = html_event(mut rt,n,"playing",false,false)
+    for root in pending { media_reply(mut rt,root,"") }
+}
+priv fn media_allowed(h: Host, i: u32) -> bool { h.html_api.media[i].muted || h.html_api.ever_active }
+priv fn media_begin(mut h: Host, i: u32, n: base.NodeId) {
+    if h.html_api.media[i].play.paused {
+        if h.html_api.media[i].play.ended { media_seek(mut h,i,0.0) }
+        h.html_api.media[i].play.paused = false
+        media_event(mut h,i,n,"@play")
+        if h.html_api.media[i].duration.is_nan() || h.html_api.media[i].play.seeking { media_event(mut h,i,n,"waiting") }
+    }
+    if !h.html_api.media[i].duration.is_nan() && !h.html_api.media[i].play.seeking { media_notify(mut h,i,n) }
+}
+priv fn media_ready(mut h: Host, i: u32, n: base.NodeId) {
+    let .Some(info) = h.html_api.media[i].play.info else { return }
+    h.html_api.media[i].duration = info.duration
+    h.html_api.media[i].time = std.num.max(0.0,std.num.min(h.html_api.media[i].time,info.duration))
+    media_event(mut h,i,n,"durationchange")
+    if info.w != 0 && h.doc.is_element(n,base.atom.VIDEO) { media_event(mut h,i,n,"resize") }
+    media_event(mut h,i,n,"loadedmetadata")
+    media_event(mut h,i,n,"loadeddata")
+    media_event(mut h,i,n,"canplay")
+    if !h.html_api.media[i].play.paused { media_notify(mut h,i,n) }
+    media_event(mut h,i,n,"canplaythrough")
+    if info.later.is_finite() { media_event(mut h,i,n,"@duration") }
+    if has_html(h.doc,n,"autoplay") && media_allowed(h,i) {
+        media_watch(mut h,i,n)
+        media_event(mut h,i,n,"@autoplay")
+    }
+    media_release(mut h,i)
+}
+
+pub fn HTMLMediaElement_seeking(mut rt: js.Runtime, this: base.NodeId) -> bool { let i = media_ix(mut rt.host,this); rt.host.html_api.media[i].play.seeking }
+pub fn HTMLMediaElement_ended(mut rt: js.Runtime, this: base.NodeId) -> bool { let i = media_ix(mut rt.host,this); rt.host.html_api.media[i].play.ended }
+pub fn HTMLMediaElement_paused(mut rt: js.Runtime, this: base.NodeId) -> bool { let i = media_ix(mut rt.host,this); rt.host.html_api.media[i].play.paused }
+pub fn HTMLVideoElement_video_width(mut rt: js.Runtime, this: base.NodeId) -> u32 {
+    let i = media_ix(mut rt.host,this)
+    if rt.host.html_api.media[i].duration.is_nan() { return 0 }
+    (rt.host.html_api.media[i].play.info ?? MediaInfo { duration: 0.0 }).w
+}
+pub fn HTMLVideoElement_video_height(mut rt: js.Runtime, this: base.NodeId) -> u32 {
+    let i = media_ix(mut rt.host,this)
+    if rt.host.html_api.media[i].duration.is_nan() { return 0 }
+    (rt.host.html_api.media[i].play.info ?? MediaInfo { duration: 0.0 }).h
+}
+pub fn HTMLMediaElement_play(mut rt: js.Runtime, this: base.NodeId) -> js.Value fails { js.Throw } {
+    let i = media_ix(mut rt.host,this)
+    let m: view HtmlMedia = rt.host.html_api.media[i]
+    if rt.host.tools.browser && !media_allowed(rt.host,i) {
+        fail dom_error(mut rt,"NotAllowedError","play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD")
+    }
+    if !rt.host.tools.browser || !m.error.is_empty() || (m.network is 1 | 2) && m.id == 0 && !m.deferred && m.duration.is_nan() && m.play.info.is_none() {
+        let why = if m.error.is_empty() { "Failed to load because no supported source was found." } else { "The element has no supported sources." }
+        fail dom_error(mut rt,"NotSupportedError",why)
+    }
+    if m.network == 0 && !m.forced { media_request(mut rt.host,this) }
+    let p = rt.new_promise()
+    if !rt.host.html_api.media[i].play.paused && rt.host.html_api.media[i].play.start.is_some() { rt.resolve(p,js.UNDEFINED); return p }
+    let root = rt.root(p)
+    rt.host.html_api.media[i].play.pending.push(root)
+    rt.host.html_api.media[i].forced = true
+    if rt.host.html_api.media[i].deferred {
+        rt.host.html_api.media[i].deferred = false
+        media_fetch(mut rt.host,i)
+    }
+    rt.host.html_api.media[i].play.explicit = true
+    media_watch(mut rt.host,i,this)
+    media_begin(mut rt.host,i,this)
+    if rt.host.minimized() && rt.host.doc.is_element(this,base.atom.VIDEO) { media_pause(mut rt.host,i,this,true) }
+    p
+}
+pub fn HTMLMediaElement_pause(mut rt: js.Runtime, this: base.NodeId) {
+    let i = media_ix(mut rt.host,this)
+    media_pause(mut rt.host,i,this,false)
+}
+priv fn media_pause(mut h: Host, i: u32, n: base.NodeId, resume: bool) {
+    h.html_api.media[i].play.resume = resume
+    if !resume {
+        h.html_api.media[i].play.explicit = true
+        h.view.scripts.media_video.retain { at => at != i }
+    }
+    if h.html_api.media[i].play.paused { return }
+    media_freeze(mut h,i)
+    h.html_api.media[i].play.paused = true
+    media_event(mut h,i,n,"timeupdate")
+    media_event(mut h,i,n,"pause")
+    if !h.html_api.media[i].play.notified { media_interrupt(mut h,i,"pause") }
+}
+
+priv fn media_notice(mut rt: js.Runtime, i: u32, n: base.NodeId, kind: str) {
+    if kind == "@playing" { media_playing(mut rt,i,n) }
+    else if kind == "@play" { media_run(mut rt.host,i); let _ = html_event(mut rt,n,"play",false,false) }
+    else { media_replies(mut rt,i) }
+}
+priv fn media_loaded(mut h: Host, i: u32, info: MediaInfo) {
+    media_stop(mut h,i)
+    let n = h.html_api.media[i].node
+    if h.html_api.media[i].part.is_empty() {
+        h.html_api.media[i].network = 1
+        media_event(mut h,i,n,"progress")
+        media_event(mut h,i,n,"suspend")
+    }
+    h.html_api.media[i].play.info = .Some(info.clone())
+    media_event(mut h,i,n,"@ready")
+}
+
+priv fn hls_duration(lines: str) -> f64 {
+    let sum = 0.0
+    let ended = false
+    for raw in lines.split("\n") {
+        let line = raw.trim()
+        if line.starts_with("#EXTINF:") {
+            let d = std.num.parse_f64(line[8..line.find(",") ?? line.len()]) ?? std.f64.NAN
+            if !d.is_finite() || d < 0.0 { return std.f64.NAN }
+            sum += d
+        } else if line == "#EXT-X-ENDLIST" { ended = true }
+    }
+    if ended && sum > 0.0 { sum } else { std.f64.NAN }
+}
+
+priv fn media_removed(mut h: Host) {
+    let gone: Vec<u32> = []
+    let doc = h.at
+    h.html_api.media_ix.for_each { key,i =>
+        if (key >> 32).to_u32() == doc && h.html_api.media[i].attached && !connected(h.doc,h.html_api.media[i].node) { gone.push(i) }
+    }
+    for i in gone {
+        h.html_api.media[i].attached = false
+        media_event(mut h,i,h.html_api.media[i].node,"@removed")
+    }
+}
+priv fn media_watch(mut h: Host, i: u32, n: base.NodeId) {
+    if h.doc.is_element(n,base.atom.VIDEO) && !h.view.scripts.media_video.contains(i) {
+        h.view.scripts.media_video.push(i)
+        frame_state(mut h)
+    }
+}
+priv fn media_visibility(mut h: Host, i: u32) {
+    let m: view HtmlMedia = h.html_api.media[i]
+    let n = m.node
+    if m.duration.is_nan() || m.play.ended || !connected(h.doc,n) { return }
+    let video = h.doc.is_element(n,base.atom.VIDEO)
+    let auto = !m.play.explicit && has_html(h.doc,n,"autoplay") && media_allowed(h,i)
+    let paused = m.play.paused
+    let resume = auto || m.play.resume
+    if video && (h.view.hidden || h.minimized()) {
+        if !paused { media_pause(mut h,i,n,true) }
+        return
+    }
+    let visible = !auto || !video || media_in_view(mut h,n)
+    if visible && resume && paused { media_begin(mut h,i,n) }
+    else if !visible && !paused { media_pause(mut h,i,n,true) }
+}
+priv fn media_in_view(mut h: Host, n: base.NodeId) -> bool {
+    h.layout_for("media autoplay")
+    if css_box(h,n) == layout.NONE { return false }
+    let .Some(port) = seen_window(mut h,0) else { return false }
+    shared_rect(h,IntersectionObserver {},n,port).is_some()
+}
