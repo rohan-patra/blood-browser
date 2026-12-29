@@ -154,6 +154,7 @@ pub struct Document {
     pub inline_version: u64 = 0
     pub inline_target: base.NodeId = base.NO_NODE
     pub log_mutations: bool = false
+    pub watch_parser_text: bool = false
     pub changes: Vec<Change> = []
     /// While `watch_places`: where changes were made, though styles may have read and cleared the log since. The reader empties it.
     pub watch_places: bool = false

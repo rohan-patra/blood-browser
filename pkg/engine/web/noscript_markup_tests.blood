@@ -1,0 +1,17 @@
+namespace web
+
+test "noscript markup uses the receiving document's scripting state" {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        const raw = '<noscript>&amp;</noscript>';
+        const div = document.createElement('div');
+        const template = document.createElement('template');
+        const inert = document.implementation.createHTMLDocument();
+        const parsed = new DOMParser().parseFromString('<body>' + raw, 'text/html');
+        div.innerHTML = template.innerHTML = inert.body.innerHTML = raw;
+        div.firstChild.textContent === '&amp;' && template.content.firstChild.textContent === '&' &&
+          inert.body.firstChild.textContent === '&' && inert.body.firstChild.innerHTML === '&amp;' &&
+          parsed.body.firstChild.textContent === '&' && parsed.body.firstChild.innerHTML === '&amp;'
+        """)? == "true"
+}

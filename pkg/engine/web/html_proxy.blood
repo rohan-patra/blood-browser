@@ -396,14 +396,16 @@ priv fn far_receiver(rt: js.Runtime, a: js.Args) -> Option<(PeerRef, u32)> {
 }
 
 priv fn there(mut rt: js.Runtime, a: js.Args, r: PeerRef, target: u32) -> js.Value fails { js.Throw } {
-    let method = rt.hidden(rt.callee(a), 0).bits
+    let callee = rt.callee(a)
+    let method = rt.hidden(callee, 0).bits
+    let name = rt.to_utf8(rt.hidden(callee, 1))
     let args: Vec<PeerValue> = []
     for i in 0u32..std.num.min(a.argc, 256) {
         let v = rt.arg(a, i)
         args.push(peer_export(mut rt, v))
     }
     let back = peer_enter(mut rt, target)?
-    let result = try there_run(mut rt, r, method, args)
+    let result = try there_run(mut rt, r, method, name, args)
     let value = match result { .Ok(v) => v, .Err(e) => e.v }
     let exported = peer_export(mut rt, value)
     peer_leave(mut rt, back)
@@ -412,12 +414,12 @@ priv fn there(mut rt: js.Runtime, a: js.Args, r: PeerRef, target: u32) -> js.Val
     v
 }
 
-priv fn there_run(mut rt: js.Runtime, r: PeerRef, method: u64, inputs: [PeerValue]) -> js.Value fails { js.Throw } {
+priv fn there_run(mut rt: js.Runtime, r: PeerRef, method: u64, name: str, inputs: [PeerValue]) -> js.Value fails { js.Throw } {
     rt.poll()?
     let this = if r.ix == 0 { rt.global() } else { peer_proxy(mut rt, r)? }
     let args: Vec<js.Value> = []
     for x in inputs { args.push(peer_import(mut rt, x)?) }
-    let f = rt.new_native((method & 4095).to_u32(), (method >> 12).to_u32() & 65535, "", 0)
+    let f = rt.new_native((method & 4095).to_u32(), (method >> 12).to_u32() & 65535, name, 0)
     rt.call(f, this, args)?
 }
 

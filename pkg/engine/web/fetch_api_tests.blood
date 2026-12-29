@@ -820,3 +820,17 @@ test "Chrome profile uses a 38 byte alphanumeric multipart boundary for form and
     let text = std.text.from_utf8(form.body)?
     assert text.starts_with("--$boundary\r\n") && text.ends_with("--$boundary--\r\n")
 }
+
+test "XHR HTML documents sniff bytes and report their own encoding" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    let data = std.bytes.of_str("<!DOCTYPE html><meta charset=windows-1251><p>")
+    data.push(230)
+    let xhr = add_xml_http_request(mut rt, XMLHttpRequest { state: 4, status: 200, mime: "text/html", kind: .Document, data: move data })
+    let v = XMLHttpRequest_response_xml(mut rt, xhr)?
+    let doc = unwrap(rt, v).as_node()
+    assert Document_character_set(rt.host.doc, doc) == "windows-1251"
+    assert rt.host.doc.text_content(doc).ends_with("ж")
+    assert rt.host.doc.encoding == "UTF-8"
+}

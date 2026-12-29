@@ -57,7 +57,11 @@ pub fn MutationObserver_observe(mut rt: js.Runtime, this: Handle, target: base.N
     if !options.child_list && !attributes && !text { fail rt.type_error("The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.") }
     if !attributes && (options.attribute_old_value ?? false || filtered) { fail rt.type_error("attributeOldValue and attributeFilter need attributes") }
     if !text && (options.character_data_old_value ?? false) { fail rt.type_error("characterDataOldValue needs characterData") }
-    if options.child_list { rt.host.view.scripts.watch_parser = true }
+    if options.child_list || text {
+        rt.host.view.scripts.watch_parser = true
+        rt.host.doc.watch_parser_text = true
+        rt.host.doc.log_mutations = true
+    }
     let w = Watch {
         on: target, observer: this, children: options.child_list, attributes, text, subtree: options.subtree
         old_attr: options.attribute_old_value ?? false, old_text: options.character_data_old_value ?? false
@@ -85,7 +89,10 @@ pub fn MutationObserver_disconnect(mut rt: js.Runtime, this: Handle) {
     for w in rt.host.dom.watched { if w.observer == this { gone.push(w.on) } }
     rt.host.dom.watched.retain { w => w.observer != this }
     for n in gone { unflag(mut rt.host, n) }
-    if rt.host.dom.watched.is_empty() { rt.host.view.scripts.watch_parser = false }
+    if rt.host.dom.watched.is_empty() {
+        rt.host.view.scripts.watch_parser = false
+        rt.host.doc.watch_parser_text = false
+    }
     let _ = std.mem.take(mut rt.host.slots.mutation_observer.at[this.ix].queue)
     if rt.host.slots.mutation_observer.at[this.ix].root is .Some(r) {
         rt.unroot(r)
@@ -98,8 +105,15 @@ priv fn unflag(mut h: Host, n: base.NodeId) {
     h.doc.nodes[n.ix].flags &= ~dom.F_WATCHED
 }
 
-pub fn MutationObserver_take_records(mut rt: js.Runtime, this: Handle) -> Vec<Handle> {
-    std.mem.take(mut rt.host.slots.mutation_observer.at[this.ix].queue)
+pub fn MutationObserver_take_records(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
+    let records = std.mem.take(mut rt.host.slots.mutation_observer.at[this.ix].queue)
+    let values: Vec<js.Value> = Vec.with_capacity(records.len())
+    for record in records { values.push(wrap_mutation_record(mut rt, record)) }
+    if !rt.host.html_api.bridge.twins.is_empty() {
+        let own = wrap_mutation_observer(mut rt, this)
+        far_take_records(mut rt, own, mut values)?
+    }
+    rt.new_array(values)
 }
 
 // Recording
@@ -177,9 +191,14 @@ priv fn record_attr(mut rt: js.Runtime, target: base.NodeId, name: base.Atom, ns
 
 /// The text of `target` is about to change.
 priv fn record_text(mut rt: js.Runtime, target: base.NodeId) {
+    record_changed_text(mut rt, target, .None)
+}
+
+priv fn record_changed_text(mut rt: js.Runtime, target: base.NodeId, old: Option<str>) {
     let who = interested(rt.host, target, REC_TEXT, base.NO_ATOM, true)
     for w in who {
-        let was: Option<str> = if w.old { .Some(rt.host.doc.at(target).text.clone()) } else { .None }
+        let was: Option<str> = if !w.old { .None } else if old is .Some(v) { .Some(base.own(v)) }
+            else { .Some(rt.host.doc.at(target).text.clone()) }
         enqueue_record(mut rt, w.observer, MutationRecord { kind: REC_TEXT, target, old: move was })
     }
 }

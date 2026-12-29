@@ -77,21 +77,26 @@ priv fn far_retry(mut rt: js.Runtime, a: js.Args) -> Option<js.Value> fails { js
     if !itself && name == "dispatchEvent" && to.1.cls >= CLS_EVENT && to.1.cls <= CLS_EVENT_END {
         return .Some(far_event(mut rt, a, to.0, to.1)?)
     }
+    if !itself && ref.cls >= CLS_NODE && ref.cls <= CLS_NODE_END && to.1.cls >= CLS_NODE && to.1.cls <= CLS_NODE_END {
+        if name is "contains" | "isSameNode" { return .Some(js.FALSE) }
+        // Disconnected, and in some order that stays the same.
+        if name == "compareDocumentPosition" { return .Some(js.Value.int(if doc > rt.host.at { 37 } else { 35 })) }
+        if name == "isEqualNode" {
+            return .Some(js.Value.bool(equal_trees(rt.host.doc, ref.as_node(), frame_tree(rt.host, doc), to.1.as_node(), false)))
+        }
+    }
     let on: FarThis = if itself { .Itself(peer_export(mut rt, this)) }
         else if this.is_nullish() || ref.cls == CLS_WINDOW { .Window }
         else if ref.cls >= CLS_DOCUMENT && ref.cls <= CLS_DOCUMENT_END && name is "createTreeWalker" | "createNodeIterator" | "evaluate" { .Document }
         else if ref.cls is CLS_MUTATION_OBSERVER | CLS_RESIZE_OBSERVER | CLS_INTERSECTION_OBSERVER { .Observer }
         else if ref.cls == CLS_XML_SERIALIZER { .Serializer }
         else if ref.cls == CLS_X_PATH_EVALUATOR { .Evaluator }
-        else if ref.cls >= CLS_NODE && ref.cls <= CLS_NODE_END && name is "contains" | "isSameNode" { return .Some(js.FALSE) }
-        // Disconnected, and in some order that stays the same.
-        else if ref.cls >= CLS_NODE && ref.cls <= CLS_NODE_END && name == "compareDocumentPosition" { return .Some(js.Value.int(if doc > rt.host.at { 37 } else { 35 })) }
         else { return .None }
     let args: Vec<PeerValue> = []
     for i in 0..a.argc { let x = rt.arg(a, i); args.push(peer_export(mut rt, x)) }
     let twin = if on is .Observer { far_twin(mut rt, this, ref, doc)? } else { js.Root { ix: NO_SLOT } }
     let back = peer_enter(mut rt, doc)?
-    let result = try far_run(mut rt, on, twin, k, id, args)
+    let result = try far_run(mut rt, on, twin, k, id, name, args)
     let value = match result { .Ok(x) => x, .Err(e) => e.v }
     let exported = peer_export(mut rt, value)
     peer_leave(mut rt, back)
@@ -100,7 +105,7 @@ priv fn far_retry(mut rt: js.Runtime, a: js.Args) -> Option<js.Value> fails { js
     .Some(out)
 }
 
-priv fn far_run(mut rt: js.Runtime, on: FarThis, twin: js.Root, module: u64, id: u32, inputs: [PeerValue]) -> js.Value fails { js.Throw } {
+priv fn far_run(mut rt: js.Runtime, on: FarThis, twin: js.Root, module: u64, id: u32, name: str, inputs: [PeerValue]) -> js.Value fails { js.Throw } {
     let this = match on {
         .Itself(x) => peer_import(mut rt, x)?
         .Window => rt.global()
@@ -112,7 +117,7 @@ priv fn far_run(mut rt: js.Runtime, on: FarThis, twin: js.Root, module: u64, id:
     let args: Vec<js.Value> = []
     for x in inputs { args.push(peer_import(mut rt, x)?) }
     let m = rt.host.bindings.modules[module]
-    let f = rt.new_native(m, id, "", 0)
+    let f = rt.new_native(m, id, name, 0)
     rt.call(f, this, args)?
 }
 
@@ -155,6 +160,25 @@ priv fn far_observer(mut rt: js.Runtime, cls: u16, told: PeerValue, move model: 
     hold_peer_export(mut rt.host.html_api.bridge, original)
     rt.host.html_api.bridge.wrappers.insert(peer_key(rt.host.at, o.ix()), i)
     rt.root(o)
+}
+
+/// Drain an observer's queues in the frames it watches before returning to script.
+priv fn far_take_records(mut rt: js.Runtime, own: js.Value, mut values: Vec<js.Value>) fails { js.Throw } {
+    let at = rt.host.at
+    for i in 0..rt.host.html_api.bridge.twins.len() {
+        let t = rt.host.html_api.bridge.twins[i]
+        if t.doc != at || t.ix != own.ix() { continue }
+        let back = peer_enter(mut rt, t.there)?
+        let h = Handle { ix: unwrap(rt, rt.rooted(t.root)).ix }
+        let records = std.mem.take(mut rt.host.slots.mutation_observer.at[h.ix].queue)
+        let exports: Vec<PeerValue> = []
+        for record in records {
+            let v = wrap_mutation_record(mut rt, record)
+            exports.push(peer_export(mut rt, v))
+        }
+        peer_leave(mut rt, back)
+        for record in exports { values.push(peer_import(mut rt, record)?) }
+    }
 }
 
 /// End what an observer watches in other documents too.

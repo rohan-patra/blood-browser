@@ -1,0 +1,24 @@
+namespace web
+
+test "DOM: link selectors match HTML and SVG hyperlinks, not resource links" {
+    verify_page("<link href='style'><a href='page'></a><svg><a xlink:href='page'></a></svg><area href='page'>",
+        "Array.from(doc.querySelectorAll(':link'), n => n.localName).join(',')", "a,a,area")?
+}
+
+test "DOM: defined follows custom element state and the original is value" {
+    verify_page("<abbr is='custom-abbr'></abbr><p is=''></p><font-face></font-face>", """
+        const [parsed, empty, reserved] = doc.body.children;
+        parsed.removeAttribute('is');
+        const regular = doc.createElement('abbr');
+        regular.setAttribute('is', 'custom-abbr');
+        const made = doc.createElement('abbr', {is:'custom-abbr'});
+        const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'custom-abbr');
+        const before = [parsed, empty, reserved, regular, made, svg].map(e => e.matches(':defined'));
+        let saw;
+        customElements.define('custom-abbr', class extends HTMLElement {
+          constructor() { super(); saw = this.matches(':defined'); }
+        }, {extends:'abbr'});
+        doc.body.append(made);
+        J(before, saw, parsed.matches(':defined'), made.matches(':defined'), regular.constructor === HTMLElement)
+        """, "false,false,true,true,false,true,false,true,true,true")?
+}

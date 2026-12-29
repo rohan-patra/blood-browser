@@ -1,0 +1,13 @@
+namespace web
+
+test "DOM: XML public doctypes enable the built-in entity catalog" {
+    verify_page("", """
+        const parser = new DOMParser();
+        const parse = text => parser.parseFromString(text, 'application/xhtml+xml').documentElement;
+        const known = `<!DOCTYPE p PUBLIC '-//W3C//DTD XHTML 1.0 Strict//EN' 'unused'>`;
+        const unknown = `<!DOCTYPE p SYSTEM 'http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd'>`;
+        const root = parse(known + `<p title='A&nbsp;&NotEqualTilde;'>&Aacute;&amp;nbsp;&#x80;</p>`);
+        J(root.getAttribute('title'), root.textContent, parse(unknown + '<p>&nbsp;</p>').localName,
+          parse(known + '<p>&nbsp</p>').localName, parse(known + '<p>&nbspbogus;</p>').localName)
+        """, "A\u{a0}\u{2242}\u{338},Á&nbsp;\u{80},parsererror,parsererror,parsererror")?
+}
