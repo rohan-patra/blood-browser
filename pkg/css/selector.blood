@@ -328,9 +328,8 @@ priv fn complex_sel(s: Src, start: u32, end: u32, d: u32, relative: bool) -> Opt
         }
         let a = i
         let qualified = false
-        if i + 1 < end && is_delim(s, i + 1, '|') {
+        if i + 1 < end && is_delim(s,i+1,'|') && (s.toks[i].kind is .Ident || is_delim(s,i,'*')) {
             if s.toks[i].kind is .Ident { c.ns = namespace_name(s,tok_text(s,i))? }
-            else if !is_delim(s,i,'*') { return .None }
             i += 2
             qualified = true
         } else if i < end && is_delim(s, i, '|') {
