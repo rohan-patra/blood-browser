@@ -106,12 +106,16 @@ priv fn window_named_node(d: dom.Document, mut scripts: Scripts, name: str) -> b
     by_id
 }
 
-pub fn Window_named_keys(d: dom.Document) -> Vec<str> {
+pub fn Window_named_keys(rt: js.Runtime) -> Vec<str> {
+    let d: view dom.Document = rt.host.doc
     let keys: Vec<str> = []
     let seen: Set<str> = Set.new()
+    for c in child_windows(rt.host) {
+        if rt.host.window_names.get_view(context_of(rt.host, c)) is .Some(name) && !name.is_empty() && seen.insert(base.own(name)) { keys.push(base.own(name)) }
+    }
     let at = d.at(d.root).first
     while at.is_some() {
-        if win_named_element(d, at) && d.attr(at, base.atom.NAME) is .Some(name) && !name.is_empty() && seen.insert(base.own(name)) {
+        if window_names(d, at) && d.attr(at, base.atom.NAME) is .Some(name) && !name.is_empty() && seen.insert(base.own(name)) {
             keys.push(base.own(name))
         }
         let id = d.at(at).id

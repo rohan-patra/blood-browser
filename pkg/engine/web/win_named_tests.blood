@@ -65,5 +65,22 @@ test "window[i] counts frames in the order they came, and none in shadow trees" 
     assert p.evaluate("document.body.append(a,b);document.body.prepend(c);say()")? == "\"3Abc-\""
     assert p.evaluate("host.attachShadow({mode:'open'}).append(mk('e'));say()")? == "\"3Abc-\""
     assert p.evaluate("b.remove();host.innerHTML='<iframe name=x></iframe>';say()")? == "\"3Acx-\""
-    assert p.evaluate("a.contentWindow.name='new';[window.new===window[0],typeof window.A].join()")? == "\"true,undefined\""
+    assert p.evaluate("a.contentWindow.name='new';[window.new===window[0],typeof window.A,Object.getOwnPropertyNames(Object.getPrototypeOf(Window.prototype)).filter(n=>/^(A|new|c)$/.test(n))].join()")? == "\"true,undefined,new,c\""
+}
+
+test "addresses that begin alike give access only when they name the same host" {
+    let h = Host.offline()?
+    defer h.close()
+    h.set_content("<p>", "https:///a")
+    let ix = h.add_document(View.new(h.o, h.view.size))
+    h.parked[ix].doc.url = "https:///b"
+    assert !frame_access(h, 0, ix)
+    h.doc.url = "https://a.test:99999/1"
+    h.parked[ix].doc.url = "https://a.test:99999/2"
+    assert !frame_access(h, 0, ix)
+    h.doc.url = "https://a.test/1"
+    h.parked[ix].doc.url = "https://a.test/2"
+    assert frame_access(h, 0, ix)
+    h.parked[ix].view.opaque_origin = true
+    assert !frame_access(h, 0, ix)
 }

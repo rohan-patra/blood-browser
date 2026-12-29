@@ -64,8 +64,8 @@ priv fn frame_origin(h: Host, doc: u32) -> str {
 /// Whether document `doc` has an origin of its own because of a sandbox.
 pub fn Host.is_boxed(h: Host, doc: u32) -> bool { doc < h.documents() && frame_view(h, doc).opaque_origin }
 
-/// Whether the addresses of two documents that keep the origin they came with begin alike, up to the path. Decides most
-/// questions about frames of the same site, asked at every use of one, without parsing.
+/// Whether the addresses of two documents that keep the origin they came with begin alike, up to the path. When one of them
+/// is known to be good, so is the other, which needn't be parsed at every use of a frame.
 priv fn same_site(h: Host, a: u32, b: u32) -> bool {
     let x: view View = frame_view(h, a)
     let y: view View = frame_view(h, b)
@@ -74,15 +74,18 @@ priv fn same_site(h: Host, a: u32, b: u32) -> bool {
     site != "" && site == authority(frame_tree(h, b).url)
 }
 
+/// Up to the path, or nothing unless a host follows at once: `https:///a` is another way to write `https://a/`.
 priv fn authority(url: str) -> view str {
     let from = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { return "" }
+    let first = if from < url.len() { url.byte(from) } else { '/' }
+    if !(first >= 'a' && first <= 'z' || first >= '0' && first <= '9') { return "" }
     url[..from + (url[from..].find("/") ?? return "")]
 }
 
 priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
     if a == b || frame_principal(h, a) == frame_principal(h, b) { return true }
-    if same_site(h, frame_principal(h, a), frame_principal(h, b)) { return true }
     let origin = frame_origin(h, a)
+    if origin != "null" && same_site(h, frame_principal(h, a), frame_principal(h, b)) { return true }
     let other = frame_origin(h, b)
     if origin == "null" || other == "null" { return false }
     let x: view str = frame_view(h, frame_principal(h, a)).domain

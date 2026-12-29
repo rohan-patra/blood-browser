@@ -8377,7 +8377,7 @@ pub fn named_keys(mut rt: js.Runtime, cls: u16, ix: u32) -> Vec<str> fails { js.
             web.HTMLFormElement_named_keys(rt.host.doc, base.NodeId { ix })
         }
         CLS_WINDOW => {
-            web.Window_named_keys(rt.host.doc)
+            web.Window_named_keys(rt)
         }
         CLS_HTML_ALL_COLLECTION => {
             web.HTMLAllCollection_named_keys(rt, web.Handle { ix })
