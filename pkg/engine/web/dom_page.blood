@@ -129,7 +129,7 @@ pub fn Document_anchors(mut rt: js.Runtime, this: base.NodeId) -> Handle { colle
 
 pub fn Document_get_elements_by_name(mut rt: js.Runtime, this: base.NodeId, name: str) -> Handle {
     let a = rt.host.doc.atoms.intern(name)
-    add_node_list(mut rt, NodeList { f: Found { kind: .Named, root: this, name: a } })
+    live_list(mut rt, a, Found { kind: .Named, root: this, name: a })
 }
 
 pub fn Document_ready_state(rt: js.Runtime, this: base.NodeId) -> DocumentReadyState {

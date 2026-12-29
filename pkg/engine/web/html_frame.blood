@@ -229,6 +229,18 @@ priv fn child_windows(h: Host) -> Vec<u32> {
     out
 }
 
+/// Is this the realm of a window, not of a worker?
+pub fn is_page(h: Host) -> bool { h.platform.realm.worker_cls == 0 }
+
+pub fn child_count(h: Host) -> u32 { if h.view.frames.is_empty() { 0 } else { child_windows(h).len().to_u32() } }
+
+/// `window[i]`, an own property of the window.
+pub fn child_window(mut rt: js.Runtime, i: u32) -> Option<js.Value> fails { js.Throw } {
+    if rt.host.view.frames.is_empty() { return .None }
+    let d = child_windows(rt.host).get(i.to_u64()) ?? return .None
+    .Some(peer_window(mut rt, d)?)
+}
+
 priv fn frame_named(h: Host, name: str) -> u32 {
     if h.view.frames.is_empty() || name.is_empty() { return NO_SLOT }
     let children = child_windows(h)

@@ -173,6 +173,9 @@ priv fn ordinary_get_own(mut rt: Runtime, o: u32, key: Key) -> Option<Desc> {
 
 pub fn Runtime.get_own(mut rt: Runtime, o: u32, key: Key) -> Option<Desc> fails { Throw } {
     if rt.kind_of(o) == CLASS_PROXY && proxy_visible(rt, key) { return proxy_own(mut rt, o, key)? }
+    if key.is_index() && o == rt.global().ix() {
+        if web.child_window(mut rt, key.ix())? is .Some(w) { return .Some(Desc.data(w, ENUMERABLE | CONFIGURABLE)) }
+    }
     match rt.kind_of(o) {
         CLASS_MODULE => { return module_get(mut rt, o, key)? }
         CLASS_TYPED_ARRAY => {
@@ -472,6 +475,8 @@ priv fn undense(mut rt: Runtime, o: u32) {
 
 pub fn Runtime.define_own(mut rt: Runtime, o: u32, key: Key, d: Desc) -> bool fails { Throw } {
     if rt.kind_of(o) == CLASS_PROXY && proxy_visible(rt, key) { return proxy_define(mut rt, o, key, d)? }
+    // The numbers of a window are its frames'.
+    if key.is_index() && o == rt.global().ix() && web.is_page(rt.host) { return false }
     match rt.kind_of(o) {
         CLASS_MODULE => {
             let .Some(cur) = rt.get_own(o, key)? else { return false }
@@ -675,6 +680,7 @@ priv fn truncate_array(mut rt: Runtime, o: u32, n: u32) -> bool {
 
 pub fn Runtime.delete_own(mut rt: Runtime, o: u32, key: Key) -> bool fails { Throw } {
     if rt.kind_of(o) == CLASS_PROXY && proxy_visible(rt, key) { return proxy_has_delete(mut rt, o, key, true)? }
+    if key.is_index() && o == rt.global().ix() && key.ix() < web.child_count(rt.host) { return false }
     match rt.kind_of(o) {
         CLASS_MODULE => { return !module_has(mut rt, o, key)? }
         CLASS_TYPED_ARRAY => {
@@ -755,7 +761,9 @@ pub fn Runtime.own_keys(mut rt: Runtime, o: u32) -> Vec<Key> fails { Throw } {
     }
     if rt.heap[o] & HF_LAZY != 0 { rt.unlazy(o) }
     let list = rt.elems(o)
-    for i in 0u32..rt.list_cap(list) { if !rt.list_get(list, i).is_empty() { out.push(Key.index(i)) } }
+    let frames = if o == rt.global().ix() { web.child_count(rt.host) } else { 0 }
+    for i in 0u32..frames { out.push(Key.index(i)) }
+    for i in 0u32..rt.list_cap(list) { if i >= frames && !rt.list_get(list, i).is_empty() { out.push(Key.index(i)) } }
     let shape = rt.shape_of(o)
     let count = rt.shapes[shape].count
     if rt.shapes[shape].flags & SF_INDEXES != 0 {
