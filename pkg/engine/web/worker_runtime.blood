@@ -42,7 +42,7 @@ priv struct WorkerInfo {
     /// The profile it was started under, which it keeps: `identity_kept.blood`.
     profile: str = ""
 }
-priv enum MailKind { Start, Message, Connect, Error, Broadcast, Routed, Stream(StreamFlight) }
+priv enum MailKind { Start, Message, Connect, Error { report: bool, line: u32, column: u32 }, Broadcast, Routed, Stream(StreamFlight) }
 priv struct WorkerMail {
     kind: MailKind
     worker: u32
@@ -356,8 +356,34 @@ priv fn run_worker(mut rt: js.Runtime, ix: u32) fails { js.Throw } {
     let tree = js.parse.parse(source, if module { .Module } else { .Script }, js.parse.Options {}) catch {
         js.ast.SyntaxError { message, .. } => fail win_error(mut rt, "SyntaxError", message)
     }
-    let _ = rt.eval_program(move tree, url)?
+    if module {
+        // Parse/link failures throw; evaluation failures reject the returned promise.
+        let promise = rt.eval_program(move tree, url)?
+        let m = rt.add_mod(js.NativeMod { f: worker_module_error })
+        let failed = rt.new_native(m, 0, "", 1)
+        let _ = rt.then(promise, js.UNDEFINED, failed)
+    } else {
+        let _ = rt.eval_program(move tree, url) catch {
+            js.Throw { v } => { if rt.terminated { fail js.Throw { v } }; report_event_error(mut rt, v); js.UNDEFINED }
+        }
+    }
 }
+
+priv fn worker_module_error(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
+    report_event_error(mut rt, rt.arg(js.Args { base, argc }, 0))
+    rt.ret = js.UNDEFINED
+    true
+}
+
+priv fn forward_worker_error(mut rt: js.Runtime, info: ErrorEventInit) {
+    let ix = rt.host.platform.realm.worker_ix
+    if ix >= rt.host.platform.workers.len() { return }
+    let worker = rt.host.platform.workers[ix]
+    if worker.shared || worker.service != NO_SLOT { return }
+    post_worker(mut rt.host, worker.owner, WorkerMail { kind: .Error { report: true, line: info.lineno, column: info.colno },
+        worker: ix, target: worker.endpoint, channel: info.message.clone(), origin: info.filename.clone() })
+}
+
 priv fn receive_worker(mut rt: js.Runtime, id: u32) fails { js.Throw } {
     let mail = match move rt.host.platform.mail.remove(id) { .Some(m) => m, .None => return }
     rt.host.platform.mail_bytes -= mail_size(mail)
@@ -380,14 +406,15 @@ priv fn receive_worker(mut rt: js.Runtime, id: u32) fails { js.Throw } {
     }
     let ix = mail.worker
     if ix >= rt.host.platform.workers.len() { return }
-    if mail.kind is .Error {
-        if mail.target < rt.roots.len() {
-            let v = rt.rooted(js.Root { ix: mail.target })
-            if mail.channel.is_empty() { let _ = idb_fire(mut rt, v, "error") }
-            else {
-                let e = ErrorEvent_new(mut rt, "error", ErrorEventInit { base: EventInit { cancelable: true }, message: mail.channel.clone(), filename: rt.host.platform.workers[ix].url.clone() })
-                let _ = dispatch_event(mut rt, unwrap(rt, v), e, true)
-            }
+    if mail.kind is .Error { report, line, column } {
+        if mail.target >= rt.roots.len() { return }
+        let v = rt.rooted(js.Root { ix: mail.target })
+        if !report { let _ = idb_fire(mut rt, v, "error"); return }
+        let info = ErrorEventInit { base: EventInit { cancelable: true }, message: mail.channel.clone(), filename: mail.origin.clone(), lineno: line, colno: column, error: js.NULL }
+        let e = ErrorEvent_new(mut rt, "error", info)
+        if dispatch_event(mut rt, unwrap(rt, v), e, true) {
+            let global = ErrorEvent_new(mut rt, "error", info)
+            if dispatch_event(mut rt, unwrap(rt, rt.global()), global, true) { forward_worker_error(mut rt, info) }
         }
         return
     }
@@ -408,12 +435,9 @@ priv fn receive_worker(mut rt: js.Runtime, id: u32) fails { js.Throw } {
             let doc = rt.host.platform.workers[ix].owner
             let target = rt.host.platform.workers[ix].endpoint
             let message = rt.format_uncaught(v)
-            let channel = if rt.class_of(v) == js.CLASS_ERROR { message.clone() } else { "" }
-            if rt.host.platform.workers[ix].shared && !channel.is_empty() {
-                rt.host.note("Shared worker: $message")
-                return
-            }
-            post_worker(mut rt.host, doc, WorkerMail { kind: .Error, worker: ix, target, channel: move channel })
+            let report = rt.terminated
+            let filename = if report { rt.host.platform.workers[ix].url.clone() } else { "" }
+            post_worker(mut rt.host, doc, WorkerMail { kind: .Error { report, line: 0, column: 0 }, worker: ix, target, channel: message.clone(), origin: move filename })
             rt.host.note("Worker: $message")
         } }
         return
