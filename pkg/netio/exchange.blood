@@ -463,7 +463,7 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
         if script && (h.name == "set-cookie" || h.name == "set-cookie2") { continue }
         // No script reads the headers of media, and the element needs `Content-Range`.
         if io.jobs[ji].cors && io.jobs[ji].req.dest != .Media && !every && !cors_safe_response(h.name) && !header_has(exposed, h.name) {
-            if h.name is "timing-allow-origin" | "server-timing" | "content-encoding" { timing_headers.push(h.clone()) }
+            if h.name is "server-timing" | "content-encoding" { timing_headers.push(h.clone()) }
             continue
         }
         list.push(net.Header { name: h.name.clone(), value: h.value.clone() })
