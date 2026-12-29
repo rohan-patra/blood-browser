@@ -199,6 +199,8 @@ pub struct Head {
     pub redirected: bool
     /// Names in lower case.
     pub headers: Vec<Header>
+    /// Resource timing fields removed from the script-visible CORS header list.
+    pub timing_headers: Vec<Header> = []
     /// "http/1.1", "h2", "data", "file", "cache".
     pub protocol: str
     /// A CORS-opaque response: scripts may not read it.

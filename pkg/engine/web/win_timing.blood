@@ -134,7 +134,7 @@ priv fn timing_event(mut h: Host, id: u64, doc: u32, event: net.Event) {
             clock.status = head.status
             // Data/Done carry decoded bytes. Only trust a length for a
             // coded response that can actually carry a body.
-            if head.status != 204 && head.status != 304 && !header(head,"content-encoding").is_empty() {
+            if head.status != 204 && head.status != 304 && !clock.content_encoding.is_empty() {
                 clock.encoded = (try std.num.parse_u64(header(head,"content-length"))).ok()
             }
         }
@@ -155,7 +155,7 @@ priv fn timing_event(mut h: Host, id: u64, doc: u32, event: net.Event) {
     if last { clock.finish = elapsed_ms(h) }
     if clock.initiator == "navigation" { h.platform.realm.timing.nav = clock.clone() }
     if !last { h.platform.realm.timing.loading.insert(id, move clock); return }
-    if clock.initiator != "navigation" && (clock.response != 0.0 || event is .Done { .. }) && h.platform.realm.timing.pending.len() < 4096 {
+    if clock.initiator != "navigation" && h.platform.realm.timing.pending.len() < 4096 {
         h.platform.realm.timing.pending.push(move clock)
     }
     if h.view.scripts.realm != NO_SLOT { h.schedule(.Platform, TIMING_TASK, 0, false) }
@@ -163,15 +163,9 @@ priv fn timing_event(mut h: Host, id: u64, doc: u32, event: net.Event) {
 
 /// Report a normalized coding, but do not expose arbitrary header text.
 priv fn timing_encoding(head: net.Head) -> str {
-    let seen = false
-    let coding = ""
-    for h in head.headers {
-        if h.name != "content-encoding" { continue }
-        if seen || h.value.contains(",") { return "multiple" }
-        seen = true
-        let v = h.value.trim_view()
-        coding = if v.len() > 8 { "@unknown" } else { lower(v) }
-    }
+    let value = joined_header(head,"content-encoding")
+    if value.contains(",") { return "multiple" }
+    let coding = lower(value.trim_view())
     if coding is "" | "br" | "gzip" | "deflate" | "zstd" | "dcb" | "dcz" { coding } else { "@unknown" }
 }
 

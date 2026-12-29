@@ -438,6 +438,7 @@ priv fn Io.job_opaque(io: Io, ji: u64) -> bool { io.jobs[ji].req.mode == .NoCors
 
 pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.Header>, protocol: str) {
     let list: Vec<net.Header> = []
+    let timing_headers: Vec<net.Header> = []
     let script = io.jobs[ji].req.dest == .Fetch || io.jobs[ji].req.dest == .Xhr
     let exposed = if io.jobs[ji].cors { header_all(headers, "access-control-expose-headers") } else { "" }
     let every = header_has(exposed,"*") && io.jobs[ji].req.credentials != .Include
@@ -445,7 +446,10 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
         // Scripts never see cookies, and under CORS only what the server exposes.
         if script && (h.name == "set-cookie" || h.name == "set-cookie2") { continue }
         // No script reads the headers of media, and the element needs `Content-Range`.
-        if io.jobs[ji].cors && io.jobs[ji].req.dest != .Media && !every && !cors_safe_response(h.name) && !header_has(exposed, h.name) { continue }
+        if io.jobs[ji].cors && io.jobs[ji].req.dest != .Media && !every && !cors_safe_response(h.name) && !header_has(exposed, h.name) {
+            if h.name is "timing-allow-origin" | "server-timing" | "content-encoding" { timing_headers.push(h.clone()) }
+            continue
+        }
         list.push(net.Header { name: h.name.clone(), value: h.value.clone() })
     }
     let wire: Option<WireHeaders> = .None
@@ -475,7 +479,8 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
     }
     io.emit(.Head { id: io.jobs[ji].id, head: net.Head {
         timing: move timing, wire: move wire, status, status_text: net.own(reason), url: io.jobs[ji].url.text.clone(), redirected: io.jobs[ji].hops > 0
-        headers: move list, protocol: net.own(protocol), opaque: io.job_opaque(ji), cors:io.jobs[ji].cors, cookies: io.jobs[ji].cookies
+        headers: move list, timing_headers: move timing_headers, protocol: net.own(protocol), opaque: io.job_opaque(ji), cookies: io.jobs[ji].cookies
+        cors: io.jobs[ji].cors || io.jobs[ji].req.mode is .Navigate && io.jobs[ji].rel != .Same
         hints: if io.jobs[ji].req.dest == .Document { io.hints_stored(io.hint_key(ji)) } else { 0 }
         corp_blocked: io.job_opaque(ji) && corp_blocks(headers, io.jobs[ji].url, io.jobs[ji].rel)
     } })

@@ -4,22 +4,23 @@ namespace web
 /// All values of a header, as one list.
 priv fn joined_header(head: net.Head, name: str) -> str {
     let out = ""
-    for h in head.headers {
+    join_fields(mut out,head.headers,name)
+    join_fields(mut out,head.timing_headers,name)
+    out
+}
+priv fn join_fields(mut out:str, fields:[net.Header], name:str) {
+    for h in fields {
         if h.name != name { continue }
         if !out.is_empty() { out.push(", ") }
         out.push(h.value)
     }
-    out
 }
 
 /// `Timing-Allow-Origin`: whether a response from elsewhere lets `origin` see its details.
 priv fn timing_allowed(head: net.Head, origin: str) -> bool {
-    for header in head.headers {
-        if header.name != "timing-allow-origin" { continue }
-        for part in header.value.split(",") {
-            let v: view str = part.trim_view()
-            if v == "*" || v == origin { return true }
-        }
+    for part in joined_header(head,"timing-allow-origin").split(",") {
+        let v: view str = part.trim_view()
+        if v == "*" || v == origin { return true }
     }
     false
 }

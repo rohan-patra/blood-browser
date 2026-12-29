@@ -37,10 +37,12 @@ test "resource response metadata follows CORS independently of TAO" {
         let url = if i == 0 { "https://a.test/local" } else { "https://b.test/$i" }
         let mode: net.Mode = if i == 1 { .Cors } else { .NoCors }
         let id = rt.host.fetch(net.Request { url: url.clone(), dest: .Fetch, mode }, 0, 0)
-        let headers: Vec<net.Header> = [net.Header { name: "content-type", value: "TEXT/PLAIN; charset=utf-8" },
-            net.Header { name: "content-encoding", value: if i == 0 { "GZip " } else { "br, gzip" } }]
-        if i == 2 { headers.push(net.Header { name: "timing-allow-origin", value: "*" }) }
-        rt.host.on_event(.Head { id, head: net.Head { url: move url, status: 201, status_text: "Created", protocol: "h2", redirected: false, opaque: i == 2, headers: move headers } })
+        let head = net.Head { url:move url, status:201, status_text:"Created", protocol:"h2", redirected:false, opaque:i==2,
+            headers:[net.Header { name:"content-type", value:"TEXT/PLAIN; charset=utf-8" }] }
+        let coding = net.Header { name:"content-encoding", value:if i == 0 { "GZip " } else { "br, gzip" } }
+        if i == 1 { head.timing_headers.push(move coding) } else { head.headers.push(move coding) }
+        if i == 2 { head.headers.push(net.Header { name:"timing-allow-origin", value:"*" }) }
+        rt.host.on_event(.Head { id, head:move head })
         rt.host.on_event(.Done { id, bytes: [1,2,3] })
     }
     assert win_eval(mut rt, "performance.getEntriesByType('resource').map(e=>[e.contentType,e.toJSON().contentEncoding,e.responseStatus,e.nextHopProtocol].join(':')).join() === 'text/plain:gzip:201:h2,text/plain:multiple:201:,::0:h2'")? == js.TRUE
