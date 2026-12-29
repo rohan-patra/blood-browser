@@ -12,3 +12,7 @@ test "proxy URLs" {
     assert (try parse_proxy("http://")) is .Err(_)
     assert parse_no_proxy("a.com, .b.com c.com") == ["a.com", ".b.com", "c.com"]
 }
+
+test "connecting waits as long as Chrome, not 10 seconds" {
+    assert Config {}.connect_timeout_ms == 30_000
+}

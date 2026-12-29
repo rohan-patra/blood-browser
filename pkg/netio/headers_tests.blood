@@ -188,3 +188,9 @@ test "opaque blocking rejects office documents and text tracks without sniffing"
     assert opaque_refused(200, playlist) && !opaque_refused(200, playlist, .Media)
     assert !opaque_refused(200, [Header { name: "content-type", value: "text/vtt" }], .Media, "track")
 }
+
+test "Accept offers JPEG XL as Chrome 159 does" {
+    assert accept_for(.Document).contains("image/jxl,image/avif,image/webp")
+    assert accept_for(.Frame) == accept_for(.Document)
+    assert accept_for(.Image).starts_with("image/jxl,image/avif,")
+}

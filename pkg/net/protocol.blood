@@ -386,7 +386,7 @@ pub struct Config {
     /// A request that is not a stream ends after this long however busy its server is.
     pub max_time_ms: u64 = 300_000
     /// Name lookup, connection, proxy and TLS together.
-    pub connect_timeout_ms: u64 = 10_000
+    pub connect_timeout_ms: u64 = 30_000
     /// The most a body may hold, counted after decompression.
     pub max_body: u64 = 67_108_864
     pub max_redirects: u32 = 20

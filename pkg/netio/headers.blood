@@ -63,9 +63,9 @@ priv fn client_agent(who: net.Identity, driver: Vec<net.Header>) -> str {
 
 pub fn accept_for(d: net.Dest) -> str {
     match d {
-        .Document | .Frame => "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+        .Document | .Frame => "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
         .Style => "text/css,*/*;q=0.1"
-        .Image => "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+        .Image => "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
         _ => "*/*"
     }
 }
