@@ -195,9 +195,9 @@ priv fn resolve(mut out: std.bytes.Bytes, b: Base, href: str) -> Href {
                 at += 1
                 slashes += 1
             }
-            if slashes == 0 && b.ok && b.scheme == text_of(name) {
-                // "https:page" is relative when the schemes agree.
-                return resolve_rel(mut out, b, s[at..n])
+            if (slashes == 0 || (slashes == 1 && name != b"file")) && b.ok && b.scheme == text_of(name) {
+                // Keep the slash: https:/page starts at the root, https:page in the base directory.
+                return resolve_rel(mut out, b, s[i + sl + 1..n])
             }
             out.push_bytes(name)
             out.push_str("://")

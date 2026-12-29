@@ -49,3 +49,12 @@ test "links deduplicate Unicode and ACE host spellings" {
     assert got[0].text == "First"
     assert got[0].internal
 }
+
+test "a single slash after the base scheme keeps the authority" {
+    let b = "https://shop.test:8443/menu/list"
+    assert absolute("https:/tea", b) == "https://shop.test:8443/tea"
+    assert absolute("HTTPS:\\tea?q#x", b) == "https://shop.test:8443/tea?q#x"
+    assert absolute("https:tea", b) == "https://shop.test:8443/menu/tea"
+    assert absolute("https://other.test/tea", b) == "https://other.test/tea"
+    assert absolute("http:/other.test/tea", b) == "http://other.test/tea"
+}

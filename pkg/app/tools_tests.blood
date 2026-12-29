@@ -90,6 +90,43 @@ test "fill sets dates, sliders and colors, and refuses what they can't hold" {
     assert wrong == ""
 }
 
+test "MCP forms and select treat options inside a disabled optgroup as disabled" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first", url: "http://127.0.0.1:8080/form" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    let html = "<select id=\"s\"><option value=\"a\">A</option><optgroup label=\"Disabled\" disabled><option value=\"b\">B</option></optgroup><option value=\"c\" disabled>C</option><optgroup label=\"Enabled\"><option value=\"d\">D</option></optgroup></select>"
+    let _ = p.set_content(html, "http://127.0.0.1:8080/form")
+
+    let forms = tool_tree(mut c, mut p, "forms", std.json.Value.parse("{}")?)?
+    assert forms.contains("value=\"b\" disabled")
+    assert forms.contains("value=\"c\" disabled")
+    assert !forms.contains("value=\"a\" disabled")
+    assert !forms.contains("value=\"d\" disabled")
+
+    let found = tool_nodes(c, mut p, std.json.Value.parse("{\"selector\":\"#s\"}")?, true)?
+    assert found.len() == 1
+    let sel = found[0]
+
+    tool_action(mut c, mut p, "select", std.json.Value.parse("{\"value\":\"d\"}")?, sel)?
+    assert p.evaluate("document.querySelector('#s').value")? == "\"d\""
+
+    assert (try tool_action(mut c, mut p, "select", std.json.Value.parse("{\"value\":\"c\"}")?, sel)).is_err()
+    assert p.evaluate("document.querySelector('#s').value")? == "\"d\""
+
+    assert (try tool_action(mut c, mut p, "select", std.json.Value.parse("{\"value\":\"b\"}")?, sel)).is_err()
+    assert p.evaluate("document.querySelector('#s').value")? == "\"d\""
+
+    let opt_b = tool_nodes(c, mut p, std.json.Value.parse("{\"selector\":\"option[value='b']\"}")?, true)?
+    assert opt_b.len() == 1
+    option_click(mut p, opt_b[0])?
+    assert p.evaluate("document.querySelector('#s').value")? == "\"d\""
+}
+
 test "tab continuations record a read without the previous tab binding" {
     let a = Agent { browser:ToolBrowser { context:"test" } }
     for args in [r#"{"action":"close","tab":"old","offset":20,"limit":10}"#,r#"{"action":"switch","tab":"old","offset":20,"limit":10}"#] {

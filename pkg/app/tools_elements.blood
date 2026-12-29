@@ -160,7 +160,7 @@ priv fn tool_rows(mut c:Cdp,mut rt:js.Runtime,frame:u32,nodes:Vec<base.NodeId>,o
         }
         if tag == "option" { text.push(" value=${q(tool_short(web.HTMLOptionElement_value(rt.host.doc,n),100))}") }
         if tag == "input" && role is "checkbox" | "radio" { text.push(" checked=${web.HTMLInputElement_checked(rt.host.doc,n)}") }
-        if attr_of(rt.host.doc,n,"disabled").is_some() { text.push(" disabled") }
+        if attr_of(rt.host.doc,n,"disabled").is_some() || (tag == "option" && web.option_disabled(rt.host.doc,n)) { text.push(" disabled") }
         text.push("\n")
         if text.len() >= budget { break }
     }
@@ -186,7 +186,7 @@ priv fn tool_action(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value,a:Node
         if tag != "select" { fail invalid_arg("Choose a select control from forms.") }
         let query = css.parse_selector("option") ?? fail bad_selector()
         for option in css.query(p.host.doc,n,query,false) {
-            if attr_of(p.host.doc,option,"disabled").is_none() && web.HTMLOptionElement_value(p.host.doc,option) == value {
+            if !web.option_disabled(p.host.doc,option) && web.HTMLOptionElement_value(p.host.doc,option) == value {
                 if !web.HTMLOptionElement_selected(p.host.doc,option) { option_click(mut p,NodeAt { doc:a.doc,node:option })? }
                 return
             }
