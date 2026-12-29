@@ -234,7 +234,7 @@ pub fn Io.check_opaque(mut io:Io,j:u32,status:u16,fields:Vec<Header>) -> bool ne
     if io.jobs[i].req.probe.is_some() { return true }
     if io.jobs[i].req.mode != .NoCors || io.jobs[i].req.dest is .Document | .Frame { return true }
     if corp_refused(io.jobs[i].req.mode,io.jobs[i].page,io.jobs[i].url,fields) {
-        io.job_fail(j,.Blocked,"Blocked by Cross-Origin-Resource-Policy: ${header_all(fields,"cross-origin-resource-policy")}")
+        io.job_fail(j,.Blocked,"Blocked by Cross-Origin-Resource-Policy: ${header_all(fields,"cross-origin-resource-policy").trim()}")
         return false
     }
     if io.jobs[i].rel != .Same && !cache_redirect(status,fields) && opaque_refused(status,fields) {

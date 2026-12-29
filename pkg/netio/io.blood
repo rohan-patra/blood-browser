@@ -624,6 +624,9 @@ priv fn Io.dns_send(mut io: Io, i: u64) needs { std.sys.Net, std.sys.Poll, std.s
         io.dns_drop_socket(i)
         let q = io.lookups[i].look.ask(io.dns, io.now)
         let .Some((addr, a, b)) = q else {
+            // One family may have answered on an earlier try.
+            let addrs = io.lookups[i].look.addrs()
+            if !addrs.is_empty() { io.dns_done(i, addrs); return }
             let ids = io.dns_ids()
             if io.lookups[i].look.next_name(ids) { continue }
             io.dns_done(i, [])

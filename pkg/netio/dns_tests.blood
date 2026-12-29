@@ -326,6 +326,7 @@ test "an AAAA answer alone waits for the A one" {
     // Lost: asked for once more, and the address that came is kept.
     assert l.expired() is .NextTry
     let .Some((_, a, aaaa)) = l.ask(d, 0) else { fail std.NotFound {} }
+    assert l.deadline_ns == full
     assert l.take(answered(aaaa, v6), 0) is .Waiting
     assert l.addrs().len() == 1
     assert l.take(answered(a, v4), 0) is .Done && l.addrs().len() == 2

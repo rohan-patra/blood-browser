@@ -222,8 +222,10 @@ priv fn dns_query(name: str, id: u16, kind: u16, edns: bool) -> Vec<u8> {
 @derive(Copy, Eq, Show)
 pub enum LookupState { Waiting, Done, NextTry, AskStream }
 
-/// A server that was slow or lost a packet gets longer the next time round.
-priv fn Lookup.patience(l: Lookup, d: Dns) -> u64 { DNS_TRY_NS * ((l.tries.saturating_sub(1)) / d.servers.len() + 1) }
+/// A server that was slow or lost a packet gets longer the next time round, unless there is an address to go on with.
+priv fn Lookup.patience(l: Lookup, d: Dns) -> u64 {
+    if l.addrs.is_empty() { DNS_TRY_NS * ((l.tries.saturating_sub(1)) / d.servers.len() + 1) } else { DNS_TRY_NS }
+}
 
 /// Both questions again for the server just asked, framed for TCP (RFC 7766).
 pub fn Lookup.ask_stream(mut l: Lookup, d: Dns, now_ns: u64) -> Option<(std.sys.SocketAddr, std.bytes.Bytes)> {
