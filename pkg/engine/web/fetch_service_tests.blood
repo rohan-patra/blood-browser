@@ -393,3 +393,13 @@ test "what another origin answers stays unreadable though the page's own address
     // The same once the sheet has left with its document.
     assert p.evaluate("{ const old=document.styleSheets[0]; document.open(); document.close(); said=''; try { old.cssRules } catch(e) { said=e.name } } said")? == "\"SecurityError\""
 }
+
+test "a service worker whose script throws is not registered" {
+    let p = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
+    defer p.close()
+    let _ = p.set_content("<p>x","https://a.test/p")
+    let _ = p.evaluate("var log='';navigator.serviceWorker.register('/sw.js').then(()=>log='registered',e=>log=e.name);void 0")?
+    serve_script(mut p,"self.onfetch=()=>{};throw new Error('broken')")
+    assert worker_wait(mut p,"log!==''")
+    assert p.evaluate("log")? == "\"TypeError\""
+}

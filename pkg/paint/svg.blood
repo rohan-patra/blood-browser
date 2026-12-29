@@ -538,6 +538,13 @@ priv fn svg_shadows(mut p:Painter, mut db:fonts.FontDb, run:fonts.Run, x:f32, y:
     }
 }
 
+/// A given width or height of an image, and -1 for one that is auto. A calculation below zero is zero,
+/// a negative length is no size at all.
+priv fn image_side(s: str, whole: f32) -> f32 {
+    let v = length(s,whole,-1.0)
+    if v < 0.0 && s.contains("(") && length(s,whole,-2.0) == v { 0.0 } else { v }
+}
+
 priv fn svg_image(mut p: Painter,mut db: fonts.FontDb,g: Svg,n: base.NodeId,a: Pen) {
     let d = g.d
     let ix = if !g.external { g.images.by_node.lookup(n.ix) ?? NONE } else { NONE }
@@ -545,7 +552,11 @@ priv fn svg_image(mut p: Painter,mut db: fonts.FontDb,g: Svg,n: base.NodeId,a: P
     if ix >= g.images.items.len() || p.depth >= 32 || g.external && g.images.items[ix] is .Vector(_) { return }
     let nat = g.images.items[ix].natural()
     let dst = rect(length(svg_property(g,n,css.prop.X,"x"),a.size.w,0.0),length(svg_property(g,n,css.prop.Y,"y"),a.size.h,0.0),
-        length(svg_property(g,n,css.prop.WIDTH,"width"),a.size.w,nat.w),length(svg_property(g,n,css.prop.HEIGHT,"height"),a.size.h,nat.h))
+        image_side(svg_property(g,n,css.prop.WIDTH,"width"),a.size.w),image_side(svg_property(g,n,css.prop.HEIGHT,"height"),a.size.h))
+    // A size that isn't given follows from the other one.
+    let auto = (dst.w < 0.0,dst.h < 0.0)
+    if auto.0 { dst.w = if auto.1 || nat.ratio <= 0.0 { nat.w } else { dst.h*nat.ratio } }
+    if auto.1 { dst.h = if auto.0 || nat.ratio <= 0.0 { nat.h } else { dst.w/nat.ratio } }
     if dst.is_empty() { return }
     let src = rect(0.0,0.0,nat.w,nat.h)
     let box = if src.is_empty() { dst } else { map_rect(aspect(src,dst,attr(d,n,"preserveAspectRatio")),src) }

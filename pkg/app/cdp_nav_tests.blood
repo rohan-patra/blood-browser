@@ -271,3 +271,24 @@ test "compatibility: script navigation refers to the current history URL" {
     page_wishes(mut c, mut p)
     assert p.host.io.tap.held.len() == 1 && p.host.io.tap.held[0].1.referrer == "https://example.test/pushed"
 }
+
+test "a preload with nothing to run makes its named world only when it is to run at once" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.sess.push(PageSess { ix: 1, sid: "", runtime: true })
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("", "about:blank")
+    for (now, worlds) in [(false, 0u64), (true, 1u64), (true, 1u64)] {
+        let v = std.json.Value.parse("{\"source\":\"\",\"worldName\":\"utility\",\"runImmediately\":$now}")?
+        provide { std.sys.Host, std.tasks.PoolTasks } {
+            let _ = page_command(mut c, mut p, 1, 1, "Page.addScriptToEvaluateOnNewDocument", v)?
+        }
+        assert c.worlds.len() == worlds
+        assert std.text.from_utf8_lossy(c.tx).contains("Runtime.executionContextCreated") == now
+    }
+}

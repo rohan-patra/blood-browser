@@ -702,6 +702,83 @@ test "switches with large tables can start probing throughout the table" {
     assert regions == 255
 }
 
+test "constructors size instances for the names they set, whatever happens to them later" {
+    verify_script("""
+        function Node(kind) {
+            this.a=this.b=this.c=null; this.d=1; this.e=2; this.f=3; this.g=4; this.kind=kind; this.d=5
+        }
+        Node.prototype.sum=function(){return this.d+this.e+this.f+this.g}
+        let list=[]; for(let i=0;i<20;i++) list.push(new Node(i));
+        list[3].later='x'; delete list[4].e; list[5].z=1;
+        let other=new Node('o'); Object.setPrototypeOf(other,{sum(){return 'moved'+this.g}});
+        [Object.keys(list[0]).join(''), list[19].sum()+list[19].kind, list[3].later, list[4].e, other.sum()].join()
+        """, "cbadefgkind,33,x,,moved4")?
+    // A setter of the prototype still decides, also once the site knows the shape.
+    verify_script("""
+        let seen=[]; function P(){this.a=1;this.b=2;this.c=3;this.d=4;this.e=5;this.f=6}
+        new P; new P; Object.defineProperty(P.prototype,'f',{set(v){seen.push(v)}});
+        let o=new P; [Object.keys(o).length, seen.join(), o.f].join()
+        """, "5,6,")?
+    verify_script("""
+        class A{constructor(){this.a=1;this.b=2;this.c=3}} class B extends A{x=9;constructor(){super();this.d=4;this.e=5;this.f=6}}
+        let o=new B; Object.entries(new B).join(';')+(o instanceof A)
+        """, "a,1;b,2;c,3;x,9;d,4;e,5;f,6true")?
+    verify_script("""
+        function S(k){this.a=1;switch(k){case 0:this.b=1;break;case 1:this.c=2;break;case 'two':this.d=3;break;case 3:this.e=4;break;case 4:this.f=5;break;default:this.g=6}this.h=7}
+        [0,1,'two',3,4,5].map(k=>Object.entries(new S(k)).join(':')).join(';')
+        """, "a,1:b,1:h,7;a,1:c,2:h,7;a,1:d,3:h,7;a,1:e,4:h,7;a,1:f,5:h,7;a,1:g,6:h,7")?
+    // Numbers of cases and constants that look like instructions to whoever counts the names.
+    let many = "function M(k){switch(k){"
+    for i in 0..400 { many.push("case ${i * 7919}:this.v=$i;break;") }
+    many.push("}this.w=1} let r=0; for(let i=0;i<400;i++) r+=new M(i*7919).v; r+':'+Object.keys(new M(-1))")
+    verify_script(many, "79800:w")?
+    verify_script("function F(){this.n=1;this.n+=2;this.n++;this.m=this.n=this.n*2} let f=new F; f.n+':'+f.m", "8:8")?
+    let source = "function Big(){"
+    for i in 0..200 { source.push("this.p$i=$i;") }
+    source.push("} let o=new Big; o=new Big; Object.keys(o).length+':'+o.p0+':'+o.p119+':'+o.p120+':'+o.p199")
+    verify_script(source, "200:0:119:120:199")?
+}
+
+test "derived constructors reserve inline slots for distinct writes after super" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let o = rt.eval_script("""
+        class A { constructor() { this.a=this.b=this.c=this.d=this.e=this.f=this.g=this.h=0 } }
+        class B extends A {
+            constructor(flag) {
+                super();
+                this.i=1; this.i++;
+                if (flag) this.j=2;
+                let other={}; other.k=this.l;
+            }
+        }
+        new B(false)
+        """, "derived-slots.js")?
+    assert rt.shapes[rt.shape_of(o.ix())].inline_slots == 10
+}
+
+test "constructors cap inline slots for conditional writes" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let source = "class Base { constructor() {} } class Big extends Base { constructor(flag) { super(); if (flag) {"
+    for i in 0..130 { source.push("this.p$i=$i;") }
+    source.push("} } } new Big(false)")
+    let o = rt.eval_script(source, "conditional-slots.js")?
+    assert rt.shapes[rt.shape_of(o.ix())].inline_slots == 120
+}
+
+test "derived constructors reserve inline slots when the base class has no constructor" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let o = rt.eval_script("""
+        class A { x=0 }
+        class B extends A {}
+        class C extends B { constructor() { super(); this.a=this.b=this.c=this.d=this.e=this.f=1 } }
+        new C
+        """, "implicit-base.js")?
+    assert rt.shapes[rt.shape_of(o.ix())].inline_slots >= 6
+}
+
 test "rooted callbacks reload captures, guard fields and bail out without replaying effects" {
     verify_script("""
         function run(s) {

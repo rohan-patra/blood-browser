@@ -373,3 +373,59 @@ test "compatibility: a worker can send from the task that called close" {
     p.wait(.Function("seen.length===2"), 1000)?
     assert p.evaluate("seen[0]==='sent' && seen[1].includes('after close')")? == "true"
 }
+
+test "errors that a worker does not handle reach its Worker object" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts:true, visuals:false })
+    defer p.close()
+    let _ = p.set_content("<p>hi","https://a.test/p")
+    let _ = p.evaluate("""
+        var log = [], make = s => {
+            const w = new Worker(URL.createObjectURL(new Blob([s], {type: 'text/javascript'})));
+            w.onerror = e => { e.preventDefault(); log.push([e.constructor.name, e.message, e.lineno, e.colno > 0, e.filename.startsWith('blob:'), e.error].join()) };
+            w.onmessage = e => log.push(e.data);
+            return w;
+        };
+        make("onmessage = () => postMessage('alive');\\nthrow new TypeError('top')").postMessage(1)
+        """)?
+    assert worker_wait(mut p,"log.length===2")
+    assert p.evaluate("log.join('|')==='ErrorEvent,Uncaught TypeError: top,2,true,true,|alive'")? == "true"
+    let _ = p.evaluate("log = []; make(\"setTimeout(() => {\\n null.x }, 0)\")")?
+    assert worker_wait(mut p,"log.length===1")
+    assert p.evaluate("log[0].startsWith('ErrorEvent,Uncaught TypeError: ') && log[0].endsWith(',2,true,true,')")? == "true"
+    let _ = p.evaluate("log = []; make(\"onmessage = () => { throw new Error('later') }\").postMessage(1)")?
+    assert worker_wait(mut p,"log.length===1")
+    assert p.evaluate("log[0].startsWith('ErrorEvent,Uncaught Error: later,1,')")? == "true"
+}
+
+test "an error handled inside a worker stays there" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts:true, visuals:false })
+    defer p.close()
+    let _ = p.set_content("<p>hi","https://a.test/p")
+    let _ = p.evaluate("var log=[],w=new Worker(URL.createObjectURL(new Blob([\"onerror=(m,f,l)=>{postMessage(m+' '+l);setTimeout(()=>postMessage('done'),20);return true};throw new Error('z')\"],{type:'text/javascript'})));w.onerror=e=>log.push('escaped');w.onmessage=e=>log.push(e.data)")?
+    assert worker_wait(mut p,"log.includes('done')")
+    assert p.evaluate("log.join('|')==='Uncaught Error: z 1|done'")? == "true"
+}
+
+test "a module worker that could not be loaded is over, one whose code throws is not" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts:true, visuals:false })
+    defer p.close()
+    let _ = p.set_content("<p>hi","https://a.test/p")
+    let _ = p.evaluate("""
+        var log = [], make = s => {
+            const w = new Worker(URL.createObjectURL(new Blob([s], {type: 'text/javascript'})), {type: 'module'});
+            w.onerror = e => { e.preventDefault(); log.push('error ' + e.message) };
+            w.onmessage = e => log.push(e.data);
+            w.postMessage(1);
+        };
+        make("import 'data:text/javascript,let let =';onmessage = () => postMessage('ran')")
+        """)?
+    assert worker_wait(mut p,"log.length===1")
+    assert p.host.running_workers().is_empty()
+    let _ = p.evaluate("log = []; make(\"import 'https://a.test/missing.js';onmessage = () => postMessage('ran')\")")?
+    assert worker_wait(mut p,"log.length===1")
+    assert p.host.running_workers().is_empty()
+    let _ = p.evaluate("log = []; make(\"onmessage = () => postMessage('ran');throw new Error('top')\")")?
+    assert worker_wait(mut p,"log.length===2")
+    assert p.evaluate("log.join('|')")? == "\"error Uncaught Error: top|ran\""
+    assert p.host.running_workers().len() == 1
+}

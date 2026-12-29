@@ -15,6 +15,8 @@ pub struct DomState {
 
     /// Mutation observers (dom_observe.blood): registrations, and what waits for the microtask.
     priv watched: Vec<Watch> = []
+    priv watch_prefix: u64 = 0
+    priv transient_floor: u32 = std.u32.MAX
     priv notify: Vec<Handle> = []
     priv signals: Vec<base.NodeId> = []
     priv notify_queued: bool = false

@@ -29,7 +29,7 @@ priv fn own_transform(h: Host, b: u32) -> Option<base.Affine> {
     if s.transform.is_empty() || x.kind is .Inline || x.kind is .Text || x.node.is_none() { return .None }
     let ox = h.view.styles.resolve(s.transform_origin.0, x.w)
     let oy = h.view.styles.resolve(s.transform_origin.1, x.h)
-    .Some(moved(ox, oy).mul(ops_matrix(h.view.styles, s, x.w, x.h)).mul(moved(0.0 - ox, 0.0 - oy)))
+    .Some(moved(ox, oy).mul(ops_matrix(h.view.styles, s.transform, x.w, x.h)).mul(moved(0.0 - ox, 0.0 - oy)))
 }
 /// The 3D transform of the transformed box `b` with the perspective divide, which `own_transform` drops, taken at `p`.
 priv fn in_perspective(h: Host, b: u32, p: base.Point) -> Option<base.Affine> {

@@ -192,9 +192,10 @@ priv fn page_domain(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method: 
             if world != "" && !c.world_names.any({ w => w == world }) { c.world_names.push(world.clone()) }
             c.preload.push(Preload { id: n, source: source.clone(), world: world.clone() })
             sync_preload(c, mut p)
-            if j_bool(v, "runImmediately", false) && source != "" {
+            if j_bool(v, "runImmediately", false) {
+                // As in Chrome, a named world is there at once even when there is nothing to run in it.
                 let ctx = if world == "" { main_world(c, c.home) } else { c.add_world(c.home, world, false) }
-                let _ = run_in(mut c, mut p, session, id, Give { ctx, by_value: false, group: "" }, false, .Script { source, name: "" })?
+                if source != "" { let _ = run_in(mut c, mut p, session, id, Give { ctx, by_value: false, group: "" }, false, .Script { source, name: "" })? }
             }
             return .Some("{\"identifier\":\"$n\"}")
         }

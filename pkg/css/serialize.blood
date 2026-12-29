@@ -252,26 +252,37 @@ priv fn affine_step(s: Styles, op: TransformOp, width: f32, height: f32) -> base
     step
 }
 
-/// Resolve the transform list only if all translations are absolute. Individual
-/// translates, rotates and scales precede the list in the layout representation.
-priv fn matrix_text(s: Styles, id: u32) -> Option<str> {
-    let ops = s.pool[id].transform
-    if ops.is_empty() || id >= s.resolved.len() { return .None }
-    let skip: u64 = 0
+/// How many functions at the start of a style's list come from `translate`, `rotate` and `scale`,
+/// which precede those of `transform` in the layout representation.
+pub fn separate_transforms(s: Styles, id: u32) -> u64 {
+    if id >= s.resolved.len() { return 0 }
+    let n: u64 = 0
     for p in [prop.TRANSLATE, prop.ROTATE, prop.SCALE] {
-        if read_field(s.resolved[id].props, p) is .Some(v) && key(v) != kw.NONE { skip += 1 }
+        if read_field(s.resolved[id].props, p) is .Some(v) && key(v) != kw.NONE { n += 1 }
     }
-    if skip >= ops.len() { return .None }
+    std.num.min(n,s.pool[id].transform.len())
+}
+
+pub fn matrix3d_text(m: [f32;16]) -> str {
+    let fields: Vec<str> = []
+    for x in m { fields.push(num_text(x.to_f64())) }
+    let text = std.text.join(fields,", ")
+    "matrix3d(${text})"
+}
+
+/// Resolve the transform list only if all translations are absolute.
+priv fn matrix_text(s: Styles, id: u32) -> Option<str> {
+    if id >= s.resolved.len() { return .None }
+    let ops = s.pool[id].transform
+    let skip = separate_transforms(s,id)
+    if skip == ops.len() { return .None }
     for i in skip..ops.len() {
         if ops[i] is .Translate(x,y) && (!(x is .Px(_)) || !(y is .Px(_))) { return .None }
     }
     let list = ops.view_of()[skip..ops.len()]
     if spatial(list) {
         let v = spatial_matrix(s,list,0.0,0.0)
-        let fields: Vec<str> = []
-        for x in v { fields.push(num_text(x.to_f64())) }
-        let text = std.text.join(fields,", ")
-        return .Some("matrix3d(${text})")
+        if !in_plane(v) { return .Some(matrix3d_text(v)) }
     }
     let m = transform_matrix(s,list,0.0,0.0)
     let parts: Vec<str> = []

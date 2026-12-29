@@ -68,6 +68,10 @@ async def run(base,directory,mode):
             if tool=='screenshot' and not fail:assert base64.b64decode(r.content[1].data).startswith(b'\x89PNG')
             return t
         await call('goto',url='file:///etc/hosts',fail=True)
+        # Nothing may lay the page out between opening it and the first lookup by name.
+        for role,name in (('textbox','User'),('button','Add'),('link','Catalog')):
+            await call('goto',url=base+'/')
+            assert f'{role} "{name}"' in await call('find',role=role,name=name)
         await call('goto',url=base+'/')
         await call('fill',selector='#pw',value='not-a-credential',fail=True)
         text=await call('markdown')

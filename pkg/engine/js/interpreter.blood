@@ -207,6 +207,14 @@ priv fn closure(mut rt: Runtime, number: u32, env: Value) -> Value {
     f
 }
 
+/// The object that constructor `f` makes for `new target`, with room for the `names` that `f` sets on it.
+/// A derived class adds the names of its own constructor.
+priv fn new_instance(mut rt: Runtime, proto: Value, f: Value, names: u32, target: Value) -> Value {
+    let more = if target != f && rt.class_of(target) == CLASS_FUNCTION { rt.funcs[rt.hidden(target, 0).ix()].slots.to_u32() } else { 0 }
+    let shape = rt.root_shape(proto.ix(), CLASS_OBJECT, 0, std.num.max(4, names + more))
+    Value.object(rt.new_cell(shape))
+}
+
 /// The argument window belongs to the caller. A JS call pushes only a frame and a
 /// register window; callbacks through native code start another interpreter entry.
 priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) fails { Throw } {
@@ -235,7 +243,7 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
         if !info.ctor { fail rt.type_error("${callee_text(mut rt, true)} is not a constructor") }
         let p = rt.get(target, js.sym.PROTOTYPE)?
         if !p.is_object() { p = default_prototype(mut rt, target, P_OBJECT)? }
-        this = rt.new_object_with(p, CLASS_OBJECT, 0)
+        this = new_instance(mut rt, p, f, info.slots.to_u32(), target)
     } else if kind is .Arrow {
         // Lexically resolved this uses the captured binding. The register
         // fallback in an arrow belongs to the enclosing script or module.

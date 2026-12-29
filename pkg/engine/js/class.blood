@@ -231,7 +231,7 @@ priv fn default_ctor(mut rt: Runtime, a: Args) -> Value fails { Throw } {
     if target.is_undefined() { fail rt.class_called(f) }
     let obj = if rt.hidden(f, 2).is_undefined() {
         let p = rt.proto_from_new_target(P_OBJECT)?
-        rt.new_object_with(p, CLASS_OBJECT, 0)
+        new_instance(mut rt, p, f, 0, target)
     } else {
         let parent = super_constructor(mut rt, f)?
         let args = rt.stack.slice(a.base.to_u64(), (a.base + a.argc).to_u64())

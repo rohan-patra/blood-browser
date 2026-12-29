@@ -276,6 +276,8 @@ priv fn cache_inherited(mut rt: Runtime, site: u32, o: u32, key: Key) {
 
 // Opcodes 96..110 and 120..122 belong to modules and suspension.
 struct Builder {
+    ctor: bool
+    this_names: Vec<u32> = []
     resource: u32 = NIL
     call_positions: Vec<(u32, u32)> = []
     code: Vec<u32> = []
@@ -429,7 +431,7 @@ priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
         if syntax.is_none() { fail rt.syntax_error("Function text changed") }
         move syntax
     } else { Option.None }
-    let b = Builder { locals: Map.new(),
+    let b = Builder { locals: Map.new(), ctor: info.ctor,
         first: rt.units[info.unit].first, origin: rt.code.len().to_u32()
         const_base: rt.consts.len().to_u32(), site_base: rt.sites.len().to_u32()
     }
@@ -457,6 +459,7 @@ priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
     }
     let ast = rt.units[info.unit].tree.funcs[info.index]
     keep_facts(mut rt, number, ast)
+    if info.ctor { rt.funcs[number].slots = b.this_names.len().to_u8() }
     if move again is .Some(undo) { js.parse.forget(mut rt.units[info.unit].tree, move undo) }
     if ast.simple_params && !ast.is_async && !ast.is_generator && (ast.kind is .Normal | .Arrow | .Method) {
         rt.funcs[number].leaf = numeric_leaf(b.code, b.values, b.const_base)
@@ -749,7 +752,14 @@ priv fn write_ref(mut b: Builder, u: Unit, ref_id: u32, src: u32, init: bool) {
 }
 
 @derive(Copy)
-priv struct Place { op: u32, base: u32, key: u32 }
+priv struct Place { op: u32, base: u32, key: u32, this_name: u32 = NIL }
+
+/// Keep the receiver's identity even when a derived constructor reads `this` from a local or the environment.
+priv fn member_place(mut b: Builder, u: Unit, n: js.ast.Node, base: u32) -> Place {
+    let key = b.site(Value { bits: UNMADE | n.b.to_u64() })
+    let this_name = if u.tree.nodes[n.a].op is .This { n.b } else { NIL }
+    Place { op: GET, base, key, this_name }
+}
 
 priv fn place(mut b: Builder, u: Unit, id: u32) -> Place {
     let n = u.tree.nodes[id]
@@ -776,14 +786,18 @@ priv fn place(mut b: Builder, u: Unit, id: u32) -> Place {
         b.emit(SUPER_BASE, home, 0, 0)
         return Place { op: SUPER_GET, base, key }
     }
+    // Nothing assigns to `this`, so its register needs no snapshot.
+    let this = if obj.op is .This && n.op is .Member && n.flags & js.ast.F_OPTIONAL == 0 { local_read(b, u, obj) } else { NIL }
+    if this != NIL {
+        return member_place(mut b, u, n, this)
+    }
     expr(mut b, u, n.a, base)
     if n.flags & js.ast.F_OPTIONAL != 0 {
         let j = b.jump(JNULL, base)
         b.optional.push(j)
     }
     if n.op is .Member {
-        let key = b.site(Value { bits: UNMADE | n.b.to_u64() })
-        return Place { op: GET, base, key }
+        return member_place(mut b, u, n, base)
     }
     let key = b.reg()
     if n.op is .Private {
@@ -798,6 +812,9 @@ priv fn read_place(mut b: Builder, u: Unit, p: Place, dst: u32) {
 }
 
 priv fn write_place(mut b: Builder, u: Unit, p: Place, src: u32, init: bool) {
+    if b.ctor && p.this_name != NIL && b.this_names.len() < 120 && !b.this_names.contains(p.this_name) {
+        b.this_names.push(p.this_name)
+    }
     if p.op == READ { write_ref(mut b, u, p.key, src, init) }
     else { b.emit(p.op + 1, src, p.base, p.key) }
 }
@@ -2172,8 +2189,7 @@ priv fn direct_place(mut b: Builder, u: Unit, id: u32) -> Place {
         let obj = local_read(b, u, u.tree.nodes[n.a])
         if obj != NIL {
             if n.op is .Member {
-                let key = b.site(Value { bits: UNMADE | n.b.to_u64() })
-                return Place { op: GET, base: obj, key }
+                return member_place(mut b, u, n, obj)
             }
             let k = local_read(b, u, u.tree.nodes[n.b])
             if k != NIL { return Place { op: INDEX, base: obj, key: k } }

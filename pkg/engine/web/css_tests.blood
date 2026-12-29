@@ -530,3 +530,15 @@ test "CSSOM: with a Chrome profile what is important moves past the rest as in C
     assert run(mut rt, "a.style.cssText = 'margin: 1px !important; color: red'; a.style.cssText") == "color: red; margin: 1px !important;"
     assert run(mut rt, "a.style.setProperty('margin', '2px', 'important'); a.style.setProperty('top', '1px'); a.style.cssText") == "color: red; margin: 2px !important; top: 1px;"
 }
+
+test "getComputedStyle says transform without the individual transforms, and in 3D" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt,"<style>div{width:50px;height:20px}</style><div id=a style='scale:1.1;translate:0 -50%'></div><div id=b style='rotate:90deg;transform:translate(50%,10px)'></div><div id=c style='transform:rotateY(180deg)'></div><div id=d style='transform:translate3d(-100%,0,0)'></div><div id=e style='transform:perspective(100px) translate3d(50%,0,20px)'></div>")
+    assert run(mut rt,"getComputedStyle(a).transform") == "none"
+    assert run(mut rt,"a.getBoundingClientRect().width") == "55"
+    assert run(mut rt,"getComputedStyle(b).transform") == "matrix(1, 0, 0, 1, 25, 10)"
+    assert run(mut rt,"getComputedStyle(c).transform") == "matrix3d(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)"
+    assert run(mut rt,"getComputedStyle(d).transform") == "matrix(1, 0, 0, 1, -50, 0)"
+    assert run(mut rt,"getComputedStyle(e).transform") == "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.01, 25, 0, 20, 0.8)"
+}

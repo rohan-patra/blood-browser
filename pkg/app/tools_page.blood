@@ -68,6 +68,9 @@ priv fn tool_turn(mut c:Cdp,mut p:web.Page) needs { std.tasks.Tasks } {
         settle(mut c,mut p)
         result = try tool_step(mut c,mut p)
     }
+    // A caller can close this tab as soon as its result arrives. Publish
+    // completed effects first, while deferring navigation and close wishes.
+    if c.tools.name == "evaluate" && !(result is .Ok(.None)) { settle_until(mut c,mut p,false) }
     p.host.deadline = old
     p.host.enter(p.top)
     match result {

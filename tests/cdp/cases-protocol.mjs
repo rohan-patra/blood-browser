@@ -393,6 +393,21 @@ t('Security.enable explicitly reports that page security state is unsupported', 
 
 
 t('a synchronous request waits out emulated latency without Network.enable', async ({ cdp, base, eq }) => { const p = await cdp.page(base + '/'); await p.send('Page.enable'); await sleep(300); await p.send('Network.emulateNetworkConditions', { offline: false, latency: 100, downloadThroughput: -1, uploadThroughput: -1 }); const r = await p.send('Runtime.evaluate', { returnByValue: true, expression: `(() => { const x = new XMLHttpRequest(); x.open('GET', '/api/echo', false); try { x.send(); return x.status; } catch (e) { return e.name; } })()` }); eq(r.result.value, 200); });
+t('a preload with nothing to run still makes its named world at once', async ({ cdp, eq }) => {
+  const p = await cdp.page();
+  await p.send('Page.enable');
+  await p.send('Runtime.enable');
+  const named = name => cdp.events.filter(e => e.sessionId === p.sessionId && e.method === 'Runtime.executionContextCreated' && e.params.context.name === name).map(e => e.params.context);
+  const add = (worldName, runImmediately) => p.send('Page.addScriptToEvaluateOnNewDocument', { source: '', worldName, runImmediately });
+  await add('later', false);
+  await add('now', true);
+  await add('now', true);
+  eq([named('later').length, named('now').length], [0, 1]);
+  const { frameTree } = await p.send('Page.getFrameTree');
+  const { executionContextId } = await p.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'now' });
+  eq(executionContextId, named('now')[0].id);
+  eq((await p.send('Runtime.evaluate', { expression: '6*7', contextId: executionContextId })).result.value, 42);
+});
 t('an isolated world can navigate a fragment without a page-world navigation object', async ({ cdp, base, eq, ok }) => {
   const p = await cdp.page();
   await p.send('Page.enable');

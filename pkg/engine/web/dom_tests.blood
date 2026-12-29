@@ -75,6 +75,55 @@ test "DOM: mutation observers" {
     verify_page("<p></p>", "var out = ''; let p = doc.body.firstChild; let o = new MutationObserver((l, me) => { out += l.length + ':'; for (let i = 0; i < l.length; i++) { let r = l[i]; out += J(r.type, r.attributeName, r.oldValue, r.addedNodes.length, r.removedNodes.length) + ' ' } out += me === o }); o.observe(doc.body, {childList: true, subtree: true, attributeOldValue: true, characterData: true}); p.id = 'a'; p.id = 'b'; p.append('t'); p.firstChild.data = 'u'; p.remove()", "5:attributes,id,,0,0 attributes,id,a,0,0 childList,,,1,0 characterData,,,0,0 childList,,,0,1 true")?
 }
 
+test "DOM: removed siblings keep watches across re-registration and delivery" {
+    verify_page("<i></i><section><b></b></section>", """
+        let a=doc.body.firstChild,b=a.nextSibling,c=b.firstChild;
+        let log=[],all={childList:true,attributes:true,subtree:true};
+        function dump(rows) {
+            return rows.map(r=>(r.type==='childList'?'c':'a')+r.target.nodeName).join();
+        }
+        let o=new MutationObserver(rows=>{log.push(dump(rows))});
+        let x=new MutationObserver(()=>{log.push('bad')});
+        o.observe(doc,all);
+        x.observe(doc.body,all);
+        b.remove();
+        c.title='1';
+        log.push(dump(x.takeRecords()));
+        o.observe(b,all);
+        a.remove();
+        x.disconnect();
+        a.title='2';
+        c.remove();
+        c.title='3';
+        log.push(dump(o.takeRecords()));
+        b.appendChild(c);
+        const after=Promise.resolve().then(()=>{
+            a.title='4';
+            c.title='5';
+            log.push(dump(o.takeRecords()));
+            o.disconnect();
+            var seen=log.join('|');
+            globalThis.out=seen;
+        });
+        'no checkpoint'
+        """, "cBODY,aB|cBODY,aB,cBODY,aI,cSECTION,aB|cSECTION|aB")?
+}
+
+test "DOM: expired watches do not widen scans on a later subtree" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<p id=a><i></i></p><div id=b><i></i><i></i></div>")
+    let _ = rt.eval_script("""
+        const o = new MutationObserver(() => {}), opts = {childList: true, subtree: true};
+        o.observe(a, opts); o.observe(b, opts); a.firstChild.remove();
+        """, "test.js")?
+    rt.run_jobs()?
+    let _ = rt.eval_script("b.firstChild.remove(); b.firstChild.remove()", "test.js")?
+    let b = rt.host.doc.find(rt.host.doc.root, base.atom.DIV)
+    assert rt.host.dom.watched.len() == 4
+    assert watch_limit(rt.host.dom, b) == 2
+}
+
 test "DOM: text in UTF-16 units" {
     verify_page("", "let t = doc.createTextNode('a\u{1F600}bc'); t.deleteData(3, 1); t.insertData(1, 'x'); t.length + t.data + t.substringData(4, 9)", "5ax\u{1F600}cc")?
     verify_page("<p>abc</p>", "let t = doc.querySelector('p').firstChild; let r = t.splitText(1); doc.querySelector('p').normalize(); t.data + r.data + doc.querySelector('p').childNodes.length", "abcbc1")?

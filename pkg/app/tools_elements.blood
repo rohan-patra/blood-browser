@@ -92,7 +92,8 @@ priv fn tool_nodes(c:Cdp,mut p:web.Page,args:std.json.Value,unique:bool) -> Vec<
         if j_has(args,"frame") && i != j_num(args,"frame",0.0).to_u64() { continue }
         let doc = c.frames[i].doc
         p.host.enter(doc)
-        p.host.ensure_style()
+        // Names are made of the words that have a box; a selector alone needs no layout.
+        if j_str(args,"role") != "" || j_str(args,"name") != "" || j_str(args,"text") != "" { p.host.ensure_layout() } else { p.host.ensure_style() }
         for node in tool_scan(p.host,args,"find")? {
             out.push(NodeAt { doc,node })
             if !unique || out.len() >= 2 { p.host.enter(p.top); return out }
@@ -113,7 +114,8 @@ priv fn tool_tree(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value) -> str 
         if j_has(args,"frame") && i != j_num(args,"frame",0.0).to_u64() { continue }
         let doc = c.frames[i].doc
         p.host.enter(doc)
-        p.host.ensure_style()
+        // Every row tells a name, and names are made of the words that have a box.
+        p.host.ensure_layout()
         let nodes = tool_scan(p.host,args,name)?
         if nodes.is_empty() { continue }
         let h = p.open_heap(doc) ?? fail no_window()

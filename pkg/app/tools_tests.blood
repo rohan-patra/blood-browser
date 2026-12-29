@@ -54,6 +54,29 @@ test "tool windows and grants do not leak the unmasked value" {
     assert tool_admit(mut rate,1_000_000_000)
 }
 
+test "controls are found by name on a page that was never laid out" {
+    let html = "<!doctype html><label>Email <input></label><button>Go</button><a href=/z>Help</a>"
+    let asks = [("textbox","Email"),("button","Go"),("link","Help")]
+    for ask in asks {
+        // A new page each time: the first lookup would lay it out for the next.
+        let c = Cdp {
+            id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+            net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+            trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+        }
+        c.frames.push(FrameRec { doc: 0, id: "target", loader: "first" })
+        let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+        defer p.close()
+        let _ = p.set_content(html, "https://names.test/")
+        let args = std.json.Value.parse("{\"role\":\"${ask.0}\",\"name\":\"${ask.1}\"}")?
+        assert tool_nodes(c, mut p, args, true)?.len() == 1
+        let q = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+        defer q.close()
+        let _ = q.set_content(html, "https://names.test/")
+        assert tool_tree(mut c, mut q, "find", args)?.contains("${ask.0} \"${ask.1}\"")
+    }
+}
+
 test "fill sets dates, sliders and colors, and refuses what they can't hold" {
     // The control, the value given, and what it holds after; "!" when the call is to fail.
     let cases = [

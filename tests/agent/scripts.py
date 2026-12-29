@@ -45,6 +45,20 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(('127.0.0.1',0),Fix
           const heading=await page.extract({name:"h1"});
           return [nav.includes("Navigated"),heading.name];''')
         assert json.loads(leave.stdout)==[True,'Next'],leave.stdout
+        # Awaiting evaluate must publish the write before closing its tab.
+        for overwrite in (False,True):
+            r=run('''await page.goto("__url__");
+              if (OVERWRITE) await page.evaluate(()=>localStorage.setItem("key","old"));
+              await page.tabs("open");
+              await page.goto("__url__");
+              const before=await page.evaluate(()=>{
+                localStorage.setItem("key","new");
+                return localStorage.getItem("key");
+              });
+              await page.tabs({action:"close",tab:"@2"});
+              await page.goto("__url__");
+              return {before,after:await page.evaluate(()=>localStorage.getItem("key"))};'''.replace('OVERWRITE',json.dumps(overwrite)))
+            assert json.loads(r.stdout)=={'before':'new','after':'new'},r.stdout
         vp=run('''await page.goto("__url__");
           return await page.evaluate(()=>[window.innerWidth,window.innerHeight]);''','--viewport','1280x720')
         assert json.loads(vp.stdout)==[1280,720],vp.stdout
