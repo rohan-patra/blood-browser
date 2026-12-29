@@ -7,7 +7,7 @@ pub struct Events {
     priv details: Map<u32, bool> = Map.new()
     priv rejections: Vec<js.Root> = []
     priv muted: Set<u32> = Set.new()
-    priv reporting: bool = false
+    priv reporting: u32 = 0
     priv submitting: bool = false
     priv input: InputState = InputState {}
     priv edits: EditHistory = EditHistory {}

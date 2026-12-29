@@ -380,8 +380,9 @@ priv fn forward_worker_error(mut rt: js.Runtime, info: ErrorEventInit) {
     if ix >= rt.host.platform.workers.len() { return }
     let worker = rt.host.platform.workers[ix]
     if worker.shared || worker.service != NO_SLOT { return }
+    let message = info.message[..info.message.floor_char_boundary(std.num.min(65536, info.message.len()))]
     post_worker(mut rt.host, worker.owner, WorkerMail { kind: .Error { report: true, line: info.lineno, column: info.colno },
-        worker: ix, target: worker.endpoint, channel: info.message.clone(), origin: info.filename.clone() })
+        worker: ix, target: worker.endpoint, channel: base.own(message), origin: info.filename.clone() })
 }
 
 priv fn receive_worker(mut rt: js.Runtime, id: u32) fails { js.Throw } {
