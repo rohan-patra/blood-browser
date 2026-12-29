@@ -65,10 +65,18 @@ priv fn net_error(k: net.ErrorKind, message: str) -> str {
         .BadUrl => "net::ERR_INVALID_URL", .Dns => "net::ERR_NAME_NOT_RESOLVED", .Connect => "net::ERR_CONNECTION_REFUSED"
         .Tls => "net::ERR_SSL_PROTOCOL_ERROR", .Certificate => "net::ERR_CERT_AUTHORITY_INVALID", .Proxy => "net::ERR_PROXY_CONNECTION_FAILED", .ProxyAuth => "net::ERR_PROXY_AUTH_REQUESTED"
         .Protocol => "net::ERR_EMPTY_RESPONSE", .Timeout => "net::ERR_TIMED_OUT", .TooLarge => "net::ERR_INSUFFICIENT_RESOURCES"
-        .TooManyRedirects => "net::ERR_TOO_MANY_REDIRECTS", .Blocked => if message.contains("port") { "net::ERR_UNSAFE_PORT" } else { "net::ERR_BLOCKED_BY_CLIENT" }, .Cors => "net::ERR_FAILED"
+        .TooManyRedirects => "net::ERR_TOO_MANY_REDIRECTS", .Blocked => blocked_error(message), .Cors => "net::ERR_FAILED"
         .Aborted => if message.starts_with("net::") { base.own(message) } else { "net::ERR_ABORTED" }
         .NotFound => "net::ERR_FILE_NOT_FOUND"
     }
+}
+
+priv fn blocked_error(message: str) -> str {
+    if message == "Blocked by opaque response blocking" { return "net::ERR_BLOCKED_BY_ORB" }
+    if message.starts_with("Blocked by Cross-Origin-Resource-Policy") {
+        return if message.ends_with("same-site") { "net::ERR_BLOCKED_BY_RESPONSE.NotSameSite" } else { "net::ERR_BLOCKED_BY_RESPONSE.NotSameOrigin" }
+    }
+    if message.contains("port") { "net::ERR_UNSAFE_PORT" } else { "net::ERR_BLOCKED_BY_CLIENT" }
 }
 
 priv fn headers_json(all: [net.Header]) -> str { joined_headers(all, "\n") }
@@ -601,7 +609,11 @@ priv fn request_failed(mut c: Cdp, raw: u64, error: str, canceled: bool, detail:
     let name = r.id.clone()
     let kind = r.kind.clone()
     edit(mut c.net.reqs, raw, { mut x => x.failed = true })
-    let why = if error == "net::ERR_BLOCKED_BY_CLIENT" { ",\"blockedReason\":\"inspector\"" } else { "" }
+    let reason = match error {
+        "net::ERR_BLOCKED_BY_CLIENT" => "inspector", "net::ERR_BLOCKED_BY_RESPONSE.NotSameOrigin" => "corp-not-same-origin"
+        "net::ERR_BLOCKED_BY_RESPONSE.NotSameSite" => "corp-not-same-site", _ => ""
+    }
+    let why = if reason.is_empty() { "" } else { ",\"blockedReason\":\"$reason\"" }
     if !detail.is_empty() { why = "$why,\"detail\":${q(detail)}" }
     let home = c.request_home(raw)
     c.emit_in(home, .Network, "Network.loadingFailed", "{\"requestId\":\"$name\",\"timestamp\":${num(mono())},\"type\":\"$kind\",\"errorText\":${q(error)},\"canceled\":$canceled$why}")

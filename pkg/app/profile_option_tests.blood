@@ -128,3 +128,10 @@ test "a BiDi user context takes blood:profile as a string or null" {
         assert f.drivers[0].users[0].config.profile.starts_with("chrome_")
     }
 }
+
+test "an answer the page may not have is named as Chrome names it" {
+    assert net_error(.Blocked, "Blocked by opaque response blocking") == "net::ERR_BLOCKED_BY_ORB"
+    assert net_error(.Blocked, "Blocked by Cross-Origin-Resource-Policy: same-origin") == "net::ERR_BLOCKED_BY_RESPONSE.NotSameOrigin"
+    assert net_error(.Blocked, "Blocked by Cross-Origin-Resource-Policy: same-site") == "net::ERR_BLOCKED_BY_RESPONSE.NotSameSite"
+    assert net_error(.Blocked, "port 25 is not for web pages") == "net::ERR_UNSAFE_PORT"
+}
