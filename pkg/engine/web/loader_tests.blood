@@ -86,7 +86,7 @@ test "srcset rejects duplicate, mixed and fractional width descriptors" {
 }
 
 test "imports honor quoted URLs, media and ancestor cycles" {
-    let urls = import_urls(r#"@charset "utf-8"; @import url("a.css") print; @import 'b.css'; p{} @import 'invalid';"#)
+    let (urls, _) = import_urls(r#"@charset "utf-8"; @import url("a.css") print; @import 'b.css'; p{} @import 'invalid';"#)
     assert urls.len() == 2 && urls[0].0 == "a.css" && urls[0].1 == "print" && urls[1].0 == "b.css"
     let a = new_slot(base.NO_NODE, "https://e.test/a", "", 0)
     let b = new_slot(base.NO_NODE, "https://e.test/b", "", 1)
@@ -296,7 +296,7 @@ test "a page has at most ten thousand requests under way, and the rest fail at o
 }
 
 test "stylesheet imports keep scope and layer separate from media" {
-    let urls = import_urls("@import 'box.css' layer(foo) supports(display:grid) scope((.box) to (.end)) screen;")
+    let (urls, _) = import_urls("@import 'box.css' layer(foo) supports(display:grid) scope((.box) to (.end)) screen;")
     assert urls.len() == 1
     assert urls[0].0 == "box.css" && urls[0].1 == "screen"
     assert urls[0].2.layer == .Some("foo") && urls[0].2.scope == .Some("(.box) to (.end)")
@@ -355,10 +355,10 @@ test "repeated writes and detached trees are not output changes but insertion is
 
 test "imports are looked for only where they may stand" {
     for text in ["@import 'a.css';p{}", " /* x */\n@CHARSET 'utf-8';@import url(a.css);", "@layer a,b;@import 'a.css';", "/**/@\\69mport 'a.css';", "@import/**/'a.css'"] {
-        assert may_import(text) && import_urls(text).len() == 1 && import_urls(text)[0].0 == "a.css"
+        assert may_import(text) && import_urls(text).0.len() == 1 && import_urls(text).0[0].0 == "a.css"
     }
     for text in ["", "p{}@import 'a.css';", "@media print{@import 'a.css';}", "/* @import 'a.css'; */", "/* open @import 'a.css';", ".a{}@layer b{}"] {
-        assert !may_import(text) && import_urls(text).is_empty()
+        assert !may_import(text) && import_urls(text).0.is_empty()
     }
     // What tokens alone can tell goes to the tokens.
     assert may_import("<!-- @import 'a.css';") && may_import("\u{FEFF}@import 'a.css';")

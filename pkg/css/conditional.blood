@@ -150,7 +150,7 @@ pub fn Sheet.include_in(mut sh:Sheet, scopes:Vec<str>, prefix:str) {
         for at in mut sh.at_rules {
             at.layer_name = if at.layer_name.is_empty() { base.own(prefix) } else { "$prefix.${at.layer_name}" }
         }
-        for layer in mut sh.layers { layer = "$prefix.$layer" }
-        sh.layers.push(base.own(prefix))
+        for layer in mut sh.layers { layer.name = "$prefix.${layer.name}" }
+        sh.layers.push(LayerDecl { name: base.own(prefix) })
     }
 }

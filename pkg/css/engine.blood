@@ -304,6 +304,14 @@ priv fn query_active(mut answers:Map<str,bool>, media:Media, expr:str, feature:b
     yes
 }
 
+priv fn conditions_active(conditions: Vec<(str,str)>, media: Media, mut queries: Map<str,bool>, mut features: Map<str,bool>) -> bool {
+    for cond in conditions {
+        if cond.0 == "media" && !query_active(mut queries,media,cond.1,false) { return false }
+        if cond.0 == "supports" && !query_active(mut features,media,cond.1,true) { return false }
+    }
+    true
+}
+
 // Utility classes and IDs often occur once. Start with one Ref,
 // retaining normal geometric growth on the next insertion.
 priv fn index_named(mut m:Map<str,Vec<Ref>>, move name:str, r:Ref) {
@@ -359,7 +367,7 @@ priv fn reindex(mut e: Engine) {
     e.registrations.clear()
     e.cyclic.clear()
     e.escapes = Escapes {}
-    let layers = layer_ranks(e.sheets,e.author_start)
+    let layers = layer_ranks(e.sheets,e.author_start,e.media,mut queries,mut features)
     let reg_ranks: Map<str,u32> = Map.new()
     let vars = !e.reader || reader_vars(e)
     for i in 0..e.sheets.len() {
@@ -369,12 +377,7 @@ priv fn reindex(mut e: Engine) {
         let held = e.sheets[holder(e.sheets,i.to_u32(),e.author_start)]
         for at in held.at_rules {
             if at.name != "property" && at.name != "counter-style" { continue }
-            let active = true
-            for cond in at.conditions {
-                if cond.0 == "media" && !query_active(mut queries,e.media,cond.1,false) { active = false }
-                if cond.0 == "supports" && !query_active(mut features,e.media,cond.1,true) { active = false }
-            }
-            if !active { continue }
+            if !conditions_active(at.conditions,e.media,mut queries,mut features) { continue }
             let rank = layers.get(layer_key(sh,i,e.author_start,at.layer_name)) ?? std.u32.MAX
             if (reg_ranks.get(at.prelude) ?? 0) > rank { continue }
             if at.name == "counter-style" {
@@ -406,12 +409,7 @@ priv fn reindex(mut e: Engine) {
             if e.reader && !reader_rule(rule.block, vars) { continue }
             // Media and feature queries cannot vary across elements. In
             // particular, avoid parsing them for every universal selector.
-            let active = true
-            for cond in rule.conditions {
-                if cond.0 == "media" && !query_active(mut queries,e.media,cond.1,false) { active = false; break }
-                if cond.0 == "supports" && !query_active(mut features,e.media,cond.1,true) { active = false; break }
-            }
-            if !active { continue }
+            if !conditions_active(rule.conditions,e.media,mut queries,mut features) { continue }
             let signature = block_fingerprint(rule.block)
             let block_id = j.to_u32()
             if blocks.get_view(signature) is .Some(i0) {

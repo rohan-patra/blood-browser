@@ -130,6 +130,8 @@ pub struct SheetSlot {
     pub faces: Vec<FaceRule> = []
     /// Slots of its imports in order; `NO_SLOT` for one that was refused.
     pub imports: Vec<u32>
+    /// Layer statements immediately before an import, in source order.
+    pub import_order: Vec<(u32, Vec<css.LayerDecl>)> = []
     /// How deep in imports it is: loops end at `MAX_IMPORT_DEPTH`.
     pub depth: u32
     pub importer: u32 = NO_SLOT

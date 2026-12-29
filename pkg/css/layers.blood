@@ -12,14 +12,15 @@ priv fn layer_key(sh: Sheet, i: u64, author_start: u32, name: str) -> str {
     let path = if name.contains("#") { name.replace("#","#$i-") } else { base.own(name) }
     "$origin:${sh.tree.ix}.$path"
 }
-priv fn layer_ranks(sheets: Vec<Sheet>, author_start: u32) -> Map<str,u32> {
+priv fn layer_ranks(sheets: Vec<Sheet>, author_start: u32, media: Media, mut queries: Map<str,bool>, mut features: Map<str,bool>) -> Map<str,u32> {
     let ids: Map<str,u32> = Map.new()
     let nodes: Vec<LayerNode> = []
     for i in 0..sheets.len() {
         let sh = sheets[i]
-        for name in sheets[holder(sheets,i.to_u32(),author_start)].layers {
+        for layer in sheets[holder(sheets,i.to_u32(),author_start)].layers {
+            if !conditions_active(layer.conditions, media, mut queries, mut features) { continue }
             if nodes.is_empty() { nodes.push(LayerNode { path: "" }) }
-            let key = layer_key(sh,i,author_start,name)
+            let key = layer_key(sh,i,author_start,layer.name)
             let path = ""
             let parent: u32 = 0
             let depth: u32 = 0

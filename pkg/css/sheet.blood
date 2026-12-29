@@ -9,12 +9,15 @@ pub struct Sheet {
     pub source: str
     pub at_rules: Vec<AtRule> = []
     pub rules: Vec<Rule> = []
-    pub layers: Vec<str> = []
+    pub layers: Vec<LayerDecl> = []
     /// The same number for the same rules, given by whoever parses and edits them; 0 when nobody does.
     pub edition: u64 = 0
     /// Place among the author sheets of the one that holds the rules, when several trees adopt the same sheet.
     pub same: u32 = OWN_RULES
 }
+@derive(Eq)
+pub struct LayerDecl { pub name: str, priv conditions: Vec<(str,str)> = [] }
+
 /// Kept even for rules consumed outside style resolution (fonts, imports, printing, animations).
 pub struct AtRule { priv layer_name: str = "", priv conditions: Vec<(str,str)> = [], pub name: str, pub prelude: str, pub body: str, pub text: str }
 pub struct Rule {
@@ -167,7 +170,7 @@ priv fn rules(mut sheet: Sheet, s: Src, start: u32, stop: u32, move ctx: RuleCtx
                     let layer = part.clone()
                     if layer == "" { layer = "#${sheet.at_rules.len()}" }
                     if ctx.layer_name != "" { layer = "${ctx.layer_name}.$layer" }
-                    if !sheet.layers.contains(layer) { sheet.layers.push(layer.clone()) }
+                    sheet.layers.push(LayerDecl { name: layer.clone(), conditions: ctx.conditions.clone() })
                     next.layer_name = move layer
                 }
             } else if name == "starting-style" {
@@ -235,4 +238,13 @@ priv fn layer_names(s:Src, start:u32, end:u32, block:bool) -> Option<Vec<str>> {
         skip_ws(s,mut i,end)
     }
     .Some(move names)
+}
+
+/// A layer statement in a sheet's opening, before one of its imports.
+pub fn layer_statement(s: Src, start: u32, end: u32) -> Vec<LayerDecl> {
+    let out: Vec<LayerDecl> = []
+    if layer_names(s,start,end,false) is .Some(names) {
+        for name in names { out.push(LayerDecl { name: name.clone() }) }
+    }
+    out
 }
