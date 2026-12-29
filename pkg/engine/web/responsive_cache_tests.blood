@@ -43,10 +43,12 @@ test "SVG image density does not scale sizes invented by the browser" {
     defer rt.close()
     for (attrs, w, height) in [("", 300u32, 150u32), ("width='60'", 30u32, 150u32),
         ("viewBox='0 0 600 200'", 300u32, 100u32), ("width='60' viewBox='0 0 600 200'", 30u32, 10u32)] {
-        let url = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' $attrs/>".replace(" ", "%20")
         let n = rt.host.doc.create_element("img")
-        rt.host.doc.set_attr(n, base.atom.SRCSET, "$url 2x")
-        image_element(mut rt.host, n)
+        let ix = rt.host.images.len().to_u32()
+        rt.host.images.push(ImageSlot { url: "", state: .Loading, w: 0.0, h: 0.0, ratio: 0.0, svg: false, users: [] })
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' $attrs/>"
+        image_arrived(mut rt.host, ix, .Some(std.bytes.of_str(svg)), "image/svg+xml")
+        rt.host.view.images.insert(n.ix, ImageUse { ix, density: 2.0 })
         assert html_natural(rt.host, n, true) == w && html_natural(rt.host, n, false) == height
     }
 }
