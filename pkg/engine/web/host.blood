@@ -158,6 +158,7 @@ pub const MAX_FRAMES: u32 = 256
 
 /// Everything about one document except the tree itself.
 pub struct View {
+    pub svg_intrinsic: Option<layout.Replaced> = .None
     pub phase: Phase = .Empty
     /// The `allow` of the frame it is in, as of the navigation that brought it: client_hints.blood.
     pub allow: FrameRules = FrameRules {}
