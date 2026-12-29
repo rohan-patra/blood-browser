@@ -128,21 +128,18 @@ priv fn far_twin(mut rt: js.Runtime, own: js.Value, ref: Ref, doc: u32) -> js.Ro
         model = IntersectionObserver { margin: o.margin, scroll_margin: o.scroll_margin, thresholds: o.thresholds.clone(), delay: o.delay, track: o.track }
     }
     let told = peer_export(mut rt, callback)
-    if mine.invalid || told.invalid { fail rt.range_error("Frame handle limit") }
+    if mine.invalid || told.invalid { fail frame_handle_limit(mut rt) }
     let back = peer_enter(mut rt, doc)?
-    let made = try far_observer(mut rt, ref.cls, told, move model)
-    if made is .Ok(r) {
-        let i = rt.host.html_api.bridge.refs.len().to_u32()
-        rt.host.html_api.bridge.refs.push(mine.object)
-        rt.host.html_api.bridge.wrappers.insert(peer_key(doc, rt.rooted(r).ix()), i)
-    }
+    let made = try far_observer(mut rt, ref.cls, told, move model, mine.object)
+    let error = if made is .Err(e) { peer_export(mut rt, e.v) } else { PeerValue {} }
     peer_leave(mut rt, back)
-    let .Ok(root) = made else { fail rt.type_error("The other frame can't be observed") }
+    if made.is_err() { fail js.Throw { v: peer_import(mut rt, error)? } }
+    let root = made?
     rt.host.html_api.bridge.twins.push(FarTwin { doc: at, ix: own.ix(), there: doc, root })
     root
 }
 
-priv fn far_observer(mut rt: js.Runtime, cls: u16, told: PeerValue, move model: IntersectionObserver) -> js.Root fails { js.Throw } {
+priv fn far_observer(mut rt: js.Runtime, cls: u16, told: PeerValue, move model: IntersectionObserver, original: PeerRef) -> js.Root fails { js.Throw } {
     let callback = peer_import(mut rt, told)?
     let o = if cls == CLS_MUTATION_OBSERVER { let h = MutationObserver_new(mut rt, callback); wrap_mutation_observer(mut rt, h) }
         else if cls == CLS_RESIZE_OBSERVER { let h = ResizeObserver_new(mut rt, callback); wrap_resize_observer(mut rt, h) }
@@ -151,6 +148,9 @@ priv fn far_observer(mut rt: js.Runtime, cls: u16, told: PeerValue, move model: 
             let h = add_intersection_observer(mut rt, move model)
             wrap_intersection_observer(mut rt, h)
         }
+    let i = reserve_peer_ref(mut rt.host.html_api.bridge, original) ?? fail frame_handle_limit(mut rt)
+    hold_peer_export(mut rt.host.html_api.bridge, original)
+    rt.host.html_api.bridge.wrappers.insert(peer_key(rt.host.at, o.ix()), i)
     rt.root(o)
 }
 

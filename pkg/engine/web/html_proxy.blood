@@ -23,6 +23,7 @@ priv struct PeerValue {
     string: Vec<u8> = []
     object: PeerRef = PeerRef {}
     invalid: bool = false
+    limited: bool = false
 }
 
 /// Whether `v` is a window, or stands for an object of another frame or window: a client that wants
@@ -61,9 +62,14 @@ priv fn peer_export(mut rt: js.Runtime, v: js.Value) -> PeerValue {
         return PeerValue { object: rt.host.html_api.bridge.refs[i] }
     }
     if !rt.host.html_api.bridge.exported.contains(key) {
-        if rt.host.html_api.bridge.exported.len() >= 65536 { return PeerValue { invalid: true } }
+        if rt.host.html_api.bridge.exported.len() >= FRAME_HANDLE_LIMIT {
+            request_frame_gc(mut rt)
+            return PeerValue { invalid: true, limited: true }
+        }
         let root = rt.root(v)
-        rt.host.html_api.bridge.exported.insert(key, root)
+        rt.host.html_api.bridge.exported.insert(key, PeerExport { root, queued: true })
+        rt.frame_exports.push(v.ix())
+        charge_frame_handle(mut rt)
     }
     PeerValue { object: PeerRef { doc, ix: v.ix(), callable: rt.is_callable(v), ctor: rt.is_constructor(v), list: rt.class_of(v) == js.CLASS_ARRAY } }
 }
@@ -81,6 +87,7 @@ priv fn remember_symbol(mut rt: js.Runtime, id: u64, v: js.Value) -> bool {
 }
 
 priv fn peer_import(mut rt: js.Runtime, x: PeerValue) -> js.Value fails { js.Throw } {
+    if x.limited { fail frame_handle_limit(mut rt) }
     if x.invalid { fail rt.type_error("Unsupported cross-realm value") }
     match x.extra {
         .Big { negative, digits } => return rt.new_bigint(negative, digits)
@@ -120,14 +127,13 @@ priv fn peer_module(mut rt: js.Runtime) -> u32 {
 priv fn peer_proxy(mut rt: js.Runtime, r: PeerRef) -> js.Value fails { js.Throw } {
     if r.doc == rt.host.at {
         if r.ix == 0 { return rt.global() }
-        let .Some(root) = rt.host.html_api.bridge.exported.lookup(peer_key(r.doc, r.ix)) else { fail rt.type_error("Expired frame handle") }
-        return rt.rooted(root)
+        let .Some(entry) = rt.host.html_api.bridge.exported.lookup(peer_key(r.doc, r.ix)) else { fail rt.type_error("Expired frame handle") }
+        return rt.rooted(entry.root)
     }
     let doc = rt.host.at
     let key = (doc, peer_key(r.doc, r.ix))
     if rt.host.html_api.bridge.imports.lookup(key) is .Some(p) { return p }
-    let ix = rt.host.html_api.bridge.refs.len().to_u32()
-    if ix >= 65536 { fail rt.range_error("Frame handle limit") }
+    let ix = reserve_peer_ref(mut rt.host.html_api.bridge, r) ?? fail frame_handle_limit(mut rt)
     let m = peer_module(mut rt)
     let handler = peer_handler(mut rt, m)
     let target = if r.ctor { rt.new_ctor(m, 30, "", 0, js.UNDEFINED) }
@@ -141,8 +147,9 @@ priv fn peer_proxy(mut rt: js.Runtime, r: PeerRef) -> js.Value fails { js.Throw 
     rt.set_hidden(p, 0, target)
     rt.set_hidden(p, 1, handler)
     rt.set_hidden(p, 2, js.Value.raw((if r.ctor { 2u64 } else if r.callable { 1 } else { 0 }) | js.PROXY_FAR))
-    let _ = rt.root(p)
-    rt.host.html_api.bridge.refs.push(r)
+    hold_peer_export(mut rt.host.html_api.bridge, r)
+    rt.frame_proxies.push(WeakPeer { proxy: p.ix(), target: target.ix(), index: ix })
+    charge_frame_handle(mut rt)
     rt.host.html_api.bridge.imports.insert(key, p)
     rt.host.html_api.bridge.wrappers.insert(peer_key(doc, p.ix()), ix)
     rt.host.html_api.bridge.targets.insert(peer_key(doc, target.ix()), ix)
@@ -219,6 +226,7 @@ priv fn peer_op(mut rt: js.Runtime, id: u32, index: u32, a: js.Args) -> js.Value
     if window && (id == 9 || id == 10) { return js.FALSE }
     if window && id == 12 { return js.TRUE }
     if id == 0 && prop.is_string() && peer_peek(mut rt, r, target, prop) is .Some(v) { return v }
+    if id == 6 { return peer_keys(mut rt, r, target)? }
     let args: Vec<PeerValue> = []
     if id == 7 || id == 8 {
         if id == 7 { args.push(peer_export(mut rt, prop)) }
@@ -238,7 +246,7 @@ priv fn peer_op(mut rt: js.Runtime, id: u32, index: u32, a: js.Args) -> js.Value
             if bytes > 16777216 { fail rt.range_error("Frame argument data too large") }
             args.push(move x)
         }
-    } else if !(id is 4 | 6 | 9 | 12) {
+    } else if !(id is 4 | 9 | 12) {
         args.push(peer_export(mut rt, prop))
         if id == 1 || id == 11 {
             let v = rt.arg(a, 2)
@@ -307,6 +315,30 @@ priv fn peer_own(mut rt: js.Runtime, r: PeerRef, target: u32, inputs: [PeerValue
     rt.from_descriptor(d)
 }
 
+/// The trap result array is internal. Send the keys, not a proxy for that array.
+priv fn peer_keys(mut rt: js.Runtime, r: PeerRef, target: u32) -> js.Value fails { js.Throw } {
+    let limit = rt.max_stack.to_u64()
+    let back = peer_enter(mut rt, target)?
+    let result = try peer_key_values(mut rt, r, limit)
+    let error = if result is .Err(e) { peer_export(mut rt, e.v) } else { PeerValue {} }
+    peer_leave(mut rt, back)
+    if result.is_err() { fail js.Throw { v: peer_import(mut rt, error)? } }
+    let .Some(keys) = result? else { fail rt.range_error("Too many proxy keys") }
+    let out: Vec<js.Value> = Vec.with_capacity(keys.len())
+    for k in keys { out.push(peer_import(mut rt, k)?) }
+    rt.new_array(out)
+}
+
+priv fn peer_key_values(mut rt: js.Runtime, r: PeerRef, limit: u64) -> Option<Vec<PeerValue>> fails { js.Throw } {
+    rt.poll()?
+    let obj = if r.ix == 0 { rt.global() } else { peer_proxy(mut rt, r)? }
+    let keys = rt.own_keys(obj.ix())?
+    if keys.len() > limit { return .None }
+    let out: Vec<PeerValue> = Vec.with_capacity(keys.len())
+    for k in keys { out.push(peer_export(mut rt, rt.key_value(k))) }
+    .Some(move out)
+}
+
 priv fn peer_find(mut rt: js.Runtime, r: PeerRef, input: PeerValue) -> Option<js.Desc> fails { js.Throw } {
     rt.poll()?
     let obj = if r.ix == 0 { rt.global() } else { peer_proxy(mut rt, r)? }
@@ -321,12 +353,6 @@ priv fn peer_run(mut rt: js.Runtime, r: PeerRef, op: u32, inputs: [PeerValue]) -
     let args: Vec<js.Value> = []
     for x in inputs { args.push(peer_import(mut rt, x)?) }
     if op == 4 { return rt.proto_of(obj.ix())? }
-    if op == 6 {
-        let keys = rt.own_keys(obj.ix())?
-        let out: Vec<js.Value> = []
-        for k in keys { out.push(rt.key_value(k)) }
-        return rt.new_array(out)
-    }
     if op == 7 { return rt.call(obj, args[0], args.view_of()[1..])? }
     if op == 8 { return rt.construct(obj, args)? }
     if op == 9 { return js.Value.bool(rt.prevent_extensions(obj.ix())?) }

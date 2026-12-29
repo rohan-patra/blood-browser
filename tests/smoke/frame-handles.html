@@ -1,0 +1,43 @@
+<!doctype html>
+<div id="target" style="width: 16px; height: 8px"></div>
+<p id="result">starting</p>
+<iframe id="child"></iframe>
+<script>
+const target = document.getElementById('target');
+const result = document.getElementById('result');
+let delivered = 0;
+let failed = false;
+let firstError = '';
+addEventListener('error', event => { firstError ||= event.message; });
+function report(message) {
+  failed = true;
+  result.textContent = message + ' at ' + delivered;
+}
+function received() { delivered++; }
+child.contentWindow.eval(`
+  new MutationObserver(records => {
+    try {
+      for (const record of records) {
+        const node = record.target;
+        const rect = node.getBoundingClientRect();
+        if (node !== parent.document.getElementById('target') || rect.width !== 16) {
+          throw Error('wrong record');
+        }
+        parent.received();
+      }
+    } catch (error) { parent.report(error.name + ': ' + error.message); }
+  }).observe(parent.document.getElementById('target'), {attributes: true});
+`);
+let changed = 0;
+function batch() {
+  if (failed) return;
+  for (let i = 0; i < 20; i++) target.setAttribute('data-step', ++changed);
+  if (changed < 200000) queueMicrotask(batch);
+  else queueMicrotask(() => {
+    if (failed) return;
+    result.textContent = delivered === 200000 ? 'done: 200000' :
+      'delivered: ' + delivered + '; ' + (firstError || 'missing callbacks');
+  });
+}
+batch();
+</script>
