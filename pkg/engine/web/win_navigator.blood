@@ -37,28 +37,25 @@ pub fn NavigatorUAData_to_json(mut rt: js.Runtime) -> js.Value {
     o
 }
 pub fn NavigatorUAData_get_high_entropy_values(mut rt: js.Runtime, hints: Vec<str>) -> js.Value {
-    let o = NavigatorUAData_to_json(mut rt)
-    for key in ["architecture","bitness","platformVersion","model","uaFullVersion"] {
-        if hints.contains(key) {
-            let text = rt.host.tools.hint_text(key)
-            win_text(mut rt,o,key,text)
+    let o = rt.new_object()
+    for key in ["architecture","bitness","brands","formFactors","fullVersionList","mobile","model","platform","platformVersion","uaFullVersion","wow64"] {
+        if !(key is "brands" | "mobile" | "platform") && !hints.contains(key) { continue }
+        let value = match key {
+            "brands" | "fullVersionList" => ua_brands(mut rt,key)
+            "mobile" => js.Value.bool(NavigatorUAData_mobile(rt))
+            "wow64" => js.Value.bool(rt.host.tools.hint_flag(key))
+            "platform" => { let text = NavigatorUAData_platform(rt); rt.str(text) }
+            "formFactors" => {
+                let factors = rt.new_array([])
+                for f in rt.host.tools.hint_form_factors() {
+                    let text = rt.str(f)
+                    rt.array_push(factors,text)
+                }
+                factors
+            }
+            _ => { let text = rt.host.tools.hint_text(key); rt.str(text) }
         }
-    }
-    if hints.contains("fullVersionList") {
-        let versions = ua_brands(mut rt,"fullVersionList")
-        win_put(mut rt,o,"fullVersionList",versions)
-    }
-    if hints.contains("wow64") {
-        let value = if rt.host.tools.hint_flag("wow64") { js.TRUE } else { js.FALSE }
-        win_put(mut rt,o,"wow64",value)
-    }
-    if hints.contains("formFactors") {
-        let factors = rt.new_array([])
-        for f in rt.host.tools.hint_form_factors() {
-            let text = rt.str(f)
-            rt.array_push(factors,text)
-        }
-        win_put(mut rt,o,"formFactors",factors)
+        win_put(mut rt,o,key,value)
     }
     o
 }

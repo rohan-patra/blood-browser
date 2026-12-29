@@ -200,8 +200,8 @@ test "worker UA hints match the window without exposing XHR document attributes"
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts:true, visuals:false })
     defer p.close()
     let _ = p.set_content("<p>hi","https://a.test/p")
-    let _ = p.evaluate("var url=URL.createObjectURL(new Blob([\"navigator.userAgentData.getHighEntropyValues(['fullVersionList']).then(x=>postMessage([x.fullVersionList[0].brand,'responseXML' in XMLHttpRequest.prototype]))\"],{type:'text/javascript'})),w=new Worker(url),hit; w.onmessage=e=>hit=e.data")?
-    assert worker_wait(mut p,"hit && hit[0]===navigator.userAgentData.brands[0].brand && !hit[1] && !navigator.windowControlsOverlay.visible && navigator.windowControlsOverlay.getTitlebarAreaRect().width===0")
+    let _ = p.evaluate("var url=URL.createObjectURL(new Blob([\"navigator.userAgentData.getHighEntropyValues(['model','fullVersionList']).then(x=>postMessage([x.fullVersionList[0].brand,'responseXML' in XMLHttpRequest.prototype,Object.keys(x).join()]))\"],{type:'text/javascript'})),w=new Worker(url),hit; w.onmessage=e=>hit=e.data")?
+    assert worker_wait(mut p,"hit && hit[0]===navigator.userAgentData.brands[0].brand && !hit[1] && hit[2]==='brands,fullVersionList,mobile,model,platform' && !navigator.windowControlsOverlay.visible && navigator.windowControlsOverlay.getTitlebarAreaRect().width===0")
 }
 
 test "worker receives FileList and ImageData graph references and transferred offscreen surfaces" {
