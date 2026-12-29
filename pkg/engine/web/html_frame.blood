@@ -317,8 +317,6 @@ pub fn child_window(mut rt: js.Runtime, i: u32) -> Option<js.Value> fails { js.T
 priv fn frame_named(h: Host, name: str) -> u32 {
     if h.view.frames.is_empty() || name.is_empty() { return NO_SLOT }
     let children = child_windows(h)
-    let index = std.num.parse_u64(name) ?? std.u64.MAX
-    if index < 0xffffffff && "$index" == name { return children.get(index) ?? NO_SLOT }
     // The window's own name counts: it can differ from the attribute it began with.
     for d in children { if h.window_names.get_view(context_of(h, d)) is .Some(s) && s == name { return d } }
     NO_SLOT
