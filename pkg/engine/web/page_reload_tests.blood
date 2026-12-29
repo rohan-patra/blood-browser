@@ -102,3 +102,11 @@ test "a reload waits for late content unless the page takes over scrolling" {
         assert p.evaluate("scrollY")? == want
     }
 }
+
+test "compatibility: navigation: initial fragment scrolling is visible to load listeners" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    let _ = p.set_content("<style>body{height:5000px;margin:0}p{position:absolute;top:2000px;margin:0}</style><script>onload=()=>seen=scrollY</script><p id='�'>target</p>", "https://example.test/path#%FF")
+    p.wait(.Load, 2000)?
+    assert p.evaluate("seen")? == "2000"
+}

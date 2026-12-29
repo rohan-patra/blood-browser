@@ -476,7 +476,16 @@ priv fn journal_scroll(mut h: Host) {
 
 /// A page that was loaded again goes back to where it was scrolled, unless it does that by itself.
 priv fn reload_scroll(mut h: Host) {
-    let .Some(to) = std.mem.take(mut h.view.scroll_due) else { return }
+    let .Some(to) = std.mem.take(mut h.view.scroll_due) else {
+        // On a new page, scroll locally before its load listeners can read the offset.
+        if !h.view.blank && fragment_target(h.doc) is .Some(on) && on.is_some() {
+            for step in scroll_plan(mut h, on, .None, .Start, .Nearest, false, false) {
+                let end = snapped_end(mut h, step.0, step.1, false)
+                let _ = scroll_to(mut h, step.0, end)
+            }
+        }
+        return
+    }
     if h.view.manual_scroll || to == h.view.scroll { return }
     h.layout_for("scroll")
     apply_reload_scroll(mut h, to)
