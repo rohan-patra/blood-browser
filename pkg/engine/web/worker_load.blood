@@ -51,11 +51,11 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     if url.starts_with("data:") {
         let comma = url.find(",") catch { NotFound {} => return .None }
         if comma < 5 || url.len() > 33554432 { return .None }
-        let header_text = lower(url[5..comma].trim_view())
+        let header_text = lower(http_trim(url[5..comma]))
         // Classic data URL entry points can omit a MIME type. This
         // does not relax the type check for importScripts or modules.
         let classic = kind is .Entry && !h.platform.workers[ix].module
-        if !classic && !worker_mime(kind,essence(header_text)) { return .None }
+        if !classic && !worker_mime(kind,script_essence(header_text)) { return .None }
         let s = ""
         std.enc.push_percent_decode_lossy(mut s, url[comma+1..])
         if header_text.ends_with(";base64") {
@@ -71,7 +71,7 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     if url.starts_with("blob:") {
         if !blob_access(h,url) { return .None }
         let .Some(b) = h.network.objects.get_view(url) else { return .None }
-        if b.data.len() > 8388608 || !worker_mime(kind,essence(b.mime)) { return .None }
+        if b.data.len() > 8388608 || !worker_mime(kind,script_essence(b.mime)) { return .None }
         return .Some(WorkerText { source:std.text.from_utf8_lossy(b.data) })
     }
     if h.io.waker.is_none() || !(url.starts_with("https://") || url.starts_with("http://")) { return .None }
@@ -99,7 +99,7 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
         match move ev {
             .Head { head, .. } => {
                 if kind is .Entry { h.platform.script_url = head.url.clone(); csp_document(mut h, head) }
-                let mime = essence(header(head,"content-type"))
+                let mime = script_essence(header(head,"content-type"))
                 let cross = head.opaque || fetch_origin(head.url) != origin
                 muted = kind is .Classic && cross
                 let allowed = match kind {

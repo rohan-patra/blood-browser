@@ -88,6 +88,10 @@ priv fn javascript_mime(t: str) -> bool {
         "text/javascript1.2" | "text/javascript1.3" | "text/javascript1.4" | "text/javascript1.5"
 }
 
+priv fn script_essence(content_type: str) -> str {
+    lower(http_trim(content_type[..content_type.find(";") ?? content_type.len()]))
+}
+
 priv fn script_kind(d: dom.Document, node: base.NodeId) -> str {
     if d.attr(node, base.atom.TYPE) is .Some(value) {
         let t = lower(value)
@@ -177,7 +181,7 @@ priv fn request_script(mut h: Host, ix: u32, url: str, module: bool) {
 
 priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8], head: Option<net.Head>) {
     let module = h.view.scripts.items[ix].module
-    let mime = essence(kind)
+    let mime = script_essence(kind)
     let strict = module || (head is .Some(hd) && lower(header(hd, "x-content-type-options")) == "nosniff")
     let kind_module = h.view.scripts.items[ix].kind
     let text = kind_module is .Text
