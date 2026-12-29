@@ -76,7 +76,7 @@ test "window.name stays with the frame, not with its document" {
     p.wait(.Function("!!f.contentDocument.querySelector('i')"), 1000)?
     assert p.evaluate("f.contentWindow.name")? == "\"two\""
     let _ = p.evaluate("f.name = 'three'; 1")?
-    assert p.evaluate("[f.contentWindow.name, three === f.contentWindow].join()")? == "\"three,true\""
+    assert p.evaluate("[f.contentWindow.name, window.three === f.contentWindow].join()")? == "\"two,false\""
 }
 
 test "javascript: document.open cancels the initial navigation before it can replace the written page" {

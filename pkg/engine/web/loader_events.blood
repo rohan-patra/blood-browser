@@ -111,6 +111,17 @@ priv fn finish_load(mut h: Host, id: u64) -> Option<Pending> {
     move p
 }
 
+priv fn is_attachment(head: net.Head) -> bool {
+    let field: view str = header(head, "content-disposition")
+    std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment")
+}
+
+/// Whether a document's response is saved instead of shown.
+pub fn is_download(head: net.Head) -> bool {
+    let (kind, _) = document_mime(head)
+    is_attachment(head) || (!kind.is_empty() && shape_of(kind).is_none())
+}
+
 /// A response can have several Content-Type fields or one combined
 /// field. Use the last valid MIME type; a quoted parameter can contain a
 /// comma. Consecutive declarations of the same type share their charset.
@@ -179,8 +190,7 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
     let doc = h.at
     let url = h.doc.url.clone()
     journal_address(mut h, doc, url)
-    let attached = std.text.eq_ignore_ascii_case(header(head, "content-disposition").trim(), "attachment")
-        || lower(header(head, "content-disposition")).starts_with("attachment;")
+    let attached = is_attachment(head)
     // A policy list falls back to its last understood directive.
     for field in head.headers {
         if field.name != "referrer-policy" { continue }

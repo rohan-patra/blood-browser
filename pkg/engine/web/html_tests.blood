@@ -578,7 +578,7 @@ test "multipart form submission encodes names and values but preserves file byte
     let .Some(m) = rt.host.html_api.navigation else { fail rt.type_error("missing multipart") }
     let boundary = m.headers[0].value[30..]
     let data = m.body.view_of()
-    for part in [b"\r\n\r\nwindows-1252\r\n", b"name=\"\x80\"\r\n\r\n\x80&#128578;\r\nline\r\n",
+    for part in [b"\r\n\r\nwindows-1252\r\n"[..], b"name=\"\x80\"\r\n\r\n\x80&#128578;\r\nline\r\n",
         b"filename=\"\x80%22.txt\"\r\nContent-Type: text/plain\r\n\r\n\xc3\xa9\r\n"] {
         assert std.bytes.find(data, 0, data.len(), part) < data.len()
     }

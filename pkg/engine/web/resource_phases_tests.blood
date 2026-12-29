@@ -6,7 +6,7 @@ test "navigation and resource timing fields stay numeric when a phase was skippe
     let url = "https://phase.test/"
     p.host.platform.realm.timing.nav = ResourceClock {
         url:url.clone(), initiator:"navigation", protocol:"h2", start:1.0, response:3.0, finish:4.0,
-        opaque:false, bytes:500, encoded:.Some(125), status:200
+        opaque:false, body_visible:true, bytes:500, encoded:.Some(125), status:200
     }
     let _ = p.set_content("<body>",url)
     p.wait(.Load,1000)?
@@ -31,7 +31,7 @@ test "opaque resource timing hides network phases and a cache hit has no transfe
     })
     p.host.platform.realm.timing.pending.push(ResourceClock {
         url:"https://phase.test/y", initiator:"img", protocol:"cache", start:3.0, response:4.0, finish:6.0,
-        opaque:false, bytes:37, status:200
+        opaque:false, body_visible:true, bytes:37, status:200
     })
     let _ = p.set_content("<body>","https://phase.test/")
     p.wait(.Load,1000)?

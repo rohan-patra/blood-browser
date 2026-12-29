@@ -111,5 +111,8 @@ priv fn unpack_fields(mut rt:js.Runtime, mut graph:WireGraph) -> (js.Value,js.Va
 priv fn unpack_message(mut rt: js.Runtime, mut graph: WireGraph, target: js.Value, source: js.Value, origin: str) fails { js.Throw } {
     let (data,list) = unpack_fields(mut rt,mut graph)?
     let e = message_object(mut rt,data,origin,source,list)
-    win_event(mut rt, target, "message", e)
+    // Mail has a task of its own; one more would let a later error overtake it. A port's messages stay behind those
+    // that waited for its start.
+    if unwrap(rt, target).cls == CLS_MESSAGE_PORT { win_event(mut rt, target, "message", e) }
+    else { deliver_event(mut rt, target, "message", e)? }
 }

@@ -15,6 +15,21 @@ test "navigation uses the last valid response type without sniffing past binary"
     assert response_types([]).0.is_empty()
 }
 
+test "a response is a download only by its last valid type or its disposition" {
+    let h = net.Head { status: 200, status_text: "OK", url: "https://example.test/", redirected: false, protocol: "http/1.1", headers: [
+        net.Header { name: "content-type", value: "*/*" }, net.Header { name: "content-type", value: "text/html" },
+    ] }
+    assert !is_download(h)
+    h.headers = [net.Header { name: "content-type", value: ", text/plain" }]
+    assert !is_download(h)
+    h.headers.push(net.Header { name: "content-disposition", value: " Attachment ; filename=a.txt" })
+    assert is_download(h)
+    h.headers = [net.Header { name: "content-type", value: "text/html, application/zip" }]
+    assert is_download(h)
+    h.headers = []
+    assert !is_download(h)
+}
+
 test "navigation keeps charset only across matching types and ignores quoted commas" {
     let a = response_types(["text/plain; charset=UTF-8", "text/plain; example=\"a, text/html\""])
     assert a.0 == "text/plain" && a.1 == "UTF-8"
@@ -37,14 +52,17 @@ test "byte parser ignores charset inside raw text or beyond a closed head" {
 test "a same-origin frame inherits a named single-byte encoding, not UTF-16" {
     let h = Host.offline()?
     defer h.close()
-    h.set_content("<iframe></iframe>", "https://example.test/")
+    h.set_content("", "https://example.test/")
     h.doc.encoding = "UTF-16LE"
     h.doc.encoding_named = true
-    h.enter(1)
+    let view = View.new(h.o, h.view.size)
+    view.parent = 0
+    let child = h.add_document(move view)
+    h.enter(child)
     h.doc.url = "https://example.test/frame"
     assert encoding_around(h) == ""
     h.enter(0)
     h.doc.encoding = "windows-1253"
-    h.enter(1)
+    h.enter(child)
     assert encoding_around(h) == "windows-1253"
 }

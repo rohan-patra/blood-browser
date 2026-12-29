@@ -27,7 +27,7 @@ test "a freshly loaded document scrolls to its fragment before window load" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, width: 800.0, height: 640.0 })
     defer p.close()
     let _ = p.set_content("""
-        <style>body{height:10000px;margin:0} #marker{position:absolute;top:2000px}</style>
+        <style>body{height:10000px;margin:0} #marker{position:absolute;top:2000px;margin:0}</style>
         <script>var atLoad; onload=()=>atLoad=scrollY</script><p id=marker>here</p>
         """, "https://events.test/#%6darker")
     p.wait(.Load, 1000)?

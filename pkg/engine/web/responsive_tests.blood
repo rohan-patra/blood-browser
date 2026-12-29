@@ -65,7 +65,7 @@ test "detached image attribute mutations preload without waiting for insertion" 
     rt.host.doc.url = "https://example.test/"
     let url = "https://example.test/preview.svg"
     rt.host.image_ix.insert(url.clone(),0)
-    rt.host.images.push(ImageSlot { url:url.clone(),state:.Done,w:28.0,h:14.0,ratio:2.0,svg:true,users:[] })
+    rt.host.images.push(ImageSlot { url:url.clone(),state:.Done,w:28.0,h:14.0,ratio:2.0,svg:true,svg_density:3,users:[] })
     let a = rt.host.doc.create_element("img")
     let b = rt.host.doc.create_element("img")
     change_attribute(mut rt,a,base.atom.SRC,.Some("preview.svg"))

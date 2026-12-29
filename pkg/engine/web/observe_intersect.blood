@@ -224,6 +224,13 @@ priv fn shared_rect(h: Host, o: IntersectionObserver, target: base.NodeId, bound
     if explicit { r = map_bounds(box_matrix(h, top, layout.NONE), r) }
     meet(r, bounds)
 }
+/// Whether two rectangles differ only by rounding. The way through the page's coordinates costs a tiny shape part of its size.
+priv fn same_rect(a: base.Rect, b: base.Rect) -> bool {
+    let slack: f32 = (a.x.abs() + a.y.abs() + a.w + a.h + 1.0) * 0.0000003
+    (a.x - b.x).abs() <= slack && (a.y - b.y).abs() <= slack &&
+        (a.x + a.w - b.x - b.w).abs() <= slack && (a.y + a.h - b.y - b.h).abs() <= slack
+}
+
 /// From a box's own coordinates to those of its origin, before scrolling.
 priv fn box_matrix_step(h: Host, b: u32) -> base.Affine {
     let place = moved(h.view.tree.boxes[b].x, h.view.tree.boxes[b].y)
@@ -300,7 +307,7 @@ priv fn look(mut rt: js.Runtime, o: Handle, i: u64, stamp: f64, framed: bool, wi
             let part = shared_rect(rt.host, io(rt, o), t.node, bounds, shape)
             let implicit = io(rt, o).root.is_none()
             if framed && implicit && part is .Some(s) { part = if window is .Some(w) { meet(s, w) } else { .None } }
-            if part is .Some(s) { shared = s; inside = true }
+            if part is .Some(s) { shared = if shape.is_some() && same_rect(s, rect) { rect } else { s }; inside = true }
         }
     }
     let area = rect.w.to_f64() * rect.h.to_f64()

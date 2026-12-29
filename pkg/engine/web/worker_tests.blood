@@ -302,12 +302,12 @@ test "Chrome worker structuredClone uses the web binding for Errors and Blobs" {
     p.host.tools.identify("chrome", "")
     let _ = p.evaluate(r#"
         var answer;
-        var source = \u0060(async()=>{
+        var source = `(async()=>{
             let x=new TypeError(); x.cause=x;
             let y=structuredClone(x);
             postMessage([y instanceof TypeError,Object.hasOwn(y,'message'),y.cause===y,
                 await structuredClone(new Blob(['ok'])).text(),Object.hasOwn(self,'structuredClone')]);
-        })().catch(e=>postMessage(String(e)))\u0060;
+        })().catch(e=>postMessage(String(e)))`;
         var worker=new Worker(URL.createObjectURL(new Blob([source],{type:'text/javascript'})));
         worker.onmessage=e=>answer=e.data;
     "#)?

@@ -390,6 +390,8 @@ priv fn far_receiver(rt: js.Runtime, a: js.Args) -> Option<(PeerRef, u32)> {
     if !this.is_object() || rt.class_of(this) != js.CLASS_PROXY { return .None }
     let ix = rt.host.html_api.bridge.wrappers.lookup(peer_key(rt.host.at, this.ix()))?
     let r = rt.host.html_api.bridge.refs[ix]
+    // The location of a foreign window names its context, and no object there.
+    if r.ix == FAR_LOCATION { return .None }
     let target = if r.ix == 0 { frame_current(rt.host, r.doc) } else { r.doc }
     if target == rt.host.at || !frame_access(rt.host, rt.host.at, target) { return .None }
     .Some((r, target))

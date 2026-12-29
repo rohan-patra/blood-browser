@@ -451,9 +451,11 @@ test "canvas JS: another frame's canvas is a source, blank once the frame is gon
     """)?
     let refused = "InvalidStateErrortrue TypeErrortrue TypeErrortrue"
     assert p.evaluate("all()")? == "\"0,255,0,255 0,255,0,255 0,255,0,255 SecurityError SecurityError SecurityError $refused\""
+    p.wait(.Function("bits"), 1000)?
     assert p.evaluate("bits")? == "\"0,255,0,255\""
-    let _ = p.evaluate("f.remove(); 1")?
+    let _ = p.evaluate("f.remove(); bits = ''; 1")?
     assert p.evaluate("all()")? == "\"0,0,0,0 0,0,0,0 0,0,0,0 SecurityError SecurityError SecurityError $refused\""
+    p.wait(.Function("bits"), 1000)?
     assert p.evaluate("bits")? == "\"0,0,0,0\""
 }
 
