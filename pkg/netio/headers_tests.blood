@@ -172,7 +172,7 @@ test "Markdown preference only affects the main request and explicit Accept wins
         let headers = request_headers(HeaderInput { url, req, method:"GET", config:cfg, page, rel:.Same, origin:"", cookie:"", h2:false, extra })
         let accept = header_all(headers, "accept")
         if dest is .Document { assert accept.starts_with("text/markdown") && accept.contains("text/html") }
-        else { assert accept == accept_for(dest, false) }
+        else { assert accept == accept_for(dest, "") }
     }
     cfg.headers.push(Header { name:"Accept", value:"text/plain" })
     let req = Request { url:url.text.clone(), dest:.Document }
@@ -189,10 +189,21 @@ test "opaque blocking rejects office documents and text tracks without sniffing"
     assert !opaque_refused(200, [Header { name: "content-type", value: "text/vtt" }], .Media, "track")
 }
 
-test "Accept offers JPEG XL only with a Chrome profile" {
-    assert !accept_for(.Document, false).contains("image/jxl")
-    assert accept_for(.Document, true).contains("image/jxl,image/avif,image/webp")
-    assert accept_for(.Frame, true) == accept_for(.Document, true)
-    assert accept_for(.Image, true).starts_with("image/jxl,image/avif,")
-    assert accept_for(.Image, false).starts_with("image/avif,")
+test "Accept offers JPEG XL only with Chrome 159 or later" {
+    assert !accept_for(.Document, "").contains("image/jxl")
+    assert !accept_for(.Document, "chrome_154").contains("image/jxl")
+    assert accept_for(.Document, "chrome_159").contains("image/jxl,image/avif,image/webp")
+    assert accept_for(.Document, "chrome") == accept_for(.Document, "chrome_159")
+    assert accept_for(.Frame, "chrome") == accept_for(.Document, "chrome")
+    assert accept_for(.Image, "chrome").starts_with("image/jxl,image/avif,")
+    assert accept_for(.Image, "chrome_154").starts_with("image/avif,")
+    let url = std.url.parse("https://example.test/")?
+    let no_page: Option<std.url.Url> = .None
+    let extra: Vec<Header> = []
+    for pair in [("", false), ("chrome_154", false), ("chrome_159", true)] {
+        let cfg = Config { profile: pair.0 }
+        let req = Request { url: url.text.clone(), dest: .Document }
+        let hs = request_headers(HeaderInput { url, req, method: "GET", config: cfg, page: no_page, rel: .Same, origin: "", cookie: "", h2: false, extra })
+        assert header_all(hs, "accept").contains("image/jxl") == pair.1
+    }
 }

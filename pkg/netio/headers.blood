@@ -61,9 +61,10 @@ priv fn client_agent(who: net.Identity, driver: Vec<net.Header>) -> str {
     agent
 }
 
-/// `chrome`: offer JPEG XL too, as a Chrome profile does. Unlike Chrome we cannot decode it,
-/// so without a profile we leave it out.
-pub fn accept_for(d: net.Dest, chrome: bool) -> str {
+/// `profile_name`: offer JPEG XL too when that Chrome profile does (159 and later). Unlike
+/// Chrome we cannot decode it, so without such a profile we leave it out.
+pub fn accept_for(d: net.Dest, profile_name: str) -> str {
+    let chrome = profile.find(profile_name) is .Some(p) && p.major >= 159
     match d {
         .Document | .Frame => if chrome {
             "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
@@ -165,7 +166,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     mine.push(net.Header { name: "user-agent", value: input_agent(i) })
     let accept = if i.config.prefer_markdown && i.req.dest is .Document {
         "text/markdown, text/html;q=0.9, */*;q=0.8"
-    } else { accept_for(i.req.dest, who.named) }
+    } else { accept_for(i.req.dest, input_profile(i)) }
     mine.push(net.Header { name: "accept", value: move accept })
     if !i.origin.is_empty() { mine.push(net.Header { name: "origin", value: net.own(i.origin) }) }
     if secure {
