@@ -43,6 +43,31 @@ pub struct Found {
 pub struct NodeList { f: Found = Found {} }
 pub struct HTMLCollection { f: Found = Found {} }
 
+/// The lists of `getElementsByTagName`, `…TagNameNS` and `…ClassName` by their root, what was asked for, and which of these.
+/// As long as a script holds one, the same question gives the same object, which knows what it found.
+priv struct LiveLists { by: Map<(u32, u32, u8), u32> = Map.new(), room: u64 = 256 }
+
+priv fn live_list(mut rt: js.Runtime, asked: base.Atom, move f: Found) -> Handle {
+    let key = (f.root.ix, asked.ix, match f.kind { .Tag => 0u8, .TagNs => 1u8, _ => 2u8 })
+    if rt.host.view.live_lists.by.lookup(key) is .Some(ix) {
+        if list_lives(rt.host.slots, ix) {
+            let old: view Found = rt.host.slots.html_collection.at[ix].f
+            if old.kind == f.kind && old.root == f.root && old.name == f.name && old.ns == f.ns && old.classes == f.classes && old.folded == f.folded { return Handle { ix } }
+        }
+    }
+    if rt.host.view.live_lists.by.len() >= rt.host.view.live_lists.room {
+        let kept: Map<(u32, u32, u8), u32> = Map.new()
+        rt.host.view.live_lists.by.for_each { k, ix => if list_lives(rt.host.slots, ix) { kept.insert(k, ix) } }
+        rt.host.view.live_lists = LiveLists { room: std.num.max(256, kept.len() * 2), by: move kept }
+    }
+    let h = add_html_collection(mut rt, HTMLCollection { f: move f })
+    rt.host.view.live_lists.by.insert(key, h.ix)
+    h
+}
+
+/// A list goes when its object does, and its place may then be another's.
+priv fn list_lives(s: Slots, ix: u32) -> bool { ix < s.html_collection.obj.len() && s.html_collection.obj[ix] != NO_OBJ }
+
 /// A list that never changes.
 pub fn static_list(mut rt: js.Runtime, move items: Vec<base.NodeId>) -> Handle {
     add_node_list(mut rt, NodeList { f: Found { items: move items } })

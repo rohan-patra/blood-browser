@@ -274,20 +274,22 @@ pub fn NamedNodeMap_remove_named_item_ns(mut rt: js.Runtime, this: Handle, ns: O
 priv fn by_tag(mut rt: js.Runtime, root: base.NodeId, name: str) -> Handle {
     let a = rt.host.doc.atoms.intern(name)
     let low = lower_atom(mut rt.host.doc, name)
-    add_html_collection(mut rt, HTMLCollection { f: Found { kind: .Tag, root, name: a, low, any_name: name == "*" } })
+    live_list(mut rt, a, Found { kind: .Tag, root, name: a, low, any_name: name == "*" })
 }
 priv fn by_tag_ns(mut rt: js.Runtime, root: base.NodeId, ns: Option<str>, name: str) -> Handle {
     let a = rt.host.doc.atoms.intern(name)
     let uri = ns ?? ""
     let space: Option<dom.Namespace> = if uri == "*" { .None } else { .Some(rt.host.doc.namespace(uri)) }
-    add_html_collection(mut rt, HTMLCollection { f: Found { kind: .TagNs, root, name: a, ns: space, any_name: name == "*" } })
+    let key = rt.host.doc.atoms.intern("$uri $name")
+    live_list(mut rt, key, Found { kind: .TagNs, root, name: a, ns: space, any_name: name == "*" })
 }
 priv fn by_class(mut rt: js.Runtime, root: base.NodeId, names: str) -> Handle {
     let classes: Vec<base.Atom> = []
     for t in split_tokens(names) { classes.push(rt.host.doc.atoms.intern(t)) }
     // Quirks mode ignores the case of classes.
     let folded = info_of(rt.host.doc, doc_of(rt.host.doc, root)).quirks is .Yes
-    add_html_collection(mut rt, HTMLCollection { f: Found { kind: .Classes, root, classes: move classes, folded } })
+    let key = rt.host.doc.atoms.intern(names)
+    live_list(mut rt, key, Found { kind: .Classes, root, classes: move classes, folded })
 }
 pub fn Element_get_elements_by_tag_name(mut rt: js.Runtime, this: base.NodeId, name: str) -> Handle { by_tag(mut rt, this, name) }
 pub fn Element_get_elements_by_tag_name_ns(mut rt: js.Runtime, this: base.NodeId, ns: Option<str>, name: str) -> Handle { by_tag_ns(mut rt, this, ns, name) }
