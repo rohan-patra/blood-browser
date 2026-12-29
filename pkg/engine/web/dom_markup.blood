@@ -3,8 +3,8 @@ namespace web
 
 /// Fragment parsing and serialization must agree with the document
 /// parser about noscript, even when the caller uses a debugger realm.
-priv fn markup_scripting(rt: js.Runtime) -> bool {
-    rt.host.o.scripts && !rt.host.tools.scripts_off && !rt.host.view.sandbox_scripts
+priv fn markup_scripting(rt: js.Runtime, n: base.NodeId) -> bool {
+    rt.host.o.scripts && !rt.host.tools.scripts_off && !rt.host.view.sandbox_scripts && doc_of(rt.host.doc, n) == rt.host.doc.root
 }
 
 /// "Fragment serializing": HTML or XML as the node's document is.
@@ -12,9 +12,9 @@ priv fn markup_of(d: dom.Document, n: base.NodeId, outer: bool, scripts: bool) -
     if d.is_html(doc_of(d, n)) { webhtml.serialize_with_scripting(d, n, outer, scripts) } else { xml_markup(d, n, outer) }
 }
 
-pub fn Element_inner_html(rt: js.Runtime, this: base.NodeId) -> str { markup_of(rt.host.doc, this, false, markup_scripting(rt)) }
-pub fn Element_outer_html(rt: js.Runtime, this: base.NodeId) -> str { markup_of(rt.host.doc, this, true, markup_scripting(rt)) }
-pub fn ShadowRoot_inner_html(rt: js.Runtime, this: base.NodeId) -> str { markup_of(rt.host.doc, this, false, markup_scripting(rt)) }
+pub fn Element_inner_html(rt: js.Runtime, this: base.NodeId) -> str { markup_of(rt.host.doc, this, false, markup_scripting(rt, this)) }
+pub fn Element_outer_html(rt: js.Runtime, this: base.NodeId) -> str { markup_of(rt.host.doc, this, true, markup_scripting(rt, this)) }
+pub fn ShadowRoot_inner_html(rt: js.Runtime, this: base.NodeId) -> str { markup_of(rt.host.doc, this, false, markup_scripting(rt, this)) }
 
 /// Fails when there is no memory for the nodes `text` may make: a tag can make an element and a text.
 pub fn markup_room(mut rt: js.Runtime, text: str) fails { js.Throw } {
@@ -51,7 +51,7 @@ pub fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows
     let made = rt.host.doc.nodes.len()
     markup_room(mut rt, text)?
     if rt.host.doc.is_html(doc) {
-        let f = webhtml.parse_fragment_with(mut rt.host.doc, context, text, webhtml.Options { scripting: markup_scripting(rt), shadow_roots: shadows })
+        let f = webhtml.parse_fragment_with(mut rt.host.doc, context, text, webhtml.Options { scripting: markup_scripting(rt, context) && !rt.host.doc.is_element(context, base.atom.TEMPLATE), shadow_roots: shadows })
         let registry = if rt.host.doc.is_element(context, base.atom.TEMPLATE) { NO_SLOT } else { registry_of(rt.host, context) }
         if registry != 0 { scope_fragment(mut rt.host, f, registry) }
         // Connected insertions enqueue upgrades after the outgoing children's
@@ -135,7 +135,7 @@ pub fn ShadowRoot_set_html_unsafe(mut rt: js.Runtime, this: base.NodeId, v: str)
 
 priv fn get_html(rt: js.Runtime, n: base.NodeId, o: GetHTMLOptions) -> str {
     webhtml.serialize_with(rt.host.doc, n, false, webhtml.Serialization {
-        scripting: markup_scripting(rt), serializable_shadow_roots: o.serializable_shadow_roots, shadow_roots: o.shadow_roots.clone()
+        scripting: markup_scripting(rt, n), serializable_shadow_roots: o.serializable_shadow_roots, shadow_roots: o.shadow_roots.clone()
     })
 }
 pub fn Element_get_html(rt: js.Runtime, this: base.NodeId, o: GetHTMLOptions) -> str { get_html(rt, this, o) }
