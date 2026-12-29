@@ -131,6 +131,8 @@ pub struct Document {
     /// Absolute URL of the document, and `<base href>` resolved against it ("" when there is none).
     pub url: str = "about:blank"
     pub base_url: str = ""
+    /// The element selected by fragment navigation, once the browser has resolved it.
+    pub fragment_target: Option<base.NodeId> = .None
     pub encoding: str = "UTF-8"
     /// The header, the page or a byte order mark named it. Otherwise it's a default or a guess.
     pub encoding_named: bool = false

@@ -110,3 +110,12 @@ test "compatibility: navigation: initial fragment scrolling is visible to load l
     p.wait(.Load, 2000)?
     assert p.evaluate("seen")? == "2000"
 }
+
+test "compatibility: target selection uses the decoded fragment after a hash change" {
+    let p = input_page("<p id='�'>here</p><a name='old'>anchor</a><div id='%61'></div><div id='a'></div>")?
+    defer p.close()
+    assert p.evaluate("location.hash='%F0%9F%98'; document.querySelector(':target')===document.querySelector('p')")? == "true"
+    assert p.evaluate("location.hash='old'; document.querySelector(':target').name==='old'")? == "true"
+    assert p.evaluate("location.hash='%61'; document.querySelector(':target').id==='%61'")? == "true"
+    assert p.evaluate("location.hash='other'; document.querySelector(':target')===null")? == "true"
+}
