@@ -1,0 +1,36 @@
+namespace web
+
+test "JSON and structured clone walk four thousand ordinary objects" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://a.test/"
+    install_bindings(mut rt,false)
+    assert win_eval(mut rt,"""
+        let shared={leaf:true};
+        let source=shared;
+        for(let i=0;i<4000;i++) source=i%2 ? {next:source} : [source];
+        JSON.stringify(source).endsWith(']}'.repeat(2000)) && (()=>{
+          let copy=structuredClone({source,shared});
+          let target=copy.source;
+          for(let i=3999;i>=0;i--) target=i%2 ? target.next : target[0];
+          return target===copy.shared && target!==shared && target.leaf;
+        })()
+        """)? == js.TRUE
+}
+
+test "the native call limit still stops scripts that reenter through callbacks" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.recursion_guard = true
+    let limits: [(u32,u32,u32); 2] = [(24,6,24), (72,30,72)]
+    for (limit,low,high) in limits {
+        rt.native_limit = limit
+        assert win_eval(mut rt,"""
+            (()=>{
+              let calls=0, f=()=>{calls++;[1].map(f)};
+              try{f()}catch(e){return e.name==='RangeError' && calls>$low && calls<$high}
+              return false;
+            })()
+            """)? == js.TRUE
+    }
+}

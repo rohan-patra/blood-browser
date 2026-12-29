@@ -546,6 +546,7 @@ priv fn commit_travel(mut rt: js.Runtime, url: str) {
     }
     if !done { let _ = try commit_ask(mut rt, NavAsk { kind: .Traverse, url: base.own(url), same: true }, false) }
     if rt.host.view.retired { return }
+    let _ = set_fragment_target(mut rt.host.doc)
     fire_popstate(mut rt)
     hash_event(mut rt, old)
     if !taken { entry_scroll(mut rt) }
@@ -825,21 +826,51 @@ priv fn navigation_scroll(mut rt: js.Runtime) {
     if fragment_scroll(mut rt) || at_scroll_origin(rt.host) { return }
     let _ = Window_scroll_to_2(mut rt, 0.0, 0.0)
 }
-/// To the element or the top that the fragment of the address names. False if it names nothing here.
-priv fn fragment_scroll(mut rt: js.Runtime) -> bool {
-    let url = rt.host.doc.url.clone()
-    let at = url.find("#") ?? return false
-    let name = base.own(url[at + 1..])
-    let on = if name.is_empty() { base.NO_NODE } else { html_by_id(rt.host.doc, rt.host.doc.root, name) }
-    if on.is_none() && !name.is_empty() {
-        let plain = ""
-        std.url.decode_segment(name, mut plain) catch { std.Malformed { .. } => return false }
-        on = html_by_id(rt.host.doc, rt.host.doc.root, plain)
-        name = move plain
+/// The fragment's indicated element, or NO_NODE for the top of the document.
+priv fn fragment_target(d: dom.Document) -> Option<base.NodeId> {
+    let at = d.url.find("#") ?? return .None
+    let raw = d.url[at + 1..]
+    if raw.is_empty() { return .Some(base.NO_NODE) }
+    let on = fragment_element(d, raw)
+    if on.is_some() { return .Some(on) }
+    let name = ""
+    std.enc.push_percent_decode_lossy(mut name, raw)
+    if name != raw {
+        on = fragment_element(d, name)
+        if on.is_some() { return .Some(on) }
     }
-    if on.is_some() { let _ = try Element_scroll_into_view(mut rt, on, js.UNDEFINED); return true }
-    if !name.is_empty() && lower(name) != "top" { return false }
-    if !at_scroll_origin(rt.host) { let _ = Window_scroll_to_2(mut rt, 0.0, 0.0) }
+    if std.text.eq_ignore_ascii_case(name, "top") { .Some(base.NO_NODE) } else { .None }
+}
+
+priv fn fragment_element(d: dom.Document, name: str) -> base.NodeId {
+    let by_id = html_by_id(d, d.root, name)
+    if by_id.is_some() { return by_id }
+    let key = d.atoms.find(name) ?? return base.NO_NODE
+    if !d.names.contains(key.ix) { return base.NO_NODE }
+    let at = d.at(d.root).first
+    while at.is_some() {
+        if d.is_element(at, base.atom.A) && d.attr(at, base.atom.NAME) is .Some(value) && value == name { return at }
+        at = d.next_in(at, d.root)
+    }
+    base.NO_NODE
+}
+
+priv fn set_fragment_target(mut d: dom.Document) -> Option<base.NodeId> {
+    let next = fragment_target(d)
+    let on = next ?? base.NO_NODE
+    let old = d.fragment_target ?? base.NO_NODE
+    d.fragment_target = .Some(on)
+    if old != on {
+        if old.is_some() { d.note_state(old) }
+        if on.is_some() { d.note_state(on) }
+    }
+    next
+}
+
+priv fn fragment_scroll(mut rt: js.Runtime) -> bool {
+    let .Some(on) = set_fragment_target(mut rt.host.doc) else { return false }
+    if on.is_some() { let _ = try Element_scroll_into_view(mut rt, on, js.UNDEFINED) }
+    else if !at_scroll_origin(rt.host) { let _ = Window_scroll_to_2(mut rt, 0.0, 0.0) }
     true
 }
 /// Back to where the page was scrolled when it left this entry.

@@ -57,6 +57,7 @@ pub struct Chain {
     pub rel: SiteRel = .Same
     pub tainted: bool = false
     pub cors: bool = false
+    pub timing_denied: bool = false
     pub end_ns: u64 = 0
     /// The client hints the first hop carried, which order the later ones, and those the last one did.
     pub first: u64 = 0
@@ -186,7 +187,17 @@ pub struct TransferClock {
     pub hops: u32
 }
 
+/// Monotonic ns for the final HTTP exchange. Connection phases may predate reuse.
+@derive(Copy)
+pub struct HttpPhases {
+    pub opening: u64, pub resolved: u64, pub connected: u64, pub ready: u64, pub sent: u64
+    pub reused: bool = false
+}
+
 pub struct Head {
+    pub phases: Option<HttpPhases> = .None
+    /// The entire chain passed the timing check for the requesting origin.
+    pub timing_allowed: bool = false
     pub timing: Vec<TransferClock> = []
     /// Zero or one sanitized next request. The tap consumes this head,
     /// never the page. A vector keeps the ordinary response small.

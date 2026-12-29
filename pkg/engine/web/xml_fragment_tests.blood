@@ -1,0 +1,16 @@
+namespace web
+
+test "DOM: importing and adopting XML fragment scripts leaves them inert" {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        window.ran = 0;
+        for (const ns of ['http://www.w3.org/2000/svg', 'http://www.w3.org/1999/xhtml']) {
+            const xml = document.implementation.createDocument(ns, 'root');
+            xml.documentElement.innerHTML = '<script>window.ran++</script>';
+            document.body.appendChild(document.importNode(xml.documentElement, true));
+            document.body.appendChild(document.adoptNode(xml.documentElement));
+        }
+        window.ran
+        """)? == "0"
+}

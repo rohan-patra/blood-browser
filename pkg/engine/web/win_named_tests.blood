@@ -30,7 +30,7 @@ test "frame name lookup uses tree order and excludes detached owners" {
         h.view.frames.insert(owner.ix, ix)
     }
     assert frame_named(h, "frameKey") == 1
-    assert frame_named(h, "1") == 2
+    assert frame_named(h, "1") == NO_SLOT
     h.doc.remove(a)
     assert frame_named(h, "frameKey") == 2
     assert frame_named(h, "missing") == NO_SLOT
@@ -83,4 +83,13 @@ test "addresses that begin alike give access only when they name the same host" 
     assert frame_access(h, 0, ix)
     h.parked[ix].view.opaque_origin = true
     assert !frame_access(h, 0, ix)
+}
+
+test "compatibility: the Window prototype uses named access without indexing frames" {
+    let p = input_page("<div id=0></div><iframe name=2></iframe><iframe name=0></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+        var [first,second]=document.querySelectorAll('iframe'), proto=Object.getPrototypeOf(window);
+        window[0]===first.contentWindow && proto[0]===second.contentWindow && window[2]===first.contentWindow
+        """)? == "true"
 }

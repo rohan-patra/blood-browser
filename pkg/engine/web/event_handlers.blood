@@ -178,9 +178,10 @@ priv fn report_script_error(mut rt: js.Runtime, v: js.Value, source: u32) {
 }
 
 priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Option<(str, u32, u32)>) {
-    if rt.host.events.reporting { rt.host.note("Exception while reporting an error"); return }
-    rt.host.events.reporting = true
-    defer { rt.host.events.reporting = false }
+    let reporting = rt.host.events.reporting
+    if reporting > 1 || reporting != 0 && rt.host.platform.realm.worker_ix == NO_SLOT { rt.host.note("Exception while reporting an error"); return }
+    rt.host.events.reporting = reporting + 1
+    defer { rt.host.events.reporting = reporting }
     let (back, v) = thrown_world(mut rt, seen)
     defer { rt.realm = back }
     let global = unwrap(rt, rt.global())
@@ -194,7 +195,11 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
         let init = ErrorEventInit { base: EventInit { cancelable: true }, message: "Script error.", error: js.NULL }
         let h = ErrorEvent_new(mut rt, "error", init)
         rt.host.slots.event.at[h.ix].only = world_number(rt)
-        if dispatch_event(mut rt, global, h, true) { rt.host.note("Script error."); tools_raised(mut rt, v, false, .Some(move said)) }
+        if reporting != 0 || dispatch_event(mut rt, global, h, true) {
+            forward_worker_error(mut rt, init)
+            rt.host.note("Script error.")
+            tools_raised(mut rt, v, false, .Some(move said))
+        }
         return
     }
     let text = if v.is_object() && !rt.terminated { preview(mut rt, v, 0) } else { rt.describe(v) }
@@ -212,11 +217,12 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
         col = place.2
     }
     // `reportError` runs none of the value's code, unlike a `throw`.
-    let message = if reported { text.clone() } else { uncaught_text(mut rt, v) }
+    let message = if reported { text.clone() } else { uncaught_text(mut rt, v, reporting != 0) }
     let init = ErrorEventInit { base: EventInit { cancelable: true }, message: "Uncaught $message", filename: filename.clone(), lineno: line, colno: col, error: v }
     let h = ErrorEvent_new(mut rt, "error", init)
     rt.host.slots.event.at[h.ix].only = world_number(rt)
-    if dispatch_event(mut rt, global, h, true) {
+    if reporting != 0 || dispatch_event(mut rt, global, h, true) {
+        forward_worker_error(mut rt, init)
         // Where a script doesn't parse isn't in the error itself.
         rt.host.note(if rt.thrown == v && text.starts_with("SyntaxError") { "$text at $filename:$line:$col" } else { text })
         tools_exception(mut rt, v, false)
@@ -227,18 +233,21 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
 /// task runs can still prevent the rejection from being reported.
 pub fn event_rejections(mut rt: js.Runtime) {
     if rt.unhandled.is_empty() { return }
-    if rt.host.events.rejections.is_empty() {
-        rt.host.schedule(.Rejection, 0, 0, false)
+    // A later checkpoint must not append to a task that was already queued.
+    if rt.host.events.rejections.len() < 4096 {
+        rt.host.events.rejection_batch = rt.host.events.rejection_batch.wrapping_add(1)
+        rt.host.schedule(.Rejection, rt.host.events.rejection_batch, 0, false)
     }
+    let batch = rt.host.events.rejection_batch
     let pending = std.mem.take(mut rt.unhandled)
     for p in pending {
         let root = rt.root(p)
-        rt.host.events.rejections.push(root)
+        rt.host.events.rejections.push_entry(batch, root)
     }
 }
 
-priv fn notify_rejections(mut rt: js.Runtime) {
-    let pending = std.mem.take(mut rt.host.events.rejections)
+priv fn notify_rejections(mut rt: js.Runtime, batch: u32) {
+    let .Some(pending) = rt.host.events.rejections.remove(batch) else { return }
     for root in pending {
         let p = rt.rooted(root)
         rt.unroot(root)

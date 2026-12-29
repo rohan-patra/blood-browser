@@ -38,6 +38,8 @@ struct Source {
     around: Option<u64> = .None
     /// The header, the page or a byte order mark named the encoding.
     named: bool = false
+    /// After the prescan window, declarations outside the head do not count.
+    closed_head: bool = false
 }
 
 fn Source.new(label: str, guess: Guess, around: str) -> Source { Source { label: base.own(label), decoder: Decoder.new(E_UTF8), guess, around: find_encoding(around) } }
@@ -78,7 +80,7 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
             if enough && known.is_none() && found.is_none() && raw.len() > SNIFF_BYTES {
                 match head_scan(raw) {
                     .Found(e) => found = .Some(e)
-                    .Over => {}
+                    .Over => { s.closed_head = true }
                     // Text before a late `<meta>` in the head would be read wrongly. Wait for the head's end.
                     .More => if !ended && raw.len() < HEAD_BYTES { enough = false }
                 }
@@ -218,9 +220,11 @@ priv fn prescan(b: [u8]) -> Option<u64> {
             continue
         }
         if is_alpha(c) || (c == '/' && i + 2 < b.len() && is_alpha(b[i + 2])) {
-            let meta = i + 5 < b.len() && lower(c) == 'm' && lower(b[i + 2]) == 'e' && lower(b[i + 3]) == 't' && lower(b[i + 4]) == 'a'
-                && (is_space(b[i + 5]) || b[i + 5] == '/')
-            while i < b.len() && !is_space(b[i]) && b[i] != '>' && !(meta && b[i] == '/') { i += 1 }
+            let from = i + 1
+            while i < b.len() && !is_space(b[i]) && b[i] != '>' && (i <= from || b[i] != '/') { i += 1 }
+            let name = b[from..i]
+            let meta = sniff_word(name, "meta") && i < b.len() && b[i] != '>'
+            let raw = sniff_word(name, "script") || sniff_word(name, "style") || sniff_word(name, "title") || sniff_word(name, "textarea")
             let pragma = false
             let need: Option<bool> = .None
             let charset: Option<str> = .None
@@ -236,7 +240,7 @@ priv fn prescan(b: [u8]) -> Option<u64> {
                         need = .Some(true)
                     }
                 } else if a.name == "charset" {
-                    charset = .Some(a.value.clone())
+                    charset = .Some(if a.value.contains("&") { decoded(a.value, true) } else { a.value.clone() })
                     need = .Some(false)
                 }
                 seen.push(a.name.clone())
@@ -251,11 +255,30 @@ priv fn prescan(b: [u8]) -> Option<u64> {
                 }
             }
             i += 1
+            if raw { i = sniff_raw_end(b, i, name) }
             continue
         }
         if c == '!' || c == '/' || c == '?' { i = scan1(b, i, '>') } else { i += 1 }
     }
     xml_encoding(b)
+}
+
+priv fn sniff_word(word: [u8], expected: [u8]) -> bool {
+    if word.len() != expected.len() { return false }
+    for i in 0..word.len() { if lower(word[i]) != lower(expected[i]) { return false } }
+    true
+}
+
+/// Through a raw-text end tag opener, or to the end of the available bytes.
+priv fn sniff_raw_end(b: [u8], from: u64, name: [u8]) -> u64 {
+    let i = from
+    loop {
+        i = b.find(i, b.len(), "</")
+        let after = i + 2 + name.len()
+        if after >= b.len() { return b.len() }
+        if (is_space(b[after]) || b[after] == '>' || b[after] == '/') && sniff_word(b[i + 2..after], name) { return i }
+        i += 2
+    }
 }
 
 priv enum HeadScan { Found(u64), Over, More }
@@ -290,15 +313,8 @@ priv fn head_scan(b: [u8]) -> HeadScan {
         let own = name is "script" | "noscript" | "style" | "link" | "object" | "title" | "base" | "meta"
         if !own && (closes || !(name is "html" | "head")) { return .Over }
         if !closes && name is "script" | "noscript" | "style" | "title" {
-            // Its contents are no tags.
-            loop {
-                i = b.find(i, b.len(), "</")
-                if i + 2 + name.len() >= b.len() { return .More }
-                let same = true
-                for k in 0..name.len() { if lower(b[i + 2 + k]) != name.byte(k) { same = false } }
-                if same { break }
-                i += 2
-            }
+            i = sniff_raw_end(b, i, name)
+            if i == b.len() { return .More }
         }
     }
 }

@@ -84,6 +84,78 @@ priv fn leaf_value(leaf: u32, args: [Value]) -> Value {
     numeric(op, x.as_num(), y.as_num())
 }
 
+/// Keep mutating and otherwise unsupported callbacks off the scratch
+/// path entirely, instead of trying part of the body on every element.
+priv fn simple_callback(code: [u32], prefix: u32, regs: u32) -> bool {
+    if prefix == 0 || regs > 16 || code.len() > prefix + 32 { return false }
+    let i = prefix
+    while i < code.len() {
+        let w = code[i]
+        let op = w & 127
+        if !(op is MOV | LOAD | SCOPED | GET | RET | JT | JF | JFCMP | JMP) && (op < BIN || op >= BIN + 20) { return false }
+        i += if w & 128 == 0 { 1 } else { 4 }
+    }
+    true
+}
+
+/// Short callbacks from native iterators. Execute the existing bytecode
+/// in scratch registers, without publishing another argument window or
+/// interpreter entry. Only reads and numeric operations: a miss can
+/// restart at the beginning, even after a branch. No backward edges.
+@inline(never)
+priv fn callback_value(rt: Runtime, n: u32, f: Value, args: [Value]) -> Value {
+    // Only simple, synchronous functions get an ARG prefix. Registers
+    // 1..4 (environment, this, callee and new.target) stay unavailable.
+    let prefix = rt.funcs[n].prefix.to_u32()
+    if prefix > args.len() { return EMPTY }
+    let pc = rt.funcs[n].start + prefix
+    let end = rt.funcs[n].end
+    let r: [Value; 16] = [EMPTY; 16]
+    r[0] = UNDEFINED
+    for i in 0u32..prefix { r[5 + i] = args[i] }
+    while pc < end {
+        let w = rt.code[pc]
+        pc += 1
+        let op = w & 127
+        let a = (w >> 8) & 255
+        let b = (w >> 16) & 255
+        let c = w >> 24
+        if w & 128 != 0 {
+            a = rt.code[pc]
+            b = rt.code[pc + 1]
+            c = rt.code[pc + 2]
+            pc += 3
+        }
+        if op == RET { return r[a] }
+        if op == MOV { r[a] = r[b] }
+        else if op == LOAD { r[a] = rt.consts[b | (c << 8)] }
+        else if op == SCOPED {
+            let at = env_slot(rt, scope_out(rt, rt.hidden(f, 1), b), c)
+            r[a] = rt.val(at)
+            if r[a].is_empty() { return EMPTY } // TDZ
+        } else if op == GET {
+            let at = field_slot(rt, r[b], rt.funcs[n].first_site + c)
+            if at == 0 { return EMPTY }
+            r[a] = rt.val(at)
+        } else if op == JMP {
+            if b < pc { return EMPTY }
+            pc = b
+        } else if op == JT || op == JF {
+            if b < pc || r[a].is_empty() { return EMPTY }
+            if rt.truthy(r[a]) == (op == JT) { pc = b }
+        } else if op == JFCMP || (op >= BIN && op < BIN + 20) {
+            let x = if op == JFCMP { r[a] } else { r[b] }
+            let y = if c < 16 { r[c] } else if c >= 128 && c < RHS_CONST { Value.int((c - 128).to_i32()) } else { return EMPTY }
+            if !x.is_number() || !y.is_number() { return EMPTY }
+            if op == JFCMP {
+                if b < pc { return EMPTY }
+                if numeric(w >> 24, x.as_num(), y.as_num()) == FALSE { pc = b }
+            } else { r[a] = numeric(op - BIN, x.as_num(), y.as_num()) }
+        } else { return EMPTY }
+    }
+    EMPTY
+}
+
 /// Only a normal object adding a plain inline slot, with no inherited
 /// descriptor anywhere on the chain. Watch even the last prototype so
 /// adding a setter or a read-only property invalidates the transition.

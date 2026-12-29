@@ -571,6 +571,24 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail destructured(mut rt, frame, rt.stack[dst], b, c) }
             }
             RARE => {
+                // Fuse ++, backedge, captured bound load and < only
+                // for integers. A miss (including the polling turn)
+                // falls through to the original instructions unchanged.
+                if (ins >> 8) & 255 == LOOP_ENV {
+                    let x = rt.stack[dst]
+                    if rt.fuel > 1 && x.is_int() && x.as_int() != 2147483647 {
+                        let env = scope_out(rt, rt.stack[base + 1], (c >> 16) & 255)
+                        let limit = rt.val(env_slot(rt, env, c >> 24))
+                        if limit.is_int() {
+                            let next = x.as_int() + 1
+                            rt.stack[dst] = Value.int(next)
+                            rt.stack[base + ((c >> 8) & 255)] = limit
+                            rt.fuel -= 1
+                            pc = if next < limit.as_int() { b + 5 } else { rt.code[b + 3] }
+                        }
+                    }
+                    continue
+                }
                 // Mirror LOOP_LT without adding a direction check to every ascending step.
                 if (ins >> 8) & 255 == LOOP_GT {
                     let x = rt.stack[dst]

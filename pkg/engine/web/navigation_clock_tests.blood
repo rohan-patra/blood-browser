@@ -1,7 +1,9 @@
 namespace web
 
 test "navigation timing changes around DOMContentLoaded and load, including the checkpoint" {
-    let p = Page.open(net.Handle.offline()?, PageOptions { scripts:true, visuals:false })
+    let io = net.Handle.offline()?
+    io.epoch_ms = 1_700_000_000_000.0
+    let p = Page.open(move io, PageOptions { scripts:true, visuals:false })
     defer p.close()
     // Emulate the navigation clock normally installed by the I/O loader.
     let url = "https://clock.test/start"
@@ -24,7 +26,36 @@ test "navigation timing changes around DOMContentLoaded and load, including the 
     assert p.evaluate("trace.join()")? == "\"true,true,true,true,true\""
     assert p.evaluate("""
         nav.toJSON().loadEventEnd===nav.loadEventEnd &&
-        performance.measure('ready','navigationStart','loadEventEnd').duration===nav.loadEventEnd &&
+        performance.measure('ready','navigationStart','loadEventEnd').duration===
+           performance.timing.loadEventEnd-performance.timing.navigationStart &&
         performance.timing.loadEventEnd===Math.floor(performance.timeOrigin+nav.loadEventEnd)
         """)? == "true"
+}
+
+test "blank pages and srcdoc expose only local milestones to legacy timing and measure" {
+    let io = net.Handle.offline()?
+    io.epoch_ms = 1_700_000_000_000.0
+    let p = Page.open(move io, PageOptions { scripts:true, visuals:false })
+    defer p.close()
+    p.host.tools.browser = true
+    let _ = p.goto("about:blank")?
+    p.wait(.Load,1000)?
+    let check = """
+        function matches(w) {
+          const p=w.performance, t=p.timing, times=t.toJSON(), start=t.navigationStart;
+          const zero=['unloadEventStart','unloadEventEnd','redirectStart','redirectEnd','fetchStart',
+            'domainLookupStart','domainLookupEnd','connectStart','connectEnd','secureConnectionStart',
+            'requestStart','responseStart'];
+          const local=['navigationStart','responseEnd','domLoading','domInteractive','domContentLoadedEventStart',
+            'domContentLoadedEventEnd','domComplete','loadEventStart','loadEventEnd'];
+          return Object.keys(times).length===21 && start>0 && zero.every(k=>{
+            try { p.measure('m',k); return false; } catch (e) { return times[k]===0 && e.name==='InvalidAccessError'; }
+          }) && local.every(k=>times[k]>=start && p.measure('m',k).startTime===times[k]-start) &&
+            times.domLoading<=times.responseEnd && times.responseEnd<=times.domInteractive;
+        }
+        """
+    assert p.evaluate("$check matches(window)")? == "true"
+    let _ = p.set_content("<iframe id=initial></iframe><iframe id=blank src=about:blank></iframe><iframe id=srcdoc srcdoc='<p>inside</p>'></iframe>","https://timing.test/")
+    p.wait(.Load,1000)?
+    assert p.evaluate("$check [initial,blank,srcdoc].every(f=>matches(f.contentWindow))")? == "true"
 }

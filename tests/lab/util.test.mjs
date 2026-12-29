@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 
-import {collect, filterRegex, jsLiteral, pairedSelection, run} from './util.mjs';
+import {collect, filterRegex, jsLiteral, pairedSelection, pool, run} from './util.mjs';
 import {inertMarkup} from './markup.mjs';
 import {shell} from './sh.mjs';
 for (const [pattern, value, expected] of [['.*','x',true],['foo.*bar','fooZZbar',false],['foo|bar','bar',true],['^foo','foobar',true],['bar$','foobar',true]]) assert.equal(filterRegex(pattern).test(value), expected);
@@ -14,6 +14,20 @@ for (const id of ['gen/site-shop/1-en-1280','gen/site-shopper/1-en-1280','gen/ot
 assert(pairedSelection('^calendar-|^tabs-').test('calendar-one'));
 assert(pairedSelection('^calendar-|^tabs-').test('tabs-two'));
 assert(!pairedSelection('^calendar-|^tabs-').test('other'));
+
+// Callers can safely release shared resources once the pool rejects.
+{
+  const failure = new Error('worker failed'), started = [];
+  let finished = false;
+  await assert.rejects(pool([0, 1, 2], 2, async item => {
+    started.push(item);
+    if (item === 0) throw failure;
+    await new Promise(resolve => setImmediate(resolve));
+    finished = true;
+  }), error => error === failure);
+  assert.equal(finished, true);
+  assert.deepEqual(started, [0, 1]);
+}
 
 const children = new Set();
 const spaced = await run('node',['-e','console.log(process.argv[1])','two words'],{children});

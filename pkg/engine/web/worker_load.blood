@@ -3,22 +3,18 @@ namespace web
 /// A classic import is fetched as a script, not as the worker entry
 /// point. Cross-origin code can execute, but exceptions are muted.
 @derive(Copy)
-priv enum WorkerLoad { Entry, Classic, Module, Json }
+priv enum WorkerLoad { Entry, Classic, Module, Json, Text }
 priv struct WorkerText { source:str, muted:bool = false }
 
-priv fn worker_javascript(mime:str) -> bool {
-    if mime.is_empty() { return false }
-    classic_type(mime) || mime is "application/x-ecmascript" | "text/x-ecmascript" | "text/javascript1.0" |
-        "text/javascript1.1" | "text/javascript1.2" | "text/javascript1.3" | "text/javascript1.4" | "text/javascript1.5"
+priv fn json_module_mime(mime: str) -> bool {
+    if mime is "application/json" | "text/json" { return true }
+    if !mime.ends_with("+json") { return false }
+    let .Ok(slash) = try mime.find("/") else { return false }
+    http_token(mime[..slash]) && http_token(mime[slash+1..])
 }
 
 priv fn worker_mime(kind:WorkerLoad, mime:str) -> bool {
-    if kind is .Json {
-        let .Ok(slash) = try mime.find("/") else { return false }
-        if !http_token(mime[..slash]) || !http_token(mime[slash+1..]) { return false }
-        return mime == "application/json" || mime == "text/json" || mime.ends_with("+json")
-    }
-    worker_javascript(mime)
+    match kind { .Json => json_module_mime(mime), .Text => true, _ => javascript_mime(mime) }
 }
 
 /// Carry the worker's enforced script policies across both ordinary and
@@ -55,11 +51,11 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     if url.starts_with("data:") {
         let comma = url.find(",") catch { NotFound {} => return .None }
         if comma < 5 || url.len() > 33554432 { return .None }
-        let header_text = lower(url[5..comma].trim_view())
+        let header_text = lower(http_trim(url[5..comma]))
         // Classic data URL entry points can omit a MIME type. This
         // does not relax the type check for importScripts or modules.
         let classic = kind is .Entry && !h.platform.workers[ix].module
-        if !classic && !worker_mime(kind,essence(header_text)) { return .None }
+        if !classic && !worker_mime(kind,script_essence(header_text)) { return .None }
         let s = ""
         std.enc.push_percent_decode_lossy(mut s, url[comma+1..])
         if header_text.ends_with(";base64") {
@@ -75,7 +71,7 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     if url.starts_with("blob:") {
         if !blob_access(h,url) { return .None }
         let .Some(b) = h.network.objects.get_view(url) else { return .None }
-        if b.data.len() > 8388608 || !worker_mime(kind,essence(b.mime)) { return .None }
+        if b.data.len() > 8388608 || !worker_mime(kind,script_essence(b.mime)) { return .None }
         return .Some(WorkerText { source:std.text.from_utf8_lossy(b.data) })
     }
     if h.io.waker.is_none() || !(url.starts_with("https://") || url.starts_with("http://")) { return .None }
@@ -85,7 +81,7 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
         else { .SameOrigin }
     let mode: net.Mode = match kind { .Entry => .SameOrigin, .Classic => .NoCors, _ => .Cors }
     let dest: net.Dest = if kind is .Entry { .Worker } else { .Script }
-    let fetch_dest = if kind is .Entry | .Module { worker_fetch_dest(worker) } else { "" }
+    let fetch_dest = match kind { .Entry | .Module => worker_fetch_dest(worker), .Text => "text", .Json => "json", _ => "" }
     let referrer = if h.doc.url.starts_with("blob:") { "$origin/" } else { h.doc.url.clone() }
     let policy: Option<net.CspRedirectPolicy> = if kind is .Entry { .None } else { worker_redirect_policy(h, policy_origin) }
     let req = net.Request { url: move url, dest, fetch_dest, mode, credentials, referrer: move referrer, worker_policy: move policy,
@@ -103,12 +99,12 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
         match move ev {
             .Head { head, .. } => {
                 if kind is .Entry { h.platform.script_url = head.url.clone(); csp_document(mut h, head) }
-                let mime = essence(header(head,"content-type"))
+                let mime = script_essence(fetch_mime(head.headers) ?? "")
                 let cross = head.opaque || fetch_origin(head.url) != origin
                 muted = kind is .Classic && cross
                 let allowed = match kind {
                     .Entry => !cross
-                    .Module | .Json => !head.opaque
+                    .Module | .Json | .Text => !head.opaque
                     .Classic => !head.corp_blocked
                 }
                 ok = allowed && head.status >= 200 && head.status < 300 && worker_mime(kind,mime)
@@ -149,7 +145,8 @@ pub fn WorkerGlobalScope_import_scripts(mut rt: js.Runtime, urls: Vec<str>) fail
     }
 }
 
-priv fn worker_dependency(mut h: Host, url: str, json: bool) -> Option<str> {
-    let .Some(text) = worker_source(mut h,url,if json { .Json } else { .Module },.None) else { return .None }
+priv fn worker_dependency(mut h: Host, url: str, kind: js.ModuleKind) -> Option<str> {
+    let load: WorkerLoad = match kind { .Json => .Json, .Text => .Text, _ => .Module }
+    let .Some(text) = worker_source(mut h,url,load,.None) else { return .None }
     .Some(text.source.clone())
 }

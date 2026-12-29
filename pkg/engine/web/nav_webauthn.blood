@@ -1,0 +1,200 @@
+namespace web
+
+// Only the opt-in test tool can make credentials. The page interfaces never
+// manufacture an authenticator, an assertion, or a registration.
+priv fn no_credential(mut rt: js.Runtime) -> js.Value fails { js.Throw } { fail rt.type_error("Illegal invocation") }
+pub fn Credential_id(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn Credential_type(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn PublicKeyCredential_raw_id(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn PublicKeyCredential_response(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn PublicKeyCredential_authenticator_attachment(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn PublicKeyCredential_get_client_extension_results(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn PublicKeyCredential_to_json(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn AuthenticatorResponse_client_data_json(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn AuthenticatorAssertionResponse_authenticator_data(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn AuthenticatorAssertionResponse_signature(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn AuthenticatorAssertionResponse_user_handle(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn AuthenticatorAttestationResponse_attestation_object(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn AuthenticatorAttestationResponse_get_authenticator_data(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn AuthenticatorAttestationResponse_get_public_key(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn AuthenticatorAttestationResponse_get_public_key_algorithm(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+pub fn AuthenticatorAttestationResponse_get_transports(mut rt: js.Runtime) -> js.Value fails { js.Throw } { no_credential(mut rt)? }
+
+pub fn Credential_is_conditional_mediation_available() -> js.Value { js.TRUE }
+pub fn PublicKeyCredential_is_conditional_mediation_available() -> js.Value { js.TRUE }
+pub fn PublicKeyCredential_is_user_verifying_platform_authenticator_available() -> js.Value { js.FALSE }
+pub fn PublicKeyCredential_get_client_capabilities(mut rt: js.Runtime) -> js.Value {
+    let o = rt.new_object()
+    for (name, supported) in [
+        ("conditionalCreate",true), ("conditionalGet",true), ("extension:appid",true), ("extension:appidExclude",true),
+        ("extension:cmtgKey",false), ("extension:credBlob",true), ("extension:credProps",true),
+        ("extension:credentialProtectionPolicy",true), ("extension:crossDeviceFallbackUrl",false),
+        ("extension:enforceCredentialProtectionPolicy",true), ("extension:getCredBlob",true), ("extension:hmacCreateSecret",true),
+        ("extension:largeBlob",true), ("extension:minPinLength",true), ("extension:payment",false), ("extension:prf",true),
+        ("hybridTransport",false), ("immediateGet",true), ("passkeyPlatformAuthenticator",false), ("relatedOrigins",true),
+        ("signalAllAcceptedCredentials",true), ("signalCurrentUserDetails",true), ("signalUnknownCredential",true),
+        ("userVerifyingPlatformAuthenticator",false)
+    ] { win_put(mut rt, o, name, js.Value.bool(supported)) }
+    o
+}
+
+priv fn credential_required(mut rt: js.Runtime, o: js.Value, key: str, dict: str, prefix: str) -> js.Value fails { js.Throw } {
+    let v = if o.is_object() { rt.get_str(o,key)? } else { js.UNDEFINED }
+    if v.is_undefined() { fail rt.type_error("${prefix}Failed to read the '$key' property from '$dict': Required member is undefined.") }
+    v
+}
+
+priv fn credential_decode(mut rt: js.Runtime, v: js.Value, key: str, prefix: str) -> js.Value fails { js.Throw } {
+    let text = rt.to_text(v)?
+    let bytes = std.enc.base64_decode_vec(text,.UrlNoPad) ?? fail win_error(mut rt,"EncodingError","$prefix'$key' contains invalid base64url data")
+    js.platform_buffer(mut rt,bytes)?
+}
+
+priv fn credential_fields(mut rt: js.Runtime, o: js.Value, names: [str]) -> js.Value fails { js.Throw } {
+    let result = rt.new_object()
+    for name in names {
+        let v = rt.get_str(o,name)?
+        if !v.is_undefined() { win_put(mut rt,result,name,v) }
+    }
+    result
+}
+
+priv fn credential_descriptors(mut rt: js.Runtime, list: js.Value, prefix: str) -> js.Value fails { js.Throw } {
+    let values: Vec<js.Value> = []
+    if !list.is_undefined() {
+        let items = web.gen.to_object_list(mut rt,list)?
+        for item in items {
+            let id = credential_required(mut rt,item,"id","PublicKeyCredentialDescriptorJSON",prefix)?
+            let kind = credential_required(mut rt,item,"type","PublicKeyCredentialDescriptorJSON",prefix)?
+            let obj = credential_fields(mut rt,item,["transports"])?
+            let bytes = credential_decode(mut rt,id,"id",prefix)?
+            win_put(mut rt,obj,"id",bytes)
+            win_put(mut rt,obj,"type",kind)
+            values.push(obj)
+        }
+    }
+    rt.new_array(values)
+}
+
+priv fn credential_from_json(mut rt: js.Runtime, options: js.Value, create: bool) -> js.Value fails { js.Throw } {
+    let kind = if create { "Creation" } else { "Request" }
+    let prefix = "Failed to execute 'parse${kind}OptionsFromJSON' on 'PublicKeyCredential': "
+    let dict = "PublicKeyCredential${kind}OptionsJSON"
+    let challenge = credential_required(mut rt,options,"challenge",dict,prefix)?
+    let key = if create { "excludeCredentials" } else { "allowCredentials" }
+    let list = rt.get_str(options,key)?
+    let descriptors = credential_descriptors(mut rt,list,prefix)?
+    let o = if create { credential_fields(mut rt,options,["attestationFormats","authenticatorSelection","timeout"])? }
+        else { credential_fields(mut rt,options,["rpId","timeout"])? }
+    let bytes = credential_decode(mut rt,challenge,"challenge",prefix)?
+    win_put(mut rt,o,"challenge",bytes)
+    win_put(mut rt,o,key,descriptors)
+    let hints = rt.get_str(options,"hints")?
+    let hints = if hints.is_undefined() { rt.new_array([]) } else { hints }
+    win_put(mut rt,o,"hints",hints)
+    let field = if create { "attestation" } else { "userVerification" }
+    let value = rt.get_str(options,field)?
+    let value = if value.is_undefined() { rt.str(if create { "none" } else { "preferred" }) } else { value }
+    win_put(mut rt,o,field,value)
+    let extensions = rt.get_str(options,"extensions")?
+    if extensions.is_object() {
+        let ext = credential_fields(mut rt,extensions,["appid","appidExclude","credProps","credentialProtectionPolicy",
+            "enforceCredentialProtectionPolicy","getCredBlob","hmacCreateSecret","minPinLength","payment"])?
+        if rt.get_str(ext,"enforceCredentialProtectionPolicy")?.is_undefined() { win_put(mut rt,ext,"enforceCredentialProtectionPolicy",js.FALSE) }
+        win_put(mut rt,o,"extensions",ext)
+    }
+    if create {
+        let rp = credential_required(mut rt,options,"rp",dict,prefix)?
+        let _ = credential_required(mut rt,rp,"name","PublicKeyCredentialRpEntity",prefix)?
+        let entity = credential_fields(mut rt,rp,["name","id"])?
+        win_put(mut rt,o,"rp",entity)
+        let params = credential_required(mut rt,options,"pubKeyCredParams",dict,prefix)?
+        win_put(mut rt,o,"pubKeyCredParams",params)
+        let user = credential_required(mut rt,options,"user",dict,prefix)?
+        let _ = credential_required(mut rt,user,"name","PublicKeyCredentialUserEntityJSON",prefix)?
+        let _ = credential_required(mut rt,user,"displayName","PublicKeyCredentialUserEntityJSON",prefix)?
+        let id = credential_required(mut rt,user,"id","PublicKeyCredentialUserEntityJSON",prefix)?
+        let bytes = credential_decode(mut rt,id,"user.id",prefix)?
+        let entity = credential_fields(mut rt,user,["name","displayName"])?
+        win_put(mut rt,entity,"id",bytes)
+        win_put(mut rt,o,"user",entity)
+    }
+    o
+}
+
+pub fn PublicKeyCredential_parse_creation_options_from_json(mut rt: js.Runtime, options: js.Value) -> js.Value fails { js.Throw } { credential_from_json(mut rt,options,true)? }
+pub fn PublicKeyCredential_parse_request_options_from_json(mut rt: js.Runtime, options: js.Value) -> js.Value fails { js.Throw } { credential_from_json(mut rt,options,false)? }
+
+priv fn credential_rp(mut rt: js.Runtime, v: js.Value) fails { js.Throw } {
+    let .Some(url) = (try std.url.parse(rt.host.doc.url)).ok() else { fail win_error(mut rt,"SecurityError","Invalid origin") }
+    if rt.host.view.opaque_origin || !(url.scheme == "https" || url.scheme == "http" && (url.host == "localhost" || url.host.ends_with(".localhost"))) {
+        fail win_error(mut rt,"SecurityError","Public-key credentials are only available to HTTPS origins with valid certificates, HTTP origins that fall under 'localhost', or pages served from an extension. See https://chromium.googlesource.com/chromium/src/+/main/content/browser/webauth/origins.md for details")
+    }
+    if v.is_undefined() { return }
+    let rp = rt.to_text(v)?
+    if rp == url.host || !rp.is_empty() && url.host.ends_with(".$rp") { return }
+    fail win_error(mut rt,"SecurityError","The relying party ID is not a registrable domain suffix of, nor equal to the current domain. Subsequently, an attempt to fetch the .well-known/webauthn resource of the claimed RP ID failed.")
+}
+
+priv fn credential_signal_id(mut rt: js.Runtime, v: js.Value, field: str, prefix: str) fails { js.Throw } {
+    let s = rt.to_text(v)?
+    if (try std.enc.base64_decode_vec(s,.UrlNoPad)).is_err() { fail rt.type_error("${prefix}Invalid base64url string for $field.") }
+}
+priv fn credential_signal(mut rt: js.Runtime, options: js.Value, method: str, dict: str, fields: [str]) -> js.Value fails { js.Throw } {
+    let prefix = "Failed to execute '$method' on 'PublicKeyCredential': "
+    let rp = js.UNDEFINED
+    for name in fields {
+        let v = credential_required(mut rt,options,name,dict,prefix)?
+        if name == "rpId" { rp = v }
+        if name == "credentialId" || name == "userId" { credential_signal_id(mut rt,v,name,prefix)? }
+        if name == "allAcceptedCredentialIds" {
+            let it = rt.iterate(v)?
+            while rt.step(it)? is .Some(id) { credential_signal_id(mut rt,id,name,prefix)?; rt.poll()? }
+        }
+    }
+    credential_rp(mut rt,rp)?
+    js.UNDEFINED
+}
+pub fn PublicKeyCredential_signal_all_accepted_credentials(mut rt: js.Runtime, options: js.Value) -> js.Value fails { js.Throw } {
+    credential_signal(mut rt,options,"signalAllAcceptedCredentials","AllAcceptedCredentialsOptions",["allAcceptedCredentialIds","rpId","userId"])?
+}
+pub fn PublicKeyCredential_signal_current_user_details(mut rt: js.Runtime, options: js.Value) -> js.Value fails { js.Throw } {
+    credential_signal(mut rt,options,"signalCurrentUserDetails","CurrentUserDetailsOptions",["displayName","name","rpId","userId"])?
+}
+pub fn PublicKeyCredential_signal_unknown_credential(mut rt: js.Runtime, options: js.Value) -> js.Value fails { js.Throw } {
+    credential_signal(mut rt,options,"signalUnknownCredential","UnknownCredentialOptions",["credentialId","rpId"])?
+}
+
+priv fn check_public_key(mut rt: js.Runtime, options: js.Value, key: js.Value, create: bool) fails { js.Throw } {
+    if !rt.host.tools.browser { return }
+    let op = if create { "create" } else { "get" }
+    let kind = if create { "Creation" } else { "Request" }
+    let prefix = "Failed to execute '$op' on 'CredentialsContainer': Failed to read the 'publicKey' property from 'Credential${kind}Options': "
+    let mediation = rt.get_str(options,"mediation")?
+    if !mediation.is_undefined() {
+        let value = rt.to_text(mediation)?
+        if !(value is "silent" | "optional" | "required" | "conditional") {
+            fail rt.type_error("Failed to execute '$op' on 'CredentialsContainer': Failed to read the 'mediation' property from 'Credential${kind}Options': The provided value '$value' is not a valid enum value of type CredentialMediationRequirement.")
+        }
+    }
+    let dict = "PublicKeyCredential${kind}Options"
+    let challenge = credential_required(mut rt,key,"challenge",dict,prefix)?
+    if js.platform_span(rt,challenge).is_none() { fail rt.type_error("${prefix}The provided challenge is not of type '(ArrayBuffer or ArrayBufferView)'.") }
+    let rp = if create {
+        let _ = credential_required(mut rt,key,"pubKeyCredParams",dict,prefix)?
+        let entity = credential_required(mut rt,key,"rp",dict,prefix)?
+        let _ = credential_required(mut rt,entity,"name","PublicKeyCredentialRpEntity",prefix)?
+        let user = credential_required(mut rt,key,"user",dict,prefix)?
+        let _ = credential_required(mut rt,user,"displayName","PublicKeyCredentialUserEntity",prefix)?
+        let uid = credential_required(mut rt,user,"id","PublicKeyCredentialUserEntity",prefix)?
+        if js.platform_span(rt,uid).is_none() { fail rt.type_error("${prefix}The provided user ID is not of type '(ArrayBuffer or ArrayBufferView)'.") }
+        let _ = credential_required(mut rt,user,"name","PublicKeyCredentialUserEntity",prefix)?
+        rt.get_str(entity,"id")?
+    } else { rt.get_str(key,"rpId")? }
+    let signal = rt.get_str(options,"signal")?
+    let s = unwrap(rt,signal)
+    if s.cls == CLS_ABORT_SIGNAL && AbortSignal_aborted(rt,Handle { ix:s.ix }) {
+        fail js.Throw { v: AbortSignal_reason(rt,Handle { ix:s.ix }) }
+    }
+    credential_rp(mut rt,rp)?
+}

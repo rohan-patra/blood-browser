@@ -1,0 +1,25 @@
+namespace js
+
+test "JSON keys keep index order, escapes, duplicates and reviver source" {
+    verify_script("""
+        let seen=[];
+        let v=JSON.parse('[{"a":1,"0":"zero","é":5},{"a":2,"0":4,"\\\\u0061":3.0,"__proto__":9}]',
+            (k,v,c)=>{if(k==='a')seen.push(c.source);return v});
+        seen.join()+' '+JSON.stringify(v)
+        """, "1,3.0 [{\"0\":\"zero\",\"a\":1,\"é\":5},{\"0\":4,\"a\":3,\"__proto__\":9}]")?
+}
+
+test "JSON record shortcuts respect hooks, omissions and mutation" {
+    verify_script("""
+        let o={a:1,b:undefined,c:'é',d:Symbol(),e:false,f:null,g:NaN};
+        let first=JSON.stringify(o);
+        Object.defineProperty(o,'a',{get(){o.c=42;return 3}});
+        [first,JSON.stringify(o,['a','c']),JSON.stringify(o)].join('/')
+        """, "{\"a\":1,\"c\":\"é\",\"e\":false,\"f\":null,\"g\":null}/{\"a\":3,\"c\":42}/{\"a\":3,\"c\":42,\"e\":false,\"f\":null,\"g\":null}")?
+    verify_script("""
+        let o={a:{toJSON(){delete o.b;return 1}},b:2};
+        let first=JSON.stringify(o);
+        o={a:3,b:4};
+        first+JSON.stringify(o,function(k,v){if(k==='a')this.b++;return v})
+        """, "{\"a\":1}{\"a\":3,\"b\":5}")?
+}

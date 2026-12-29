@@ -20,7 +20,7 @@ blood-browser agent [--no-llm] [--url URL] [--task TEXT] [--save [FILE.js]]
   --search-engine NAME   web, context.dev, tavily or brave
   --search-base-url URL   Override the chosen search API endpoint
   --search-url URL   Prefix for browser-based search
-  --window-size WxH   Tab viewport in CSS pixels
+  --window-size WxH   Tab viewport in CSS pixels (alias: --viewport)
   --profile NAME      Look like a browser (blood-browser profiles; env BLOOD_PROFILE)
   --download-dir DIR   permit leaf files here for /load, /save and screenshots
   --allow-origin URL   Restrict browser requests to this exact origin (repeatable)
@@ -111,6 +111,7 @@ priv fn agent_options(args:Vec<str>,start:u64) -> AgentOptions fails { ApiError 
             "--max-tokens" => o.max_tokens = number_in(key,value,1000000)?
             "--timeout" => o.timeout = number_in(key,value,600000)?
             "--tools" | "--secret" | "--allow-origin" | "--download-dir" | "--search-url" | "--window-size" | "--profile" => o.flags.push("$key=$value")
+            "--viewport" => o.flags.push("--window-size=$value")
             _ => fail bad("Unknown option ${tool_short(key,60)}. See --help.")
         }
     }

@@ -1,6 +1,5 @@
-/// Which media types a page is told it can use. Nothing is decoded here: an element stays where it is before its first
-/// data arrives, and its poster shows. Pages ask this question to choose between a player and a message that the browser
-/// is too old, so the answers are the ones that lead them to the player.
+/// Which media types a page is told it can use. With a browser profile, supported headers let playback advance
+/// without decoding pictures or samples. The poster still shows.
 namespace web
 
 pub fn HTMLMediaElement_can_play_type(t: str) -> str {

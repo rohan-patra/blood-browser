@@ -68,6 +68,8 @@ if(process.argv[1]===new URL(import.meta.url).pathname) {
   const a=args(undefined,['causes']);
   if(!a._.length) throw Error('which results?');
   const run=open(a._);
+  // --save may replace the very file we are comparing against.
+  const before=a.baseline ? open([a.baseline]) : null;
   if(a.kind) run.rows=run.rows.filter(r=>r.kind===a.kind);
   if(a.category) run.rows=run.rows.filter(r=>r.category.startsWith(a.category));
   if(a.save && run.totals) {const {'**All**':all,...categories}=run.totals; writeJson(a.save,{...run,rows:undefined,totals:undefined,shard:undefined,...all,categories,failures:run.rows});}
@@ -75,8 +77,8 @@ if(process.argv[1]===new URL(import.meta.url).pathname) {
   console.log(run.suite+' at `'+run.commit+'`'+(run.wpt?', WPT `'+run.wpt.slice(0,10)+'`':'')+'\n');
   if(a.causes) console.log(table(['Cause','Files','Example'],causes(run.rows).slice(0,+(a.top||30)).map(c=>['`'+c.cause.replace(/[|`]/g,' ')+'`',c.files,c.example])));
   else console.log(categories(run));
-  if(a.baseline) {
-    const id=r=>r.id+' '+(r.mode||''), before=open([a.baseline]);
+  if(before) {
+    const id=r=>r.id+' '+(r.mode||'');
     if(run.totals) {
       const failed=new Map(before.rows.map(r=>[id(r),r])), now=new Set(run.rows.map(id)), fresh=run.rows.filter(r=>!failed.has(id(r)));
       console.log('\nSince the baseline: '+[...failed.keys()].filter(k=>!now.has(k)).length+' failures are gone, '+fresh.length+' are new.');

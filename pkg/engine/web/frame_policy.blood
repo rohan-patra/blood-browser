@@ -68,9 +68,53 @@ priv fn split_values(values: Vec<str>) -> Vec<str> {
 priv fn embedder_policy(head: Option<net.Head>) -> str {
     let .Some(x) = head else { return "" }
     if !trusted_address(x.url) { return "" }
-    let value = header(x, "cross-origin-embedder-policy")
-    let token = value[..value.find(";") ?? value.len()].trim().ascii_lower_str()
-    if token is "require-corp" | "credentialless" { token } else { "" }
+    // COEP is a Structured Field Item, not a case-insensitive list of directives.
+    let all = net.header_all(x.headers, "cross-origin-embedder-policy")
+    let value = std.text.trim_bytes(all, { b => b is ' ' | '\t' })
+    let end = value.find(";") ?? value.len()
+    let token = value[..end]
+    if !(token is "require-corp" | "credentialless") || !embedder_parameters(value[end..]) { "" } else { base.own(token) }
+}
+
+priv fn embedder_parameters(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) != ';' { return false }
+        at += 1
+        while at < text.len() && text.byte(at) == ' ' { at += 1 }
+        if at == text.len() { return false }
+        let first = text.byte(at)
+        if !(first >= 'a' && first <= 'z' || first == '*') { return false }
+        at += 1
+        while at < text.len() {
+            let b = text.byte(at)
+            if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b is '_' | '-' | '.' | '*') { break }
+            at += 1
+        }
+        if at == text.len() || text.byte(at) != '=' { continue }
+        at += 1
+        if at == text.len() { return false }
+        if text.byte(at) == '"' {
+            at += 1
+            while at < text.len() && text.byte(at) != '"' {
+                let b = text.byte(at)
+                at += 1
+                if b < 32 || b > 126 { return false }
+                if b == 92 {
+                    if at == text.len() || !(text.byte(at) is 92 | '"') { return false }
+                    at += 1
+                }
+            }
+            if at == text.len() { return false }
+            at += 1
+        } else {
+            let end = at + (text[at..].find(";") ?? (text.len() - at))
+            let item = base.own(text[at..end])
+            if item.is_empty() || !(item is "?0" | "?1") && !http_token(item.replace(":", "a").replace("/", "a")) { return false }
+            at = end
+        }
+    }
+    true
 }
 
 priv fn trusted_address(url: str) -> bool {
@@ -92,6 +136,7 @@ pub fn Page.frame_may_go(mut p: Page, doc: u32, url: str) -> bool {
         ok = csp_url(mut p.host, if object { "object-src" } else { "frame-src" }, url, owner, true, false)
     }
     p.host.enter(back)
+    if ok { cancel_initial_frame(mut p.host, doc) }
     ok
 }
 

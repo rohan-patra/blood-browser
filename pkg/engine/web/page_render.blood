@@ -309,7 +309,7 @@ priv fn natural_sizes(h: Host) -> Map<u32, layout.Replaced> {
         let s: view ImageSlot = h.images[use.ix]
         if s.state is .Done {
             let k: f32 = if use.density > 0.0 { use.density } else { 1.0 }
-            out.insert(node, layout.Replaced { w: s.w / k, h: s.h / k, ratio: s.ratio })
+            out.insert(node, layout.Replaced { w: s.w / axis_density(s, 1, k), h: s.h / axis_density(s, 2, k), ratio: s.ratio })
         }
     }
     // An image that is still to come isn't a broken one: no label and no icon, but no size of its own either.

@@ -25,7 +25,7 @@ test "openapi is JSON and lists all page endpoints" {
     let v = std.json.decode_value_bytes(openapi(), 32)?
     let paths = v.get("paths")?
     let fields = v.get("components")?.get("schemas")?.get("Page")?.get("properties")?
-    for name in ["landscape","print_background","header_footer"] {
+    for name in ["landscape","print_background","header_footer","tagged_pdf"] {
         assert fields.get(name)?.get("type")?.as_str() == .Some("boolean")
     }
     let names = fields.get("outputs")?.get("items")?.get("enum")?

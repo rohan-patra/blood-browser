@@ -65,24 +65,57 @@ pub fn FormData_set_2(mut rt: js.Runtime, this: Handle, name: str, b: Handle, fi
 }
 
 priv fn form_lines(s: str) -> str { s.replace("\r\n","\n").replace("\r","\n").replace("\n","\r\n") }
-priv fn form_escape(s: str) -> str { s.replace("\r","%0D").replace("\n","%0A").replace("\"","%22") }
-priv fn multipart(mut rt: js.Runtime, h: Handle) -> (Vec<u8>, str) fails { js.Throw } {
-    let boundary = "----BloodForm${fetch_nonce(mut rt.host)}"
+priv fn multipart_text(h: Host, mut out: std.bytes.Bytes, text: str, encoding: u32, quoted: bool) {
+    if encoding == NO_SLOT { multipart_bytes(mut out, text, quoted) }
+    else {
+        let encoded = legacy_bytes(h.network.encodings[encoding], text, .Raw)
+        multipart_bytes(mut out, encoded.view_of(), quoted)
+    }
+}
+
+priv fn multipart_bytes(mut out: std.bytes.Bytes, bytes: [u8], quoted: bool) {
+    if !quoted { out.push_bytes(bytes); return }
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            13 => out.push_str("%0D")
+            10 => out.push_str("%0A")
+            34 => out.push_str("%22")
+            b => out.push_byte(b)
+        }
+    }
+}
+
+priv fn multipart_boundary(mut h: Host) -> str {
+    if !h.tools.browser { return "----BloodForm${fetch_nonce(mut h)}" }
+    let prefix = "----WebKitFormBoundary"
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789AB"
+    let bytes = fetch_nonce_bytes(mut h, "web-multipart-boundary")
+    let boundary = base.own(prefix)
+    for i in 0..16 { boundary.push_scalar(alphabet.byte((bytes[i] & 63).to_u64()).to_u32()) }
+    boundary
+}
+
+priv fn multipart(mut rt: js.Runtime, h: Handle, encoding: u32 = NO_SLOT) -> (Vec<u8>, str) fails { js.Throw } {
+    let boundary = multipart_boundary(mut rt.host)
     let out = std.bytes.Bytes.new()
     let disk: Vec<(u64, u64)> = []
     let files = false
     for e in rt.host.slots.form_data.at[h.ix].fields {
-        out.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"${form_escape(form_lines(e.0))}\"")
+        out.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"")
+        multipart_text(rt.host, mut out, form_lines(e.0), encoding, true)
+        out.push_byte(34)
         if e.1.is_string() {
             out.push_str("\r\n\r\n")
-            out.push_str(form_lines(rt.to_utf8(e.1)))
+            multipart_text(rt.host, mut out, form_lines(rt.to_utf8(e.1)), encoding, false)
         } else {
             let r = unwrap(rt,e.1)
             if r.cls != CLS_FILE { continue }
             let b: view Blob = rt.host.slots.blob.at[r.ix]
             let mime = if b.mime.is_empty() { "application/octet-stream" } else { b.mime.clone() }
             let shown = if b.place.is_empty() { b.name.clone() } else { b.place.clone() }
-            out.push_str("; filename=\"${form_escape(shown)}\"\r\nContent-Type: $mime\r\n\r\n")
+            out.push_str("; filename=\"")
+            multipart_text(rt.host, mut out, shown, encoding, true)
+            out.push_str("\"\r\nContent-Type: $mime\r\n\r\n")
             files = true
             if b.disk && !b.data.is_empty() { disk.push((out.len(), b.data.len())) }
             out.push_bytes(b.data)

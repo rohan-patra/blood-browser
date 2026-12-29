@@ -55,28 +55,32 @@ priv fn legacy_index(mut h: Host, label: str) -> u32 {
     id
 }
 
-priv fn legacy_byte(mut out: str, b: u8, form: bool) {
-    if form && b == 32 { out.push("+"); return }
+@derive(Copy)
+priv enum LegacyOutput { Query, Form, Raw }
+
+priv fn legacy_byte(mut out: std.bytes.Bytes, b: u8, mode: LegacyOutput) {
+    if mode is .Raw { out.push_byte(b); return }
+    if mode is .Form && b == 32 { out.push_byte(43); return }
     let c = std.text.ascii_lower(b)
-    let plain = if form {
+    let plain = if mode is .Form {
         c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c is '*' | '-' | '.' | '_'
     } else { b > 32 && b < 127 && !(b is 34 | 35 | 39 | 60 | 62) }
-    if plain { out.push_scalar(b.to_u32()); return }
-    out.push("%")
-    out.push_scalar(std.enc.hex_digit_upper((b>>4).to_u64()).to_u32())
-    out.push_scalar(std.enc.hex_digit_upper((b&15).to_u64()).to_u32())
+    if plain { out.push_byte(b); return }
+    out.push_byte(37)
+    out.push_byte(std.enc.hex_digit_upper((b>>4).to_u64()))
+    out.push_byte(std.enc.hex_digit_upper((b&15).to_u64()))
 }
 
-priv fn jis_mode(mut state: u32, next: u32, mut out: str, form: bool) {
+priv fn jis_mode(mut state: u32, next: u32, mut out: std.bytes.Bytes, mode: LegacyOutput) {
     if state == next { return }
     state = next
-    legacy_byte(mut out,27,form)
-    legacy_byte(mut out,if next == 2 { 36 } else { 40 },form)
-    legacy_byte(mut out,if next == 1 { 74 } else { 66 },form)
+    legacy_byte(mut out,27,mode)
+    legacy_byte(mut out,if next == 2 { 36 } else { 40 },mode)
+    legacy_byte(mut out,if next == 1 { 74 } else { 66 },mode)
 }
 
-priv fn legacy_encode(e: LegacyIndex, text: str, form: bool) -> str {
-    let out:str = ""
+priv fn legacy_bytes(e: LegacyIndex, text: str, mode: LegacyOutput) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(text.len())
     let state:u32 = 0
     let iso = e.name == "ISO-2022-JP"
     let jp = iso || e.name is "Shift_JIS" | "EUC-JP"
@@ -86,49 +90,49 @@ priv fn legacy_encode(e: LegacyIndex, text: str, form: bool) -> str {
         // Numeric references are safe in Roman as well as ASCII. Only
         // JIS0208 must switch back before emitting the error bytes.
         if iso && c is 14 | 15 | 27 {
-            if state == 2 { jis_mode(mut state,0,mut out,form) }
-            out.push("%26%2365533%3B")
+            if state == 2 { jis_mode(mut state,0,mut out,mode) }
+            legacy_reference(mut out,65533,mode)
             continue
         }
         if c < 128 {
-            if iso && (state != 1 || c is 92 | 126) { jis_mode(mut state,0,mut out,form) }
-            legacy_byte(mut out,c.to_u8(),form)
+            if iso && (state != 1 || c is 92 | 126) { jis_mode(mut state,0,mut out,mode) }
+            legacy_byte(mut out,c.to_u8(),mode)
             continue
         }
         if jp {
             if c is 0xa5 | 0x203e {
-                if iso { jis_mode(mut state,1,mut out,form) }
-                legacy_byte(mut out,if c == 0xa5 { 92 } else { 126 },form)
+                if iso { jis_mode(mut state,1,mut out,mode) }
+                legacy_byte(mut out,if c == 0xa5 { 92 } else { 126 },mode)
                 continue
             }
-            if c == 0x80 && e.name == "Shift_JIS" { legacy_byte(mut out,128,form); continue }
+            if c == 0x80 && e.name == "Shift_JIS" { legacy_byte(mut out,128,mode); continue }
             if c >= 0xff61 && c <= 0xff9f {
                 if iso {
                     let k = c-0xff61
                     if k < e.katakana.len() { c = e.katakana[k] }
                 } else {
-                    if e.name == "EUC-JP" { legacy_byte(mut out,142,form) }
-                    legacy_byte(mut out,(c-0xff61+0xa1).to_u8(),form)
+                    if e.name == "EUC-JP" { legacy_byte(mut out,142,mode) }
+                    legacy_byte(mut out,(c-0xff61+0xa1).to_u8(),mode)
                     continue
                 }
             }
             if c == 0x2212 { c = 0xff0d }
         }
-        if e.name == "GBK" && c == 0x20ac { legacy_byte(mut out,128,form); continue }
-        if e.name == "x-user-defined" && c >= 0xf780 && c <= 0xf7ff { legacy_byte(mut out,c.to_u8(),form); continue }
+        if e.name == "GBK" && c == 0x20ac { legacy_byte(mut out,128,mode); continue }
+        if e.name == "x-user-defined" && c >= 0xf780 && c <= 0xf7ff { legacy_byte(mut out,c.to_u8(),mode); continue }
         let p:u32 = if c >= 65536 { e.other.lookup(c) ?? NO_SLOT }
             else if e.bmp[c] != 0 { e.bmp[c].to_u32()-1 } else { NO_SLOT }
         if p == NO_SLOT {
             if e.name == "gb18030" && c != 0xe5e5 {
                 let ptr = webhtml.gb18030_pointer(c)
-                legacy_byte(mut out,(ptr/12600+129).to_u8(),form)
-                legacy_byte(mut out,(ptr/1260%10+48).to_u8(),form)
-                legacy_byte(mut out,(ptr/10%126+129).to_u8(),form)
-                legacy_byte(mut out,(ptr%10+48).to_u8(),form)
+                legacy_byte(mut out,(ptr/12600+129).to_u8(),mode)
+                legacy_byte(mut out,(ptr/1260%10+48).to_u8(),mode)
+                legacy_byte(mut out,(ptr/10%126+129).to_u8(),mode)
+                legacy_byte(mut out,(ptr%10+48).to_u8(),mode)
                 continue
             }
-            if iso && state == 2 { jis_mode(mut state,0,mut out,form) }
-            out.push("%26%23${original}%3B")
+            if iso && state == 2 { jis_mode(mut state,0,mut out,mode) }
+            legacy_reference(mut out,original,mode)
             continue
         }
         let a:u32 = 0
@@ -139,14 +143,22 @@ priv fn legacy_encode(e: LegacyIndex, text: str, form: bool) -> str {
             "GBK" | "gb18030" => { a=p/190+129; b=p%190+(if p%190<63 { 64 } else { 65 }) }
             "EUC-JP" => { a=p/94+161; b=p%94+161 }
             "Shift_JIS" => { a=p/188+(if p/188<31 { 129 } else { 193 }); b=p%188+(if p%188<63 { 64 } else { 65 }) }
-            "ISO-2022-JP" => { jis_mode(mut state,2,mut out,form); a=p/94+33; b=p%94+33 }
+            "ISO-2022-JP" => { jis_mode(mut state,2,mut out,mode); a=p/94+33; b=p%94+33 }
             _ => { b=p+128 }
         }
-        if a != 0 { legacy_byte(mut out,a.to_u8(),form) }
-        legacy_byte(mut out,b.to_u8(),form)
+        if a != 0 { legacy_byte(mut out,a.to_u8(),mode) }
+        legacy_byte(mut out,b.to_u8(),mode)
     }
-    if iso { jis_mode(mut state,0,mut out,form) }
+    if iso { jis_mode(mut state,0,mut out,mode) }
     out
+}
+
+priv fn legacy_reference(mut out: std.bytes.Bytes, scalar: u32, mode: LegacyOutput) {
+    if mode is .Raw { out.push_str("&#${scalar};") } else { out.push_str("%26%23${scalar}%3B") }
+}
+
+priv fn legacy_encode(e: LegacyIndex, text: str, form: bool) -> str {
+    legacy_bytes(e,text,if form { .Form } else { .Query }).to_str() ?? ""
 }
 
 priv fn legacy_href(mut rt: js.Runtime, node: base.NodeId) -> str {

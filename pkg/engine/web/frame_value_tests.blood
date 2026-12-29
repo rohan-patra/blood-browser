@@ -96,3 +96,51 @@ test "reading another frame's plain properties needs no trip there, and what isn
         bad.join()
         """)? == "\"\""
 }
+
+test "frame imports keep an export until its last live proxy is gone and reuse its slots" {
+    let p = input_page("<iframe></iframe><iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+        var a=frames[0], b=frames[1];
+        a.eval('var make = i => ({i}), value = make(7)');
+        var held=a.value, make=a.make, batch;
+        b.held=held;
+        b.eval('held.i')
+        """)? == "7"
+    assert p.evaluate("batch=Array.from({length:64},(_,i)=>make(i)); batch[63].i")? == "63"
+    let refs = p.host.html_api.bridge.refs.len()
+    let exports = p.host.html_api.bridge.exported.len()
+    assert p.evaluate("batch=null; 0")? == "0"
+    p.collect_garbage(0)
+    assert p.host.html_api.bridge.exported.len() + 64 <= exports
+    assert p.evaluate("held===a.value && b.eval('held===parent.frames[0].value')")? == "true"
+    assert p.evaluate("held=null; batch=Array.from({length:64},(_,i)=>make(i)); batch[0].i")? == "0"
+    assert p.host.html_api.bridge.refs.len() <= refs + 8
+    p.collect_garbage(0)
+    p.collect_garbage(1)
+    assert p.evaluate("b.eval('held.i')")? == "7"
+    let still_exported = p.host.html_api.bridge.exported.len()
+    assert p.evaluate("b.eval('held=null'); 0")? == "0"
+    p.collect_garbage(2)
+    assert p.host.html_api.bridge.exported.len() < still_exported
+}
+
+test "cross-frame ownKeys never exports the trap result array" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("var w=frames[0], box=w.eval('({x:1,[Symbol.for(\"tag\")]:2})'); Reflect.ownKeys(box)[1]===Symbol.for('tag')")? == "true"
+    let refs = p.host.html_api.bridge.refs.len()
+    let exports = p.host.html_api.bridge.exported.len()
+    assert p.evaluate("for(let i=0;i<50;i++) Reflect.ownKeys(box); 0")? == "0"
+    assert p.host.html_api.bridge.refs.len() == refs
+    assert p.host.html_api.bridge.exported.len() == exports
+}
+
+test "an exhausted frame handle table requests GC so the next turn can reuse slots" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("var w=frames[0], make=w.eval('()=>({})'), discard=make(); discard=null; 0")? == "0"
+    while p.host.html_api.bridge.refs.len() < FRAME_HANDLE_LIMIT { p.host.html_api.bridge.refs.push(PeerRef {}) }
+    assert p.evaluate("var message; try { make() } catch(e) { message=e.name+': '+e.message }; message")? == "\"RangeError: Frame handle limit\""
+    assert p.evaluate("typeof make()")? == "\"object\""
+}

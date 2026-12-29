@@ -102,3 +102,20 @@ test "a reload waits for late content unless the page takes over scrolling" {
         assert p.evaluate("scrollY")? == want
     }
 }
+
+test "compatibility: navigation: initial fragment scrolling is visible to load listeners" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    let _ = p.set_content("<style>body{height:5000px;margin:0}p{position:absolute;top:2000px;margin:0}</style><script>onload=()=>seen=scrollY</script><p id='�'>target</p>", "https://example.test/path#%FF")
+    p.wait(.Load, 2000)?
+    assert p.evaluate("seen")? == "2000"
+}
+
+test "compatibility: target selection uses the decoded fragment after a hash change" {
+    let p = input_page("<p id='�'>here</p><a name='old'>anchor</a><div id='%61'></div><div id='a'></div>")?
+    defer p.close()
+    assert p.evaluate("location.hash='%F0%9F%98'; document.querySelector(':target')===document.querySelector('p')")? == "true"
+    assert p.evaluate("location.hash='old'; document.querySelector(':target').name==='old'")? == "true"
+    assert p.evaluate("location.hash='%61'; document.querySelector(':target').id==='%61'")? == "true"
+    assert p.evaluate("location.hash='other'; document.querySelector(':target')===null")? == "true"
+}

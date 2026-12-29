@@ -92,3 +92,22 @@ test "a removed document gets no frames" {
     p.wait(.Advance(100), 2000)?
     assert p.evaluate("ran === 0 && D.querySelector('iframe').contentWindow === null && D.defaultView === null")? == "true"
 }
+
+test "node equality compares trees in sibling frames and document position stays disconnected" {
+    let p = input_page("<iframe></iframe><iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+        const a = frames[0].document, b = frames[1].document;
+        a.createElement('other-atom');
+        a.body.innerHTML = `<sample-tree delta='one'><i>word</i></sample-tree>`;
+        b.body.innerHTML = a.body.innerHTML;
+        const x = a.body.firstChild, y = b.body.firstChild;
+        const moved = document.createElement('sample-tree');
+        moved.setAttribute('delta', 'one'); moved.innerHTML = '<i>word</i>';
+        x.parentNode.appendChild(moved);
+        const eq = Node.prototype.isEqualNode.call(x, y) && x.isEqualNode(y) && moved.isEqualNode(y);
+        y.firstChild.firstChild.data = 'different';
+        eq && !x.isEqualNode(y) && !x.contains(y) && !x.isSameNode(y) &&
+            (Node.prototype.compareDocumentPosition.call(x, y) & 33) === 33
+        """)? == "true"
+}

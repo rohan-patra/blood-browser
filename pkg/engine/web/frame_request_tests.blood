@@ -70,3 +70,26 @@ test "sandbox: a nested frame cannot opt out and navigation rechecks its contain
     assert !p.host.view.opaque_origin && p.host.view.sandbox_scripts && p.host.view.no_popups
     assert frame_view(p.host, 1).retired && frame_view(p.host, 2).retired
 }
+
+test "compatibility: fetch metadata names the object or embed that requests a document" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.set_content("<object data='/object'></object><embed src='/embed'>", "https://outer.test/")
+    assert h.io.tap.held.len() == 2
+    assert h.io.tap.held[0].1.dest == .Frame && h.io.tap.held[0].1.fetch_dest == "object"
+    assert h.io.tap.held[1].1.dest == .Frame && h.io.tap.held[1].1.fetch_dest == "embed"
+}
+
+test "compatibility: embedder policy parses one case-sensitive structured item across header lines" {
+    let h = net.Head { url: "https://outer.test/", status: 200, status_text: "OK", redirected: false, protocol: "http/1.1", headers: [] }
+    for value in ["Require-corp", "require-corp;", "require-corp, require-corp", "require-corp;\tfoo=bar"] {
+        h.headers = [net.Header { name: "cross-origin-embedder-policy", value: value.clone() }]
+        assert embedder_policy(.Some(h.clone())) == ""
+    }
+    h.headers = [net.Header { name: "cross-origin-embedder-policy", value: "require-corp; report-to=\"data:" }, net.Header { name: "cross-origin-embedder-policy", value: "\"" }]
+    assert embedder_policy(.Some(h.clone())) == "require-corp"
+    h.headers = [net.Header { name: "cross-origin-embedder-policy", value: "" }, net.Header { name: "cross-origin-embedder-policy", value: "require-corp" }]
+    assert embedder_policy(.Some(h.clone())) == ""
+}

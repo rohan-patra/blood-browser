@@ -133,6 +133,8 @@ pub struct Document {
     /// Absolute URL of the document, and `<base href>` resolved against it ("" when there is none).
     pub url: str = "about:blank"
     pub base_url: str = ""
+    /// The element selected by fragment navigation, once the browser has resolved it.
+    pub fragment_target: Option<base.NodeId> = .None
     pub encoding: str = "UTF-8"
     /// The header, the page or a byte order mark named it. Otherwise it's a default or a guess.
     pub encoding_named: bool = false
@@ -156,6 +158,7 @@ pub struct Document {
     pub inline_version: u64 = 0
     pub inline_target: base.NodeId = base.NO_NODE
     pub log_mutations: bool = false
+    pub watch_parser_text: bool = false
     pub changes: Vec<Change> = []
     /// While `watch_places`: where changes were made, though styles may have read and cleared the log since. The reader empties it.
     pub watch_places: bool = false

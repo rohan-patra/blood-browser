@@ -126,8 +126,8 @@ priv fn ahead(mut h: Host, more: [u8], finish: bool) {
             req.dest = .Style
             ask_with_cors(a.doc, n, mut req)
         } else if tag == base.atom.SCRIPT {
-            let t = lower(attr_or_empty(a.doc, n, base.atom.TYPE).trim_view())
-            if !classic_type(t) && t != "module" { continue }
+            let t = script_kind(a.doc, n)
+            if t != "module" && (t != "classic" || a.doc.has_attr(n, base.atom.NOMODULE)) { continue }
             req.dest = .Script
             if t == "module" || a.doc.has_attr(n, base.atom.CROSSORIGIN) {
                 req.mode = .Cors
