@@ -361,8 +361,10 @@ pub struct View {
     pub custom_names: CustomNames = CustomNames {}
     /// Loads that hold back this document's `load` event.
     pub pending: u32 = 0
-    /// `<meta http-equiv=refresh>`: seconds and absolute URL.
+    /// Where the page goes by itself: seconds and absolute URL.
     pub refresh: Option<(f64, str)> = .None
+    /// What `<meta http-equiv=refresh>` or the `Refresh` header asks for. It counts from the end of the load.
+    pub declared: Option<(f64, str)> = .None
 }
 
 @derive(Copy)

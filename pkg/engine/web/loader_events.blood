@@ -201,6 +201,10 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
             }
         }
     }
+    // The header asks for the same as `<meta http-equiv=refresh>`, and comes before one.
+    if !attached && parse_refresh(header(head, "refresh")) is .Some(r) {
+        declare_refresh(mut h, r)
+    }
     h.view.head = .Some(move head)
     if attached {
         fail_document(mut h, .Unsupported, "a download, not a page")
@@ -438,9 +442,18 @@ priv fn document_parsed(mut h: Host) {
     maybe_complete(mut h)
 }
 
+/// The delay counts from the end of the load, as in Chrome: nothing of the page is cut off.
+priv fn declare_refresh(mut h: Host, r: Refresh) {
+    let .Some(u) = h.resolve(r.url) else { return }
+    if h.view.phase is .Complete { h.view.refresh = .Some((r.seconds, u.clone())) } else { h.view.declared = .Some((r.seconds, u.clone())) }
+    h.view.arrival = .Replace
+}
+
 priv fn maybe_complete(mut h: Host) {
     if !(h.view.phase is .Interactive) || !h.view.scripts.dom_ready || h.view.pending > 0 { return }
     h.view.phase = .Complete
+    let declared = std.mem.take(mut h.view.declared)
+    if h.view.refresh.is_none() { h.view.refresh = move declared }
     h.platform.realm.timing.complete = elapsed_ms(h)
     if !h.o.scripts { reload_scroll(mut h) }
     // With scripts the child window and frame element receive load before
@@ -631,6 +644,7 @@ pub fn Window_stop(mut rt: js.Runtime) {
 
 priv fn stop_document(mut h: Host) {
     h.view.refresh = .None
+    h.view.declared = .None
     if h.view.phase is .Complete | .Failed | .Empty { return }
     let doc = h.at
     let ids: Vec<u64> = []

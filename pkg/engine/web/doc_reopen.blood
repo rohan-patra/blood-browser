@@ -68,6 +68,7 @@ priv fn reopen(mut h: Host) {
     h.view.ready_at = 0
     h.view.lazy_looked = false
     h.view.refresh = .None
+    h.view.declared = .None
     // A queued javascript: navigation belongs to the document being replaced.
     h.view.script_urls.clear()
     h.view.pending = 0

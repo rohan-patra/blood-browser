@@ -90,7 +90,7 @@ priv fn tell_leaving(mut p: Page) {
 priv fn end_document(mut h: Host, doc: u32) {
     cancel_initial_frame(mut h, doc)
     if frame_view(h, doc).icon is .Some(id) { h.io.cancel(id) }
-    h.view_at(doc) { v => { v.retired = true; v.refresh = .None } }
+    h.view_at(doc) { v => { v.retired = true; v.refresh = .None; v.declared = .None } }
     h.scheduler.alarms.retain { a => a.doc != doc }
     cv_document_gone(mut h, doc)
     let _ = h.scheduler.ticks.remove(doc)
