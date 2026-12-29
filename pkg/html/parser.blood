@@ -289,7 +289,7 @@ priv fn push_newlines(mut out: str, text: str, mut cr: bool) {
 
 /// A `<meta>` that may name the encoding.
 priv fn on_meta(mut p: Parser, doc: dom.Document, n: base.NodeId) {
-    if !p.source.tentative || p.context.node.is_some() { return }
+    if !p.source.tentative || p.source.closed_head || p.context.node.is_some() { return }
     let label: str = ""
     if doc.attr(n, base.atom.CHARSET) is .Some(s) { label = base.own(s) }
     if label.len() == 0 && attr_lower(doc, n, base.atom.HTTP_EQUIV) == "content-type" {

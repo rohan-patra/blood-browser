@@ -179,16 +179,18 @@ pub fn DOMParser_new(mut rt: js.Runtime) -> Handle { add_dom_parser(mut rt, DOMP
 
 /// Parse an HTML document beside the page's own. The parser builds under `Document.root`, so that
 /// is lent to the new document for a while.
-pub fn parse_html_document(mut rt: js.Runtime, text: str, options: webhtml.Options) -> base.NodeId {
+pub fn parse_html_document(mut rt: js.Runtime, text: str, options: webhtml.Options, bytes: Option<[u8]> = .None) -> base.NodeId {
     let doc = rt.host.doc.create_document(dom.DocInfo { url: rt.host.doc.url.clone() }, 0)
-    parse_into(mut rt, doc, text, options)
+    parse_into(mut rt, doc, text, options, bytes)
     doc
 }
 
 /// Parse a whole text as the contents of `doc`, a document without a window.
-pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: webhtml.Options) {
+pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: webhtml.Options, bytes: Option<[u8]> = .None) {
     let root = rt.host.doc.root
     let quirks = rt.host.doc.quirks
+    let encoding = rt.host.doc.encoding.clone()
+    let named = rt.host.doc.encoding_named
     let logging = rt.host.doc.log_mutations
     let version = rt.host.doc.version
     rt.host.doc.root = doc
@@ -196,18 +198,34 @@ pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: webh
     rt.host.doc.log_mutations = false
     let made = rt.host.doc.nodes.len()
     let p = webhtml.Parser.new(options)
-    p.feed_text(mut rt.host.doc, text)
+    if bytes is .Some(raw) { p.feed(mut rt.host.doc, raw) } else { p.feed_text(mut rt.host.doc, text) }
     p.finish()
     while !(p.run(mut rt.host.doc) is .Done) {}
+    if bytes is .Some(raw) && !p.late_encoding().is_empty() {
+        // No script ran, so the first tree can be replaced before it is observed.
+        while rt.host.doc.nodes[doc.ix].first.is_some() {
+            let child = rt.host.doc.nodes[doc.ix].first
+            rt.host.doc.remove(child)
+        }
+        made = rt.host.doc.nodes.len()
+        rt.host.doc.quirks = .No
+        let replay = webhtml.Parser.new(webhtml.Options { charset: p.late_encoding(), shadow_roots: false })
+        replay.feed(mut rt.host.doc, raw)
+        replay.finish()
+        while !(replay.run(mut rt.host.doc) is .Done) {}
+    }
     // Its handlers never run, but a script can listen.
     let _ = markup_made(mut rt.host, made)
     if rt.host.doc.more.get_cloned(doc.ix) is .Some(i) {
         let info = i.clone()
         info.quirks = rt.host.doc.quirks
+        if bytes.is_some() { info.encoding = rt.host.doc.encoding.clone() }
         rt.host.doc.more.insert(doc.ix, move info)
     }
     rt.host.doc.root = root
     rt.host.doc.quirks = quirks
+    rt.host.doc.encoding = move encoding
+    rt.host.doc.encoding_named = named
     rt.host.doc.log_mutations = logging
     // All of it is one change, of a document that nobody shows.
     rt.host.doc.version = version
