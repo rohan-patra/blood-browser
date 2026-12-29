@@ -212,6 +212,8 @@ test "a media element's error and a refused play() are worded as in Chrome" {
     p.wait(.Function("d.error"), 1000)?
     assert media_serve(mut p, 200, "", std.bytes.of_str("ID3 and what follows"))
     assert media_serve(mut p, 404, "", [])
+    // A pending request can still turn out to play. Answer it before testing rejection.
+    assert media_serve(mut p, 200, "", std.bytes.of_str("ID3 and what follows"))
     let _ = p.evaluate("var R = []; for (const v of [a, b, c]) v.play().catch(e => R.push(e.name + ': ' + e.message)); void 0")?
     p.wait(.Function("R.length === 3"), 1000)?
     assert p.evaluate("[b.error.message, d.error.message, ...R].join('|')")? == "\"MEDIA_ELEMENT_ERROR: Format error|MEDIA_ELEMENT_ERROR: Empty src attribute|NotAllowedError: play() failed because the user didn't interact with the document first. https://goo.gl/xX8pDD|NotSupportedError: The element has no supported sources.|NotSupportedError: Failed to load because no supported source was found.\""
