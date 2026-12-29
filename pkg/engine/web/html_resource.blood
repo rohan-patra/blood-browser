@@ -27,6 +27,10 @@ pub fn HTMLImageElement_current_src(rt: js.Runtime, this: base.NodeId) -> str {
     ""
 }
 
+priv fn axis_density(img: ImageSlot, axis: u8, density: f32) -> f32 {
+    if !img.svg || img.svg_density & axis != 0 { density } else { 1.0 }
+}
+
 priv fn html_natural(h: Host, n: base.NodeId, width: bool) -> u32 {
     let .Some(pic) = h.view.images.get_view(n.ix) else { return 0 }
     let img = h.images[pic.ix]
@@ -42,7 +46,7 @@ priv fn html_natural(h: Host, n: base.NodeId, width: bool) -> u32 {
             if w == 0.0 { w = height*img.ratio }
         }
         let axis: u8 = if width { 1 } else { 2 }
-        let density = if img.svg_density & axis != 0 { pic.density } else { 1.0 }
+        let density = axis_density(img, axis, pic.density)
         return ((if width { w } else { height }).round()/density).to_u32()
     }
     ((if width { img.w } else { img.h }) / pic.density).to_u32()

@@ -50,5 +50,9 @@ test "SVG image density does not scale sizes invented by the browser" {
         image_arrived(mut rt.host, ix, .Some(std.bytes.of_str(svg)), "image/svg+xml")
         rt.host.view.images.insert(n.ix, ImageUse { ix, density: 2.0 })
         assert html_natural(rt.host, n, true) == w && html_natural(rt.host, n, false) == height
+        if !attrs.contains("viewBox") {
+            let .Some(size) = natural_sizes(rt.host).lookup(n.ix) else { assert false; return }
+            assert size.w == w.to_f32() && size.h == height.to_f32()
+        }
     }
 }
