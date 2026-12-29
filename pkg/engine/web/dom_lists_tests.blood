@@ -3,6 +3,6 @@ namespace web
 test "the same question about elements gives the same live list, as long as someone holds it" {
     let p = input_page("<p class='a b'>1</p><p class=a>2</p><div id=x></div>")?
     defer p.close()
-    assert p.evaluate("var d=document,L=d.getElementsByTagName('p'),C=d.getElementsByClassName('a');L.mine=1;[L===d.getElementsByTagName('p'),C===d.getElementsByClassName('a'),d.getElementsByTagName('P')===L,x.getElementsByTagName('p')===L,d.getElementsByTagNameNS('*','p')===d.getElementsByTagNameNS('*','p'),d.getElementsByTagNameNS('*','a')===d.getElementsByTagNameNS('','a')].join()")? == "\"true,true,false,false,true,false\""
+    assert p.evaluate("var d=document,L=d.getElementsByTagName('p'),C=d.getElementsByClassName('a');L.mine=1;[L===d.getElementsByTagName('p'),C===d.getElementsByClassName('a'),d.getElementsByTagName('P')===L,x.getElementsByTagName('p')===L,d.getElementsByTagNameNS('*','p')===d.getElementsByTagNameNS('*','p'),d.getElementsByTagNameNS('*','a')===d.getElementsByTagNameNS('','a'),(q=>(d.getElementsByTagNameNS('a b','c'),q===d.getElementsByTagNameNS('a','b c')))(d.getElementsByTagNameNS('a','b c'))].join()")? == "\"true,true,false,false,true,false,true\""
     assert p.evaluate("x.append(d.createElement('p'));x.className='a';for(let i=0;i<1500;i++)d.getElementsByTagName('t'+i).length;[L.length,C.length,d.getElementsByTagName('p').mine,d.getElementsByClassName('a')===C].join()")? == "\"3,3,1,true\""
 }

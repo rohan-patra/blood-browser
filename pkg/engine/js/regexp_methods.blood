@@ -131,7 +131,10 @@ priv fn rx_put(mut rt: Runtime, text: Value, found: Every, list: bool, replaceme
     let count = found.at.len() / found.width
     if list {
         let items: Vec<Value> = []
-        for k in 0..count { items.push(rt.substring(text, found.at[k * found.width].to_u32(), found.at[k * found.width + 1].to_u32())) }
+        for k in 0..count {
+            rx_poll(mut rt, k)?
+            items.push(rt.substring(text, found.at[k * found.width].to_u32(), found.at[k * found.width + 1].to_u32()))
+        }
         return rt.new_array(items)
     }
     let plain = !rt.is_callable(replacement) && !rx_has(mut rt, replacement, '$')
@@ -139,6 +142,7 @@ priv fn rx_put(mut rt: Runtime, text: Value, found: Every, list: bool, replaceme
     let from: u32 = 0
     let captures: Vec<Value> = []
     for k in 0..count {
+        rx_poll(mut rt, k)?
         let m: [i64] = found.at[k * found.width..(k + 1) * found.width]
         let pos = m[0].to_u32()
         b.push_chars(rt, rt.chars(text), from, pos)

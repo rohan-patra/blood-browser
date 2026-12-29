@@ -280,7 +280,7 @@ priv fn by_tag_ns(mut rt: js.Runtime, root: base.NodeId, ns: Option<str>, name: 
     let a = rt.host.doc.atoms.intern(name)
     let uri = ns ?? ""
     let space: Option<dom.Namespace> = if uri == "*" { .None } else { .Some(rt.host.doc.namespace(uri)) }
-    let key = rt.host.doc.atoms.intern("$uri $name")
+    let key = rt.host.doc.atoms.intern("${uri.len()} $uri$name")
     live_list(mut rt, key, Found { kind: .TagNs, root, name: a, ns: space, any_name: name == "*" })
 }
 priv fn by_class(mut rt: js.Runtime, root: base.NodeId, names: str) -> Handle {
