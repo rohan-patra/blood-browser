@@ -277,3 +277,40 @@ test "classic data workers need no MIME and cannot reuse the parent origin" {
     let _ = p.evaluate("var a=new Worker('data:,postMessage(self.origin)'),b=new SharedWorker('data:,onconnect=e=>e.ports[0].postMessage(self.origin)'),first,second;a.onmessage=e=>first=e.data;b.port.onmessage=e=>second=e.data")?
     assert worker_wait(mut p,"first==='null' && second==='null'")
 }
+
+
+test "worker Error clone restores type, missing message and non-enumerable cause" {
+    let p = input_page("<div></div>")?
+    defer p.close()
+    let _ = p.evaluate(r#"
+        var answer;
+        var source = "onmessage=e=>postMessage(e.data)";
+        var w = new Worker(URL.createObjectURL(new Blob([source],{type:'text/javascript'})));
+        var error = new TypeError();
+        error.cause=error;
+        w.onmessage=e=>{let x=e.data;answer=[x instanceof TypeError,Object.hasOwn(x,'message'),x.cause===x,Object.keys(x).length]};
+        w.postMessage(error);
+    "#)?
+    p.wait_for_function("answer !== undefined", 2000)?
+    assert p.evaluate("answer")? == "[true,false,true,0]"
+}
+
+
+test "Chrome worker structuredClone uses the web binding for Errors and Blobs" {
+    let p = input_page("<div></div>")?
+    defer p.close()
+    p.host.tools.identify("chrome", "")
+    let _ = p.evaluate(r#"
+        var answer;
+        var source = \u0060(async()=>{
+            let x=new TypeError(); x.cause=x;
+            let y=structuredClone(x);
+            postMessage([y instanceof TypeError,Object.hasOwn(y,'message'),y.cause===y,
+                await structuredClone(new Blob(['ok'])).text(),Object.hasOwn(self,'structuredClone')]);
+        })().catch(e=>postMessage(String(e)))\u0060;
+        var worker=new Worker(URL.createObjectURL(new Blob([source],{type:'text/javascript'})));
+        worker.onmessage=e=>answer=e.data;
+    "#)?
+    p.wait_for_function("answer !== undefined", 2000)?
+    assert p.evaluate("answer")? == "[true,false,true,\"ok\",false]"
+}

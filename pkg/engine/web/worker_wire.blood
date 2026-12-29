@@ -291,7 +291,9 @@ priv fn wire_decode_ports(mut rt: js.Runtime, mut graph: WireGraph, ports: Vec<j
         }
         for edge in graph.nodes[i].edges {
             let k = rt.key(edge.0)
-            rt.create(values[i], k, values[edge.1])?
+            if graph.nodes[i].kind == js.CLASS_ERROR {
+                rt.define_flags(values[i], k, values[edge.1], js.HIDDEN)
+            } else { rt.create(values[i], k, values[edge.1])? }
         }
     }
     if values.is_empty() { js.UNDEFINED } else { values[0] }

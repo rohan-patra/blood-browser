@@ -9,7 +9,7 @@ pub struct Script {
     pub node: base.NodeId
     pub order: ScriptOrder
     pub module: bool
-    pub json: bool = false
+    pub kind: js.ModuleKind = .JavaScript
     pub importing: bool = false
     /// What running a module that is wrong threw, once it has.
     pub error: Option<js.Root> = .None
@@ -60,6 +60,7 @@ pub struct Scripts {
     pub timed: Vec<base.NodeId> = []
     /// Where those of a loaded document are: svg_events.blood.
     pub timing: Map<u32, Timing> = Map.new()
+    pub jobs_queued: bool = false
     pub write_depth: u32 = 0
     pub suspended: bool = false
     /// The parser stopped at the end of this script, and observers hear of it before anyone decides what it is.
@@ -82,12 +83,26 @@ pub struct Scripts {
     pub imports: Map<str, str> = Map.new()
 }
 
-priv fn classic_type(t: str) -> bool {
-    match t {
-        "" | "text/javascript" | "application/javascript" | "text/ecmascript" | "application/ecmascript"
-        | "text/jscript" | "text/livescript" | "application/x-javascript" | "text/x-javascript" => true
-        _ => false
+priv fn javascript_mime(t: str) -> bool {
+    t is "text/javascript" | "application/javascript" | "text/ecmascript" | "application/ecmascript" |
+        "text/jscript" | "text/livescript" | "application/x-javascript" | "text/x-javascript" |
+        "application/x-ecmascript" | "text/x-ecmascript" | "text/javascript1.0" | "text/javascript1.1" |
+        "text/javascript1.2" | "text/javascript1.3" | "text/javascript1.4" | "text/javascript1.5"
+}
+
+priv fn script_essence(content_type: str) -> str {
+    lower(http_trim(content_type[..content_type.find(";") ?? content_type.len()]))
+}
+
+priv fn script_kind(d: dom.Document, node: base.NodeId) -> str {
+    if d.attr(node, base.atom.TYPE) is .Some(value) {
+        let t = lower(value)
+        if t is "module" | "importmap" { return move t }
+        if t.is_empty() || javascript_mime(std.text.trim_bytes(t, { b => b is 9 | 10 | 12 | 13 | 32 })) { return "classic" }
+        return ""
     }
+    let language: view str = ha(d, node, "language")
+    if d.at(node).ns is .Svg || language.is_empty() || javascript_mime(lower("text/$language")) { "classic" } else { "" }
 }
 
 /// `<script>` of HTML or of SVG.
@@ -103,7 +118,7 @@ priv fn queue_script(mut h: Host, node: base.NodeId, parser: bool) {
     // sets its address again, as consent managers do, doesn't take it from the parser: it still has to be waited for.
     if !parser && node == h.view.scripts.due { return }
     if !h.o.scripts || h.closing || h.tools.scripts_off || h.view.sandbox_scripts || !connected(h.doc, node) || h.doc.at(node).flags & dom.F_SCRIPT_STARTED != 0 { return }
-    let kind = lower(attr_or_empty(h.doc, node, base.atom.TYPE).trim_view())
+    let kind = script_kind(h.doc, node)
     let module = kind == "module"
     if kind == "importmap" {
         h.doc.nodes[node.ix].flags |= dom.F_SCRIPT_STARTED
@@ -111,7 +126,7 @@ priv fn queue_script(mut h: Host, node: base.NodeId, parser: bool) {
         import_map(mut h, text)
         return
     }
-    if !module && (!classic_type(kind) || h.doc.has_attr(node, base.atom.NOMODULE)) { return }
+    if !module && (kind != "classic" || h.doc.has_attr(node, base.atom.NOMODULE)) { return }
     let source = script_source(h.doc, node)
     let external = source.is_some()
     let text = if external { "" } else { h.doc.text_content(node) }
@@ -152,7 +167,8 @@ priv fn queue_script(mut h: Host, node: base.NodeId, parser: bool) {
 }
 
 priv fn request_script(mut h: Host, ix: u32, url: str, module: bool) {
-    let req = net.Request { url: base.own(url), dest: .Script, referrer: h.doc.url.clone() }
+    let fetch_dest = match h.view.scripts.items[ix].kind { .Text => "text", .Json => "json", _ => "" }
+    let req = net.Request { url: base.own(url), dest: .Script, fetch_dest, referrer: h.doc.url.clone() }
     let node = h.view.scripts.items[ix].node
     // To a profile, a module that the parser found is wanted as soon as a plain script, though it runs later.
     let later = h.view.scripts.items[ix].order is .Async | .Ordered || (!(module && h.tools.browser) && h.view.scripts.items[ix].order is .Deferred)
@@ -167,14 +183,15 @@ priv fn request_script(mut h: Host, ix: u32, url: str, module: bool) {
 
 priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8], head: Option<net.Head>) {
     let module = h.view.scripts.items[ix].module
-    let mime = essence(kind)
+    let content_type = if head is .Some(hd) { fetch_mime(hd.headers) ?? "" } else { base.own(kind) }
+    let mime = script_essence(content_type)
     let strict = module || (head is .Some(hd) && lower(header(hd, "x-content-type-options")) == "nosniff")
-    let json = h.view.scripts.items[ix].json
-    let valid = if json { mime == "application/json" || mime == "text/json" || mime.ends_with("+json") }
-        else { mime != "" && classic_type(mime) }
+    let kind_module = h.view.scripts.items[ix].kind
+    let text = kind_module is .Text
+    let valid = if kind_module is .Json { json_module_mime(mime) } else { text || javascript_mime(mime) }
     // Servers send scripts as text/html, and browsers run them. These types they don't.
     let never = mime.starts_with("image/") || mime.starts_with("audio/") || mime.starts_with("video/") || mime == "text/csv"
-    if status >= 400 || never || (strict && !valid) || (head is .Some(hd) && opaque_text(hd, mime, bytes)) {
+    if status >= 400 || (if strict { !valid } else { never }) || (head is .Some(hd) && opaque_text(hd, mime, bytes)) {
         h.view.scripts.items[ix].state = .Failed
         return
     }
@@ -183,7 +200,7 @@ priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8
         h.view.scripts.items[ix].url = hd.url.clone()
         h.view.scripts.items[ix].opaque = hd.opaque
     }
-    let charset = if module { "utf-8" } else { charset_of(kind) }
+    let charset = if module { "utf-8" } else { charset_of(content_type) }
     if charset.is_empty() {
         // The server didn't say: the element may, for scripts in UTF-8 on a page that isn't.
         let node = h.view.scripts.items[ix].node
@@ -192,7 +209,7 @@ priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8
     }
     h.view.scripts.items[ix].src = webhtml.decode(bytes, charset)
     h.view.scripts.items[ix].state = .Done
-    if module && !json { module_imports(mut h, ix) }
+    if module && kind_module is .JavaScript { module_imports(mut h, ix) }
 }
 
 priv fn blocked(h: Host) -> bool {
@@ -378,6 +395,9 @@ priv fn script_tasks(mut p: Page) -> bool {
                 if p.host.view.pending != 0 { p.host.view.phase = .Interactive; continue }
             }
             p.host.view.scripts.loaded = true
+            if p.host.view.scroll_due.is_none() && !p.host.view.manual_scroll && at_scroll_origin(p.host) {
+                if fragment_target(p.host.doc) is .Some(on) && on.is_some() { scroll_into_view(mut p.host, on, .Start, .Nearest, false) }
+            }
             reload_scroll(mut p.host)
             let root = p.host.doc.root
             fire(mut p, "readystatechange", root)

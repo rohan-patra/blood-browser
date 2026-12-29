@@ -112,7 +112,7 @@ priv fn worker_loaded(mut h: Host, ix: u32, move ev: net.Event) {
             let mime = essence(header(head,"content-type"))
             let valid = head.status >= 200 && head.status < 300 && !head.opaque &&
                 fetch_origin(head.url) == h.platform.workers[ix].origin &&
-                worker_javascript(mime)
+                javascript_mime(mime)
             h.platform.workers[ix].valid = valid
             if valid {
                 csp_document(mut h, head)

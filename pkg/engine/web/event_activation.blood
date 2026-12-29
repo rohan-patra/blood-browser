@@ -13,6 +13,19 @@ priv struct Activation {
 /// `<a>` of SVG with an address.
 priv fn svg_link(d: dom.Document, n: base.NodeId) -> bool { n.is_some() && d.at(n).kind is .Element && d.at(n).ns is .Svg && d.at(n).name == base.atom.A && !SVGURIReference_link(d, n).is_empty() }
 
+/// An enclosing link can still act when a control has no click default to perform.
+priv fn control_consumes_click(rt: js.Runtime, n: base.NodeId, tag: str) -> bool {
+    if tag is "select" | "textarea" { return false }
+    if tag == "label" { return HTMLLabelElement_control(rt.host.doc, n).is_some() }
+    if !(tag is "input" | "button") || control_disabled(rt.host.doc, n) { return true }
+    let kind = if tag == "input" { input_type(rt.host.doc, n) } else { HTMLButtonElement_type(rt.host.doc, n) }
+    if kind == "file" { return user_active(rt.host) }
+    if kind is "checkbox" | "radio" { return true }
+    if kind is "submit" | "reset" | "image" && form_owner(rt.host.doc, n).is_some() { return true }
+    if tag == "button" && has_html(rt.host.doc, n, "commandfor") { return true }
+    kind is "button" | "submit" | "reset" | "image" && has_html(rt.host.doc, n, "popovertarget")
+}
+
 priv fn pre_activate(mut rt: js.Runtime, h: Handle, name: str) -> Activation {
     let c = rt.host.slots.event.cls[h.ix]
     if name != "click" || c < CLS_MOUSE_EVENT || c > CLS_MOUSE_EVENT_END { return Activation {} }
@@ -20,9 +33,11 @@ priv fn pre_activate(mut rt: js.Runtime, h: Handle, name: str) -> Activation {
     for step in rt.host.slots.event.at[h.ix].path {
         let candidate = step.invocation.as_node()
         if svg_link(rt.host.doc, candidate) { n = candidate; break }
-        if html_tag(rt.host.doc, candidate) is "input" | "button" | "label" | "a" | "area" | "summary" | "select" | "textarea" {
+        let tag = html_tag(rt.host.doc, candidate)
+        if tag is "a" | "area" && rt.host.doc.has_attr(candidate, base.atom.HREF) { n = candidate; break }
+        if n.is_none() && tag is "input" | "button" | "label" | "summary" | "select" | "textarea" {
             n = candidate
-            break
+            if !Event_bubbles(rt, h) || control_consumes_click(rt, n, tag) { break }
         }
         if !Event_bubbles(rt, h) { break }
     }

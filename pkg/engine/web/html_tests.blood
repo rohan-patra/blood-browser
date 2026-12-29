@@ -551,3 +551,37 @@ test "table part replacement reports removal and insertion in order" {
         })()
         """)? == "true"
 }
+
+
+test "default attribute value folding follows the element's own document" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<a id=x rel=NOFOLLOW></a>")
+    check_html(mut rt, """
+        var foreign=new Document().createElementNS('http://www.w3.org/1999/xhtml','a');
+        foreign.setAttribute('rel','NOFOLLOW');
+        x.matches('[rel=nofollow]') && !foreign.matches('[rel=nofollow]') && foreign.matches('[rel=nofollow i]')
+    """)?
+}
+
+
+test "multipart form submission encodes names and values but preserves file bytes" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f method=post enctype=multipart/form-data accept-charset=windows-1252><input type=hidden name=_charset_></form>")
+    check_html(mut rt, r#"
+        f.addEventListener('formdata', e=>{
+            e.formData.append('€', '€🙂\nline');
+            e.formData.append('file',new File(['é'],'€".txt',{type:'text/plain'}));
+        }); f.submit(); true
+    "#)?
+    let .Some(m) = rt.host.html_api.navigation else { fail rt.type_error("missing multipart") }
+    let boundary = m.headers[0].value[30..]
+    let data = m.body.view_of()
+    for part in [b"\r\n\r\nwindows-1252\r\n", b"name=\"\x80\"\r\n\r\n\x80&#128578;\r\nline\r\n",
+        b"filename=\"\x80%22.txt\"\r\nContent-Type: text/plain\r\n\r\n\xc3\xa9\r\n"] {
+        assert std.bytes.find(data, 0, data.len(), part) < data.len()
+    }
+    let end = "--$boundary--\r\n"
+    assert data.len() >= end.len() && data[data.len()-end.len()..].eq(end)
+}

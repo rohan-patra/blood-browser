@@ -340,7 +340,11 @@ priv fn image_arrived(mut h: Host, ix: u32, move bytes: Option<Vec<u8>>, content
         }
     }
     let size = picture.natural()
-    if picture is .Vector(d) { complete_svg_size(d,mut size) }
+    if picture is .Vector(d) {
+        let axes: u8 = (if size.w > 0.0 { 1 } else { 0 }) | (if size.h > 0.0 { 2 } else { 0 })
+        h.images[ix].svg_density = if axes != 0 && size.ratio > 0.0 { 3 } else { axes }
+        complete_svg_size(d,mut size)
+    }
     h.images[ix].state = if picture is .Broken { .Failed } else { .Done }
     h.images[ix].w = size.w
     h.images[ix].h = size.h

@@ -227,18 +227,21 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
 /// task runs can still prevent the rejection from being reported.
 pub fn event_rejections(mut rt: js.Runtime) {
     if rt.unhandled.is_empty() { return }
-    if rt.host.events.rejections.is_empty() {
-        rt.host.schedule(.Rejection, 0, 0, false)
+    // A later checkpoint must not append to a task that was already queued.
+    if rt.host.events.rejections.len() < 4096 {
+        rt.host.events.rejection_batch = rt.host.events.rejection_batch.wrapping_add(1)
+        rt.host.schedule(.Rejection, rt.host.events.rejection_batch, 0, false)
     }
+    let batch = rt.host.events.rejection_batch
     let pending = std.mem.take(mut rt.unhandled)
     for p in pending {
         let root = rt.root(p)
-        rt.host.events.rejections.push(root)
+        rt.host.events.rejections.push_entry(batch, root)
     }
 }
 
-priv fn notify_rejections(mut rt: js.Runtime) {
-    let pending = std.mem.take(mut rt.host.events.rejections)
+priv fn notify_rejections(mut rt: js.Runtime, batch: u32) {
+    let .Some(pending) = rt.host.events.rejections.remove(batch) else { return }
     for root in pending {
         let p = rt.rooted(root)
         rt.unroot(root)

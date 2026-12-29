@@ -801,3 +801,22 @@ test "XHR XML upload restores shadowed namespace bindings" {
     let sent = std.text.from_utf8_lossy(p.host.io.tap.held[0].1.body)
     assert sent == "<r xmlns:p=\"urn:a\"><m xmlns:p=\"urn:b\"><p:n xmlns:p=\"urn:a\"/><p:k/></m><p:s/></r>"
 }
+
+
+test "Chrome profile uses a 38 byte alphanumeric multipart boundary for form and fetch" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f method=post enctype=multipart/form-data><input name=x value=y></form>")
+    check_html(mut rt, "new Request(location.href,{method:'POST',body:new FormData(f)}).headers.get('Content-Type').includes('boundary=----BloodForm')")?
+    rt.host.tools.identify("chrome", "")
+    check_html(mut rt, r#"
+        var boundaryOK = /^multipart\/form-data; boundary=----WebKitFormBoundary[A-Za-z0-9]{16}$/;
+        var request = new Request(location.href,{method:'POST',body:new FormData(f)});
+        f.submit(); boundaryOK.test(request.headers.get('Content-Type'))
+    "#)?
+    let .Some(form) = rt.host.html_api.navigation else { fail rt.type_error("missing multipart") }
+    let boundary = form.headers[0].value[30..]
+    assert boundary.starts_with("----WebKitFormBoundary") && boundary.len() == 38
+    let text = std.text.from_utf8(form.body)?
+    assert text.starts_with("--$boundary\r\n") && text.ends_with("--$boundary--\r\n")
+}

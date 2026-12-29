@@ -57,6 +57,7 @@ test "input: double click select follows final textarea selection" {
     defer p.close()
     let _ = p.evaluate("var seen=[];x.onselect=()=>seen.push([x.selectionStart,x.selectionEnd].join(':'))")?
     p.double_click("#x")?
+    p.wait_for_function("seen.length > 0", 1000)?
     assert p.evaluate("seen.length===1 && seen[0]===[x.selectionStart,x.selectionEnd].join(':') && x.selectionStart<x.selectionEnd")? == "true"
 }
 
@@ -129,4 +130,16 @@ test "an external default button takes precedence over multiple blocking fields"
     let _ = p.evaluate("document.getElementById('go').disabled=true")?
     p.press_on("#x", "Enter")?
     assert p.evaluate("sent.length")? == "1"
+}
+
+
+test "scripted select events run in a task after microtasks" {
+    let p = input_page("<textarea id=x>abc</textarea>")?
+    defer p.close()
+    assert p.evaluate("""
+      var order=[]; document.addEventListener('select',e=>order.push(e.target.id),{once:true});
+      x.select(); Promise.resolve().then(()=>order.push('micro')); order.join()
+    """)? == "\"\""
+    p.wait_for_function("order.length === 2", 1000)?
+    assert p.evaluate("order.join()")? == "\"micro,x\""
 }
