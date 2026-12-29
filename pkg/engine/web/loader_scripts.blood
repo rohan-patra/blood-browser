@@ -189,8 +189,9 @@ priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8
     let kind_module = h.view.scripts.items[ix].kind
     let text = kind_module is .Text
     let valid = if kind_module is .Json { json_module_mime(mime) } else { text || javascript_mime(mime) }
-    // Servers send scripts as text/html, and browsers run them. These types they don't.
-    let never = mime.starts_with("image/") || mime.starts_with("audio/") || mime.starts_with("video/") || mime == "text/csv"
+    // Servers send scripts as text/html, and browsers run them. These types they don't, even when misspelled.
+    let said = if mime.is_empty() { script_essence(kind) } else { mime.clone() }
+    let never = said.starts_with("image/") || said.starts_with("audio/") || said.starts_with("video/") || said == "text/csv"
     if status >= 400 || (if strict { !valid } else { never }) || (head is .Some(hd) && opaque_text(hd, mime, bytes)) {
         h.view.scripts.items[ix].state = .Failed
         return

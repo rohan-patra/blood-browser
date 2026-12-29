@@ -77,6 +77,10 @@ test "script downloads use the last valid Content-Type and inherit its charset" 
     script_response(mut h, 0, 200, "text/javascript", b"/* \x80 */", .Some(head.clone()))
     assert h.view.scripts.items[0].state is .Done && h.view.scripts.items[0].src == "/* € */"
     head.headers.push(net.Header { name: "content-type", value: "text/plain" })
-    script_response(mut h, 0, 200, "text/javascript", "", .Some(move head))
+    script_response(mut h, 0, 200, "text/javascript", "", .Some(head.clone()))
+    assert h.view.scripts.items[0].state is .Failed
+    head.headers = [net.Header { name: "content-type", value: "image/svg xml" }]
+    h.view.scripts.items[0].state = .Loading
+    script_response(mut h, 0, 200, "image/svg xml", "1", .Some(move head))
     assert h.view.scripts.items[0].state is .Failed
 }
