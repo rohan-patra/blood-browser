@@ -59,6 +59,7 @@ pub struct Scripts {
     pub timed: Vec<base.NodeId> = []
     /// Where those of a loaded document are: svg_events.blood.
     pub timing: Map<u32, Timing> = Map.new()
+    pub jobs_queued: bool = false
     pub write_depth: u32 = 0
     pub suspended: bool = false
     /// The parser stopped at the end of this script, and observers hear of it before anyone decides what it is.

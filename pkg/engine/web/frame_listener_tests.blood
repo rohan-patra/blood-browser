@@ -209,3 +209,18 @@ test "an EventTarget stops invoking listeners if its frame is removed during dis
         ok && e.target===target && !e.defaultPrevented && seen.join()==='first'
     "#)? == "true"
 }
+
+
+test "foreign promise jobs from a removed frame still run before an already queued timer" {
+    let p = input_page("<iframe id=child></iframe>")?
+    defer p.close()
+    let _ = p.evaluate(r#"
+        var order=[];
+        let promise=child.contentWindow.eval('Promise.resolve(42)');
+        child.remove();
+        setTimeout(()=>order.push('timer'),0);
+        Promise.resolve(promise).then(x=>order.push(x));
+    "#)?
+    p.wait_for_function("order.length === 2", 1000)?
+    assert p.evaluate("order")? == "[42,\"timer\"]"
+}

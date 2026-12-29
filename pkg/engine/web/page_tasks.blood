@@ -296,7 +296,10 @@ priv fn checkpoint(mut p: Page) {
         }
         let m = p.host.scheduler.micro[i]
         p.host.enter(m.0)
-        let job = Task.Callback { kind: .Microtask, handle: m.1, stamp_ms: 0.0 }
+        let job = if m.1 == NO_SLOT {
+            p.host.view.scripts.jobs_queued = false
+            Task.None
+        } else { Task.Callback { kind: .Microtask, handle: m.1, stamp_ms: 0.0 } }
         let _ = dispatch(mut p, move job)
         i += 1
     }
