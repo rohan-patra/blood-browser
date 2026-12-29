@@ -320,3 +320,11 @@ test "retired child frame ticks do not accumulate across navigations" {
         assert p.host.scheduler.ticks.lookup(old) is .None
     }
 }
+
+test "a frame observer reports handle exhaustion as a RangeError" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("var d=frames[0].document, o=new MutationObserver(()=>{}); 0")? == "0"
+    while p.host.html_api.bridge.refs.len() < FRAME_HANDLE_LIMIT { p.host.html_api.bridge.refs.push(PeerRef {}) }
+    assert p.evaluate("try { o.observe(d,{attributes:true}) } catch(e) { e.name+': '+e.message }")? == "\"RangeError: Frame handle limit\""
+}

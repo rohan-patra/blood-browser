@@ -77,8 +77,8 @@ priv fn insert_peer(mut rt:js.Runtime, parent:base.NodeId, source:u32, n:base.No
     }
     peer_leave(mut rt,back)
     let count = aliases.len()
-    if invalid || rt.host.html_api.bridge.refs.len()+count > 65536 ||
-        rt.host.html_api.bridge.exported.len()+count > 65536 { fail rt.range_error("Frame handle limit") }
+    if invalid || rt.host.html_api.bridge.refs.len()-rt.host.html_api.bridge.free_refs.len()+count > FRAME_HANDLE_LIMIT ||
+        rt.host.html_api.bridge.exported.len()+count > FRAME_HANDLE_LIMIT { fail frame_handle_limit(mut rt) }
     let dest = rt.host.at
     at = target
     i = 0
@@ -88,8 +88,10 @@ priv fn insert_peer(mut rt:js.Runtime, parent:base.NodeId, source:u32, n:base.No
         let wrapper = wrap_node(mut rt,at)
         let local = peer_export(mut rt,wrapper)
         let key = peer_key(source,alias.1.ix)
-        let index = rt.host.html_api.bridge.refs.len().to_u32()
-        rt.host.html_api.bridge.refs.push(local.object)
+        let index = reserve_peer_ref(mut rt.host.html_api.bridge, local.object) ?? fail frame_handle_limit(mut rt)
+        // Both halves of the adopted node have the same script identity.
+        hold_peer_export(mut rt.host.html_api.bridge, alias.1)
+        hold_peer_export(mut rt.host.html_api.bridge, local.object)
         rt.host.html_api.bridge.wrappers.insert(key,index)
         rt.host.html_api.bridge.imports.insert((source,peer_key(dest,local.object.ix)),js.Value.object(alias.1.ix))
         rt.host.html_api.bridge.imports.insert((dest,key),wrapper)

@@ -318,6 +318,9 @@ pub linear struct Runtime {
     /// Tells this heap from others of the page, before and after it: see `Root`.
     pub serial: u32
     pub free_roots: Vec<u32>
+    pub frame_proxies: Vec<web.WeakPeer>
+    pub frame_exports: Vec<u32>
+    pub frame_debt: u32
 
     // -- Jobs (promise.blood)
     pub jobs: Vec<Job>

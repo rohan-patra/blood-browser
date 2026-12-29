@@ -14,7 +14,8 @@ pub struct FrameBridge {
     /// Free cell runs in the parked heaps, not in the currently executing heap.
     pub peer_free_run_bytes: u64 = 0
     pub depth: u32 = 0
-    pub exported: Map<u64, js.Root> = Map.new()
+    priv idle_collect: bool = false
+    pub exported: Map<u64, PeerExport> = Map.new()
     pub imports: Map<(u32, u64), js.Value> = Map.new()
     pub wrappers: Map<u64, u32> = Map.new()
     /// The target of each stand-in's proxy to its place in `refs`, and the handlers they share, by document and realm.
@@ -23,6 +24,8 @@ pub struct FrameBridge {
     /// Local symbol identity to the identity of its first export.
     pub symbols: Map<u64, u64> = Map.new()
     pub refs: Vec<PeerRef> = []
+    priv free_refs: Vec<u32> = []
+    priv pending_exports: Set<u32> = Set.new()
     /// The error of the last conversion that refused an object of another frame.
     pub missed: js.Value = js.UNDEFINED
     twins: Vec<FarTwin> = []
@@ -69,6 +72,7 @@ priv fn lend_peers(mut p: Page, ix: u32) -> bool {
 }
 
 priv fn return_peers(mut p: Page, ix: u32) {
+    if !p.runtimes[0].host.html_api.bridge.pending_exports.is_empty() { finish_frame_exports(mut p.runtimes[0]) }
     if p.runtimes[0].host.html_api.bridge.solo {
         // A task can insert a frame and force its heap before returning.
         if !p.runtimes[0].peer_heaps.is_empty_linear() {
@@ -148,6 +152,14 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
     rt.host.html_api.bridge.depth += 1
     let depth = rt.depth
     peer_switch(mut rt, target, pos)
+    // A callback can collect its own young objects but not garbage from earlier
+    // callbacks. Collect the parked heap here, before entering another native.
+    if !fresh && rt.host.html_api.bridge.depth == 1 && rt.frame_debt >= FRAME_GC_STEP {
+        rt.host.html_api.bridge.idle_collect = true
+        rt.want_gc()
+        rt.tidy()
+        rt.host.html_api.bridge.idle_collect = false
+    }
     let own = std.mem.replace(mut rt.depth, depth + CROSSING)
     rt.no_gc += 1
     if fresh { initialize_realm(mut rt) }
