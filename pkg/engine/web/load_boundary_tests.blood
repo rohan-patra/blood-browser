@@ -61,3 +61,22 @@ test "script attributes distinguish empty type, JavaScript MIME, and language fa
     defer p.close()
     assert p.evaluate("seen.join()")? == "\"mime,trimmed,legacy,empty\""
 }
+
+
+test "script downloads use the last valid Content-Type and inherit its charset" {
+    let h = Host.offline()?
+    defer h.close()
+    let url = "https://example.test/data"
+    h.view.scripts.items.push(Script { node: base.NO_NODE, order: .Blocking, module: false,
+        state: .Loading, src: "", url: url.clone(), external: true })
+    let head = net.Head { status: 200, status_text: "OK", url: url.clone(), redirected: false, protocol: "h2", headers: [
+        net.Header { name: "content-type", value: "text/javascript; charset=windows-1252" },
+        net.Header { name: "content-type", value: "text/javascript" },
+        net.Header { name: "x-content-type-options", value: "nosniff" },
+    ] }
+    script_response(mut h, 0, 200, "text/javascript", b"/* \x80 */", .Some(head.clone()))
+    assert h.view.scripts.items[0].state is .Done && h.view.scripts.items[0].src == "/* € */"
+    head.headers.push(net.Header { name: "content-type", value: "text/plain" })
+    script_response(mut h, 0, 200, "text/javascript", "", .Some(move head))
+    assert h.view.scripts.items[0].state is .Failed
+}

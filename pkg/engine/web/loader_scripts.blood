@@ -181,7 +181,8 @@ priv fn request_script(mut h: Host, ix: u32, url: str, module: bool) {
 
 priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8], head: Option<net.Head>) {
     let module = h.view.scripts.items[ix].module
-    let mime = script_essence(kind)
+    let content_type = if head is .Some(hd) { fetch_mime(hd.headers) ?? "" } else { base.own(kind) }
+    let mime = script_essence(content_type)
     let strict = module || (head is .Some(hd) && lower(header(hd, "x-content-type-options")) == "nosniff")
     let kind_module = h.view.scripts.items[ix].kind
     let text = kind_module is .Text
@@ -197,7 +198,7 @@ priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8
         h.view.scripts.items[ix].url = hd.url.clone()
         h.view.scripts.items[ix].opaque = hd.opaque
     }
-    let charset = if module { "utf-8" } else { charset_of(kind) }
+    let charset = if module { "utf-8" } else { charset_of(content_type) }
     if charset.is_empty() {
         // The server didn't say: the element may, for scripts in UTF-8 on a page that isn't.
         let node = h.view.scripts.items[ix].node

@@ -99,7 +99,7 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
         match move ev {
             .Head { head, .. } => {
                 if kind is .Entry { h.platform.script_url = head.url.clone(); csp_document(mut h, head) }
-                let mime = script_essence(header(head,"content-type"))
+                let mime = script_essence(fetch_mime(head.headers) ?? "")
                 let cross = head.opaque || fetch_origin(head.url) != origin
                 muted = kind is .Classic && cross
                 let allowed = match kind {
