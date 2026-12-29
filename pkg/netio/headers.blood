@@ -61,11 +61,21 @@ priv fn client_agent(who: net.Identity, driver: Vec<net.Header>) -> str {
     agent
 }
 
-pub fn accept_for(d: net.Dest) -> str {
+/// `chrome`: offer JPEG XL too, as a Chrome profile does. Unlike Chrome we cannot decode it,
+/// so without a profile we leave it out.
+pub fn accept_for(d: net.Dest, chrome: bool) -> str {
     match d {
-        .Document | .Frame => "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+        .Document | .Frame => if chrome {
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+        } else {
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+        }
         .Style => "text/css,*/*;q=0.1"
-        .Image => "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+        .Image => if chrome {
+            "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+        } else {
+            "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+        }
         _ => "*/*"
     }
 }
@@ -155,7 +165,7 @@ pub fn request_headers(i: HeaderInput) -> Vec<net.Header> {
     mine.push(net.Header { name: "user-agent", value: input_agent(i) })
     let accept = if i.config.prefer_markdown && i.req.dest is .Document {
         "text/markdown, text/html;q=0.9, */*;q=0.8"
-    } else { accept_for(i.req.dest) }
+    } else { accept_for(i.req.dest, who.named) }
     mine.push(net.Header { name: "accept", value: move accept })
     if !i.origin.is_empty() { mine.push(net.Header { name: "origin", value: net.own(i.origin) }) }
     if secure {

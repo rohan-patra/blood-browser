@@ -172,7 +172,7 @@ test "Markdown preference only affects the main request and explicit Accept wins
         let headers = request_headers(HeaderInput { url, req, method:"GET", config:cfg, page, rel:.Same, origin:"", cookie:"", h2:false, extra })
         let accept = header_all(headers, "accept")
         if dest is .Document { assert accept.starts_with("text/markdown") && accept.contains("text/html") }
-        else { assert accept == accept_for(dest) }
+        else { assert accept == accept_for(dest, false) }
     }
     cfg.headers.push(Header { name:"Accept", value:"text/plain" })
     let req = Request { url:url.text.clone(), dest:.Document }
@@ -189,8 +189,10 @@ test "opaque blocking rejects office documents and text tracks without sniffing"
     assert !opaque_refused(200, [Header { name: "content-type", value: "text/vtt" }], .Media, "track")
 }
 
-test "Accept offers JPEG XL as Chrome 159 does" {
-    assert accept_for(.Document).contains("image/jxl,image/avif,image/webp")
-    assert accept_for(.Frame) == accept_for(.Document)
-    assert accept_for(.Image).starts_with("image/jxl,image/avif,")
+test "Accept offers JPEG XL only with a Chrome profile" {
+    assert !accept_for(.Document, false).contains("image/jxl")
+    assert accept_for(.Document, true).contains("image/jxl,image/avif,image/webp")
+    assert accept_for(.Frame, true) == accept_for(.Document, true)
+    assert accept_for(.Image, true).starts_with("image/jxl,image/avif,")
+    assert accept_for(.Image, false).starts_with("image/avif,")
 }

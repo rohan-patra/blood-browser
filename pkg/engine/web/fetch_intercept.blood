@@ -104,7 +104,7 @@ priv fn service_fetch_event(mut rt:js.Runtime, reg:u32, id:u64) fails { js.Throw
     // Chrome shows a worker these among the request's own headers, and they travel with it.
     let shown = req.headers.clone()
     if req.hints.is_some() {
-        if !shown.any({ h => std.text.eq_ignore_ascii_case(h.name,"accept") }) { shown.push(net.Header { name:"accept", value:net.accept_for(req.dest) }) }
+        if !shown.any({ h => std.text.eq_ignore_ascii_case(h.name,"accept") }) { shown.push(net.Header { name:"accept", value:net.accept_for(req.dest, req.hints.is_some()) }) }
         if req.dest is .Document | .Frame { shown.push(net.Header { name:"upgrade-insecure-requests", value:"1" }) }
     }
     let headers = service_headers(mut rt,shown)
