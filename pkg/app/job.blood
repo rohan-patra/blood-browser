@@ -89,6 +89,7 @@ pub struct Job {
     pub landscape: bool = false
     pub print_background: bool = false
     pub header_footer: bool = false
+    pub tagged_pdf: bool = false
     pub page_ranges: str = ""
 
     pub csv: bool = false

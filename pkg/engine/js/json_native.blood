@@ -63,6 +63,14 @@ priv fn json_parse(mut rt: Runtime, b: [u8], reviver: Value, response: u64 = 0) 
     while at < b.len() {
         let t = json_token(mut rt, b, at)?
         at = t.end
+        // The validator has already established that this is a property
+        // name. Repeated ASCII keys usually already have an atom; don't
+        // allocate another string just to find it. Index keys still go
+        // through key_of, as do escapes and non-ASCII text.
+        if t.kind == .String && !t.escaped && key.bits == 0 && holder != root && rt.class_of(holder) != CLASS_ARRAY {
+            let name = b[t.start + 1..t.end - 1]
+            if is_ascii(name) && rt.find_key(name) is .Some(k) { key = k; continue }
+        }
         let v = match t.kind {
             .Eof => break
             .Comma | .Colon => continue
@@ -198,8 +206,8 @@ priv fn json_quote(mut rt: Runtime, mut w: JsonWriter, v: Value) {
     if c.wide { js.json.quote(mut w.out, rt.units(c)) } else { js.json.quote_latin1(mut w.out, rt.narrow(c)) }
 }
 
-priv fn json_write(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key) -> bool fails { Throw } {
-    let v = rt.get(obj, k)?
+priv fn json_write(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key, slot: u32 = 0) -> bool fails { Throw } {
+    let v = if slot != 0 { rt.val(slot) } else { rt.get(obj, k)? }
     if v.is_object() || v.is_bigint() {
         let method = rt.get_str(v, "toJSON")?
         if rt.is_callable(method) {
@@ -266,21 +274,46 @@ priv fn circle_name(mut rt: Runtime, v: Value) -> str {
     "'$name'"
 }
 
+/// A record of primitive values cannot run a getter or toJSON while we
+/// visit it. Its shape is the ordered key list. Check the entire record
+/// before writing anything: even a nested object could mutate its parent.
+priv fn json_record(rt: Runtime, v: Value) -> u32 {
+    let o = v.ix()
+    if rt.kind_of(o) != CLASS_OBJECT || rt.heap[o] & HF_LAZY != 0 || rt.elems(o) != 0 { return 0 }
+    let shape = rt.shape_of(o)
+    let s = rt.shapes[shape]
+    if s.flags & (SF_DICT | SF_INDEXES) != 0 { return 0 }
+    for i in 0u32..s.count {
+        let p = rt.prop_at(shape, i)
+        if p.key >> 48 != TAG_STRING || p.flags & (ENUMERABLE | ACCESSOR) != ENUMERABLE { return 0 }
+        let x = rt.val(rt.slot_at(o, shape, p.slot))
+        if x.is_object() || x.is_bigint() { return 0 }
+    }
+    shape
+}
+
 priv fn json_container(mut rt: Runtime, mut w: JsonWriter, v: Value, at: Key) fails { Throw } {
     if w.path.contains(v) { fail json_circle(mut rt, w, v, at) }
     if rt.nesting >= MAX_DATA_NESTING { fail rt.range_error("Maximum call stack size exceeded") }
     rt.nesting += 1
     defer { rt.nesting -= 1 }
     let array = rt.is_array(v)?
-    let keys: Vec<Key> = if array || w.filter { [] } else { enumerable_names(mut rt, v)? }
-    let count = if array { rt.length_of(v)? } else if w.filter { w.names.len() } else { keys.len() }
+    let shape = if array || w.filter || !w.replacer.is_undefined() { 0 } else { json_record(rt, v) }
+    let keys: Vec<Key> = if array || w.filter || shape != 0 { [] } else { enumerable_names(mut rt, v)? }
+    let count = if array { rt.length_of(v)? } else if w.filter { w.names.len() }
+        else if shape != 0 { rt.shapes[shape].count.to_u64() } else { keys.len() }
     w.path.push(v)
     w.at.push(at)
     w.out.push_byte(if array { '[' } else { '{' })
     let any = false
     for i in 0..count {
         if i % 1024 == 0 { rt.poll()? }
-        let k = if array { rt.key_at(i) } else if w.filter { w.names[i] } else { keys[i] }
+        let slot: u32 = 0
+        let k = if shape != 0 {
+            let p = rt.prop_at(shape, i.to_u32())
+            slot = rt.slot_at(v.ix(), shape, p.slot)
+            Key { bits: p.key }
+        } else if array { rt.key_at(i) } else if w.filter { w.names[i] } else { keys[i] }
         let checkpoint = w.out.len()
         if any { w.out.push_byte(',') }
         json_indent(mut w)
@@ -290,7 +323,7 @@ priv fn json_container(mut rt: Runtime, mut w: JsonWriter, v: Value, at: Key) fa
             w.out.push_byte(':')
             if !w.gap.is_empty() { w.out.push_byte(' ') }
         }
-        if !json_write(mut rt, mut w, v, k)? {
+        if !json_write(mut rt, mut w, v, k, slot)? {
             if !array { w.out.truncate(checkpoint); continue }
             w.out.push_str("null")
         }

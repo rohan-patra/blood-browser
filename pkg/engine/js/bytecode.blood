@@ -391,6 +391,7 @@ priv const BIG: u32 = 132
 priv const SWITCH: u32 = 133
 /// Use the extended opcode space to keep the ascending loop's fast path unchanged.
 priv const LOOP_GT: u32 = 134
+priv const LOOP_ENV: u32 = 135
 priv const SUPER_GET: u32 = 86
 priv const SUPER_SET: u32 = 87
 priv const PRIVATE_KEY: u32 = 88
@@ -464,6 +465,7 @@ priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
             b.code[prefix] == (ARG | ((prefix + 5) << 8) | (prefix << 16)) { prefix += 1 }
         rt.funcs[number].prefix = prefix.to_u8()
         if rt.funcs[number].leaf == 0 {
+            rt.funcs[number].callback = simple_callback(b.code, prefix, b.high)
             rt.funcs[number].expression = summarize(b.code, prefix, ast.kind is .Arrow, b.site_base)
             if prefix == ast.arity && rt.funcs[number].expression.op == 0 {
                 let start = b.here()
@@ -2239,19 +2241,28 @@ priv fn discarded(mut b: Builder, u: Unit, id: u32) -> bool {
 
 priv const LOOP_LT: u32 = 117
 /// Keep the entry test (zero iterations), then fuse ++ with < or -- with >
-/// on the backedge. Only when the original condition is one instruction:
-/// no expression, TDZ check or load to replay.
+/// on the backedge. Return true only if this replaces the whole latch.
+/// The guarded form for a captured bound still needs the ordinary latch.
 priv fn counted_loop(mut b: Builder, u: Unit, step: u32, start: u32, end: u32) -> bool {
     let i = start - b.origin
-    if end == NIL || end != i + 2 { return false }
+    if end == NIL || (end != i + 2 && end != i + 3) { return false }
     let n = u.tree.nodes[step]
     if !(n.op is .Update) { return false }
     let dec = n.flags & js.ast.F_DEC != 0
     let relation = if dec { 18 } else { 16 }
-    if b.code[i] != (JFCMP | (relation << 24) | 128) { return false }
+    if b.code[end - 2] != (JFCMP | (relation << 24) | 128) { return false }
     let r = mutable_local(b, u, u.tree.nodes[n.a])
-    if r == NIL || r != b.code[i + 1] { return false }
-    let rhs = b.code[i + 3]
+    if r == NIL || r != b.code[end - 1] { return false }
+    let rhs = b.code[end + 1]
+    if end == i + 3 {
+        // SCOPED tmp, levels, slot; JFCMP i, exit, tmp. Keep the
+        // ordinary step and jump immediately after the guarded path.
+        let read = b.code[i]
+        if !dec && read & 255 == SCOPED && rhs < 128 && rhs != r && rhs == ((read >> 8) & 255) {
+            b.emit(LOOP_ENV, r, start, read)
+        }
+        return false
+    }
     b.emit(if dec { LOOP_GT } else { LOOP_LT }, r, start + 4, rhs)
     true
 }

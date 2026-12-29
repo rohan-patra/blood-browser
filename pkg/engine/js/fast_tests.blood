@@ -701,3 +701,86 @@ test "switches with large tables can start probing throughout the table" {
     }
     assert regions == 255
 }
+
+test "rooted callbacks reload captures, guard fields and bail out without replaying effects" {
+    verify_script("""
+        function run(s) {
+            let a=[1,2,,4], calls=0;
+            Object.defineProperty(a,1,{get(){ s++; calls++; return 2 }});
+            let b=a.map(x=>x+s);
+            return b.join()+':'+calls+':'+b.reduce((n,x)=>n+x+s,0);
+        }
+        run(3)
+        """, "4,6,,8:1:30")?
+    verify_script("""
+        let calls=0, o={n:1}, a=[o,o,{get n(){ calls++; return 7 }},o];
+        let before=a.map(x=>x.n).join();
+        Object.defineProperty(o,'n',{get(){calls++; throw 'stop'}});
+        try {a.map(x=>x.n)} catch(e) {before+':'+calls+':'+e}
+        """, "1,1,7,1:2:stop")?
+    verify_script("""
+        function run(k) {
+            let a=[2,3,{valueOf(){k++;return 4}},5];
+            return a.map(x=>x+k).join()
+        }
+        run(1)
+        """, "3,4,5,7")?
+    verify_script("let a=[2,3]; a.map(function(x){return this.k+x},{k:4}).join()", "6,7")?
+}
+
+test "the callback tier uses the current closure and exits for coercion and polling" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let f = rt.eval_script("function make(n){return x=>x+n} let f=make(5); f(1); f", "callbacks")?
+    let n = rt.hidden(f, 0).ix()
+    assert rt.funcs[n].callback
+    assert callback_value(rt, n, f, [Value.int(7)]) == Value.int(12)
+    assert callback_value(rt, n, f, [NULL]).is_empty()
+    let g = rt.eval_script("let g=make(9);g", "second")?
+    assert callback_value(rt, n, g, [Value.int(7)]) == Value.int(16)
+    rt.gc_stress = true
+    assert rt.eval_script("[1,2,3].map(g).reduce((a,b)=>a+b)", "stress")? == Value.int(33)
+    rt.set_deadline(1)
+    rt.unweighed = 0
+    assert (try rt.call_rooted(g, UNDEFINED, [Value.int(7)])).is_err()
+    assert rt.terminated
+}
+
+test "captured loop bounds change, coerce and throw on the next test" {
+    verify_script("""
+        function run(n) {
+            function count() {
+                let t=0;
+                for(let i=0;i<n;i++){ if(i===2){n=4; continue} t+=i }
+                return t
+            }
+            return count()
+        }
+        run(9)+':'+run(0)
+        """, "4:0")?
+    verify_script("""
+        function run(n) {
+            let hits=0;
+            function count() {
+                let t=0;
+                try { for(let i=0;i<n;i++){ t+=i; if(i===2)n={valueOf(){ if(++hits===2)throw 9;return 8 }} } }
+                catch(e) { return t+':'+hits+':'+e }
+            }
+            return count()
+        }
+        run(8)
+        """, "6:2:9")?
+    verify_script("function run(n){return (()=>{let s=0;for(let i=2147483646;i<n;i++)s++;return s})()}run(2147483649)", "3")?
+    verify_script("function run(n){return (()=>{let s=0;for(let i=0n;i<n;i++)s++;return s})()}run(4n)", "4")?
+}
+
+test "the captured-bound backedge still polls and collects" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.gc_stress = true
+    let x = rt.eval_script("function run(n){return (()=>{let s=0;for(let i=0;i<n;i++)s+=i;return s})()}run(10000)", "sum")?
+    assert x == Value.int(49995000)
+    rt.set_deadline(std.perf.now_ns() + 10000000)
+    assert (try rt.eval_script("function spin(n){return (()=>{for(let i=0;i<n;i++)i=0})()}spin(2)", "loop")).is_err()
+    assert rt.terminated
+}

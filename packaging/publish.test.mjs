@@ -142,22 +142,31 @@ test('registry reads bypass the CDN cache and allow only a new Windows package t
   assert.ok(seen.every(url => /^\/@context-dot-dev%2fblood-browser[-a-z0-9]*\?fresh=/.test(url)), seen.join('\n'));
 });
 
-test('the npm entry point rejects forks, PRs and other refs before reading tarballs', () => {
+test('the npm entry point allows only scheduled and manual main branch OIDC jobs', () => {
   const env = {
     GITHUB_REPOSITORY: 'context-dot-dev/blood-browser',
     GITHUB_REF: 'refs/heads/main',
-    GITHUB_EVENT_NAME: 'push',
+    GITHUB_EVENT_NAME: 'schedule',
     ACTIONS_ID_TOKEN_REQUEST_URL: 'https://example.invalid',
   };
+  // Stop at publishAll's version check, before any file or registry access.
+  const run = change => spawnSync(process.execPath, ['packaging/npm/publish.mjs', 'invalid'], {
+    encoding: 'utf8', env: { ...env, ...change },
+  });
+  for (const event of ['schedule', 'workflow_dispatch']) {
+    const result = run({ GITHUB_EVENT_NAME: event });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Invalid release version/);
+  }
   for (const change of [
+    { GITHUB_EVENT_NAME: 'push' },
+    { GITHUB_EVENT_NAME: '' },
     { GITHUB_REPOSITORY: 'fork/blood-browser' },
     { GITHUB_EVENT_NAME: 'pull_request' },
     { GITHUB_REF: 'refs/heads/feature' },
     { ACTIONS_ID_TOKEN_REQUEST_URL: '' },
   ]) {
-    const result = spawnSync(process.execPath, ['packaging/npm/publish.mjs', '0.1.2'], {
-      encoding: 'utf8', env: { ...env, ...change },
-    });
+    const result = run(change);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /requires the main branch GitHub Actions OIDC job/);
   }
@@ -237,4 +246,14 @@ test('Publish workflow gates on the durable completed-publication ref and suppor
       assert.match(child, /\(github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\)/);
     }
   }
+});
+
+test('a missing launcher prevents all platform uploads', async t => {
+  sandbox(t);
+  mkdirSync('npm');
+  for (const platform of ['win32-x64', 'linux-x64', 'linux-arm64', 'darwin-arm64']) {
+    writeFileSync('npm/context-dot-dev-blood-browser-' + platform + '-0.1.2.tgz', platform);
+  }
+  const unexpected = () => assert.fail('contacted the registry before checking all tarballs');
+  await assert.rejects(publishAll('0.1.2', unexpected, unexpected), { code: 'ENOENT' });
 });
