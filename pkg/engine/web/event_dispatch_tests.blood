@@ -427,3 +427,14 @@ test "a nested anchor without href does not swallow the outer link's activation"
     defer p.close()
     assert p.evaluate("link.appendChild(document.createElement('a')).click();location.hash")? == "\"#outer\""
 }
+
+
+test "a button in a link follows only when it has no form activation" {
+    let p = input_page("<a id=link href='#outer'><button id=plain type=button>Continue</button><form id=f><button id=submit>Submit</button></form></a>")?
+    defer p.close()
+    assert p.evaluate(r#"
+        var count=0;f.onsubmit=e=>{e.preventDefault();count++};
+        submit.click(); var noNavigation=location.hash==='';
+        plain.click(); [count,noNavigation,location.hash]
+    "#)? == "[1,true,\"#outer\"]"
+}
