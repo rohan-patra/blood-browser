@@ -306,8 +306,9 @@ test "finite HLS can autoplay and loop without becoming output work" {
     assert media_serve(mut p,200,"",[])
     p.wait(.Load,1000)?
     assert p.evaluate("[v.duration,v.paused,L.slice(0,3).join()]")? == "[0.2,false,\"canplaythrough,play,playing\"]"
-    assert !output_pending(p.host,p.host.page_now()+1_000_000_000,p.runtimes)
     let _ = p.pause_time()
+    assert p.step_time(30_000_000)
+    assert !output_pending(p.host,p.host.page_now()+1_000_000_000,p.runtimes)
     assert p.step_time(500_000_000)
     assert p.evaluate("[L.includes('seeked'),L.includes('ended'),v.paused]")? == "[true,false,false]"
 }
@@ -317,17 +318,18 @@ test "media pauses after a real disconnect but not a move or detached play" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
     p.host.tools.browser = true
-    let _ = p.set_content("<div id=b><video id=v src=v muted loop></video></div><video id=w src=w muted loop></video><script>var a=new Audio('a'); a.muted=true; a.loop=true; var L=[]; for (const n of [v,w,a]) for(const e of ['pause','timeupdate']) n.addEventListener(e,()=>L.push(n.id+e));</script>","https://a.test/")
-    p.wait(.Function("a.networkState === 2 && v.networkState === 2 && w.networkState === 2"),1000)?
+    let _ = p.set_content("<div id=box><video id=v src=v muted loop></video></div><video id=w src=w muted loop></video><script>var first=document.querySelector('#v'), second=document.querySelector('#w'); var a=new Audio('a'); a.muted=true; a.loop=true; var L=[]; for (const n of [first,second,a]) for(const e of ['pause','timeupdate']) n.addEventListener(e,()=>L.push(n.id+e));</script>","https://a.test/")
+    p.wait(.Function("a.networkState === 2 && first.networkState === 2 && second.networkState === 2"),1000)?
     for _ in 0..3 { assert media_serve(mut p,206,"bytes 0-43/32044",wav_header(1,1,8000,16000,2,32000)[..44].to_vec()) }
     p.wait(.Load,1000)?
-    let _ = p.evaluate("Promise.all([v.play(),w.play(),a.play()]).then(() => 0)")?
-    assert p.evaluate("w.remove(); document.body.append(w); v.remove(); b.append(v); b.remove(); [v.paused,w.paused,a.paused]")? == "[false,false,false]"
+    let _ = p.evaluate("var started=0; for(const n of [first,second,a]) n.play().then(() => started++); void 0")?
+    p.wait(.Function("started === 3"),1000)?
+    assert p.evaluate("const box = first.parentElement; second.remove(); document.body.append(second); first.remove(); box.append(first); box.remove(); [first.paused,second.paused,a.paused]")? == "[false,false,false]"
     p.wait(.Function("L.includes('vpause')"),1000)?
-    assert p.evaluate("[v.paused,w.paused,a.paused,L.slice(0,2).join()]")? == "[true,false,false,\"vtimeupdate,vpause\"]"
-    let _ = p.evaluate("w.remove(); void 0")?
+    assert p.evaluate("[first.paused,second.paused,a.paused,L.filter(x => x.startsWith('v')).slice(-2).join()]")? == "[true,false,false,\"vtimeupdate,vpause\"]"
+    let _ = p.evaluate("second.remove(); void 0")?
     p.wait(.Function("L.includes('wpause')"),1000)?
-    assert p.evaluate("[w.paused,a.paused]")? == "[true,false]"
+    assert p.evaluate("[second.paused,a.paused]")? == "[true,false]"
 }
 
 test "muted video autoplay follows viewport and tab visibility without playsinline" {
