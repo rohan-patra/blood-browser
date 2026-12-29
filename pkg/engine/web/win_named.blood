@@ -15,6 +15,9 @@ priv fn win_named_element(d: dom.Document, n: base.NodeId) -> bool {
         e.name == base.atom.IMG || e.name == base.atom.OBJECT || e.name == base.atom.IFRAME)
 }
 
+/// Whether `window[name]` can mean `n` by its `name`. A frame is found by the name its window has now, not by this.
+priv fn window_names(d: dom.Document, n: base.NodeId) -> bool { win_named_element(d, n) && d.at(n).name != base.atom.IFRAME }
+
 pub fn Window_named_get(mut rt: js.Runtime, name: str) -> js.Value fails { js.Throw } {
     let id = frame_named(rt.host, name)
     if id != NO_SLOT { return peer_window(mut rt, id)? }
@@ -39,12 +42,12 @@ priv fn named_twice(d: dom.Document, scripts: Scripts, first: base.NodeId, name:
         if d.id_again(id, first) { return true }
     }
     for at in scripts.named {
-        if at != first && d.attr(at, base.atom.NAME) is .Some(s) && s == name { return true }
+        if at != first && window_names(d, at) && d.attr(at, base.atom.NAME) is .Some(s) && s == name { return true }
     }
     false
 }
 
-/// Keep `scripts.named`, the elements a name can stand for, in step with the tree.
+/// Keep `scripts.named`, the elements a name can stand for in step with the tree.
 priv fn list_named(d: dom.Document, mut scripts: Scripts) {
     if scripts.named_shape == d.shape { return }
     scripts.named.clear()
@@ -95,7 +98,7 @@ priv fn window_named_node(d: dom.Document, mut scripts: Scripts, name: str) -> b
     let by_id = d.by_id(d.root, id)
     list_named(d, mut scripts)
     for n in scripts.named {
-        if d.attr(n, base.atom.NAME) is .Some(s) && s == name {
+        if window_names(d, n) && d.attr(n, base.atom.NAME) is .Some(s) && s == name {
             if by_id.is_none() || d.precedes(n, by_id) { return n }
             break
         }

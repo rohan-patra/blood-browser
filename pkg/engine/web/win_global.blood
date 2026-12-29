@@ -14,7 +14,7 @@ priv fn win_object(mut rt: js.Runtime, cls: u16) -> js.Value {
 pub fn Window_window(rt: js.Runtime) -> js.Value { rt.global() }
 pub fn Window_self(rt: js.Runtime) -> js.Value { rt.global() }
 pub fn Window_frames(rt: js.Runtime) -> js.Value { rt.global() }
-pub fn Window_length(rt: js.Runtime) -> u32 { rt.host.view.frames.len().to_u32() }
+pub fn Window_length(rt: js.Runtime) -> u32 { child_windows(rt.host).len().to_u32() }
 pub fn Window_document(d: dom.Document) -> base.NodeId { d.root }
 pub fn Document_default_view(rt: js.Runtime, this: base.NodeId) -> js.Value {
     if this == rt.host.doc.root && !rt.host.view.retired { rt.global() } else { js.NULL }

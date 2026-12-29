@@ -64,8 +64,24 @@ priv fn frame_origin(h: Host, doc: u32) -> str {
 /// Whether document `doc` has an origin of its own because of a sandbox.
 pub fn Host.is_boxed(h: Host, doc: u32) -> bool { doc < h.documents() && frame_view(h, doc).opaque_origin }
 
+/// Whether the addresses of two documents that keep the origin they came with begin alike, up to the path. Decides most
+/// questions about frames of the same site, asked at every use of one, without parsing.
+priv fn same_site(h: Host, a: u32, b: u32) -> bool {
+    let x: view View = frame_view(h, a)
+    let y: view View = frame_view(h, b)
+    if x.opaque_origin || y.opaque_origin || !x.domain.is_empty() || !y.domain.is_empty() { return false }
+    let site = authority(frame_tree(h, a).url)
+    site != "" && site == authority(frame_tree(h, b).url)
+}
+
+priv fn authority(url: str) -> view str {
+    let from = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { return "" }
+    url[..from + (url[from..].find("/") ?? return "")]
+}
+
 priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
     if a == b || frame_principal(h, a) == frame_principal(h, b) { return true }
+    if same_site(h, frame_principal(h, a), frame_principal(h, b)) { return true }
     let origin = frame_origin(h, a)
     let other = frame_origin(h, b)
     if origin == "null" || other == "null" { return false }
@@ -201,35 +217,21 @@ priv fn discard_removed_frames(mut h: Host) {
     if !removed.is_empty() { maybe_complete(mut h) }
 }
 
+/// The documents in the frames that `window[0]`, `window[1]` … and `window.length` count, in the order the frames came, which
+/// is not that of the tree. Those in shadow trees don't count.
+priv fn child_windows(h: Host) -> Vec<u32> {
+    let out: Vec<u32> = []
+    h.view.frames.for_each { node, d => if h.doc.root_of(base.NodeId { ix: node }) == h.doc.root { out.push(d) } }
+    out.sort_by { a, b => context_of(h, a).cmp(context_of(h, b)) }
+    out
+}
+
 priv fn frame_named(h: Host, name: str) -> u32 {
     if h.view.frames.is_empty() || name.is_empty() { return NO_SLOT }
+    let children = child_windows(h)
     let index = std.num.parse_u64(name) ?? std.u64.MAX
-    let numeric = index < 0xffffffff && "$index" == name
-    if !numeric {
-        // A missing global is much more common than a frame name. Look
-        // only at frame owners, not every element in the document. Map
-        // order is irrelevant; select the first connected match in light DOM.
-        let first = base.NO_NODE
-        for key in h.view.frames.keys_view() {
-            let n = base.NodeId { ix: key }
-            // The window's own name counts: it can differ from the attribute it began with.
-            let child = h.view.frames.lookup(key) ?? continue
-            if h.window_names.get_view(context_of(h, child)) is .Some(s) && s == name &&
-                h.doc.root_of(n) == h.doc.root && (first.is_none() || h.doc.precedes(n, first)) {
-                first = n
-            }
-        }
-        if first.is_none() { return NO_SLOT }
-        return h.view.frames.lookup(first.ix) ?? NO_SLOT
-    }
-    let count: u64 = 0
-    let at = h.doc.at(h.doc.root).first
-    while at.is_some() {
-        if h.view.frames.lookup(at.ix) is .Some(id) {
-            if index == count { return id }
-            count += 1
-        }
-        at = h.doc.next_in(at, h.doc.root)
-    }
+    if index < 0xffffffff && "$index" == name { return children.get(index) ?? NO_SLOT }
+    // The window's own name counts: it can differ from the attribute it began with.
+    for d in children { if h.window_names.get_view(context_of(h, d)) is .Some(s) && s == name { return d } }
     NO_SLOT
 }

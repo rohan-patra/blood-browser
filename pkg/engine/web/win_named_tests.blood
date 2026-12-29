@@ -57,3 +57,13 @@ test "document[name] finds forms, pictures, embeds, frames and objects as Chrome
     assert run(mut rt, "let f=document.login;f.remove();document.login===undefined && !('login' in document)") == "true"
     assert run(mut rt, "document.body.append(f);f.name='later';document.later===f && document.login===undefined") == "true"
 }
+
+test "window[i] counts frames in the order they came, and none in shadow trees" {
+    let p = input_page("<div id=host></div>")?
+    defer p.close()
+    let _ = p.evaluate("var mk=n=>{let f=document.createElement('iframe');f.name=n;return f},say=()=>length+[0,1,2,3].map(i=>window[i]?.name??'-').join(''),a=mk('A'),b=mk('b'),c=mk('c')")?
+    assert p.evaluate("document.body.append(a,b);document.body.prepend(c);say()")? == "\"3Abc-\""
+    assert p.evaluate("host.attachShadow({mode:'open'}).append(mk('e'));say()")? == "\"3Abc-\""
+    assert p.evaluate("b.remove();host.innerHTML='<iframe name=x></iframe>';say()")? == "\"3Acx-\""
+    assert p.evaluate("a.contentWindow.name='new';[window.new===window[0],typeof window.A].join()")? == "\"true,undefined\""
+}

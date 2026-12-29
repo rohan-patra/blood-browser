@@ -108,7 +108,7 @@ priv fn wanted(d: dom.Document, n: base.NodeId, f: Found) -> bool {
         .Scripts => e.ns is .Html && e.name == base.atom.SCRIPT
         .Images => e.ns is .Html && e.name == base.atom.IMG
         .Embeds => e.ns is .Html && e.name == base.atom.EMBED
-        .WindowNamed => f.name != base.NO_ATOM && e.id == f.name || win_named_element(d, n) && d.attr(n, base.atom.NAME) is .Some(v) && v == d.atoms.text(f.name)
+        .WindowNamed => f.name != base.NO_ATOM && e.id == f.name || window_names(d, n) && d.attr(n, base.atom.NAME) is .Some(v) && v == d.atoms.text(f.name)
         .DocumentNamed => document_names(d, n, d.atoms.text(f.name))
         _ => false
     }

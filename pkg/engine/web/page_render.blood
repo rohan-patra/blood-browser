@@ -152,6 +152,7 @@ priv fn request_layout(mut h:Host,reason:str,target:base.NodeId) -> bool {
     let dirty = h.view.layout_dirty
     let there = solve_requested(mut h,reason,target,clean)
     if dirty && !h.view.layout_dirty {
+        h.view.late_looked = .None
         h.work.layouts += 1
         h.work.layout_ns += now() - t1
         phone_zoom(mut h)
@@ -339,6 +340,7 @@ pub fn Host.start_late_loads(mut h: Host) -> bool {
     // Parents come before their frames, so frames have their size by now.
     for d in 0..h.documents() {
         if inactive_frame(h, d) { continue }
+        if at_peace(h, d) && h.peek(d, { _d, v => !v.layout_dirty && v.lazy.is_empty() && v.late_looked == .Some((v.style_pass, h.db.version)) }) { continue }
         h.enter(d)
         if h.view.phase is .Failed | .Empty | .Requested { continue }
         if style_images(mut h) { any = true }
@@ -358,9 +360,18 @@ pub fn Host.start_late_loads(mut h: Host) -> bool {
         paint.want_svg_fonts(h.doc, h.view.styles, mut h.db)
         let _ = h.load_missing_fonts()
         if h.load_wanted_fonts() { any = true }
+        h.view.late_looked = .Some((h.view.style_pass, h.db.version))
     }
     h.enter(back)
     any
+}
+
+/// Whether document `d`, a frame without frames, has its styles and nothing in it moves. Most frames of a page that
+/// has loaded are so at every picture of it, and entering each costs more than asking.
+priv fn at_peace(h: Host, d: u32) -> bool {
+    d != h.at && h.peek(d, { x, v => v.styled && !v.sheets_dirty && v.styles.version == x.version && v.frames.is_empty() })
+        && !h.cssom.anims.any({ a => a.doc == d })
+        && (if h.cssom.sampled.get_view(d) is .Some(last) { last.points.is_empty() } else { true })
 }
 
 priv fn has_face_rules(v: View) -> bool {
@@ -842,7 +853,7 @@ pub fn Page.present(mut p: Page) -> bool {
     let back = p.host.at
     let resized: Vec<u32> = []
     for d in 0u32..p.host.documents() {
-        if inactive_frame(p.host, d) { continue }
+        if inactive_frame(p.host, d) || at_peace(p.host, d) { continue }
         p.host.enter(d)
         if !(p.host.view.phase is .Interactive | .Complete) || p.host.view.size.w <= 0.0 { continue }
         if p.host.view.frames.is_empty() { p.host.ensure_style(); continue }

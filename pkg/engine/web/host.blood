@@ -337,6 +337,8 @@ pub struct View {
     pub scroll: base.Point = base.Point { x: 0.0, y: 0.0 }
     /// Counts style passes, and the one whose images were last looked for.
     pub style_pass: u64 = 0
+    /// The style pass and version of the fonts at which `start_late_loads` was last through, if no layout came since.
+    priv late_looked: Option<(u64, u64)> = .None
     /// Continuous document versions already checked by a synchronous
     /// style read without any effective tree change.
     priv inert_start: u64 = 0
