@@ -56,3 +56,16 @@ test "the unitless quirk does not leak from longhands into font, inset and borde
     assert b.get_property_value("margin-left") == "-5px"
     assert b.get_property_value("border-top-width") == "3px"
 }
+
+test "a known sibling index is not looked for again beside a test of what follows" {
+    let d = dom.Document.new()
+    let ul = d.create_element("ul")
+    d.append(d.root, ul)
+    let li = ul
+    for _i in 0..100 { li = d.create_element("li"); d.append(ul, li) }
+    let s = parse_selector("ul > li:nth-child(2n):nth-last-child(1)")?.items[0]
+    let budget = Work { left:16 }
+    assert right_at(d, li, s, 1, d.root, 0, mut budget, 100, true)
+    let odd = Work { left:16 }
+    assert !right_at(d, li, s, 1, d.root, 0, mut odd, 99, true)
+}

@@ -284,16 +284,19 @@ priv fn right_at(d: dom.Document, n: base.NodeId, s: Selector, ix: u64, scope: b
     let last = false
     for t in c.tests {
         // Only the subject of the style walk has a known sibling index.
-        if ordinal != 0 && t.k == kw.NTH_CHILD && t.sub.items.is_empty() {
+        if counted(t, ordinal) {
             if !nth_index(t, ordinal.to_i64()) { return false }
         } else if ix != 0 && looks_around(t) { last = true }
         else if !test_ok(d, n, t, scope, depth + 1, mut budget) { return false }
     }
     if ix == 0 { return true }
     if !led_to(d, n, s, ix, scope, depth, mut budget) { return false }
-    if last { for t in c.tests { if looks_around(t) && !test_ok(d, n, t, scope, depth + 1, mut budget) { return false } } }
+    if last { for t in c.tests { if looks_around(t) && !counted(t, ordinal) && !test_ok(d, n, t, scope, depth + 1, mut budget) { return false } } }
     true
 }
+
+/// Whether the known index of the element among its siblings answers `t`.
+priv fn counted(t: TestSel, ordinal: u32) -> bool { ordinal != 0 && t.k == kw.NTH_CHILD && t.sub.items.is_empty() }
 
 /// Tests that go through siblings or descendants. What leads to the element is nearly always the cheaper question, and
 /// more often answered no: `.cards > :nth-child(2n of :not(.wide))` is looked up for every element there is.
