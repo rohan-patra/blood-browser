@@ -19,14 +19,18 @@ pub struct NetworkState {
     pub persistent: Set<u64> = Set.new()
 }
 
-priv fn fetch_nonce(mut h: Host) -> str {
+priv fn fetch_nonce_bytes(mut h: Host, purpose: str) -> [u8; 32] {
     h.network.sequence = h.network.sequence.wrapping_add(1)
     let seed = std.bytes.Bytes.new()
-    seed.push_str("web-object-id")
+    seed.push_str(purpose)
     seed.push_bytes(h.io.seed)
     seed.push_u64_le(h.network.sequence)
     seed.push_u64_le(std.perf.now_ns())
-    let b = std.hash.blake3(seed)
+    std.hash.blake3(seed)
+}
+
+priv fn fetch_nonce(mut h: Host) -> str {
+    let b = fetch_nonce_bytes(mut h, "web-object-id")
     b[6] = (b[6] & 15) | 64
     b[8] = (b[8] & 63) | 128
     let hex = std.enc.hex_str(b[..16])

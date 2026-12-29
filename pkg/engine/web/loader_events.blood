@@ -549,7 +549,8 @@ priv fn text_document(mut h: Host, text: str) {
     let pre = h.doc.create_element("pre")
     h.doc.set_attr(pre, base.atom.STYLE, "word-wrap: break-word; white-space: pre-wrap;")
     h.doc.append(made.1, pre)
-    let t = h.doc.create_text(text)
+    // Plain text goes through the HTML input newline rules too.
+    let t = h.doc.create_text(text.replace("\r\n", "\n").replace("\r", "\n"))
     h.doc.append(pre, t)
 }
 
