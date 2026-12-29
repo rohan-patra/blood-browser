@@ -166,8 +166,68 @@ priv fn complete_initial_blank(mut v: View) {
     v.load_over = true
 }
 
+/// A same-document move or a newer request leaves the original response nowhere to go.
+priv fn cancel_initial_frame(mut h: Host, doc: u32) {
+    let id = frame_view(h, doc).initial_request
+    if id == 0 { return }
+    let back = h.at
+    h.enter(doc)
+    h.view.initial_request = 0
+    h.view.sent_sandbox = .None
+    cancel_binding(mut h, net.ReqId { raw: id })
+    let _ = finish_load(mut h, id)
+    let _ = h.platform.realm.timing.loading.remove(id)
+    left_frame(mut h)
+    h.enter(back)
+}
+
+/// The first response that provides a document replaces the empty one.
+priv fn commit_initial_frame(mut h: Host, old: u32, id: u64, url: str) -> u32 {
+    let back = h.at
+    h.enter(old)
+    let (parent, owner, context) = (h.view.parent, h.view.owner, h.view.context)
+    let observed = h.view.scripts.realm != NO_SLOT || h.tools.frame_names.contains(context)
+    if h.view.retired || (observed && h.crowded()) {
+        cancel_initial_frame(mut h, old)
+        h.enter(back)
+        return NO_SLOT
+    }
+    let v = View.new(h.o, h.view.size)
+    v.context = context
+    v.parent = parent
+    v.owner = owner
+    v.depth = h.view.depth
+    v.secure_context = h.view.secure_context
+    let attr = h.view.sent_sandbox.clone() ?? .None
+    frame_sandbox(mut v, frame_view(h, parent), attr)
+    v.allow = frame_rules(h, parent, owner)
+    v.phase = .Requested
+    v.referrer = h.view.referrer.clone()
+    let timing = h.platform.realm.timing.loading.remove(id)
+    h.view.initial_request = 0
+    let doc = old
+    if observed {
+        h.enter(parent)
+        retire_frame(mut h, owner)
+        doc = h.add_document(move v)
+        h.view.frames.insert(owner.ix, doc)
+        h.enter(doc)
+    } else {
+        h.view = move v
+        h.doc = dom.Document.new()
+    }
+    h.doc.url = base.own(url)
+    h.commit_control_navigation(id)
+    if move timing is .Some(r) { h.platform.realm.timing.loading.insert(id, move r) }
+    if h.loads.index_of_opt(id) is .Some(i) { h.loads.with_value_mut(i, { mut load => load.doc = doc }) }
+    journal_arrive(mut h, doc, .Replace, "about:blank", true, url, .None)
+    h.enter(back)
+    doc
+}
+
 priv fn retire_frame(mut h: Host, n: base.NodeId) {
     let .Some(child) = h.view.frames.remove(n.ix) else { return }
+    cancel_initial_frame(mut h, child)
     will_tell(mut h, child, connected(h.doc, n))
     let held = !h.parked[child].view.scripts.loaded && !(h.parked[child].view.phase is .Failed)
     if held && h.view.pending > 0 { h.view.pending -= 1 }
@@ -190,9 +250,13 @@ priv fn replace_child_frame(mut h: Host, n: base.NodeId) {
             let .Some(url) = h.resolve(v) else { return }
             if is_script_url(url) { send_script_url(mut h, old, url); return }
             if frame_loop(h, url) { return }
+            if frame_view(h, old).blank && fragment_only(frame_tree(h, old).url, url) {
+                send_to(mut h, old, url)
+                return
+            }
             // A page that has loaded stays until the new one answers, as with `location=`.
             let v = frame_view(h, old)
-            if url.starts_with("http") && h.view.scripts.loaded && v.load_over && !v.blank && !std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.LOADING), "lazy") &&
+            if url.starts_with("http") && v.load_over && (h.view.scripts.loaded || v.blank) && !std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.LOADING), "lazy") &&
                 csp_url(mut h, "frame-src", url, n, true, true) { send_to(mut h, old, url); return }
         }
     }

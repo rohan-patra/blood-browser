@@ -125,6 +125,8 @@ priv fn navigate_location(mut rt: js.Runtime, s: str, replace: bool) fails { js.
         send_script_url(mut rt.host, here, url)
         return
     }
+    let doc = rt.host.at
+    cancel_initial_frame(mut rt.host, doc)
     let instead = replace || rt.host.view.blank || !rt.host.view.load_over
     let kind: NavigationType = if instead || url == rt.host.doc.url { .Replace } else { .Push }
     if fragment_only(rt.host.doc.url, url) {

@@ -135,11 +135,7 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     if opener { h.doc.base_url = move base_url }
     h.set_content("", "about:blank")
     // The document a window starts with is complete from the start, and has no load event.
-    h.view.phase = .Complete
-    h.view.scripts.dom_ready = true
-    h.view.scripts.interactive = true
-    h.view.scripts.loaded = true
-    h.view.load_over = true
+    complete_initial_blank(mut h.view)
     h.view.blank = true
     h.enter(from)
     journal_begin(mut h, ix, "about:blank", .None)
@@ -156,7 +152,8 @@ priv fn decides_itself(h: Host, doc: u32) -> bool {
 priv fn send_to(mut h: Host, doc: u32, url: str) {
     if is_unloading(h, doc) { return }
     let from = h.at
-    let itself = decides_itself(h, doc)
+    let itself = decides_itself(h, doc) || fragment_only(frame_tree(h, doc).url, url)
+    cancel_initial_frame(mut h, doc)
     note_sandbox(mut h, doc)
     h.view_at(doc) { v =>
         v.script_urls.clear()
@@ -308,7 +305,8 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     if !blank {
         let doc = find_window(rt.host, target)
         if doc != NO_SLOT {
-            if is_script_url(to) { send_script_url(mut rt.host, doc, to) } else if !to.is_empty() { send_to(mut rt.host, doc, to) }
+            if doc == rt.host.at && !to.is_empty() && fragment_only(rt.host.doc.url, to) { navigate_location(mut rt, to, false)? }
+            else if is_script_url(to) { send_script_url(mut rt.host, doc, to) } else if !to.is_empty() { send_to(mut rt.host, doc, to) }
             if f.apart { return js.NULL }
             return peer_window(mut rt, doc)?
         }

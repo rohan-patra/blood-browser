@@ -49,6 +49,15 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
     } else {
         return
     }
+    if frame_view(h, doc).initial_request == id && id != 0 && (ev is .Head | .Failed | .Done) {
+        if ev is .Head { head, .. } && head.status is 204 | 205 {
+            cancel_initial_frame(mut h, doc)
+            return
+        }
+        let url = if ev is .Head { head, .. } { head.url.clone() } else { "" }
+        doc = commit_initial_frame(mut h, doc, id, url)
+        if doc == NO_SLOT { return }
+    }
     timing_event(mut h, id, doc, ev)
     if bound is .Some(b) {
         if ev is .Head { head, .. } && essence(header(head, "content-type")) == "text/event-stream" {

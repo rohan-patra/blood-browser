@@ -92,6 +92,7 @@ pub fn Page.frame_may_go(mut p: Page, doc: u32, url: str) -> bool {
         ok = csp_url(mut p.host, if object { "object-src" } else { "frame-src" }, url, owner, true, false)
     }
     p.host.enter(back)
+    if ok { cancel_initial_frame(mut p.host, doc) }
     ok
 }
 

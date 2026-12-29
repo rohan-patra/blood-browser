@@ -154,7 +154,7 @@ priv fn after_connect(mut rt: js.Runtime, n: base.NodeId) {
     // The initial about:blank loads the element, not its window, before insertion returns.
     for d in first..rt.host.documents() {
         let v = frame_view(rt.host, d)
-        if v.parent != rt.host.at || v.retired || !v.blank || v.asleep || v.initial_script_url || !v.refused.is_empty() { continue }
+        if v.parent != rt.host.at || v.retired || !v.blank || v.asleep || v.initial_request != 0 || v.initial_script_url || !v.refused.is_empty() { continue }
         let owner = v.owner
         let src = attr_or_empty(rt.host.doc, owner, base.atom.SRC)
         if !src.trim_view().is_empty() && !blank_address(rt.host.resolve(src) ?? "") { continue }

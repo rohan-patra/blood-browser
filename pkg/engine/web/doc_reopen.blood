@@ -26,6 +26,7 @@ priv fn release_errors(mut rt: js.Runtime) {
 
 priv fn reopen(mut h: Host) {
     let doc = h.at
+    cancel_initial_frame(mut h, doc)
     media_dropped(mut h)
     let gone: Vec<u64> = []
     h.loads.for_each { id, l => if l.doc == doc && !(l.what is .FontFile(_) | .FontIndex | .Bound { .. }) { gone.push(id) } }

@@ -43,6 +43,18 @@ priv fn pending_navigation(mut p: Page) -> bool {
         p.host.note("navigation limit reached")
         return false
     }
+    if frame && p.host.view.blank && form.is_none() && nav.1.is_none() && (nav.0.starts_with("http:") || nav.0.starts_with("https:")) {
+        let parent = p.host.view.parent
+        let from = request_client(p.host, if p.host.view.initiator == NO_SLOT { parent } else { p.host.view.initiator })
+        let here = p.host.at
+        cancel_initial_frame(mut p.host, here)
+        p.host.view.refresh = .None
+        note_sandbox(mut p.host, here)
+        p.host.view_at(parent) { v => v.pending += 1 }
+        p.host.view.referrer = from.clone()
+        p.host.view.initial_request = p.host.request(net.Request { url: nav.0.clone(), dest: .Frame, mode: .Navigate, stream: true, referrer: from }, .Document).raw
+        return true
+    }
     // Nobody is there to ask, so an objection changes nothing.
     let here = p.host.at
     if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
