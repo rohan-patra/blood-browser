@@ -294,3 +294,23 @@ test "worker Error clone restores type, missing message and non-enumerable cause
     p.wait_for_function("answer !== undefined", 2000)?
     assert p.evaluate("answer")? == "[true,false,true,0]"
 }
+
+
+test "Chrome worker structuredClone uses the web binding for Errors and Blobs" {
+    let p = input_page("<div></div>")?
+    defer p.close()
+    p.host.tools.identify("chrome", "")
+    let _ = p.evaluate(r#"
+        var answer;
+        var source = \u0060(async()=>{
+            let x=new TypeError(); x.cause=x;
+            let y=structuredClone(x);
+            postMessage([y instanceof TypeError,Object.hasOwn(y,'message'),y.cause===y,
+                await structuredClone(new Blob(['ok'])).text(),Object.hasOwn(self,'structuredClone')]);
+        })().catch(e=>postMessage(String(e)))\u0060;
+        var worker=new Worker(URL.createObjectURL(new Blob([source],{type:'text/javascript'})));
+        worker.onmessage=e=>answer=e.data;
+    "#)?
+    p.wait_for_function("answer !== undefined", 2000)?
+    assert p.evaluate("answer")? == "[true,false,true,\"ok\",false]"
+}

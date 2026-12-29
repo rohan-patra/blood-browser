@@ -191,6 +191,7 @@ pub fn chrome_timers(mut rt: js.Runtime) {
     let g = rt.global()
     let to = if rt.host.platform.realm.worker_cls == 0 { g } else { chrome_worker_scope(mut rt) }
     for name in ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "structuredClone"] {
+        if name == "structuredClone" && g != to { continue }
         let key = rt.key(name)
         let f = rt.get(g, key) ?? js.UNDEFINED
         if !f.is_object() { continue }

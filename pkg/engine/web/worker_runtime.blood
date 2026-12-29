@@ -324,6 +324,7 @@ priv fn install_worker(mut rt: js.Runtime) {
         let _ = try rt.delete(g,dedicated)
     }
     let scope = chrome_worker_scope(mut rt)
+    if scope != g { let _ = chrome_delete(mut rt, g, "structuredClone") }
     web.bind.members(mut rt, CLS_WORKER_GLOBAL_SCOPE, scope, js.UNDEFINED, true)
     web.bind.members(mut rt, cls, g, js.UNDEFINED, true)
     // XMLHttpRequest is available in workers but its document-valued
