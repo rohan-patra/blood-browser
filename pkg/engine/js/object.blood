@@ -253,6 +253,7 @@ pub fn Runtime.get_prop(mut rt: Runtime, o: u32, key: Key, receiver: Value) -> V
             }
         } else {
             if key.is_index() {
+                if is_window(rt, at) && web.child_window(mut rt, key.ix())? is .Some(w) { return w }
                 let list = rt.elems(at)
                 if key.ix() < rt.list_cap(list) {
                     let v = rt.list_get(list, key.ix())

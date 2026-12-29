@@ -90,6 +90,6 @@ test "compatibility: the Window prototype uses named access without indexing fra
     defer p.close()
     assert p.evaluate("""
         var [first,second]=document.querySelectorAll('iframe'), proto=Object.getPrototypeOf(window);
-        window[0]===first.contentWindow && proto[0]===second.contentWindow && window[2]===first.contentWindow
+        window[0]===first.contentWindow && frames[1]===second.contentWindow && proto[0]===second.contentWindow && window[2]===first.contentWindow
         """)? == "true"
 }
