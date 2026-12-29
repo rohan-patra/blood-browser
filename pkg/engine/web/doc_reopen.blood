@@ -2,9 +2,14 @@
 /// into it. The window, its globals and the address stay.
 namespace web
 
+/// The parser has yielded for a checkpoint, but hasn't set the script's insertion point.
+priv fn before_parser_script(h: Host) -> bool {
+    h.view.scripts.due.is_some() && h.view.scripts.current.is_none() && !h.view.scripts.opened
+}
+
 pub fn document_open(mut rt: js.Runtime) {
     // While the parser runs a script of its own document, `open` does nothing.
-    if !rt.host.view.parser.is_empty() && !rt.host.view.scripts.opened { return }
+    if !rt.host.view.parser.is_empty() && !rt.host.view.scripts.opened && !before_parser_script(rt.host) { return }
     // Listeners of the window and of all that is in the document go with it.
     let gone: Vec<Ref> = []
     for key in rt.host.events.index.keys_view() {
@@ -14,7 +19,14 @@ pub fn document_open(mut rt: js.Runtime) {
     }
     for r in gone { target_free(mut rt.host, r) }
     release_errors(mut rt)
+    let removed: Vec<base.NodeId> = []
+    let root = rt.host.doc.root
+    if rt.host.observe || rt.host.view.scripts.watch_parser {
+        let child = rt.host.doc.at(root).first
+        while child.is_some() { removed.push(child); child = rt.host.doc.at(child).next }
+    }
     reopen(mut rt.host)
+    if !removed.is_empty() { record_children(mut rt, root, [], removed, base.NO_NODE, base.NO_NODE) }
 }
 
 /// The script entries are about to go: let go of what their modules threw.

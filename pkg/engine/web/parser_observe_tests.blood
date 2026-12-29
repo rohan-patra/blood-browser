@@ -59,3 +59,23 @@ test "an observer that sets the address of a script again or moves it leaves it 
         assert p.evaluate("log.join(',')")? == "\"seen,outside,inline,ready\""
     }
 }
+
+
+test "a parser observer writes to a new document before the next script starts" {
+    for attrs in ["", "type=module", "async", "defer"] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { scripts:true, visuals:false })
+        defer p.close()
+        let _ = p.set_content("""
+            <!doctype html><script>
+            var ran=false;
+            new MutationObserver((records,observer)=>{
+                if (!records.some(r=>[...r.addedNodes].some(n=>n.tagName==='SCRIPT'))) return;
+                observer.disconnect();
+                document.write('<body>replacement</body>'); document.close();
+            }).observe(document.documentElement,{subtree:true,childList:true});
+            </script><body>old<script $attrs>ran=true</script>
+            """, "https://example.test/")
+        p.wait(.Load, 2000)?
+        assert p.evaluate("[ran,document.body.textContent]")? == "[false,\"replacement\"]"
+    }
+}
