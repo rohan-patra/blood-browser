@@ -222,8 +222,18 @@ priv fn opaque_refused(status:u16,fields:Vec<Header>) -> bool {
     if protected && (status == 206 || status < 200 || status >= 300) { return true }
     // Types that are never an image, a script or a sheet, in Chrome's words "never sniffed".
     if mime.starts_with("font/") && header_has(header_all(fields,"x-content-type-options"),"nosniff") { return true }
-    if mime is "application/pdf" | "application/zip" | "application/gzip" | "application/x-gzip" | "application/x-protobuf"
-        | "text/csv" | "text/event-stream" | "multipart/byteranges" | "application/msword" | "application/vnd.ms-excel" | "application/vnd.ms-powerpoint" { return true }
+    if mime is "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.openxmlformats-officedocument.presentationml.template"
+        | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" | "application/vnd.openxmlformats-officedocument.spreadsheetml.template"
+        | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.openxmlformats-officedocument.wordprocessingml.template" { return true }
+    if mime is "application/pdf" | "application/zip" | "application/gzip" | "application/x-gzip" | "application/x-protobuf" | "application/x-protobuffer"
+        | "text/csv" | "text/event-stream" | "text/vtt" | "multipart/byteranges" | "multipart/signed"
+        | "audio/mpegurl" | "application/vnd.apple.mpegurl"
+        | "application/msexcel" | "application/mspowerpoint" | "application/msword" | "application/msword-template"
+        | "application/vnd.ces-quickpoint" | "application/vnd.ces-quicksheet" | "application/vnd.ces-quickword"
+        | "application/vnd.ms-excel" | "application/vnd.ms-excel.sheet.macroenabled.12" | "application/vnd.ms-powerpoint"
+        | "application/vnd.ms-powerpoint.presentation.macroenabled.12" | "application/vnd.ms-word" | "application/vnd.ms-word.document.12"
+        | "application/vnd.ms-word.document.macroenabled.12" | "application/vnd.msword" | "application/vnd.presentation-openxml"
+        | "application/vnd.presentation-openxmlm" | "application/vnd.spreadsheet-openxml" | "application/vnd.wordprocessing-openxml" { return true }
     // Without a type the first bytes decide, `nosniff` or not: such an image shows.
     (protected || mime == "text/plain") && header_has(header_all(fields,"x-content-type-options"),"nosniff")
 }
