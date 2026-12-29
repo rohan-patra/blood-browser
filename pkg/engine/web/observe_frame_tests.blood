@@ -350,3 +350,28 @@ test "observers: an SVG graphics element intersects with fractional viewBox dime
     run_frame(mut rt, [], 16.0)
     assert run(mut rt, "seen.isIntersecting && Math.abs(seen.boundingClientRect.width-.004)<.0001 && seen.intersectionRatio===1") == "true"
 }
+
+test "document.write reports parser mutations to an observer registered by the inline frame script" {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var seen = [], observer;
+        window.hook = frame => {
+            observer = new MutationObserver(records => {
+                for (const record of records) {
+                    for (const node of record.addedNodes) if (node.id === 'written') seen.push(node.id);
+                }
+            });
+            observer.observe(frame.contentDocument, {childList: true, subtree: true});
+            seen.push('hooked');
+        };
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        const d = frame.contentDocument;
+        d.open();
+        d.write('<body><script>parent.hook(frameElement)</script><p id=written>1');
+        d.close();
+        """)?
+    p.wait(.Function("seen.length === 2"), 500)?
+    assert p.evaluate("seen.join()")? == "\"hooked,written\""
+}
