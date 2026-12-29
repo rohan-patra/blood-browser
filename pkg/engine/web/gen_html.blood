@@ -4996,9 +4996,9 @@ priv fn html_320(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 /// ElementInternals.states
 @inline(never)
 priv fn html_322(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
-    let _ = web.bind.this_ref(mut rt, a, web.CLS_ELEMENT_INTERNALS, web.CLS_ELEMENT_INTERNALS)?
+    let this = web.bind.this_slot(mut rt, a, web.CLS_ELEMENT_INTERNALS, web.CLS_ELEMENT_INTERNALS)?
     if web.bind.cached(mut rt, a, web.MOD_HTML | 322) { return }
-    let r = web.ElementInternals_states(mut rt)
+    let r = web.ElementInternals_states(mut rt, this)
     rt.ret = web.wrap_custom_state_set(mut rt, r)
     web.bind.cache(mut rt, a, web.MOD_HTML | 322)
 }

@@ -158,3 +158,15 @@ test "computed scroll-snap-type omits default proximity" {
     st = e.style_all(mut d)
     assert computed_text(st, h, .None, "scroll-snap-type") == "y mandatory"
 }
+
+
+test "selector serialization canonicalizes nth formulas without accepting split integers" {
+    assert normal_selector(":nth-child( +1N + 0 of *|*.a > b)") == ":nth-child(n of .a > b)"
+    assert normal_selector(":nth-last-of-type(-n- 12)") == ":nth-last-of-type(-n-12)"
+    assert !valid_selector(":nth-child(n- 1 2)",false) && !valid_selector(":nth-child(+ n + 7)",false)
+}
+
+test "selector serialization keeps explicit namespaces when needed" {
+    assert selector_in_sheet("*|*.x, |*, prefix|*",false,"@namespace prefix url(urn:test);") == .Some(".x, |*, prefix|*")
+    assert selector_in_sheet("*|*.x, *.y",false,"@namespace url(urn:test);") == .Some("*|*.x, .y")
+}

@@ -138,9 +138,9 @@ priv fn rule_list(s: Src, start: u32, stop: u32, parent: str, depth: u32, mut ou
         if at { at_rule(s, a, z, end, block, parent, depth, mut out) }
         else {
             if parent == "keyframes" { continue }
+            if !selector_ok(span_text(s,a,z), nested || scoped, s.prefixes) { continue }
             let text = selector_text(s, a, z)
             if nested { text = relative_selector(text) }
-            if !selector_ok(text, nested || scoped, s.prefixes) { continue }
             let r = RawRule { prelude: move text }
             style_body(s, z + 1, end, "style", depth, mut r)
             out.push(move r)
@@ -313,6 +313,13 @@ pub fn selector_text(s: Src, start: u32, stop: u32) -> str {
                 else if !plain && !before && !after { out.push(" ") }
             }
             .Comma => out.push(", ")
+            .Delim if t.ch == '*' && plain && !in_attr => {
+                if i + 2 < z && is_delim(s,i+1,'|') && !s.prefixes.contains("") &&
+                    (s.toks[i+2].kind is .Ident || is_delim(s,i+2,'*')) { i += 1 }
+                else if (i == start || !is_delim(s,i-1,'|')) && i + 1 < z &&
+                    (is_delim(s,i+1,'.') || s.toks[i+1].kind is .HashId | .LBrk | .Colon) {}
+                else { out.push("*") }
+            }
             .Delim if is_comb(s, i) && plain && !in_attr => {
                 if out != "" && !out.ends_with(" ") && !out.ends_with("(") { out.push(" ") }
                 out.push(span_text(s, i, i + 1))
@@ -342,6 +349,24 @@ pub fn selector_text(s: Src, start: u32, stop: u32) -> str {
                 deep.push(!name.starts_with("nth-") && name != "lang" && name != "dir")
                 out.push(name)
                 out.push("(")
+                if after_colon && tok_kw(s,i) is kw.NTH_CHILD | kw.NTH_LAST_CHILD | kw.NTH_OF_TYPE | kw.NTH_LAST_OF_TYPE {
+                    let end = inner_end(s,skip_one(s,i,z))
+                    if an_plus_b(s,i+1,end) is .Some((a,b,j)) {
+                        if a == 0 { out.push("$b") }
+                        else {
+                            out.push(if a == 1 { "n" } else if a == -1 { "-n" } else { "${a}n" })
+                            if b > 0 { out.push("+$b") } else if b < 0 { out.push("$b") }
+                        }
+                        if j < end {
+                            out.push(" of ")
+                            deep[deep.len()-1] = true
+                            i = j + 1
+                            skip_ws(s,mut i,end)
+                        } else { i = end }
+                        after_colon = false
+                        continue
+                    }
+                }
             }
             .RPar => { let _ = try deep.pop(); out.push(")") }
             .HashId | .Hash => { out.push("#"); push_ident(mut out, tok_text(s, i)) }
@@ -368,7 +393,16 @@ pub fn normal_selector(text: str) -> str {
     selector_text(s, 0, end_of(s))
 }
 /// Whether text is a selector list a style rule can have. `nested`: inside another style rule.
-pub fn valid_selector(text: str, nested: bool) -> bool { selector_ok(normal_selector(text), nested,Map.new()) }
+pub fn valid_selector(text: str, nested: bool) -> bool { selector_ok(text.trim_view(), nested,Map.new()) }
+
+pub fn selector_in_sheet(text: str, nested: bool, namespaces: str) -> Option<str> {
+    let header = tokenize(namespaces)
+    sheet_namespaces(mut header)
+    if !selector_ok(text.trim_view(),nested,header.prefixes) { return .None }
+    let s = tokenize(text)
+    s.prefixes = move header.prefixes
+    .Some(selector_text(s,0,end_of(s)))
+}
 
 /// A media query list as `mediaText` gives it. A query that can't be read becomes `not all`.
 pub fn media_text(text: str) -> str { std.text.join(media_list(text), ", ") }

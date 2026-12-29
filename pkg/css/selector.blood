@@ -32,7 +32,7 @@ priv struct Compound {
     attrs: Vec<Attribute> = []
     tests: Vec<TestSel> = []
 }
-priv struct Attribute { name: str, op: u8 = 0, val: str = "", fold: bool = false, explicit:bool = false }
+priv struct Attribute { name: str, foreign_name: str = "", ns: str = "", op: u8 = 0, val: str = "", fold: bool = false, explicit:bool = false }
 priv struct TestSel {
     k: u16
     arg: str = ""
@@ -79,13 +79,17 @@ priv fn selectors(s: Src, start: u32, end: u32, depth: u32, forgiving: bool, rel
 priv fn attr_sel(s: Src, start: u32, end: u32) -> Option<Attribute> {
     let i = start
     skip_ws(s, mut i, end)
+    let ns = ""
     if i + 1 < end && is_delim(s, i + 1, '|') && !is_delim(s, i + 2, '=') {
-        if s.toks[i].kind is .Ident { let _ = namespace_name(s,tok_text(s,i))? }
-        else if !is_delim(s,i,'*') { return .None }
+        if s.toks[i].kind is .Ident { ns = namespace_name(s,tok_text(s,i))? }
+        else if is_delim(s,i,'*') { ns = "*" }
+        else { return .None }
         i += 2
     } else if i < end && is_delim(s,i,'|') { i += 1 }
     if i >= end || !(s.toks[i].kind is .Ident) { return .None }
-    let a = Attribute { name: to_lower(tok_text(s, i)) }
+    let original = tok_text(s,i)
+    let a = Attribute { name:to_lower(original), ns:move ns }
+    if original != a.name { a.foreign_name = move original }
     i += 1
     skip_ws(s, mut i, end)
     if i == end { return .Some(move a) }
@@ -114,22 +118,64 @@ priv fn coefficient(x: str) -> Option<i64> {
     if v < -2147483648 || v > 2147483647 { return .None }
     .Some(v)
 }
-priv fn nth(s: Src, start: u32, end: u32, mut t: TestSel, d: u32) -> Option<bool> {
+/// Read An+B from tokens, since adjacent digits are not one number.
+priv fn an_plus_b(s: Src, start: u32, end: u32) -> Option<(i64,i64,u32)> {
     let i = start
-    let x = ""
-    while i < end {
-        if s.toks[i].kind is .Ident && tok_kw(s, i) == kw.OF { break }
-        if !(s.toks[i].kind is .Ws) { x.push(to_lower(span_text(s, i, i + 1))) }
+    skip_ws(s,mut i,end)
+    if i >= end { return .None }
+    let plus = is_delim(s,i,'+')
+    if plus { i += 1 }
+    if i >= end { return .None }
+    let t = s.toks[i]
+    let a: i64 = 0
+    let b: i64 = 0
+    if !plus && t.kind is .Num && t.int { b = coefficient(tok_text(s,i))?; i += 1 }
+    else if !plus && t.kind is .Ident && tok_kw(s,i) is kw.ODD | kw.EVEN {
+        a = 2
+        b = if tok_kw(s,i) == kw.ODD { 1 } else { 0 }
         i += 1
+    } else {
+        let term = ""
+        if !plus && t.kind is .Dim && t.int {
+            a = coefficient(s.text[t.from..t.ufrom])?
+            term = to_lower(unescape(s.text,t.ufrom.to_u64(),t.to.to_u64()))
+        } else if t.kind is .Ident {
+            term = to_lower(tok_text(s,i))
+            if !plus && term.starts_with("-") { a = -1; term = base.own(term[1..]) }
+            else { a = 1 }
+        } else { return .None }
+        if !(term == "n" || term.starts_with("n-")) { return .None }
+        let tail = term.len() == 2
+        i += 1
+        skip_ws(s,mut i,end)
+        if term.len() > 2 {
+            for j in 2..term.len() { if !is_digit(term.byte(j)) { return .None } }
+            b = coefficient(term[1..])?
+        } else if tail || i < end && (is_delim(s,i,'+') || is_delim(s,i,'-')) {
+            let minus = tail || is_delim(s,i,'-')
+            if !tail { i += 1; skip_ws(s,mut i,end) }
+            if i >= end || !(s.toks[i].kind is .Num) || !s.toks[i].int || s.toks[i].signed { return .None }
+            let part = tok_text(s,i)
+            b = coefficient(if minus { "-$part" } else { part })?
+            i += 1
+        } else if i < end && s.toks[i].kind is .Num && s.toks[i].int && s.toks[i].signed {
+            b = coefficient(tok_text(s,i))?
+            i += 1
+        }
     }
-    if i < end { t.sub = selectors(s, i + 1, end, d + 1, false, false)? }
-    if x == "odd" || x == "even" {
-        t.a = 2
-        t.b = if x == "even" { 0 } else { 1 }
-    } else if (try x.find("n")).ok() is .Some(j) {
-        t.a = if j == 0 || x[0..j] == "+" { 1 } else if x[0..j] == "-" { -1 } else { coefficient(x[0..j])? }
-        t.b = if j + 1 == x.len() { 0 } else if x.byte(j + 1) == '+' { coefficient(x[j + 2..])? } else if x.byte(j + 1) == '-' { coefficient(x[j + 1..])? } else { return .None }
-    } else { t.b = coefficient(x)? }
+    skip_ws(s,mut i,end)
+    if i < end && (!(s.toks[i].kind is .Ident) || tok_kw(s,i) != kw.OF) { return .None }
+    .Some((a,b,i))
+}
+
+priv fn nth(s: Src, start: u32, end: u32, mut t: TestSel, d: u32) -> Option<bool> {
+    let (a,b,i) = an_plus_b(s,start,end)?
+    t.a = a
+    t.b = b
+    if i < end {
+        if t.k is kw.NTH_OF_TYPE | kw.NTH_LAST_OF_TYPE { return .None }
+        t.sub = selectors(s,i + 1,end,d + 1,false,false)?
+    }
     .Some(true)
 }
 
@@ -208,6 +254,13 @@ priv fn pseudo_sel(s: Src, mut i: u32, end: u32, d: u32, mut c: Compound, mut se
                     if j == stop { break }
                     if !eat_comma(s,mut j,stop) { return .None }
                 }
+            }
+            kw.STATE => {
+                if crosses(c,kw.SLOTTED) { return .None }
+                let j = start
+                skip_ws(s,mut j,stop)
+                if j >= stop || !(s.toks[j].kind is .Ident) || j + 1 != end_trim(s,j,stop) { return .None }
+                t.arg = tok_text(s,j)
             }
             kw.DIR => {
                 let j = start
