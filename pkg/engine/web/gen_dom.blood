@@ -1355,8 +1355,8 @@ priv fn dom_89(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_NODE, web.CLS_NODE_END)?
     web.bind.need(mut rt, a, 1, "Node.isEqualNode")?
     let v0 = web.bind.arg(rt, a, 0)
-    let x0: base.NodeId = web.bind.to_node_or_null(mut rt, v0, web.CLS_NODE, web.CLS_NODE_END)?
-    rt.ret = web.bind.boolean(web.Node_is_equal_node(rt.host.doc, this, x0))
+    let x0: js.Value = v0
+    rt.ret = web.bind.boolean(web.Node_is_equal_node(mut rt, this, x0)?)
 }
 
 /// Node.isSameNode

@@ -1,0 +1,12 @@
+namespace web
+
+test "compatibility: frames: isEqualNode compares trees across same-origin documents" {
+    let p = input_page("<iframe id=f srcdoc='<different></different><sample data-x=one>text</sample>'></iframe><sample id=x data-x=one>text</sample>")?
+    defer p.close()
+    assert p.evaluate("""
+        var peer = f.contentDocument.querySelector('sample');
+        var x = document.querySelector('sample'); x.removeAttribute('id');
+        x.isEqualNode(peer) && peer.isEqualNode(x) && !x.isEqualNode(null)
+        """)? == "true"
+    assert p.evaluate("peer.setAttribute('data-x', 'two'); x.isEqualNode(peer)")? == "false"
+}

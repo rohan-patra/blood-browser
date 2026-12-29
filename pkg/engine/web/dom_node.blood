@@ -206,44 +206,52 @@ priv fn clone_using(mut rt: js.Runtime, n: base.NodeId, subtree: bool, owner: ba
     c
 }
 
-pub fn Node_is_equal_node(d: dom.Document, this: base.NodeId, other: base.NodeId) -> bool {
-    if other.is_none() { return false }
+pub fn Node_is_equal_node(mut rt: js.Runtime, this: base.NodeId, value: js.Value) -> bool fails { js.Throw } {
+    if value.is_nullish() { return false }
+    if far_node(rt, value) is .Some((doc, r)) && frame_access(rt.host, rt.host.at, doc) {
+        return equal_nodes(rt.host.doc, this, frame_tree(rt.host, doc), r.as_node())
+    }
+    let other = web.bind.to_node(mut rt, value, CLS_NODE, CLS_NODE_END)?
+    equal_nodes(rt.host.doc, this, rt.host.doc, other)
+}
+
+priv fn equal_nodes(d: dom.Document, this: base.NodeId, e: dom.Document, other: base.NodeId) -> bool {
     let a = this
     let b = other
     // Both trees are walked in step; they are equal when no step differs.
     while a.is_some() {
-        if !same_node(d, a, b) { return false }
-        if d.nodes[a.ix].first.is_some() || d.nodes[b.ix].first.is_some() {
+        if !same_node(d, a, e, b) { return false }
+        if d.nodes[a.ix].first.is_some() || e.nodes[b.ix].first.is_some() {
             a = d.nodes[a.ix].first
-            b = d.nodes[b.ix].first
+            b = e.nodes[b.ix].first
             if a.is_none() || b.is_none() { return false }
             continue
         }
         while a != this && d.nodes[a.ix].next.is_none() {
-            if d.nodes[b.ix].next.is_some() { return false }
+            if e.nodes[b.ix].next.is_some() { return false }
             a = d.nodes[a.ix].parent
-            b = d.nodes[b.ix].parent
+            b = e.nodes[b.ix].parent
         }
         if a == this { return true }
         a = d.nodes[a.ix].next
-        b = d.nodes[b.ix].next
+        b = e.nodes[b.ix].next
         if b.is_none() { return false }
     }
     true
 }
 
-priv fn same_node(d: dom.Document, a: base.NodeId, b: base.NodeId) -> bool {
-    if a.is_none() || b.is_none() { return a == b }
+priv fn same_node(d: dom.Document, a: base.NodeId, e: dom.Document, b: base.NodeId) -> bool {
     let x: view dom.Node = d.nodes[a.ix]
-    let y: view dom.Node = d.nodes[b.ix]
-    if x.kind != y.kind || x.name != y.name { return false }
-    if x.kind is .Attribute { return x.ns == y.ns && x.uri == y.uri && attr_node_value(d, a) == attr_node_value(d, b) }
+    let y: view dom.Node = e.nodes[b.ix]
+    // Interned names are local to each document arena.
+    if x.kind != y.kind || d.atoms.text(x.name) != e.atoms.text(y.name) { return false }
+    if x.kind is .Attribute { return d.ns_uri(x.ns, x.uri) == e.ns_uri(y.ns, y.uri) && attr_node_value(d, a) == attr_node_value(e, b) }
     if x.kind is .Element {
-        if x.ns != y.ns || x.uri != y.uri || x.prefix != y.prefix || x.attrs.len() != y.attrs.len() { return false }
-        for i in 0..x.attrs.len() {
+        if d.ns_uri(x.ns, x.uri) != e.ns_uri(y.ns, y.uri) || d.atoms.text(x.prefix) != e.atoms.text(y.prefix) || x.attrs.len() != y.attrs.len() { return false }
+        for left in x.attrs {
             let found = false
-            for j in 0..y.attrs.len() {
-                if x.attrs[i].name == y.attrs[j].name && x.attrs[i].ns == y.attrs[j].ns && x.attrs[i].uri == y.attrs[j].uri && x.attrs[i].value == y.attrs[j].value { found = true }
+            for right in y.attrs {
+                if d.atoms.text(left.name) == e.atoms.text(right.name) && d.ns_uri(left.ns, left.uri) == e.ns_uri(right.ns, right.uri) && left.value == right.value { found = true; break }
             }
             if !found { return false }
         }
