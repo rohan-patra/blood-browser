@@ -1,5 +1,23 @@
 namespace app
 
+test "options in front of serve count, and a proxy is never dropped" {
+    let lines: Vec<Vec<str>> = [["--proxy", "http://p.test:80", "serve", "--cdp", "--port=9333"],
+        ["serve", "--cdp", "--proxy=http://p.test:80", "--port=9333"], ["--proxy=http://p.test:80", "--port", "9333", "serve", "--cdp"]]
+    for line in lines {
+        let args = serve_first(line.clone())
+        assert args[0] == "serve" && wants_cdp(args)
+        let c = cdp_config(args, "")?
+        assert c.page.proxy == "http://p.test:80" && c.port == 9333 && c.private_clients
+    }
+    let c = cdp_config(["serve", "--cdp", "--proxy=http://p.test:80", "--no-proxy", "a.test,b.test"], "")?
+    assert c.page.no_proxy == "a.test,b.test"
+    assert (try cdp_config(serve_first(["--no-such-option", "serve", "--cdp"]), "")).is_err()
+    assert serve_first(["--profile", "serve", "--cdp"])[0] == "--profile"
+    assert serve_first(["--url-base", "serve", "--webdriver"])[0] == "--url-base"
+    let spaced = cdp_config(serve_first(["--proxy", "http://p.test:80", "--proxy-bypass-list", "a.test", "serve", "--cdp"]), "")?
+    assert spaced.page.no_proxy == "a.test" && spaced.first_url == "about:blank"
+}
+
 test "Chrome's command line is understood, and unknown flags are let through" {
     let c = cdp_config(["--headless=new", "--no-sandbox", "--remote-debugging-port=0", "--window-size=640,480", "--user-agent=X/1", "--ignore-certificate-errors", "--some-new-flag=1", "about:blank"], "")?
     assert c.port == 0 && c.page.width == 640 && c.page.height == 480 && c.page.user_agent == "X/1" && c.page.insecure && c.first_page

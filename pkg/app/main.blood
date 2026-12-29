@@ -29,6 +29,7 @@ pub fn main() -> u8 {
         }
         try {
             maybe_offer_update(args)
+            args = serve_first(move args)
             if args.len() > 0 && args[0] is "run" | "agent" {
                 if std.os.target() is .Windows { std.sys.Stdio.eprintln("blood-browser: run and agent are not available in the experimental Windows build. Use WSL: https://github.com/context-dot-dev/blood-browser/blob/main/docs/WINDOWS.md"); return 2 }
                 return agent_command(args)?

@@ -131,7 +131,7 @@ priv fn driver_config(args: [str], secret: str) -> CdpConfig fails { ApiError } 
     cfg.max_sessions = std.num.min(sessions,cfg.max_clients)
     if cfg.max_clients == 0 { fail bad("--max-clients must be positive") }
     if cfg.token != "" && a.contains("--shared") { fail bad("WebDriver requires isolated clients with a token") }
-    cfg.standalone = args[0] != "serve"
+    cfg.standalone = a.is_empty() || a[0] != "serve"
     cfg.devtools = a.contains("--cdp")
     cfg.first_page = cfg.devtools
     cfg

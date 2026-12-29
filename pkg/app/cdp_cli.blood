@@ -2,6 +2,22 @@
 /// Puppeteer and Playwright start a browser.
 namespace app
 
+/// `--proxy X serve --cdp` means `serve --cdp --proxy X`. Taken for Chrome's flags, those in front would be ignored.
+priv fn serve_first(move args: Vec<str>) -> Vec<str> {
+    if !args.any({ a => a is "--cdp" | "--webdriver" | "--mcp" }) { return move args }
+    let i: u64 = 0
+    while i < args.len() && args[i].starts_with("-") { 
+        // The last few belong to WebDriver and MCP.
+        let two = launch_takes_value(args[i]) || args[i] is "--url-base" | "--max-sessions" | "--download-dir" | "--tools" | "--allow-origin" |
+            "--search-url" | "--viewport" | "--secret" | "--secret-service"
+        i += if two { 2 } else { 1 }
+    }
+    if i == 0 || i >= args.len() || args[i] != "serve" { return move args }
+    let out: Vec<str> = ["serve"]
+    for k in 0..args.len() { if k != i { out.push(args[k].clone()) } }
+    out
+}
+
 priv fn wants_cdp(args: [str]) -> bool {
     let serve = args.len() > 0 && args[0] == "serve"
     for a in args { if a.starts_with("--remote-debugging-") || (serve && a == "--cdp") { return true } }
@@ -63,7 +79,7 @@ priv fn request_block(value: str) -> net.RequestBlock fails { ApiError } {
 
 /// Only these launch switches also consume a value in the next argument.
 priv fn launch_takes_value(name: str) -> bool {
-    name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--profile" | "--proxy-server" | "--page-memory-mb"
+    name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--profile" | "--proxy-server" | "--proxy" | "--no-proxy" | "--proxy-bypass-list" | "--page-memory-mb"
 }
 
 /// Chrome's flags that mean something here. The many others it takes are accepted and ignored: launchers
@@ -144,9 +160,9 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
             "--user-agent" => c.page.user_agent = value
             "--profile" => c.page.profile = profile_named(value)?
             "--lang" => c.page.language = lang_list(value)
-            "--proxy-server" => if !no_proxy_server { c.page.proxy = normalize_proxy_server(value) }
+            "--proxy-server" | "--proxy" => if !no_proxy_server { c.page.proxy = normalize_proxy_server(value) }
             "--no-proxy-server" => no_proxy_server = true
-            "--proxy-bypass-list" => c.page.no_proxy = value
+            "--proxy-bypass-list" | "--no-proxy" => c.page.no_proxy = value
             "--host-resolver-rules" => c.page.host_rules = value
             "--ignore-certificate-errors" => c.page.insecure = true
             "--cdp" | "--webdriver" => {}
@@ -159,7 +175,7 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
     if no_proxy_server { c.page.proxy = "" }
     if !c.page.proxy.is_empty() {
         let trial = net.Config {}
-        set_proxies(mut trial, c.page.proxy) catch { e => fail bad("--proxy-server: ${e.message}") }
+        set_proxies(mut trial, c.page.proxy) catch { e => fail bad("proxy: ${e.message}") }
     }
     c.bidi = !serve && (c.port_given || !c.pipe)
     let local = c.host.starts_with("127.") || c.host == "::1"

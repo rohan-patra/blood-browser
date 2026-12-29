@@ -228,7 +228,7 @@ priv fn set_network(mut job: Job, config: CdpPageConfig) {
     job.accept_language = config.language.clone()
     job.proxy = config.proxy.clone()
     job.browser_proxy = true
-    if config.no_proxy != "" { job.no_proxy = config.no_proxy.replace(",", ";").split(";") }
+    if config.no_proxy != "" { job.no_proxy = config.no_proxy.replace(",", ";").replace(" ", ";").split(";").filter({ x => !x.is_empty() }) }
     job.host_rules = config.host_rules.clone()
     job.insecure = config.insecure || config.browser_insecure
 }

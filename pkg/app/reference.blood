@@ -49,7 +49,7 @@ Browser control server, separate from the rendering API.
   --user-agent=TEXT  User-Agent
   --profile=NAME  Look like Chrome: chrome or a version (see profiles); BLOOD_PROFILE
   --lang=TEXT  Language
-  --proxy-server=URL  Proxy for page requests
+  --proxy-server=URL  Proxy for page requests; also --proxy
   --no-proxy-server  Disable proxying, overriding --proxy-server
   --proxy-bypass-list=HOSTS  Hosts that skip the proxy
   --ignore-certificate-errors  Skip certificate verification
