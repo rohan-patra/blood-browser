@@ -108,7 +108,7 @@ pub fn ProcessingInstruction_has_attribute(d: dom.Document, this: base.NodeId, n
 /// Ordinary DOM text conversion would hide lone surrogates from XML validation.
 priv fn pi_text(mut rt: js.Runtime, v: js.Value) -> Option<str> fails { js.Throw } {
     let s = rt.to_string(v)?
-    std.text.from_utf8(rt.to_wtf8(s))
+    (try std.text.from_utf8(rt.to_wtf8(s))).ok()
 }
 
 pub fn ProcessingInstruction_set_attribute(mut rt: js.Runtime, this: base.NodeId, name: js.Value, value: js.Value) fails { js.Throw } {
