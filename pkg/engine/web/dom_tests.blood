@@ -64,6 +64,35 @@ test "DOM: queries" {
     verify_page("", "let e; try { doc.querySelector('p[') } catch (x) { e = x.name } e", "SyntaxError")?
 }
 
+test "DOM: repeated queries keep distinct static lists and respect roots, attributes and tree order" {
+    let m = "<section><b id=a data-k=x></b><b id=b data-k=x></b></section><section><b id=c data-k=x></b></section>"
+    verify_page(m, """
+        const [left,right]=doc.querySelectorAll('section'), sel=':scope > b[data-k=x]';
+        const first=left.querySelector(sel), before=left.querySelectorAll(sel);
+        const separate=before!==left.querySelectorAll(sel), other=right.querySelector(sel);
+        const tags=left.querySelectorAll('b');
+        first.setAttribute('data-k','y');
+        const remaining=left.querySelector(sel);
+        const none=left.querySelector('.added');
+        first.className='added';
+        const added=left.querySelectorAll('.added');
+        left.append(first);
+        J(first.id,before.length,before[0].id,separate,other.id,remaining.id,none===null,
+          added[0].id,tags[0].id,left.querySelectorAll('b')[0].id)
+    """, "a,2,a,true,c,b,true,a,a,b")?
+}
+
+test "DOM: selector eviction and changing pseudo-class state cannot reuse an old result" {
+    verify_page("<input type=checkbox><p></p>", """
+        const box=doc.querySelector('input'), state='input:checked';
+        const empty=doc.querySelectorAll(state);
+        box.checked=true;
+        const selected=doc.querySelector(state);
+        for(let i=0;i<1022;i++) box.matches('.other'+i);
+        J(empty.length, selected===box, doc.querySelector('p').tagName)
+    """, "0,true,P")?
+}
+
 test "DOM: markup" {
     verify_page("<div></div>", "let d = doc.body.firstChild; d.innerHTML = '<p>a<b>b</b>'; d.insertAdjacentHTML('beforeend', '<i>c</i>'); d.firstChild.outerHTML = 'q'; d.innerHTML + d.childNodes.length", "q<i>c</i>2")?
     verify_page("", "let d = new DOMParser().parseFromString('<title> A  b </title><p>x', 'text/html'); J(d.title, d.body.innerHTML, d.contentType, d.body.ownerDocument === d, doc.body.appendChild(d.body.firstChild).ownerDocument === doc)", "A b,<p>x</p>,text/html,true,true")?

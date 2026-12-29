@@ -1,5 +1,57 @@
 namespace css
 
+@budget(max_heap_allocs: 0)
+priv fn check_folded_attr_ops_zero_alloc(v: str, value: str, long_v: str, long_val: str) -> bool {
+    attr_op_fold(v, '=', value) && attr_op_fold(v, '|', value) && attr_op_fold(v, '~', value) &&
+        attr_op_fold(v, '^', "te") && attr_op_fold(v, '$', "xt") && attr_op_fold(v, '*', "ex") &&
+        !attr_op_fold(long_v, '=', long_val) && !attr_op_fold(long_v, '|', long_val) &&
+        !attr_op_fold(long_v, '~', long_val) && !attr_op_fold(long_v, '^', long_val) &&
+        !attr_op_fold(long_v, '$', long_val) && !attr_op_fold(long_v, '*', long_val)
+}
+
+test "folded attribute comparisons avoid lower-case copies without changing answers" {
+    let pairs = [("", ""), ("Text", "text"), ("TEXT", "text"), ("en-US", "en"), ("en-US", "EN-us"),
+        ("one two", "TWO"), ("one two", "one"), ("abcdef", "CD"), ("éCLAIR", "éclair"), ("a-b", "A-B"),
+        ("é", "a"), ("aé", "ab"), ("éa", "ba"), ("É", "é"), ("é-x", "a"), ("-", ""), ("a", ""), ("", "a"),
+        ("a b", "a b"), ("one\ttwo\nthree", "TWO"), ("0123456789ABCDEF0123456789abcdef", "0123456789abcdef0123456789ABCDEF")]
+    for op in ["=", "|", "~", "^", "$", "*", "."] {
+        for (v, value) in pairs {
+            assert attr_op_fold(v, op.byte(0), value) == attr_op(to_lower(v), op.byte(0), to_lower(value))
+        }
+    }
+    assert attr_op_fold("xSibling-Index", '*', "sibling-")
+    assert check_folded_attr_ops_zero_alloc(
+        "TeXt", "text",
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789",
+        "missing-needle-over-23-bytes-long"
+    )
+
+    // End-to-end matching: HTML legacy folding, explicit i/s flags, non-HTML sensitivity, and UTF-8 values.
+    let d = dom.Document.new()
+    let html_in = d.create_element("input")
+    d.append(d.root, html_in)
+    d.set_attr(html_in, base.atom.TYPE, "TeXt")
+    let svg_in = d.create_element_ns(base.atom.INPUT, .Svg)
+    d.append(d.root, svg_in)
+    d.set_attr(svg_in, base.atom.TYPE, "TeXt")
+    let utf8_el = d.create_element("div")
+    d.append(d.root, utf8_el)
+    let title = d.atoms.intern("title")
+    d.set_attr(utf8_el, title, "aé")
+
+    for sel in [
+        "input[type=text]", "input[type=text i]", "input[type|=text i]", "input[type~=text i]",
+        "input[type^=te i]", "input[type$=xt i]", "input[type*=ex i]", "input[type=TeXt s]"
+    ] { assert matches(d, html_in, parse_selector(sel)?) }
+    assert !matches(d, html_in, parse_selector("input[type=text s]")?)
+    assert !matches(d, svg_in, parse_selector("input[type=text]")?)
+    assert matches(d, svg_in, parse_selector("input[type=text i]")?)
+    assert matches(d, svg_in, parse_selector("input[type=TeXt]")?)
+    for sel in ["div[title^=a i]", "div[title$=b i]", "div[title|=a i]", "div[title*=ab i]"] {
+        assert matches(d, utf8_el, parse_selector(sel)?) == (sel == "div[title^=a i]")
+    }
+}
+
 test "relative, structural, attribute and forgiving selectors use one matcher" {
     let d = dom.Document.new()
     let a = d.create_element("ul")

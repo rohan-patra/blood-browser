@@ -45,10 +45,13 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
         "Emulation.setEmulatedMedia" => {
             let media = j_str(v, "media")
             p.host.o.print = media == "print"
-            let dark = p.host.o.dark
-            let less = p.host.o.reduced_motion
-            let more = p.host.o.more_contrast
-            let forced = p.host.o.forced_colors
+            let dark = false
+            let less = false
+            let more = false
+            let forced = false
+            let less_transparency = false
+            let less_data = false
+            let gamut: u8 = 0
             let f = j_at(v, "features")
             for i in 0..f.len() {
                 if f.at_view(i) is .Some(x) {
@@ -56,9 +59,9 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
                         "prefers-color-scheme" => dark = j_str(x, "value") == "dark"
                         "prefers-reduced-motion" => less = j_str(x, "value") == "reduce"
                         "prefers-contrast" => more = j_str(x, "value") == "more"
-                        "prefers-reduced-transparency" => p.host.o.less_transparency = j_str(x, "value") == "reduce"
-                        "prefers-reduced-data" => p.host.o.less_data = j_str(x, "value") == "reduce"
-                        "color-gamut" => p.host.o.gamut = match j_str(x, "value") { "p3" => 1, "rec2020" => 2, _ => 0 }
+                        "prefers-reduced-transparency" => less_transparency = j_str(x, "value") == "reduce"
+                        "prefers-reduced-data" => less_data = j_str(x, "value") == "reduce"
+                        "color-gamut" => gamut = match j_str(x, "value") { "p3" => 1, "rec2020" => 2, _ => 0 }
                         "forced-colors" => forced = j_str(x, "value") == "active"
                         _ => {}
                     }
@@ -68,6 +71,9 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
             p.host.o.reduced_motion = less
             p.host.o.more_contrast = more
             p.host.o.forced_colors = forced
+            p.host.o.less_transparency = less_transparency
+            p.host.o.less_data = less_data
+            p.host.o.gamut = gamut
             media_changed(mut c, mut p)
         }
         "Emulation.setDefaultBackgroundColorOverride" => {

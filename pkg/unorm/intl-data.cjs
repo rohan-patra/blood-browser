@@ -35,15 +35,18 @@ const pattern=p=>p.map(x=>({integer:"#",currency:"@",minusSign:"-",plusSign:"+",
 table("numbers", l=>{
   const f=nf(l), p=f.formatToParts(-12345678.9)
   const affix=(style,currency,currencySign)=>pattern(nf(l,{style,currency,currencySign}).formatToParts(-1))
+  // The spacing depends on whether the edge of the symbol is a letter. In some locales EUR is "EUR".
+  const letter=affix("currency","ZZZ").endsWith("@")?/^[\p{L}\p{N}]/u:/[\p{L}\p{N}]$/u
+  const sign=["EUR",...money].find(currency=>!letter.test(value(nf(l,{style:"currency",currency}).formatToParts(1),"currency")))??"EUR"
   return [f.resolvedOptions().numberingSystem,value(p,"decimal"),value(p,"group"),value(p,"minusSign"),
     p.find(x=>x.type==="integer").value.length===1?2:3, value(f.formatToParts(1000),"group")?1:2,
     f.format(NaN),value(nf(l,{notation:"scientific"}).formatToParts(10),"exponentSeparator"),
-    affix("decimal"),affix("percent"),affix("currency","EUR"),affix("currency","ZZZ"),
-    affix("currency","EUR","accounting"),affix("currency","ZZZ","accounting"),
+    affix("decimal"),affix("percent"),affix("currency",sign),affix("currency","ZZZ"),
+    affix("currency",sign,"accounting"),affix("currency","ZZZ","accounting"),
     value(nf(l,{style:"percent"}).formatToParts(1),"percentSign"),
     f.formatRange(1,2).slice(1,-1),value(f.formatRangeToParts(1,1),"approximatelySign"),
     ...money.map(currency=>value(nf(l,{style:"currency",currency}).formatToParts(1),"currency")) ,
-    ...["decimal","percent","currency","currency"].map((style,i)=>pattern(nf(l,{style,currency:i==3?"ZZZ":"EUR"}).formatToParts(1)))]
+    ...["decimal","percent","currency","currency"].map((style,i)=>pattern(nf(l,{style,currency:i==3?"ZZZ":sign}).formatToParts(1)))]
 })
 table("compact",l=>["short","long"].flatMap(compactDisplay=>{
   const f=nf(l,{notation:"compact",compactDisplay,useGrouping:false})

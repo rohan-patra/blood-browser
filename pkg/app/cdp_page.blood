@@ -281,8 +281,14 @@ priv fn settle_until(mut c: Cdp, mut p: web.Page, leave: bool) {
     control_check(mut c, mut p)
 }
 
+/// The shortest time between two frames without the limit. Not none: time stamps have to grow from frame to frame, and
+/// a page that always asks for the next one must leave time for its timers and the client.
+priv const FAST_FRAME_NS: u64 = 1_000_000
+
 priv fn page_options_of(c: CdpPageConfig) -> web.PageOptions {
-    web.PageOptions { memory_limit: c.memory_limit, native_depth: c.native_depth, standalone:c.standalone, width: c.width.to_f32(), height: c.height.to_f32(), scripts: true, visuals: true, styles: true }
+    let o = web.PageOptions { memory_limit: c.memory_limit, native_depth: c.native_depth, standalone:c.standalone, width: c.width.to_f32(), height: c.height.to_f32(), scripts: true, visuals: true, styles: true }
+    if c.fast_frames { o.frame_ns = FAST_FRAME_NS }
+    o
 }
 
 /// Run a page for the front process at descriptor 0 until it goes away.

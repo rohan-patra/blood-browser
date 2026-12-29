@@ -6,6 +6,19 @@ pub struct SelectorList { priv items: Vec<Selector> = [] }
 /// A list that matches nothing.
 pub fn SelectorList.empty() -> SelectorList { SelectorList {} }
 
+/// Whether a DOM query at a fixed root depends only on the tree and
+/// attributes. Other tests can read state outside the mutation journal
+/// (for example, :target reads the current URL).
+pub fn SelectorList.tree_and_attributes(list: SelectorList) -> bool {
+    for s in list.items {
+        if !(s.pseudo is .None) { return false }
+        for c in s.parts {
+            for t in c.tests { if t.k != kw.SCOPE { return false } }
+        }
+    }
+    true
+}
+
 priv struct Selector {
     parts: Vec<Compound> = []
     pseudo: Pseudo = .None

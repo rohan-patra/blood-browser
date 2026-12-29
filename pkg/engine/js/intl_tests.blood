@@ -101,6 +101,15 @@ test "Intl spacing, signs and typed resolvedOptions" {
     verify_script("new Intl.PluralRules('ar').resolvedOptions().pluralCategories[0]","zero")?
 }
 
+test "Intl currency signs that are not letters touch the number in every locale" {
+    verify_script("(12.5).toLocaleString('en-AU',{style:'currency',currency:'AUD'})","$12.50")?
+    verify_script("(-12.5).toLocaleString('en-AU',{style:'currency',currency:'AUD'})","-$12.50")?
+    verify_script("(12.5).toLocaleString('en-AU',{style:'currency',currency:'EUR'}).replace('\\u00a0',' ')","EUR 12.50")?
+    verify_script("(12.5).toLocaleString('es-MX',{style:'currency',currency:'MXN'})","$12.50")?
+    verify_script("(12.5).toLocaleString('es-CL',{style:'currency',currency:'USD'})","US$12,50")?
+    verify_script("(12.5).toLocaleString('en-US',{style:'currency',currency:'USD'})","$12.50")?
+}
+
 test "Intl.DurationFormat preserves integer nanoseconds" {
     verify_script("new Intl.DurationFormat('en',{style:'digital'}).format({seconds:10000000,nanoseconds:1})","0:00:10000000.000000001")?
     verify_script("try { new Intl.DurationFormat().format({years:4294967296}) } catch(e) { e.name }","RangeError")?

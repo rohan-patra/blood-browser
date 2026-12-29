@@ -28,6 +28,7 @@ pub struct DomState {
     /// Parsed selectors by their text.
     priv selectors: Map<str, u32> = Map.new()
     priv compiled: Vec<Compiled> = []
+    priv query_reads: Vec<Option<QueryRead>> = []
     /// `Attr` objects by the element that has them.
     priv attr_nodes: Map<u32, Vec<base.NodeId>> = Map.new()
     /// Template contents owner, lazily allocated per document in the arena.

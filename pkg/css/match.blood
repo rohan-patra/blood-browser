@@ -27,6 +27,36 @@ priv fn attr_op(v: str, op: u8, value: str) -> bool {
         _ => false
     }
 }
+/// `attr_op` for the selectors that fold ASCII case, without making a lower-case
+/// copy of the element's value and of the selector's value for every element.
+priv fn attr_op_fold(v: str, op: u8, value: str) -> bool {
+    if op == '=' { return std.text.eq_ignore_ascii_case(v, value) }
+    if op == '|' {
+        return std.text.eq_ignore_ascii_case(v, value) ||
+            (v.len() > value.len() && v.byte(value.len()) == '-' &&
+                std.bytes.eq_ignore_ascii_case(v, 0, value.len(), value))
+    }
+    if value == "" { return false }
+    match op {
+        '~' => word_in_fold(v, value)
+        '^' => v.len() >= value.len() && std.bytes.eq_ignore_ascii_case(v, 0, value.len(), value)
+        '$' => v.len() >= value.len() && std.bytes.eq_ignore_ascii_case(v, v.len() - value.len(), v.len(), value)
+        '*' => (try std.text.find_fold_from(v, value, 0)).is_ok()
+        _ => false
+    }
+}
+priv fn word_in_fold(s: str, word: str) -> bool {
+    let b: [u8] = s
+    let n = word.len()
+    let i: u64 = 0
+    while i < b.len() {
+        let start = i
+        while i < b.len() && !is_ws(b[i]) { i += 1 }
+        if i > start && i - start == n && std.bytes.eq_ignore_ascii_case(b, start, i, word) { return true }
+        i += 1
+    }
+    false
+}
 
 priv fn matches_namespace(d:dom.Document, name:str, ns:dom.Ns, uri:base.Atom) -> bool {
     match ns {
@@ -59,7 +89,7 @@ priv fn matches_attribute(d:dom.Document, n:base.NodeId, a:Attribute) -> bool {
 
 priv fn attr_matches(v:str, a:Attribute, html:bool) -> bool {
     if a.op == 0 { return true }
-    if a.fold && (a.explicit || html) { return attr_op(to_lower(v),a.op,to_lower(a.val)) }
+    if a.fold && (a.explicit || html) { return attr_op_fold(v,a.op,a.val) }
     attr_op(v,a.op,a.val)
 }
 

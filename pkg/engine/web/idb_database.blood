@@ -44,6 +44,7 @@ pub struct IDBTransaction {
     priv queue: Vec<js.Value> = []
     priv turn: u64 = 0
     priv cloning: bool = false
+    priv changed: bool = false
     priv restored: bool = false
     priv database: js.Value = js.NULL
     priv db: u32 = 0
@@ -262,7 +263,10 @@ priv fn finish_transaction(mut rt: js.Runtime, tx: js.Value) {
             }
         }
     }
-    if !abort && rt.host.slots.idb_transaction.at[i].mode != "readonly" { publish_database(mut rt, db, false) }
+    // A readwrite transaction may only read, or have all writes fail with
+    // canceled errors. Publishing its unchanged replica can overwrite a
+    // newer image committed by another realm. Upgrades also change metadata.
+    if !abort && (rt.host.slots.idb_transaction.at[i].changed || rt.host.slots.idb_transaction.at[i].mode == "versionchange") { publish_database(mut rt, db, false) }
     if open.is_object() { rt.host.slots.idb_database.at[db].upgrade = js.NULL }
     unlock_idb(mut rt,db,tx)
     let _ = idb_fire(mut rt, tx, if abort { "abort" } else { "complete" })

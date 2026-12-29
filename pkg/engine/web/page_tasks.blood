@@ -112,8 +112,8 @@ priv const FRAME_NS: u64 = 16_666_667
 /// stamp: only a page that already draws has to wait for the next, and one that is still being parsed.
 priv fn frame_slot(h: Host, t: u64) -> u64 {
     let epoch = h.scheduler.epoch
-    let tick = t - t.saturating_sub(epoch) % FRAME_NS
-    if h.view.phase is .Loading || h.scheduler.ticks.lookup(h.at) is .Some(last) && last >= tick { return tick + FRAME_NS }
+    let tick = t - t.saturating_sub(epoch) % h.o.frame_ns
+    if h.view.phase is .Loading || h.scheduler.ticks.lookup(h.at) is .Some(last) && last >= tick { return tick + h.o.frame_ns }
     // A newly navigated child can start partway through a page tick. Its first
     // callbacks still share a deadline, just after its own performance origin.
     std.num.max(tick, std.num.max(epoch, performance_epoch(h)) + 1)
@@ -133,7 +133,7 @@ pub fn Host.schedule(mut h: Host, kind: Callback, handle: u32, delay_ms: u32, re
     let at = match kind {
         // Requests in one task cannot be separated by a rendering
         // opportunity, even if a slow script spans a vsync boundary.
-        .Animation if turn != 0 && !h.hurry => turn + FRAME_NS
+        .Animation if turn != 0 && !h.hurry => turn + h.o.frame_ns
         // A callback may request the next frame after doing more than a frame of work.
         // Keep the deadline of the next tick. The pump coalesces missed ticks.
         .Animation if !h.hurry && h.scheduler.frame_due != 0 && h.scheduler.frame_doc == h.at => h.scheduler.frame_due
@@ -380,10 +380,10 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
     if a.kind is .Animation {
         let edge = std.num.min(t, limit.saturating_sub(1))
         let epoch = p.host.scheduler.epoch
-        let tick = edge - edge.saturating_sub(epoch) % FRAME_NS
+        let tick = edge - edge.saturating_sub(epoch) % p.host.o.frame_ns
         // A throttled observer frame can fall between ticks. Keep the
         // next callback on the document's existing refresh grid.
-        next_refresh = tick + FRAME_NS
+        next_refresh = tick + p.host.o.frame_ns
         // A frame consumes its document's tick in both wall-clock and virtual-time
         // modes. Otherwise observer work rescheduled while advancing can reuse an
         // already elapsed tick forever.

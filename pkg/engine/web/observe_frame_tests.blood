@@ -375,3 +375,27 @@ test "document.write reports parser mutations to an observer registered by the i
     p.wait(.Function("seen.length === 2"), 500)?
     assert p.evaluate("seen.join()")? == "\"hooked,written\""
 }
+
+test "faster frames are still whole frames: one stamp each, growing, and never two in one turn" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false, frame_ns: 1_000_000 })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><div id=x style='width:10px;height:10px'></div>", "https://example.test/")
+    p.wait(.Load, 2000)?
+    // An endless chain of frames leaves timers their turn.
+    p.execute("""
+        var stamps = [], pairs = [], sizes = [], timers = 0, began = performance.now(), took = 0, done = false;
+        new ResizeObserver(([e]) => sizes.push(e.contentRect.width)).observe(x);
+        const every = setInterval(() => timers++, 1);
+        requestAnimationFrame(function f(t) {
+            stamps.push(t); x.style.width = 10 + stamps.length + 'px';
+            if (stamps.length == 40) { took = performance.now() - began; setTimeout(() => { clearInterval(every); done = true }, 20) }
+            if (stamps.length < 40) { requestAnimationFrame(f); requestAnimationFrame(u => pairs.push(u)) }
+        });
+        """)?
+    p.wait(.Function("done"), 3000)?
+    assert p.evaluate("stamps.length == 40 && stamps.every((t, i) => !i || t - stamps[i - 1] > 0.9)")? == "true"
+    assert p.evaluate("pairs.length == 39 && pairs.every((t, i) => t === stamps[i + 1])")? == "true"
+    assert p.evaluate("timers > 5 && sizes.length > 10 && sizes.at(-1) == 50")? == "true"
+    // At 60 frames a second these are 650 ms.
+    assert p.evaluate("took < 400")? == "true"
+}

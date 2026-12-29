@@ -155,3 +155,26 @@ test "BiDi returns UTF-8 bytes as strings and other bytes in base64" {
     assert j_str(text,"type") == "string" && j_str(text,"value") == "é"
     assert j_str(binary,"type") == "base64" && j_str(binary,"value") == "/w=="
 }
+
+test "WebDriver sets the value of a color input, which has no keys, and types into the others" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first", url: "https://example.test/" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    for v in [("color", "#ff0000", "#ff0000"), ("color", "no color", "#000000"), ("text", "abc", "abc")] {
+        let _ = p.set_content("<input type=${v.0}>", "https://example.test/")
+        p.wait(.Load, 2000)?
+        let node = p.host.doc.find(p.host.doc.root, base.atom.INPUT)
+        let sent = std.json.object()
+        sent.push("text", .Str(base.own(v.1)))
+        let at = NodeAt { doc: p.top, node }
+        let _ = p.evaluate("globalThis.keys = 0; for (let k of ['keydown', 'keypress', 'keyup']) document.addEventListener(k, () => keys++, true)")?
+        assert (try element_input(mut c, mut p, at, "value", std.json.ObjectBuilder.finish(move sent))).is_ok()
+        assert p.evaluate("keys > 0")? == (if v.0 == "color" { "false" } else { "true" })
+        assert p.evaluate("document.querySelector('input').value")? == "\"${v.2}\""
+    }
+}

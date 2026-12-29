@@ -230,6 +230,10 @@ priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: st
         let target = web.node_target(p.runtimes[h.ix].host.doc, n)
         if !editable { let _ = web.fire_event(mut p.runtimes[h.ix], target, "change", true, false, false) }
         web.HTMLOrSVGOrMathMLElement_blur(mut p.runtimes[h.ix], n)
+    } else if tag == "input" && kind == "color" {
+        // No key types a color. The standard has its value set as it is.
+        c.touched = true
+        let _ = try web.HTMLInputElement_set_value(mut p.runtimes[h.ix], n, text)
     } else { c.touched = true; send_keys(mut p.runtimes[h.ix], text) }
     p.close_heap(h)
     "null"

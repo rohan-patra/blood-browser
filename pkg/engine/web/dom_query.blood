@@ -5,9 +5,20 @@ namespace web
 @derive(Copy, Eq)
 priv enum Simple { No, Id, Class, Tag, Any }
 
-pub struct Compiled { simple: Simple, atom: base.Atom, list: css.SelectorList }
+pub struct Compiled { simple: Simple, atom: base.Atom, list: css.SelectorList, cacheable: bool = true }
 
 priv const MAX_COMPILED: u64 = 1024
+/// Cache node numbers only. Every querySelectorAll still gets its own
+/// static list and wrappers in the caller's world.
+priv struct QueryRead {
+    selector: u32
+    root: base.NodeId
+    version: u64
+    complete: bool
+    nodes: Vec<base.NodeId>
+}
+priv const QUERY_SLOTS: u32 = 16
+priv const QUERY_LIMIT: u64 = 4096
 
 priv fn plain_name(b: [u8]) -> bool {
     if b.len() == 0 || !(alpha(b[0]) || b[0] == '_') { return false }
@@ -31,10 +42,12 @@ priv fn compile(mut rt: js.Runtime, text: str) -> u32 fails { js.Throw } {
         c.atom = rt.host.doc.atoms.intern(s)
     } else {
         c.list = css.parse_selector(text) catch { css.BadSelector {} => { fail dom_error(mut rt, "SyntaxError", "'$text' is not a valid selector.") } }
+        c.cacheable = c.list.tree_and_attributes()
     }
     if rt.host.dom.compiled.len() >= MAX_COMPILED {
         rt.host.dom.compiled.clear()
         rt.host.dom.selectors = Map.new()
+        rt.host.dom.query_reads.clear()
     }
     let ix = rt.host.dom.compiled.len().to_u32()
     rt.host.dom.compiled.push(move c)
@@ -65,6 +78,28 @@ priv fn enter_tree(mut d: dom.Document, n: base.NodeId) -> base.NodeId {
 
 pub fn select(mut rt: js.Runtime, root: base.NodeId, text: str, first: bool) -> Vec<base.NodeId> fails { js.Throw } {
     let c = compile(mut rt, text)?
+    let k = rt.host.dom.compiled[c].simple
+    if rt.host.doc.nodes[root.ix].first.is_none() { return [] }
+    if !rt.host.dom.compiled[c].cacheable || (first && k is .Id) { return scan_query(mut rt, root, c, first) }
+    // As with live collections, attribute writes cannot change a list
+    // of tags. Check the full identity even when two selectors share a slot.
+    let version = if k is .Tag | .Any { rt.host.doc.shape } else { rt.host.doc.version }
+    let slot = c % QUERY_SLOTS
+    if slot < rt.host.dom.query_reads.len() && rt.host.dom.query_reads[slot] is .Some(read) &&
+        read.selector == c && read.root == root && read.version == version {
+        if first && !read.nodes.is_empty() { return [read.nodes[0]] }
+        if read.complete { return read.nodes.clone() }
+    }
+    let out = scan_query(mut rt, root, c, first)
+    if out.len() <= QUERY_LIMIT {
+        while rt.host.dom.query_reads.len() <= slot { rt.host.dom.query_reads.push(.None) }
+        rt.host.dom.query_reads[slot] = .Some(QueryRead { selector: c, root, version,
+            complete: !first || out.is_empty(), nodes: out.clone() })
+    }
+    out
+}
+
+priv fn scan_query(mut rt: js.Runtime, root: base.NodeId, c: u32, first: bool) -> Vec<base.NodeId> {
     let k = rt.host.dom.compiled[c].simple
     let a = rt.host.dom.compiled[c].atom
     if k is .No {

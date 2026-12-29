@@ -22,7 +22,8 @@ test "Chrome's command line is understood, and unknown flags are let through" {
     let c = cdp_config(["--headless=new", "--no-sandbox", "--remote-debugging-port=0", "--window-size=640,480", "--user-agent=X/1", "--ignore-certificate-errors", "--some-new-flag=1", "about:blank"], "")?
     assert c.port == 0 && c.page.width == 640 && c.page.height == 480 && c.page.user_agent == "X/1" && c.page.insecure && c.first_page
     let p = cdp_config(["--remote-debugging-pipe", "--no-startup-window"], "")?
-    assert p.pipe && !p.first_page
+    assert p.pipe && !p.first_page && page_options_of(p.page).frame_ns > 16_000_000
+    assert page_options_of(cdp_config(["serve", "--cdp", "--disable-frame-rate-limit"], "")?.page).frame_ns == FAST_FRAME_NS
     assert cdp_config(["serve", "--cdp", "--port", "9333"], "")?.port == 9333
     assert cdp_config(["serve", "--cdp"], "")?.page.memory_limit == js.MAX_PAGE_LIMIT
     assert cdp_config(["serve", "--cdp", "--page-memory-mb", "1024"], "")?.page.memory_limit == 1024 * 1_048_576
@@ -125,4 +126,37 @@ test "CDP request rules are explicit, bounded and survive page dispatch" {
     assert cdp_config(args, "")?.page.block_requests.len() == 128
     args.push("--block-request=*,POST,fetch")
     assert (try cdp_config(args, "")).is_err()
+}
+
+test "Emulation.setEmulatedMedia resets omitted media features" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first", url: "about:blank" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>ok</p>", "about:blank")
+
+    let all = std.json.Value.parse(r#"{"media":"print","features":[{"name":"prefers-color-scheme","value":"dark"},{"name":"prefers-reduced-motion","value":"reduce"},{"name":"prefers-contrast","value":"more"},{"name":"prefers-reduced-transparency","value":"reduce"},{"name":"prefers-reduced-data","value":"reduce"},{"name":"color-gamut","value":"rec2020"},{"name":"forced-colors","value":"active"}]}"#)?
+    let _ = emulation_command(mut c, mut p, 0, "Emulation.setEmulatedMedia", all)?
+    assert p.host.o.print && p.host.o.dark && p.host.o.reduced_motion && p.host.o.more_contrast
+    assert p.host.o.less_transparency && p.host.o.less_data && p.host.o.gamut == 2 && p.host.o.forced_colors
+    assert p.evaluate("matchMedia('print').matches && matchMedia('(prefers-color-scheme: dark)').matches && matchMedia('(prefers-reduced-motion: reduce)').matches && matchMedia('(forced-colors: active)').matches")? == "true"
+
+    let _ = emulation_command(mut c, mut p, 0, "Emulation.setEmulatedMedia", std.json.Value.parse(r#"{"features":[]}"#)?)?
+    assert !p.host.o.print && !p.host.o.dark && !p.host.o.reduced_motion && !p.host.o.more_contrast
+    assert !p.host.o.less_transparency && !p.host.o.less_data && p.host.o.gamut == 0 && !p.host.o.forced_colors
+    assert p.evaluate("matchMedia('print').matches || matchMedia('(prefers-color-scheme: dark)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches || matchMedia('(forced-colors: active)').matches")? == "false"
+
+    let _ = emulation_command(mut c, mut p, 0, "Emulation.setEmulatedMedia", all)?
+    let subset = std.json.Value.parse(r#"{"media":"print","features":[{"name":"prefers-color-scheme","value":"dark"},{"name":"color-gamut","value":"p3"}]}"#)?
+    let _ = emulation_command(mut c, mut p, 0, "Emulation.setEmulatedMedia", subset)?
+    assert p.host.o.print && p.host.o.dark && p.host.o.gamut == 1
+    assert !p.host.o.reduced_motion && !p.host.o.more_contrast && !p.host.o.less_transparency && !p.host.o.less_data && !p.host.o.forced_colors
+
+    let _ = emulation_command(mut c, mut p, 0, "Emulation.setEmulatedMedia", std.json.Value.parse("{}")?)?
+    assert !p.host.o.print && !p.host.o.dark && p.host.o.gamut == 0
+    assert !p.host.o.reduced_motion && !p.host.o.more_contrast && !p.host.o.less_transparency && !p.host.o.less_data && !p.host.o.forced_colors
 }

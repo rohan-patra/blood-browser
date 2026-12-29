@@ -68,7 +68,8 @@ priv fn execute_idb(mut rt:js.Runtime, t:u32, req:js.Value, move action:IdbWork)
         let copy = rt.host.slots.idb_database.at[db].stores[s].clone()
         rt.host.slots.idb_transaction.at[t].undo.insert(s,move copy)
     }
-    match move action {
+    let write = !(action is .Read { .. })
+    let result = match move action {
         .Put { data,key,add } => apply_put(mut rt,db,s,data,key,add)?
         .Read { range,kind,count,direction } => {
             let source = rt.host.slots.idb_request.at[i].source
@@ -80,4 +81,6 @@ priv fn execute_idb(mut rt:js.Runtime, t:u32, req:js.Value, move action:IdbWork)
         }
         .Clear => { rt.host.slots.idb_database.at[db].stores[s].rows.clear(); js.UNDEFINED }
     }
+    if write { rt.host.slots.idb_transaction.at[t].changed = true }
+    result
 }

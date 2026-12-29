@@ -45,6 +45,7 @@ priv fn pre_activate(mut rt: js.Runtime, h: Handle, name: str) -> Activation {
     let a = Activation { node: n }
     if !rt.host.doc.is_element(n, base.atom.INPUT) { return a }
     let t = input_type(rt.host.doc, n)
+    if t == "image" { note_spot(mut rt, h, n) }
     if !(t is "checkbox" | "radio") { return a }
     a.checkable = true
     a.old = HTMLInputElement_checked(rt.host.doc, n)
@@ -58,6 +59,25 @@ priv fn pre_activate(mut rt: js.Runtime, h: Handle, name: str) -> Activation {
     if a.toggle { HTMLInputElement_set_checked(mut rt.host.doc, n, !a.old) }
     if t == "checkbox" { HTMLInputElement_set_indeterminate(mut rt, n, false) }
     a
+}
+
+/// An image button sends where it was clicked. A click from the keyboard or a script is at its corner.
+priv fn note_spot(mut rt: js.Runtime, h: Handle, n: base.NodeId) {
+    let x = 0i32
+    let y = 0i32
+    if field_or(mut rt, h, "pointerId", js.Value.int(0)) != js.Value.int(-1) {
+        let b = fresh_box(mut rt.host, n)
+        // As the button itself sees the point, whatever transforms are around it.
+        if b != layout.NONE && turned_back(box_matrix(rt.host, b, layout.NONE)) is .Some(back) {
+            let at = back.apply(MouseEvent_x(mut rt, h).as_num().to_f32(), MouseEvent_y(mut rt, h).as_num().to_f32())
+            let edge = rt.host.view.tree.boxes[b].border
+            x = (at.x - edge.l).to_i32()
+            y = (at.y - edge.t).to_i32()
+        }
+    }
+    let i = field_ix(mut rt.host, n)
+    rt.host.html_api.data[i].spot_x = x
+    rt.host.html_api.data[i].spot_y = y
 }
 
 priv fn input_changed(mut rt: js.Runtime, n: base.NodeId) {

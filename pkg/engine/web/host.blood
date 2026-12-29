@@ -32,6 +32,8 @@ pub struct PageOptions {
     /// How deep natives and the scripts they call may nest, as in `list.forEach(walk)`: see `js.Runtime.native_limit`.
     pub native_depth: u32 = 92
     pub standalone: bool = false
+    /// The time between two frames of a page: its animation callbacks, animations and observers.
+    pub frame_ns: u64 = FRAME_NS
     pub pointing: PointingDevice = .Mouse
     /// Optional replay seed for Math.random only. WebCrypto still needs fresh entropy.
     pub random_seed: str = ""
