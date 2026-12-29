@@ -331,6 +331,12 @@ pub fn selector_text(s: Src, start: u32, stop: u32) -> str {
             .Str => push_quoted(mut out, tok_text(s, i))
             .Ident => {
                 let name = tok_text(s, i)
+                if plain && !in_attr && !after_colon && i+2 < z && is_delim(s,i+1,'|') &&
+                    (i == start || !is_delim(s,i-1,'.')) && s.prefixes.get_view(name) is .Some(ns) &&
+                    s.prefixes.get_view("") is .Some(default_ns) && ns == default_ns {
+                    i += 2
+                    continue
+                }
                 if in_attr && i > start && !value_place(s,i,start) && tok_kw(s,i) is kw.I | kw.S {
                     let j = i
                     while j > start && s.toks[j-1].kind is .Ws { j -= 1 }
