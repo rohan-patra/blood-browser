@@ -168,7 +168,7 @@ priv fn document_referrer_text(from: str, to: str) -> str {
     let source = std.url.parse(from) ?? return ""
     if source.scheme != "http" && source.scheme != "https" { return "" }
     let target = std.url.parse(to) ?? return ""
-    let inherited = to == "about:blank" || to == "about:srcdoc"
+    let inherited = blank_address(to) || to == "about:srcdoc"
     if !inherited && target.scheme != "https" && (source.scheme == "https" || target.scheme != "http") { return "" }
     let origin = source.origin()
     if inherited || origin == target.origin() {

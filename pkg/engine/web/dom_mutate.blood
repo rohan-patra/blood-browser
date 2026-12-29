@@ -149,7 +149,19 @@ priv fn insert_all(mut rt: js.Runtime, parent: base.NodeId, list: [base.NodeId],
 /// "Post-connection steps": loads and scripts. A script may have moved the node since.
 priv fn after_connect(mut rt: js.Runtime, n: base.NodeId) {
     let from = rt.host.view.scripts.items.len()
+    let first = rt.host.documents()
     rt.host.inserted(n)
+    // The initial about:blank loads the element, not its window, before insertion returns.
+    for d in first..rt.host.documents() {
+        let v = frame_view(rt.host, d)
+        if v.parent != rt.host.at || v.retired || !v.blank || v.asleep || v.initial_request != 0 || v.initial_script_url || !v.refused.is_empty() { continue }
+        let owner = v.owner
+        let src = attr_or_empty(rt.host.doc, owner, base.atom.SRC)
+        if !src.trim_view().is_empty() && !blank_address(rt.host.resolve(src) ?? "") { continue }
+        rt.host.view_at(d) { child => complete_initial_blank(mut child) }
+        load_ended(mut rt.host)
+        let _ = fire_event(mut rt, node_target(rt.host.doc, owner), "load", false, false, false)
+    }
     queue_images(mut rt)
     run_inserted(mut rt, from)
 }

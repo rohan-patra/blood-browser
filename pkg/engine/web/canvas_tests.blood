@@ -502,3 +502,23 @@ test "canvas JS: image data with edges outside the canvas, dirty boxes and opaqu
         near && solid && opaque[0][14 * 8 + 4 + 0] === src.data[8] && plain[0].some(v => v)
         ""","canvas")? == js.TRUE
 }
+
+test "compatibility: createImageBitmap validates dimensions before producing an asynchronous snapshot" {
+    let p = input_page("")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var c=new OffscreenCanvas(1,2), g=c.getContext('2d'), seen=[];
+        g.fillStyle='red'; g.fillRect(0,0,1,1);
+        g.fillStyle='blue'; g.fillRect(0,1,1,1);
+        createImageBitmap(null, 0,0,0,1).catch(e=>seen.push(e.name));
+        createImageBitmap(c, 0,0,0,1).catch(e=>seen.push(e.name));
+        createImageBitmap(c, {resizeWidth:0}).catch(e=>seen.push(e.name));
+        createImageBitmap(c, {imageOrientation:'flipY'}).then(b=>{
+            g.drawImage(b,0,0); seen.push(g.getImageData(0,0,1,1).data[2]);
+        });
+        g.clearRect(0,0,1,2);
+        Promise.resolve().then(()=>seen.push('microtask')); 1
+        """)?
+    p.wait(.Function("seen.length===5"), 500)?
+    assert p.evaluate("seen")? == "[\"TypeError\",\"RangeError\",\"InvalidStateError\",\"microtask\",255]"
+}

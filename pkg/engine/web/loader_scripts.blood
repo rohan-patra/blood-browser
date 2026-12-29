@@ -395,9 +395,6 @@ priv fn script_tasks(mut p: Page) -> bool {
                 if p.host.view.pending != 0 { p.host.view.phase = .Interactive; continue }
             }
             p.host.view.scripts.loaded = true
-            if p.host.view.scroll_due.is_none() && !p.host.view.manual_scroll && at_scroll_origin(p.host) {
-                if fragment_target(p.host.doc) is .Some(on) && on.is_some() { scroll_into_view(mut p.host, on, .Start, .Nearest, false) }
-            }
             reload_scroll(mut p.host)
             let root = p.host.doc.root
             fire(mut p, "readystatechange", root)
@@ -406,7 +403,8 @@ priv fn script_tasks(mut p: Page) -> bool {
             load_drawings(mut p)
             if p.host.view.scripts.opens != opens { changed = true; continue }
             p.host.platform.realm.timing.load_start = milestone(p.host, p.host.platform.realm.timing.load_start)
-            fire(mut p, "load", base.NO_NODE)
+            let initial_blank = p.host.view.blank && opens == 0
+            if !initial_blank { fire(mut p, "load", base.NO_NODE) }
             if p.host.view.scripts.opens == opens {
                 start_timers(mut p.host)
                 p.host.view.load_over = true
@@ -426,7 +424,7 @@ priv fn script_tasks(mut p: Page) -> bool {
             // Initial page transition: after the window load checkpoint
             // and the frame element's load, before releasing the parent.
             if !p.host.view.retired && p.host.view.scripts.opens == opens {
-                fire(mut p, "pageshow", base.NO_NODE)
+                if !initial_blank { fire(mut p, "pageshow", base.NO_NODE) }
                 // After what the page asks for there, as in Chrome.
                 ask_for_icon(mut p.host)
             }

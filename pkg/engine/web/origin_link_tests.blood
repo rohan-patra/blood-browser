@@ -1,0 +1,8 @@
+namespace web
+
+test "compatibility: Origin.from reads SVG and MathML hyperlink URLs" {
+    let p = input_page("<svg><a id=s xlink:href='/path'></a></svg><math><a id=m href='https://other.test/'></a></math>")?
+    defer p.close()
+    assert p.evaluate("Origin.from(s).isSameOrigin(Origin.from(location.href)) && Origin.from(m).isSameOrigin(Origin.from('https://other.test/'))")? == "true"
+    assert p.evaluate("s.href.baseVal='about:blank'; Origin.from(s).opaque")? == "true"
+}

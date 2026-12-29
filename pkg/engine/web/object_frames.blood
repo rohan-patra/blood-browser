@@ -28,6 +28,15 @@ priv fn object_failed(mut h: Host, n: base.NodeId) {
     if h.doc.is_element(n, base.atom.OBJECT) { h.view.scripts.resources.push((n, false)) }
 }
 
+/// Embedded documents still navigate, but their request names the element that embeds them.
+pub fn Host.frame_request_dest(h: Host, doc: u32) -> str {
+    let v = frame_view(h, doc)
+    if v.parent == NO_SLOT || v.owner.is_none() || frame_view(h, v.parent).gone { return "" }
+    let d = frame_tree(h, v.parent)
+    if d.is_element(v.owner, base.atom.EMBED) { "embed" }
+    else if d.is_element(v.owner, base.atom.OBJECT) { "object" } else { "" }
+}
+
 /// The frame owner, only for documents embedded through object or embed.
 priv fn object_owner(h: Host) -> base.NodeId {
     // The tree above goes when that document is swept, even if a script still holds this one.

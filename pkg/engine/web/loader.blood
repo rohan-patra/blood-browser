@@ -144,6 +144,7 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
         h.enter(h.view.parent)
         req.object_policy = object_redirect_policy(h)
         h.enter(child)
+        req.fetch_dest = h.frame_request_dest(child)
     }
     if h.view.parent != NO_SLOT && req.dest is .Frame && req.top.is_empty() {
         req.top = request_client(h, frame_top(h, h.at))
@@ -194,8 +195,8 @@ pub fn Host.navigate(mut h: Host, url: str, referrer: str, frame_blob: bool = fa
     h.view.phase = .Requested
     h.view.referrer = base.own(referrer)
     h.doc.url = base.own(url)
-    if url == "about:blank" || url.is_empty() {
-        h.set_content("", "about:blank")
+    if blank_address(url) || url.is_empty() {
+        h.set_content("", if url.is_empty() { "about:blank" } else { url })
         return
     }
     if url == "about:srcdoc" && h.view.parent == NO_SLOT {
