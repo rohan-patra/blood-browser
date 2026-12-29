@@ -181,6 +181,21 @@ priv fn request_script(mut h: Host, ix: u32, url: str, module: bool) {
     if module { data_request(mut h, id) }
 }
 
+/// The last type a response names, taken as leniently as Chrome does: up to the first space, and without what isn't a type.
+priv fn loose_type(head: net.Head) -> str {
+    let out = ""
+    for field in head.headers {
+        if field.name != "content-type" { continue }
+        for item in field.value.split(",") {
+            let t = http_trim(item)
+            let end: u64 = 0
+            while end < t.len() && !(t.byte(end) is 9 | 32 | 40 | 59) { end += 1 }
+            if t[..end].contains("/") && !t[..end].contains("\"") && t[..end] != "*/*" { out = lower(t[..end]) }
+        }
+    }
+    out
+}
+
 priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8], head: Option<net.Head>) {
     let module = h.view.scripts.items[ix].module
     let content_type = if head is .Some(hd) { fetch_mime(hd.headers) ?? "" } else { base.own(kind) }
@@ -190,7 +205,7 @@ priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8
     let text = kind_module is .Text
     let valid = if kind_module is .Json { json_module_mime(mime) } else { text || javascript_mime(mime) }
     // Servers send scripts as text/html, and browsers run them. These types they don't, even when misspelled.
-    let said = if mime.is_empty() { script_essence(kind) } else { mime.clone() }
+    let said = if head is .Some(hd) { loose_type(hd) } else { mime.clone() }
     let never = said.starts_with("image/") || said.starts_with("audio/") || said.starts_with("video/") || said == "text/csv"
     if status >= 400 || (if strict { !valid } else { never }) || (head is .Some(hd) && opaque_text(hd, mime, bytes)) {
         h.view.scripts.items[ix].state = .Failed

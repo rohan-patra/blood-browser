@@ -479,7 +479,7 @@ priv fn reload_scroll(mut h: Host) {
     let target = if h.view.blank { Option<base.NodeId>.None } else { set_fragment_target(mut h.doc) }
     let .Some(to) = std.mem.take(mut h.view.scroll_due) else {
         // On a new page, scroll locally before its load listeners can read the offset.
-        if !h.view.manual_scroll && at_scroll_origin(h) && target is .Some(on) && on.is_some() {
+        if !h.view.manual_scroll && h.view.scroll_pending.is_none() && h.view.scroll.x == 0.0 && h.view.scroll.y == 0.0 && target is .Some(on) && on.is_some() {
             for step in scroll_plan(mut h, on, .None, .Start, .Nearest, false, false) {
                 let end = snapped_end(mut h, step.0, step.1, false)
                 let _ = scroll_to(mut h, step.0, end)

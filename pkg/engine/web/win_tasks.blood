@@ -80,30 +80,6 @@ priv fn win_run_job(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
     true
 }
 
-priv fn deliver_event(mut rt: js.Runtime, target: js.Value, name: str, event: js.Value) fails { js.Throw } {
-    let r = unwrap(rt, target)
-    if r.cls == CLS_BROADCAST_CHANNEL && rt.host.slots.broadcast_channel.at[r.ix].closed { return }
-    if r.cls == CLS_MESSAGE_PORT && rt.host.slots.message_port.at[r.ix].closed { return }
-    let handler = event_handler_get(mut rt, r, name)
-    if r.cls == CLS_MESSAGE_PORT && !rt.host.slots.message_port.at[r.ix].started {
-        if !rt.is_callable(handler) {
-            rt.host.slots.message_port.at[r.ix].pending.push(event)
-            return
-        }
-        rt.host.slots.message_port.at[r.ix].started = true
-    }
-    let cls = if name == "message" { CLS_MESSAGE_EVENT } else if name == "popstate" { CLS_POP_STATE_EVENT } else if name == "hashchange" { CLS_HASH_CHANGE_EVENT } else { CLS_EVENT }
-    let h = new_event(mut rt, cls, name, EventInit {})
-    rt.host.slots.event.at[h.ix].data = event
-    let wrapper = wrap_event(mut rt, h)
-    for k in rt.own_keys(event.ix())? {
-        if rt.has(wrapper, k)? { continue }
-        let v = rt.get(event, k)?
-        rt.define_flags(wrapper, k, v, js.ENUMERABLE)
-    }
-    let _ = dispatch_event(mut rt, r, h, true)
-}
-
 priv fn win_deliver(mut rt: js.Runtime, id: u32, f: js.Value) fails { js.Throw } {
     let a = rt.hidden(f, 2)
     if id == 14 { deliver_position(mut rt, a.as_int(), rt.hidden(f, 3))?; return }
@@ -114,8 +90,29 @@ priv fn win_deliver(mut rt: js.Runtime, id: u32, f: js.Value) fails { js.Throw }
         return
     }
     if id == 1 {
+        let event = rt.hidden(f, 3)
         let name = rt.to_text(rt.hidden(f, 4))?
-        deliver_event(mut rt, a, name, rt.hidden(f, 3))?
+        let r = unwrap(rt, a)
+        if r.cls == CLS_BROADCAST_CHANNEL && rt.host.slots.broadcast_channel.at[r.ix].closed { return }
+        if r.cls == CLS_MESSAGE_PORT && rt.host.slots.message_port.at[r.ix].closed { return }
+        let handler = event_handler_get(mut rt, r, name)
+        if r.cls == CLS_MESSAGE_PORT && !rt.host.slots.message_port.at[r.ix].started {
+            if !rt.is_callable(handler) {
+                rt.host.slots.message_port.at[r.ix].pending.push(event)
+                return
+            }
+            rt.host.slots.message_port.at[r.ix].started = true
+        }
+        let cls = if name == "message" { CLS_MESSAGE_EVENT } else if name == "popstate" { CLS_POP_STATE_EVENT } else if name == "hashchange" { CLS_HASH_CHANGE_EVENT } else { CLS_EVENT }
+        let h = new_event(mut rt, cls, name, EventInit {})
+        rt.host.slots.event.at[h.ix].data = event
+        let wrapper = wrap_event(mut rt, h)
+        for k in rt.own_keys(event.ix())? {
+            if rt.has(wrapper, k)? { continue }
+            let v = rt.get(event, k)?
+            rt.define_flags(wrapper, k, v, js.ENUMERABLE)
+        }
+        let _ = dispatch_event(mut rt, r, h, true)
         return
     }
     if id >= 6 && id <= 8 { idb_job(mut rt, id, a)?; return }

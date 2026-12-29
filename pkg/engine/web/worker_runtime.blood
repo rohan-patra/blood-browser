@@ -42,7 +42,7 @@ priv struct WorkerInfo {
     /// The profile it was started under, which it keeps: `identity_kept.blood`.
     profile: str = ""
 }
-priv enum MailKind { Start, Message, Connect, Error { report: bool, line: u32, column: u32 }, Broadcast, Routed, Stream(StreamFlight) }
+priv enum MailKind { Start, Message, Connect, Error { report: bool, line: u32, column: u32, queued: bool }, Broadcast, Routed, Stream(StreamFlight) }
 priv struct WorkerMail {
     kind: MailKind
     worker: u32
@@ -384,7 +384,7 @@ priv fn forward_worker_error(mut rt: js.Runtime, info: ErrorEventInit) {
     let worker = rt.host.platform.workers[ix]
     if worker.shared || worker.service != NO_SLOT { return }
     let message = info.message[..info.message.floor_char_boundary(std.num.min(65536, info.message.len()))]
-    post_worker(mut rt.host, worker.owner, WorkerMail { kind: .Error { report: true, line: info.lineno, column: info.colno },
+    post_worker(mut rt.host, worker.owner, WorkerMail { kind: .Error { report: true, line: info.lineno, column: info.colno, queued: false },
         worker: ix, target: worker.endpoint, channel: base.own(message), origin: info.filename.clone() })
 }
 
@@ -410,7 +410,15 @@ priv fn receive_worker(mut rt: js.Runtime, id: u32) fails { js.Throw } {
     }
     let ix = mail.worker
     if ix >= rt.host.platform.workers.len() { return }
-    if mail.kind is .Error { report, line, column } {
+    if mail.kind is .Error { report, line, column, queued } {
+        // A message takes a second task to reach its listeners. An error sent after one may not overtake it.
+        if !queued {
+            mail.kind = .Error { report, line, column, queued: true }
+            rt.host.platform.mail_bytes += mail_size(mail)
+            rt.host.platform.mail.insert(id, move mail)
+            rt.host.schedule(.Platform, id, 0, false)
+            return
+        }
         if mail.target >= rt.roots.len() { return }
         let v = rt.rooted(js.Root { ix: mail.target })
         if !report { let _ = idb_fire(mut rt, v, "error"); return }
@@ -441,7 +449,7 @@ priv fn receive_worker(mut rt: js.Runtime, id: u32) fails { js.Throw } {
             let message = rt.format_uncaught(v)
             let report = rt.terminated
             let filename = if report { rt.host.platform.workers[ix].url.clone() } else { "" }
-            post_worker(mut rt.host, doc, WorkerMail { kind: .Error { report, line: 0, column: 0 }, worker: ix, target, channel: message.clone(), origin: move filename })
+            post_worker(mut rt.host, doc, WorkerMail { kind: .Error { report, line: 0, column: 0, queued: false }, worker: ix, target, channel: message.clone(), origin: move filename })
             rt.host.note("Worker: $message")
         } }
         return

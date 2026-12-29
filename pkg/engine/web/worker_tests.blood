@@ -338,6 +338,20 @@ test "compatibility: workers report exceptions locally before forwarding them wi
     assert p.evaluate("seen[0]==='handled' && seen[1]==='first' && seen.some(s=>s.includes('second')) && seen.filter(s=>s.includes('first')).length===2")? == "true"
 }
 
+test "compatibility: a worker's error stays behind what it sent before, through any channel" {
+    let p = input_page("")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var seen=[], c=new MessageChannel();
+        var w=new Worker(URL.createObjectURL(new Blob(["onmessage=e=>{e.data.postMessage('port');postMessage('own');throw Error('last')}"])));
+        c.port1.onmessage=e=>seen.push(e.data); w.onmessage=e=>seen.push(e.data);
+        w.onerror=e=>{ e.preventDefault(); seen.push('error') };
+        w.postMessage(c.port2,[c.port2]); 1
+        """)?
+    p.wait(.Function("seen.length===3"), 1000)?
+    assert p.evaluate("seen.join()")? == "\"port,own,error\""
+}
+
 test "compatibility: a worker can send from the task that called close" {
     let p = input_page("")?
     defer p.close()

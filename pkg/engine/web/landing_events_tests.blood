@@ -33,3 +33,16 @@ test "a freshly loaded document scrolls to its fragment before window load" {
     p.wait(.Load, 1000)?
     assert p.evaluate("[atLoad,scrollY]")? == "[2000,2000]"
 }
+
+test "another scrolled box or a snapping one doesn't keep a page from its fragment" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    let _ = p.set_content("""
+        <style>body{height:10000px;margin:0} #marker{position:absolute;top:2000px;margin:0}
+        #box{width:100px;height:50px;overflow:auto;scroll-snap-type:y mandatory} #box div{height:500px;scroll-snap-align:start}</style>
+        <div id=box><div>a</div><div>b</div></div>
+        <script>var atLoad; box.scrollTop=500; onload=()=>atLoad=scrollY</script><p id=marker>here</p>
+        """, "https://events.test/#marker")
+    p.wait(.Load, 1000)?
+    assert p.evaluate("atLoad")? == "2000"
+}

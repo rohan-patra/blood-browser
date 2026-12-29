@@ -460,7 +460,10 @@ pub fn ParentNode_replace_children(mut rt: js.Runtime, this: base.NodeId, list: 
     let gone = remove_children(mut rt, this)
     prepare_insertion(mut rt, this, n, base.NO_NODE, blurred) catch {
         js.Throw { v } => {
-            if !gone.is_empty() { record_children(mut rt, this, [], gone, base.NO_NODE, base.NO_NODE) }
+            if !gone.is_empty() {
+                children_changed(mut rt, this)
+                record_children(mut rt, this, [], gone, base.NO_NODE, base.NO_NODE)
+            }
             fail js.Throw { v }
         }
     }
