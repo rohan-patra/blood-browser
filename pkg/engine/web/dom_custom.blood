@@ -589,8 +589,8 @@ priv fn check_forms(mut rt: js.Runtime) {
     }
 }
 
-pub struct ElementInternals { on: base.NodeId = base.NO_NODE, value: js.Value = js.NULL, state: js.Value = js.NULL, states: js.Value = js.UNDEFINED, flags: u32 = 0, message: str = "" }
-pub fn ElementInternals.trace(e: ElementInternals, mut m: Trace) { m.value(e.value); m.value(e.state); m.value(e.states) }
+pub struct ElementInternals { on: base.NodeId = base.NO_NODE, value: js.Value = js.NULL, state: js.Value = js.NULL, flags: u32 = 0, message: str = "" }
+pub fn ElementInternals.trace(e: ElementInternals, mut m: Trace) { m.value(e.value); m.value(e.state) }
 
 pub fn HTMLElement_attach_internals(mut rt: js.Runtime, this: base.NodeId) -> Handle fails { js.Throw } {
     let bad: Option<str> = .None

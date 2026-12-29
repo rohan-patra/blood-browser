@@ -24,13 +24,8 @@ pub fn ElementInternals_set_form_value(mut rt: js.Runtime, this: Handle, value: 
     rt.host.slots.element_internals.at[this.ix].state = if state.is_undefined() { v } else { state }
 }
 pub fn ElementInternals_states(mut rt: js.Runtime, this: Handle) -> Handle {
-    let old = rt.host.slots.element_internals.at[this.ix].states
-    if !old.is_undefined() { return Handle { ix:unwrap(rt,old).ix } }
     let on = rt.host.slots.element_internals.at[this.ix].on
-    let made = add_custom_state_set(mut rt,CustomStateSet { on })
-    let object = wrap_custom_state_set(mut rt,made)
-    rt.host.slots.element_internals.at[this.ix].states = object
-    made
+    add_custom_state_set(mut rt,CustomStateSet { on })
 }
 priv fn custom_state_owner(rt: js.Runtime, this: Handle) -> base.NodeId { rt.host.slots.custom_state_set.at[this.ix].on }
 pub fn CustomStateSet_size(rt: js.Runtime, this: Handle) -> u32 {
