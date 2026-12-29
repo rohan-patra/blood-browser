@@ -24,6 +24,9 @@ it gets a name, and `chrome` moves to it when it is the newest.
 Chrome's build numbers come from the Chrome for Testing index. `chrome-versions.json` is what the repository has
 taken from it: only `update.sh` without a commit asks the server, and the change shows in the diff.
 
+When tls-client is behind, `same` in `main.go` can name a release and the older one it equals. Measure first: the
+ClientHello of several starts, and the SETTINGS, WINDOW_UPDATE and HEADERS priority of an HTTP/2 connection.
+
 ## When something is left out
 
 A profile that `pkg/tls12` couldn't carry through is left out; the others still come in. The head of the table says why.

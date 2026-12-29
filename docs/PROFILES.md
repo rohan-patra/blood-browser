@@ -206,7 +206,7 @@ can be verified, with or without a profile.
 | Profiles | Groups | Signatures | Cipher suites |
 |---|---|---|---|
 | `chrome_103` `chrome_104` `chrome_105` `chrome_106` `chrome_107` `chrome_108` `chrome_109` `chrome_110` `chrome_111` `chrome_112` `chrome_116` `chrome_117` `chrome_120` `chrome_130` `chrome_131` `chrome_133` `chrome_144` `chrome_146` | none | none | 0xc013 0xc014 0x002f 0x0035 |
-| `chrome_150` `chrome_152` `chrome_154` | none | 0x0904 0x0905 0x0906 | 0xc013 0xc014 0x002f 0x0035 |
+| `chrome_150` `chrome_152` `chrome_154` `chrome_159` | none | 0x0904 0x0905 0x0906 | 0xc013 0xc014 0x002f 0x0035 |
 
 - Signatures: `0x0904` mldsa44, `0x0905` mldsa65, `0x0906` mldsa87.
 - Suites: `0x002f` RSA_AES_128_CBC_SHA, `0x0035` RSA_AES_256_CBC_SHA, `0xc013` ECDHE_RSA_AES_128_CBC_SHA, `0xc014` ECDHE_RSA_AES_256_CBC_SHA.

@@ -108,6 +108,9 @@ def main():
     probe = os.path.abspath(sys.argv[1])
     table = open(f"{HERE}/../../pkg/profile/table.blood").read()
     names = sys.argv[2:] or re.findall(r'^ {8}"(\w+)"$', table, re.M)
+    # What main.go takes from another release isn't in tls-client.
+    copies = re.findall(r'^\t"(\w+)": +"chrome_\w+",$', open(f"{HERE}/main.go").read(), re.M)
+    names = [n for n in names if n not in copies]
     # Some of what tls-client draws it draws once per process.
     with tempfile.TemporaryDirectory() as d:
         subprocess.run(["go", "build", "-o", d + "/hello", "./hello"], cwd=HERE, check=True)

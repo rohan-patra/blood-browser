@@ -30,6 +30,7 @@ pub fn names() -> Vec<str> {
         "chrome_150"
         "chrome_152"
         "chrome_154"
+        "chrome_159"
     ]
 }
 
@@ -56,6 +57,7 @@ priv fn table(name: str) -> Option<Profile> {
         "chrome_150" => .Some(chrome_150())
         "chrome_152" => .Some(chrome_152())
         "chrome_154" => .Some(chrome_154())
+        "chrome_159" => .Some(chrome_159())
         _ => .None
     }
 }
@@ -786,6 +788,43 @@ priv fn chrome_152() -> Profile {
 priv fn chrome_154() -> Profile {
     Profile {
         name: "chrome_154", major: 154
+        hello: Hello {
+            suites: [0x0a0a, 0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014, 0x009c, 0x009d, 0x002f, 0x0035]
+            groups: [0x0a0a, 0x11ec, 0x001d, 0x0017, 0x0018]
+            shares: [0x0a0a, 0x11ec, 0x001d]
+            signatures: [0x0a0a, 0x0904, 0x0905, 0x0906, 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601]
+            compression: [2], shuffle: true, shuffle_anchors: false, ech_aeads: [1], ech_lens: [128, 160, 192, 224]
+            exts: [
+                Ext { code: 0x0a0a }
+                Ext { code: 0x0033 }
+                Ext { code: 0x0000 }
+                Ext { code: 0x44cd, body: [0, 3, 2, 104, 50] }
+                Ext { code: 0xff01, body: [0] }
+                Ext { code: 0x000a, body: [0, 10, 10, 10, 17, 236, 0, 29, 0, 23, 0, 24] }
+                Ext { code: 0x001b, body: [2, 0, 2] }
+                Ext { code: 0x0023 }
+                Ext { code: 0x0005, body: [1, 0, 0, 0, 0] }
+                Ext { code: 0x0017 }
+                Ext { code: 0x002b, body: [6, 10, 10, 3, 4, 3, 3] }
+                Ext { code: 0x000d, body: [0, 24, 10, 10, 9, 4, 9, 5, 9, 6, 4, 3, 8, 4, 4, 1, 5, 3, 8, 5, 5, 1, 8, 6, 6, 1] }
+                Ext { code: 0x0012 }
+                Ext { code: 0x000b, body: [1, 0] }
+                Ext { code: 0xfe0d }
+                Ext { code: 0x0010 }
+                Ext { code: 0x002d, body: [1, 1] }
+                Ext { code: 0xca34, body: [0, 184, 5, 130, 223, 19, 2, 1, 5, 130, 223, 19, 2, 6, 5, 130, 223, 19, 2, 13, 5, 130, 223, 19, 2, 14, 5, 130, 223, 19, 2, 15, 5, 130, 223, 19, 2, 18, 5, 130, 223, 19, 2, 19, 5, 130, 223, 19, 2, 20, 8, 131, 154, 100, 140, 155, 45, 1, 7, 8, 131, 154, 100, 140, 155, 45, 1, 8, 8, 131, 154, 100, 140, 155, 45, 1, 9, 8, 131, 154, 100, 140, 155, 45, 1, 10, 8, 131, 154, 100, 140, 155, 45, 1, 11, 8, 131, 154, 100, 140, 155, 45, 1, 12, 8, 131, 154, 100, 140, 155, 45, 1, 13, 8, 131, 154, 100, 140, 155, 45, 1, 18, 8, 131, 154, 100, 140, 155, 45, 1, 19, 4, 214, 121, 9, 1, 4, 214, 121, 9, 4, 4, 214, 121, 9, 5, 4, 214, 121, 9, 6, 4, 214, 121, 9, 7, 4, 214, 121, 9, 8, 4, 214, 121, 9, 10, 4, 214, 121, 9, 11, 4, 214, 121, 9, 12, 4, 214, 121, 9, 13, 4, 214, 121, 9, 15] }
+                Ext { code: 0x0a0a, body: [0] }
+            ]
+        }
+        http2: Http2 {
+            settings: [(1, 65536), (2, 0), (4, 6291456), (6, 262144)], window_update: 15663105, pseudo: "masp"
+        }
+    }
+}
+
+priv fn chrome_159() -> Profile {
+    Profile {
+        name: "chrome_159", major: 159
         hello: Hello {
             suites: [0x0a0a, 0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014, 0x009c, 0x009d, 0x002f, 0x0035]
             groups: [0x0a0a, 0x11ec, 0x001d, 0x0017, 0x0018]
