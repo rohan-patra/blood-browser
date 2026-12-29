@@ -66,8 +66,14 @@ pub fn FormData_set_2(mut rt: js.Runtime, this: Handle, name: str, b: Handle, fi
 
 priv fn form_lines(s: str) -> str { s.replace("\r\n","\n").replace("\r","\n").replace("\n","\r\n") }
 priv fn multipart_text(h: Host, mut out: std.bytes.Bytes, text: str, encoding: u32, quoted: bool) {
-    let encoded = if encoding != NO_SLOT { legacy_bytes(h.network.encodings[encoding], text, .Raw) } else { std.bytes.Bytes.new() }
-    let bytes: view [u8] = if encoding == NO_SLOT { text } else { encoded.view_of() }
+    if encoding == NO_SLOT { multipart_bytes(mut out, text, quoted) }
+    else {
+        let encoded = legacy_bytes(h.network.encodings[encoding], text, .Raw)
+        multipart_bytes(mut out, encoded.view_of(), quoted)
+    }
+}
+
+priv fn multipart_bytes(mut out: std.bytes.Bytes, bytes: [u8], quoted: bool) {
     if !quoted { out.push_bytes(bytes); return }
     for i in 0..bytes.len() {
         match bytes[i] {
