@@ -21,3 +21,15 @@ test "pageshow follows load reactions and can reveal the page" {
     assert p.evaluate("order.join(',')==='ready,load,job,shown' && !document.body.hidden")? == "true"
     assert p.evaluate("var own=false; onpageshow=e=>own=e.target===window && !e.isTrusted && !e.bubbles; dispatchEvent(new PageTransitionEvent('pageshow')); own")? == "true"
 }
+
+
+test "a freshly loaded document scrolls to its fragment before window load" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    let _ = p.set_content("""
+        <style>body{height:10000px;margin:0} #marker{position:absolute;top:2000px}</style>
+        <script>var atLoad; onload=()=>atLoad=scrollY</script><p id=marker>here</p>
+        """, "https://events.test/#%6darker")
+    p.wait(.Load, 1000)?
+    assert p.evaluate("[atLoad,scrollY]")? == "[2000,2000]"
+}
