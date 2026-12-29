@@ -15,11 +15,56 @@ priv fn not_cloned(mut rt: js.Runtime, v: js.Value) -> js.Throw {
     dom_error(mut rt, "DataCloneError", "$what could not be cloned.")
 }
 
+priv struct CloneFrame { source: js.Value, target: js.Value, keys: Vec<js.Key>, next: u64 = 0 }
+
+priv fn clone_open(mut rt: js.Runtime, v: js.Value, mut seen: Map<u32, js.Value>) -> CloneFrame fails { js.Throw } {
+    let copy = if rt.class_of(v) == js.CLASS_ARRAY { rt.new_array_sized(rt.array_len(v.ix())) } else { rt.new_object() }
+    seen.insert(v.ix(),copy)
+    let keys = rt.own_keys(v.ix())?
+    CloneFrame { source: v, target: copy, keys: move keys }
+}
+
+// An ordinary object or array doesn't need a machine frame per property
+// level. Keep the key snapshot and resume after each child is processed.
+priv fn clone_objects(mut rt: js.Runtime, v: js.Value, mut seen: Map<u32, js.Value>, depth: u32) -> js.Value fails { js.Throw } {
+    let first = clone_open(mut rt,v,mut seen)?
+    let result = first.target
+    let stack: Vec<CloneFrame> = [move first]
+    while !stack.is_empty() {
+        let n = stack.len() - 1
+        let i = stack[n].next
+        if i == stack[n].keys.len() { let _ = try stack.pop(); continue }
+        stack[n].next += 1
+        if i % 1024 == 0 { rt.poll()? }
+        let source = stack[n].source
+        let target = stack[n].target
+        let key = stack[n].keys[i]
+        if key.is_symbol() { continue }
+        let .Some(d) = rt.get_own(source.ix(),key)? else { continue }
+        if d.flags & js.ENUMERABLE == 0 { continue }
+        let x = rt.get(source,key)?
+        if !x.is_object() { if x.is_symbol() { fail not_cloned(mut rt,x) }; rt.create(target,key,x)?; continue }
+        if seen.lookup(x.ix()) is .Some(copy) { rt.create(target,key,copy)?; continue }
+        if rt.class_of(x) is js.CLASS_OBJECT | js.CLASS_ARRAY && far_object(rt,x).is_none() {
+            if stack.len() >= 16384 || seen.len() >= 100000 { fail clone_error(mut rt) }
+            let child = clone_open(mut rt,x,mut seen)?
+            rt.create(target,key,child.target)?
+            stack.push(move child)
+        } else {
+            let copy = clone_part(mut rt,x,mut seen,depth+1)?
+            rt.create(target,key,copy)?
+        }
+    }
+    result
+}
+
 priv fn clone_part(mut rt: js.Runtime, v: js.Value, mut seen: Map<u32, js.Value>, depth: u32) -> js.Value fails { js.Throw } {
     if v.is_symbol() { fail not_cloned(mut rt, v) }
     if !v.is_object() { return v }
     if seen.lookup(v.ix()) is .Some(copy) { return copy }
-    if depth >= 1000 || seen.len() >= 100000 { fail clone_error(mut rt) }
+    if rt.nesting >= 1000 || seen.len() >= 100000 { fail clone_error(mut rt) }
+    rt.nesting += 1
+    defer { rt.nesting -= 1 }
     if far_object(rt, v).is_some() {
         // `clone_tree` copies it and comes back. Not here: this function and the wire encoder are rings
         // of calls each, and joining the two keeps `blood check` busy for minutes.
@@ -30,20 +75,7 @@ priv fn clone_part(mut rt: js.Runtime, v: js.Value, mut seen: Map<u32, js.Value>
     let c = rt.class_of(v)
     let out = js.UNDEFINED
     match c {
-        js.CLASS_OBJECT | js.CLASS_ARRAY => {
-            out = if c == js.CLASS_ARRAY { rt.new_array_sized(rt.array_len(v.ix())) } else { rt.new_object() }
-            seen.insert(v.ix(), out)
-            let keys = rt.own_keys(v.ix())?
-            for key in keys {
-                if key.is_symbol() { continue }
-                let .Some(d) = rt.get_own(v.ix(), key)? else { continue }
-                if d.flags & js.ENUMERABLE == 0 { continue }
-                let x = rt.get(v, key)?
-                let copy = clone_part(mut rt, x, mut seen, depth + 1)?
-                rt.create(out, key, copy)?
-            }
-            return out
-        }
+        js.CLASS_OBJECT | js.CLASS_ARRAY => return clone_objects(mut rt,v,mut seen,depth)?
         js.CLASS_MAP | js.CLASS_SET => {
             out = js.clone_container(mut rt, c)
             seen.insert(v.ix(), out)

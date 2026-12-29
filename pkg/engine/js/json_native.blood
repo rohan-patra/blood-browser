@@ -172,7 +172,11 @@ priv fn json_stringify(mut rt: Runtime, v: Value, replacer: Value, space: Value)
     let root = rt.new_object()
     let empty = rt.key("")
     rt.define(root, empty, v)
-    if !json_write(mut rt, mut w, root, empty)? { return UNDEFINED }
+    match json_write(mut rt, mut w, root, empty)? {
+        .Skip => return UNDEFINED
+        .Scalar => ()
+        .Container { value } => json_containers(mut rt, mut w, value, empty)?
+    }
     rt.str_wtf8(w.out)
 }
 
@@ -198,7 +202,9 @@ priv fn json_quote(mut rt: Runtime, mut w: JsonWriter, v: Value) {
     if c.wide { js.json.quote(mut w.out, rt.units(c)) } else { js.json.quote_latin1(mut w.out, rt.narrow(c)) }
 }
 
-priv fn json_write(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key) -> bool fails { Throw } {
+priv enum JsonWrite { Skip, Scalar, Container { value: Value } }
+
+priv fn json_write(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key) -> JsonWrite fails { Throw } {
     let v = rt.get(obj, k)?
     if v.is_object() || v.is_bigint() {
         let method = rt.get_str(v, "toJSON")?
@@ -230,10 +236,14 @@ priv fn json_write(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key) -> bo
     else if rt.is_state(v, RAW_JSON) {
         let raw = rt.to_wtf8(rt.hidden(v, 1))
         w.out.push_bytes(raw)
-    } else if !v.is_object() || rt.is_callable(v) { return false }
-    else { json_container(mut rt, mut w, v, k)? }
+    } else if !v.is_object() || rt.is_callable(v) { return .Skip }
+    else { return .Container { value: v } }
+    json_size(mut rt, w)?
+    .Scalar
+}
+
+priv fn json_size(mut rt: Runtime, w: JsonWriter) fails { Throw } {
     if w.out.len() > std.num.min(MAX_STRING.to_u64(), rt.heap_limit) { fail rt.range_error("JSON output too long") }
-    true
 }
 
 /// V8's account of the loop: where it starts, the steps into it and the key that closes it.
@@ -266,21 +276,43 @@ priv fn circle_name(mut rt: Runtime, v: Value) -> str {
     "'$name'"
 }
 
-priv fn json_container(mut rt: Runtime, mut w: JsonWriter, v: Value, at: Key) fails { Throw } {
+priv struct JsonFrame {
+    value: Value, array: bool, keys: Vec<Key>, count: u64, next: u64 = 0, any: bool = false
+}
+
+priv fn json_open(mut rt: Runtime, mut w: JsonWriter, v: Value, at: Key) -> JsonFrame fails { Throw } {
     if w.path.contains(v) { fail json_circle(mut rt, w, v, at) }
-    if rt.nesting >= MAX_DATA_NESTING { fail rt.range_error("Maximum call stack size exceeded") }
-    rt.nesting += 1
-    defer { rt.nesting -= 1 }
+    if w.path.len() >= 16384 { fail rt.range_error("Maximum call stack size exceeded") }
     let array = rt.is_array(v)?
     let keys: Vec<Key> = if array || w.filter { [] } else { enumerable_names(mut rt, v)? }
     let count = if array { rt.length_of(v)? } else if w.filter { w.names.len() } else { keys.len() }
     w.path.push(v)
     w.at.push(at)
     w.out.push_byte(if array { '[' } else { '{' })
-    let any = false
-    for i in 0..count {
+    JsonFrame { value: v, array, keys: move keys, count }
+}
+
+// A getter or replacer still runs at the same point in the traversal. Only
+// the open containers move off the machine stack.
+priv fn json_containers(mut rt: Runtime, mut w: JsonWriter, v: Value, at: Key) fails { Throw } {
+    let stack: Vec<JsonFrame> = [json_open(mut rt, mut w, v, at)?]
+    while !stack.is_empty() {
+        let n = stack.len() - 1
+        let i = stack[n].next
+        let array = stack[n].array
+        let any = stack[n].any
+        if i == stack[n].count {
+            let _ = try stack.pop()
+            w.path.truncate(n)
+            w.at.truncate(n)
+            if any { json_indent(mut w) }
+            w.out.push_byte(if array { ']' } else { '}' })
+            json_size(mut rt, w)?
+            continue
+        }
+        stack[n].next += 1
         if i % 1024 == 0 { rt.poll()? }
-        let k = if array { rt.key_at(i) } else if w.filter { w.names[i] } else { keys[i] }
+        let k = if array { rt.key_at(i) } else if w.filter { w.names[i] } else { stack[n].keys[i] }
         let checkpoint = w.out.len()
         if any { w.out.push_byte(',') }
         json_indent(mut w)
@@ -290,15 +322,15 @@ priv fn json_container(mut rt: Runtime, mut w: JsonWriter, v: Value, at: Key) fa
             w.out.push_byte(':')
             if !w.gap.is_empty() { w.out.push_byte(' ') }
         }
-        if !json_write(mut rt, mut w, v, k)? {
-            if !array { w.out.truncate(checkpoint); continue }
-            w.out.push_str("null")
+        match json_write(mut rt, mut w, stack[n].value, k)? {
+            .Skip => {
+                if !array { w.out.truncate(checkpoint); continue }
+                w.out.push_str("null")
+            }
+            .Scalar => ()
+            .Container { value } => stack.push(json_open(mut rt, mut w, value, k)?)
         }
-        any = true
-        if w.out.len() > rt.heap_limit { fail rt.range_error("JSON output too long") }
+        stack[n].any = true
+        json_size(mut rt, w)?
     }
-    w.path.truncate(w.path.len() - 1)
-    w.at.truncate(w.path.len())
-    if any { json_indent(mut w) }
-    w.out.push_byte(if array { ']' } else { '}' })
 }

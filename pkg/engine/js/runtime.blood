@@ -149,7 +149,7 @@ pub struct Frame {
 
 pub const FRAME_ENTRY: u32 = 1
 pub const FRAME_CONSTRUCT: u32 = 2
-/// Nesting that `JSON` and `structuredClone` follow.
+/// Limit for recursive data walks such as the JSON reviver.
 pub const MAX_DATA_NESTING: u32 = 1500
 /// How far `instanceof` and `isPrototypeOf` follow a chain: V8 gives up on a proxy's after 100 * 1024.
 pub const MAX_PROTO_WALK: u32 = 102_400
