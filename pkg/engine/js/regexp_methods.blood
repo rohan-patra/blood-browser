@@ -68,6 +68,11 @@ priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -
     }
     if id == 10 && !global { return rx_exec(mut rt, o, text)? }
     if global { rt.set(o, js.sym.LAST_INDEX, Value.int(0))? }
+    if global && !rx_has(mut rt, flags, 'd') && rx_untouched(mut rt, o) {
+        let slot = rx_cached_slot(rt, o)
+        if slot == RX_KEPT { slot = rx_compile(mut rt, o, rt.hidden(o, 0), rt.hidden(o, 1))? }
+        if rx_every(mut rt, o, slot, text, unicode)? is .Some(found) { return rx_put(mut rt, text, found, id == 10, replacement)? }
+    }
     let results: Vec<Value> = []
     loop {
         rx_poll(mut rt, results.len())?
@@ -81,6 +86,75 @@ priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -
     }
     if id == 13 { return rx_replace(mut rt, text, results, replacement)? }
     if results.is_empty() { NULL } else { rt.new_array(results) }
+}
+
+/// Where an untouched expression matches in all of `text`, without a result object for each: `width` numbers for every match, the
+/// place of the whole and of each group. `None` when the flags a script sees aren't those it has, or there are named groups.
+priv struct Every { width: u64, at: Vec<i64> }
+priv fn rx_every(mut rt: Runtime, o: Value, slot: u64, text: Value, unicode: bool) -> Option<Every> fails { Throw } {
+    let c = rt.chars(text)
+    let f = rt.regexp_cache.programs[slot].program.flags
+    if !f.global || f.sticky || (f.unicode || f.unicode_sets) != unicode || !rt.regexp_cache.programs[slot].program.group_names.is_empty() { return .None }
+    let out = Every { width: 2, at: [] }
+    let caps: Vec<i64> = []
+    let count: u64 = 0
+    let from: u64 = 0
+    while from <= c.len {
+        rx_poll(mut rt, count)?
+        count += 1
+        let scratch = std.mem.replace(mut rt.regexp_cache.scratch, js.regexp.Scratch.new())
+        let r: view js.regexp.Regex = rt.regexp_cache.programs[slot].program
+        let result = if c.wide { r.exec(rt.units(c), from, mut caps, mut scratch, js.regexp.STEPS) }
+            else { r.exec(rt.narrow(c), from, mut caps, mut scratch, js.regexp.STEPS) }
+        rt.regexp_cache.scratch = move scratch
+        if result == .Budget {
+            rt.terminated = true
+            fail rt.range_error("Regular expression budget exceeded")
+        }
+        if result != .Match { break }
+        out.width = caps.len()
+        for x in caps { out.at.push(x) }
+        let end = caps[1].to_u64()
+        from = if caps[0] == caps[1] { rx_advance(rt, c, end, unicode) } else { end }
+    }
+    if !out.at.is_empty() {
+        let programs = std.mem.take(mut rt.regexp_cache.programs)
+        rx_statics(mut rt, programs[slot].program, text, out.at[out.at.len() - out.width..], rt.hidden(o, 3), [])
+        rt.regexp_cache.programs = move programs
+    }
+    .Some(out)
+}
+
+/// All matches as an array for `match`, or `text` with each of them replaced.
+priv fn rx_put(mut rt: Runtime, text: Value, found: Every, list: bool, replacement: Value) -> Value fails { Throw } {
+    if found.at.is_empty() { return if list { NULL } else { text } }
+    let count = found.at.len() / found.width
+    if list {
+        let items: Vec<Value> = []
+        for k in 0..count { items.push(rt.substring(text, found.at[k * found.width].to_u32(), found.at[k * found.width + 1].to_u32())) }
+        return rt.new_array(items)
+    }
+    let plain = !rt.is_callable(replacement) && !rx_has(mut rt, replacement, '$')
+    let b = StrBuf.new()
+    let from: u32 = 0
+    let captures: Vec<Value> = []
+    for k in 0..count {
+        let m: [i64] = found.at[k * found.width..(k + 1) * found.width]
+        let pos = m[0].to_u32()
+        b.push_chars(rt, rt.chars(text), from, pos)
+        from = m[1].to_u32()
+        if plain {
+            b.push_value(mut rt, replacement)
+            if b.len() > MAX_STRING { fail rt.range_error("Invalid string length") }
+            continue
+        }
+        captures.clear()
+        for g in 0..m.len() / 2 { captures.push(if m[g * 2] < 0 { UNDEFINED } else { rt.substring(text, m[g * 2].to_u32(), m[g * 2 + 1].to_u32()) }) }
+        rx_substitute(mut rt, mut b, replacement, text, pos, captures, UNDEFINED)?
+    }
+    let c = rt.chars(text)
+    if from < c.len { b.push_chars(rt, c, from, c.len) }
+    rx_finish(mut rt, move b)?
 }
 
 /// Reentrant user exec can report success forever without advancing.
@@ -144,13 +218,16 @@ priv fn rx_limit(mut rt: Runtime, v: Value) -> u32 fails { Throw } {
 
 /// Only the intrinsic constructor gives us a private splitter. Check exec
 /// and the program ticket after limit coercion, which can change either.
-priv fn rx_split_slot(mut rt: Runtime, o: Value) -> u64 {
+priv fn rx_split_slot(mut rt: Runtime, o: Value) -> u64 { if rx_untouched(mut rt, o) { rx_cached_slot(rt, o) } else { RX_KEPT } }
+
+priv fn rx_untouched(mut rt: Runtime, o: Value) -> bool {
+    if !o.is_object() || rt.class_of(o) != CLASS_REGEXP { return false }
     let proto = rt.proto(P_REGEXP).ix()
     let own = rt.shapes[rt.shape_of(o.ix())]
     if own.count == 1 && own.proto == proto && ordinary_get_own(mut rt, proto, js.sym.EXEC) is .Some(d) {
-        if d.flags & ACCESSOR == 0 && d.value == rt.proto(F_RX_EXEC) { return rx_cached_slot(rt, o) }
+        return d.flags & ACCESSOR == 0 && d.value == rt.proto(F_RX_EXEC)
     }
-    RX_KEPT
+    false
 }
 
 priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u32, intrinsic: bool) -> Value fails { Throw } {

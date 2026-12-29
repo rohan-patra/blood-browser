@@ -265,3 +265,11 @@ test "regexp String methods skip primitive symbol getters but dispatch on wrappe
         """, "rx.js")?
     assert v == TRUE
 }
+
+test "replace and match find all places without result objects, and notice who changed exec" {
+    verify_script("'foo boo'.replace(/(b)?o/g,(m,b,p)=>p+(b??'-'))","f1-2- 4b6-")?
+    verify_script("['abc'.replace(/x*/g,'-'),'ab'.replace(/(a)|(b)/g,'<$1|$2>'),'ab'.match(/x*/g).length,'a'.match(/b/g)].join()","-a-b-c-,<a|><|b>,3,")?
+    verify_script("let r=/x(.)/g;r.lastIndex=9;'xay xby'.replace(r,'');[r.lastIndex,RegExp.$1,RegExp.lastMatch].join()","0,b,xb")?
+    verify_script("let r=/a/g,n=0;r.exec=function(s){n++;return RegExp.prototype.exec.call(this,s)};'aba'.replace(r,'x')+n","xbx3")?
+    verify_script("[['ABC','aBc1Z[`{@','','xyz'].map(s=>s.toLowerCase()+s.toUpperCase()).join('|'),'I'.toLocaleLowerCase('tr')].join('|')","abcABC|abc1z[`{@ABC1Z[`{@||xyzXYZ|ı")?
+}

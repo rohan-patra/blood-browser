@@ -286,6 +286,18 @@ priv fn string_search(mut rt: Runtime, id: u32, s: Value, arg: Value, pos: Value
     }
 }
 
+/// The letters of an ASCII string made small or large; the string itself when they are.
+priv fn ascii_case(mut rt: Runtime, s: Value, c: Chars, small: bool) -> Value {
+    let first: u8 = if small { 'A' } else { 'a' }
+    let i = c.off
+    let end = c.off + c.len
+    while i < end && rt.latin[i].wrapping_sub(first) >= 26 { i += 1 }
+    if i == end { return s }
+    let out = rt.latin[c.off..end].to_vec()
+    for k in (i - c.off).to_u64()..out.len() { if out[k].wrapping_sub(first) < 26 { out[k] ^= 32 } }
+    rt.str_latin1(out)
+}
+
 /// unorm takes Unicode scalar strings. Split only at lone surrogates,
 /// preserving every unmatched code unit across normalization and casing.
 priv fn unicode_map(mut rt: Runtime, id: u32, s: Value, arg: Value) -> Value fails { Throw } {
@@ -294,6 +306,7 @@ priv fn unicode_map(mut rt: Runtime, id: u32, s: Value, arg: Value) -> Value fai
     } else if (id == 25 || id == 26) && arg.is_string() { rt.to_utf8(arg) } else { "" }
     if id == 18 && opt != "NFC" && opt != "NFD" && opt != "NFKC" && opt != "NFKD" { fail rt.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD.") }
     let c = rt.chars(s)
+    if id >= 25 && opt == "" && !c.wide && is_ascii(rt.latin[c.off..c.off + c.len]) { return ascii_case(mut rt, s, c, id is 25 | 27) }
     let units: Vec<u16> = []
     let i: u32 = 0
     let start: u32 = 0
