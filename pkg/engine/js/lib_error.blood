@@ -737,13 +737,13 @@ pub fn Runtime.define_failed(mut rt: Runtime, o: Value, key: Key) -> Throw {
 /// SetPrototypeOf said no.
 pub fn Runtime.proto_refused(mut rt: Runtime, o: Value) -> Throw {
     if rt.class_of(o) == CLASS_PROXY { return rt.type_error("'setPrototypeOf' on proxy: trap returned falsish") }
-    if (try rt.is_extensible(o.ix())) is .Ok(false) {
-        let t = rt.shown(o)
-        return rt.type_error("$t is not extensible")
-    }
     if rt.has_pinned_prototype(o.ix()) || o == rt.proto(P_OBJECT) {
         let t = if o == rt.proto(P_OBJECT) { "Object.prototype" } else { rt.shown(o) }
         return rt.type_error("Immutable prototype object '$t' cannot have their prototype set")
+    }
+    if (try rt.is_extensible(o.ix())) is .Ok(false) {
+        let t = rt.shown(o)
+        return rt.type_error("$t is not extensible")
     }
     rt.type_error("Cyclic __proto__ value")
 }

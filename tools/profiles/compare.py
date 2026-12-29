@@ -108,18 +108,19 @@ def main():
     probe = os.path.abspath(sys.argv[1])
     table = open(f"{HERE}/../../pkg/profile/table.blood").read()
     names = sys.argv[2:] or re.findall(r'^ {8}"(\w+)"$', table, re.M)
-    # What main.go takes from another release isn't in tls-client.
-    copies = re.findall(r'^\t"(\w+)": +"chrome_\w+",$', open(f"{HERE}/main.go").read(), re.M)
-    names = [n for n in names if n not in copies]
+    # What main.go takes from another release is held against that one.
+    same = dict(re.findall(r'^\t"(\w+)": +"(chrome_\w+)",$', open(f"{HERE}/main.go").read(), re.M))
     # Some of what tls-client draws it draws once per process.
     with tempfile.TemporaryDirectory() as d:
         subprocess.run(["go", "build", "-o", d + "/hello", "./hello"], cwd=HERE, check=True)
-        lines = [l for _ in range(SAMPLES) for l in subprocess.run([d + "/hello", *names], check=True, capture_output=True,
+        lines = [l for _ in range(SAMPLES) for l in subprocess.run([d + "/hello", *{same.get(n, n) for n in names}], check=True, capture_output=True,
                                                                    text=True).stdout.split("\n")]
     theirs = {}
     for line in filter(None, lines):
         name, hexed = line.split()
         theirs.setdefault(name, []).append(parse(bytes.fromhex(hexed)))
+    for name in names:
+        theirs[name] = theirs[same.get(name, name)]
     bad = 0
     for name in names:
         body = table.split(f"priv fn {name}() ")[1].split("priv fn ")[0]

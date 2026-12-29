@@ -39,7 +39,7 @@ var skipped = map[string]string{
 }
 
 // Releases that tls-client doesn't have, and the one it has whose hello and HTTP/2 start were measured to be
-// the same. Once tls-client has the release its own profile is used, and the entry here can go.
+// the same. Once tls-client has the release, the entry here goes.
 var same = map[string]string{
 	"chrome_159": "chrome_154",
 }
@@ -251,11 +251,12 @@ func generate() (string, string, error) {
 		if !ok {
 			return "", "", fmt.Errorf("%s is said to be the same as %s, which tls-client doesn't have. Fix: change same in tools/profiles/main.go", name, as)
 		}
-		if _, have := found[name]; !have {
-			e.name = name
-			e.major, _ = strconv.Atoi(version.FindStringSubmatch(name)[1])
-			found[name] = e
+		if _, have := found[name]; have {
+			return "", "", fmt.Errorf("tls-client has %s itself now. Fix: remove it from same in tools/profiles/main.go", name)
 		}
+		e.name = name
+		e.major, _ = strconv.Atoi(version.FindStringSubmatch(name)[1])
+		found[name] = e
 	}
 	list := make([]entry, 0, len(found))
 	bodies := map[string]string{}

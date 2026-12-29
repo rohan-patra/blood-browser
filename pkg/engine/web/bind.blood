@@ -45,14 +45,11 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
     }
     gl_names(mut rt)
     install_console(mut rt, worker)
-    let events = prototype(mut rt, CLS_EVENT_TARGET)
-    rt.pin_host_prototype(events)
     if !worker {
         let p = prototype(mut rt, CLS_WINDOW)
         install_window_names(mut rt, p)
         rt.change_proto(g.ix(), p.ix())
         rt.pin_host_prototype(g)
-        rt.pin_host_prototype(p)
         web.bind.members(mut rt, CLS_WINDOW, g, js.UNDEFINED, true)
     }
     chrome_hide_intrinsics(mut rt)
@@ -84,6 +81,7 @@ pub fn prototype(mut rt: js.Runtime, cls: u16) -> js.Value {
     let flags = IFACES[cls].flags
     let base_proto = if parent != 0 { prototype(mut rt, parent) } else { rt.proto(if flags & ERROR_PROTO != 0 { js.P_ERROR } else { js.P_OBJECT }) }
     let p = rt.new_object_with(base_proto, js.CLASS_OBJECT, 0)
+    if cls is CLS_WINDOW | CLS_EVENT_TARGET | CLS_LOCATION { rt.pin_host_prototype(p) }
     rt.set_tag(p, IFACES[cls].name)
     let id = IFACES[cls].ctor
     let c = p
