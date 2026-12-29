@@ -313,6 +313,20 @@ priv fn index_named(mut m:Map<str,Vec<Ref>>, move name:str, r:Ref) {
     slots[i].push(r)
 }
 
+/// The class to file a rule under: the one that fewest rules are filed under so far, the last of those. In sheets of
+/// `.dir.a1`, `.dir.b2` and so on, `dir` stands on every element, and all the rules would be looked at for each.
+priv fn rarest(m:Map<str,Vec<Ref>>, classes:Vec<str>, quirks:bool) -> str {
+    let best = ""
+    let fewest = std.u64.MAX
+    for cl in classes {
+        let name = if quirks { to_lower(cl) } else { cl.clone() }
+        if classes.len() == 1 { return name }
+        let count = if m.get_view(name) is .Some(refs) { refs.len() } else { 0 }
+        if count <= fewest { fewest = count; best = move name }
+    }
+    best
+}
+
 /// How far a change of what `sel` looks at can be seen.
 priv fn reach_of(mut e:Engine, sel:Selector) {
     if !sel.contextual && sel.inline_deps & 2 == 0 { return }
@@ -455,7 +469,7 @@ priv fn reindex(mut e: Engine) {
                     r.bloom = Needs {}; r.subject = 0
                     index_other(mut idx,r)
                 } else if c.id != "" { index_named(mut idx.ids,if e.quirks { to_lower(c.id) } else { c.id.clone() }, r) }
-                else if !c.classes.is_empty() { index_named(mut idx.classes,if e.quirks { to_lower(c.classes[0]) } else { c.classes[0].clone() }, r) }
+                else if !c.classes.is_empty() { let name = rarest(idx.classes,c.classes,e.quirks); index_named(mut idx.classes,move name,r) }
                 else if c.tag != "" {
                     idx.tags.push_entry(c.tag.clone(),r)
                     if c.foreign_tag != "" { idx.tags.push_entry(c.foreign_tag.clone(),r) }
