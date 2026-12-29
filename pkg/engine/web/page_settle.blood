@@ -248,7 +248,7 @@ pub fn pending_script_requests(h: Host) -> u32 {
 priv fn output_pending(h: Host, horizon: u64, heaps: Vec<js.Runtime>) -> bool {
     if h.o.observe_wait || !h.scheduler.micro.is_empty() || !h.bound.is_empty() || !h.backlog.is_empty() { return true }
     for a in h.scheduler.alarms {
-        if a.kind is .Idle || a.at < horizon { return true }
+        if !(a.kind is .MediaTick) && (a.kind is .Idle || a.at < horizon) { return true }
     }
     if awaits_answer(h, heaps) || decode_expected(h) { return true }
     // load for an image and the dispatch of its event are different
@@ -286,7 +286,7 @@ priv fn next_producer(h: Host, horizon: u64, t: u64) -> str {
         if h.loads.get_view(id) is .Some(r) && r.data_start != 0 && r.data_start + DATA_PATIENCE > t { return "settle data" }
     }
     for a in h.scheduler.alarms {
-        if a.kind is .Idle || a.at < horizon {
+        if !(a.kind is .MediaTick) && (a.kind is .Idle || a.at < horizon) {
             if a.kind is .Animation { return "settle frames" }
             if a.interval != 0 { return "settle intervals" }
             return "settle tasks"

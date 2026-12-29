@@ -119,7 +119,7 @@ priv fn rx_every(mut rt: Runtime, o: Value, slot: u64, text: Value, unicode: boo
     }
     if !out.at.is_empty() {
         let programs = std.mem.take(mut rt.regexp_cache.programs)
-        rx_statics(mut rt, programs[slot].program, text, out.at[out.at.len() - out.width..], rt.hidden(o, 3), [])
+        rx_statics(mut rt, programs[slot].program, text, out.at[out.at.len() - out.width..], rt.hidden(o, 3), 0)
         rt.regexp_cache.programs = move programs
     }
     .Some(out)

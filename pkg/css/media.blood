@@ -71,6 +71,15 @@ priv fn supports_condition(s: Src, start: u32, stop: u32, depth: u32) -> bool {
         let text = span_text(s,a+1,inner_end(s,z))
         return (try parse_selector(text)).is_ok() && only_known_parts(to_lower(text))
     }
+    if s.toks[a].kind is .Func && tok_kw(s,a) is kw.FONT_TECH | kw.FONT_FORMAT {
+        if skip_one(s,a,z) != z || !(s.toks[z-1].kind is .RPar) { return false }
+        let i = a + 1
+        skip_ws(s,mut i,z-1)
+        if i >= z-1 || !(s.toks[i].kind is .Ident) || end_trim(s,i,z-1) != i+1 { return false }
+        let value = to_lower(tok_text(s,i))
+        return if tok_kw(s,a) == kw.FONT_FORMAT { value is "opentype" | "truetype" | "woff" | "woff2" }
+            else { value is "color-colrv0" | "color-colrv1" }
+    }
     let .Some(d) = parse_decl(s,a,z) else { return false }
     !(s.paged && d.name == "font-width")
 }

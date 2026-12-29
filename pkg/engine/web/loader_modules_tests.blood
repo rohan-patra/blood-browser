@@ -69,3 +69,41 @@ test "stack positions in an inline module are the document's, as in a classic sc
     rt.run_jobs()?
     assert rt.eval_script("at.includes(':3:37')", url)? == js.TRUE
 }
+
+
+test "text and JSON imports keep separate identities even at the same URL" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.module_loader = .Some(page_module_loader())
+    rt.host.o.scripts = true
+    let url = "https://example.test/"
+    rt.host.set_content(r#"<script type=module>
+        import text from './data' with {type:'text'};
+        import data from './data' with {type:'json'};
+        globalThis.out = [text, data.x].join(':');
+        import('./image',{with:{type:'text'}}).then(m=>out+=':'+m.default);
+        </script>"#, url)
+    assert rt.host.view.scripts.items.len() == 3
+    script_response(mut rt.host, 1, 200, "image/gif", "plain text", .None)
+    script_response(mut rt.host, 2, 200, "image/example+json", "{\"x\":42}", .None)
+    eval_module(mut rt, 0)?
+    rt.run_jobs()?
+    assert rt.host.view.scripts.items[3].kind is .Text
+    script_response(mut rt.host, 3, 200, "", "a second text", .None)
+    eval_module(mut rt, 3)?
+    rt.run_jobs()?
+    assert rt.to_utf8(rt.eval_script("out", url)?) == "plain text:42:a second text"
+}
+
+test "workers import text without a JavaScript MIME type" {
+    let p = input_page("<div></div>")?
+    defer p.close()
+    let _ = p.evaluate(r#"
+        var answer;
+        var source = "import('data:image/gif,hello',{with:{type:'text'}}).then(m=>postMessage(m.default),e=>postMessage(String(e)))";
+        var w = new Worker(URL.createObjectURL(new Blob([source],{type:'text/javascript'})));
+        w.onmessage=e=>answer=e.data;
+    "#)?
+    p.wait_for_function("answer !== undefined", 2000)?
+    assert p.evaluate("answer")? == "\"hello\""
+}

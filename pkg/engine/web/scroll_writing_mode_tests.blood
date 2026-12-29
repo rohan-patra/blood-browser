@@ -1,0 +1,8 @@
+namespace web
+
+test "scrollIntoView aligns to the target writing mode in a sideways scrollport" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=s style='writing-mode:sideways-lr;width:100px;height:100px;overflow:hidden'><div style='writing-mode:horizontal-tb;width:300px;height:100px;position:relative'><div id=e style='position:absolute;left:150px;top:20px;width:20px;height:20px'></div></div></div>")
+    assert run(mut rt, "e.scrollIntoView({block:'start',inline:'nearest'});s.scrollLeft") == "70"
+}

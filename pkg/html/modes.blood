@@ -237,6 +237,7 @@ priv fn make_body(mut p: Parser, mut doc: dom.Document) {
 priv fn before_token(mut p: Parser, mut doc: dom.Document) {
     p.skip_lf = false
     if p.mode is .InTableText { end_table_text(mut p, mut doc) }
+    flush_text(mut p, mut doc)
 }
 
 /// Comments and processing instructions go to the current place, except before and after the

@@ -1,0 +1,15 @@
+namespace web
+
+test "an SVG object takes its ratio from the embedded document after loading" {
+    let p = input_page("<div style='width:400px'><object id=o data='https://events.test/object.svg'></object></div>")?
+    defer p.close()
+    assert p.evaluate("o.offsetWidth")? == "300"
+    let found: u64 = 0
+    for id in p.host.loads.keys_view() { if p.host.loads.get_view(id) is .Some(r) && r.what is .Document && r.doc != 0 { found = id } }
+    assert found != 0
+    let id = net.ReqId { raw: found }
+    p.host.on_event(.Head { id, head: net.Head { url:"https://events.test/object.svg", status:200, status_text:"OK", protocol:"h2", redirected:false, headers:[net.Header { name:"content-type", value:"image/svg+xml" }] } })
+    p.host.on_event(.Done { id, bytes:std.bytes.of_str("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 100'/>") })
+    assert p.evaluate("[o.offsetWidth,o.offsetHeight].join()")? == "\"400,800\""
+    assert p.evaluate("o.height=100;[o.offsetWidth,o.offsetHeight].join()")? == "\"50,100\""
+}

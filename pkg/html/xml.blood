@@ -1,4 +1,4 @@
-/// Non-validating XML for DOMParser and images. No external resources or DTD expansion.
+/// Non-validating XML. Known public DTDs use the built-in HTML entity table; nothing is fetched.
 namespace webhtml
 
 @derive(Copy, Show)
@@ -37,21 +37,33 @@ priv fn xml_ns(uri: str) -> dom.Ns {
     }
 }
 
-priv fn xml_value(s: str, at: u64, attr: bool) -> str fails { XmlError } {
+priv fn xml_value(s: str, at: u64, catalog: bool) -> str fails { XmlError } {
     let b: [u8] = s
+    let start = scan1(b, 0, '&')
+    if start == b.len() { return base.own(s) }
+    let out = ""
     let i: u64 = 0
-    // The scanner's decoder leaves malformed or unknown references verbatim.
-    while i < b.len() {
-        let start = scan1(b, i, '&')
-        if start == b.len() { break }
+    while start < b.len() {
+        out.push(s[i..start])
         let end = scan2(b, start + 1, ';', '&')
-        if end == b.len() || b[end] != ';' || xml.decode(b[start..end + 1]).len() >= end + 1 - start {
-            fail XmlError { at: at + start }
+        if end == b.len() || b[end] != ';' { fail XmlError { at: at + start } }
+        let ref = b[start..end + 1]
+        if catalog && ref.len() > 2 && ref[1] != '#' {
+            let found = read_ref(ref, 0, false)
+            if found.used != ref.len() { fail XmlError { at: at + start } }
+            out.push_scalar(found.c1)
+            if found.c2 != 0 { out.push_scalar(found.c2) }
+        } else {
+            // The scanner's decoder leaves malformed or unknown references verbatim.
+            let value = xml.decode(ref)
+            if value.len() >= ref.len() { fail XmlError { at: at + start } }
+            out.push(value)
         }
         i = end + 1
+        start = scan1(b, i, '&')
     }
-    if attr { return xml.decode(s.replace("\n", " ").replace("\t", " ")) }
-    xml.decode(b)
+    out.push(s[i..])
+    out
 }
 
 @derive(Copy)
@@ -87,7 +99,7 @@ priv fn resolve(scope: XmlScope, prefix: base.Atom, at: u64) -> base.Atom fails 
     uri
 }
 
-priv fn xml_element(mut d: dom.Document, mut scope: XmlScope, s: str, t: xml.Token) -> base.NodeId fails { XmlError } {
+priv fn xml_element(mut d: dom.Document, mut scope: XmlScope, s: str, t: xml.Token, catalog: bool) -> base.NodeId fails { XmlError } {
     let attrs: Vec<dom.Attr> = []
     let xmlns = d.atoms.intern("xmlns")
     let builtin = d.atoms.intern("xml")
@@ -95,7 +107,8 @@ priv fn xml_element(mut d: dom.Document, mut scope: XmlScope, s: str, t: xml.Tok
     while it.next(s) is .Some(a) {
         let at = a.name_start
         let (prefix, name) = xml_name(mut d, s[at..a.name_end], at)?
-        let value = xml_value(s[a.value_start..a.value_end], a.value_start, true)?
+        let raw = base.own(s[a.value_start..a.value_end])
+        let value = xml_value(raw.replace("\n", " ").replace("\t", " "), a.value_start, catalog)?
         let ns: dom.Ns = .None
         if prefix == xmlns || (prefix == base.NO_ATOM && name == xmlns) {
             let key = if prefix == xmlns { name } else { base.NO_ATOM }
@@ -144,6 +157,7 @@ pub fn parse_xml_checked(text: str) -> dom.Document fails { XmlError } {
     let parent = d.root
     let root = false
     let doctype = false
+    let catalog = false
     let scan = xml.Scanner.new()
     scan.push(s)
     scan.finish()
@@ -164,7 +178,7 @@ pub fn parse_xml_checked(text: str) -> dom.Document fails { XmlError } {
                     if has_nonspace(body) { fail XmlError { at } }
                     continue
                 }
-                node = d.create_text(xml_value(body, at, false)?)
+                node = d.create_text(xml_value(body, at, catalog)?)
             }
             .Cdata => {
                 if stack.len() == 0 { fail XmlError { at } }
@@ -182,13 +196,15 @@ pub fn parse_xml_checked(text: str) -> dom.Document fails { XmlError } {
             .Declaration => {
                 if root || doctype || q != "DOCTYPE" { fail XmlError { at } }
                 doctype = true
-                node = xml_doctype(mut d, s[t.name_end..t.end - 1], at)?
+                let (declaration, known) = xml_doctype(mut d, s[t.name_end..t.end - 1], at)?
+                node = declaration
+                catalog = known
             }
             .StartTag | .EmptyTag => {
                 if stack.len() == 0 && root { fail XmlError { at } }
                 root = true
                 let mark = scope.changes.len()
-                node = xml_element(mut d, mut scope, s, t)?
+                node = xml_element(mut d, mut scope, s, t, catalog)?
                 d.append(parent, node)
                 if t.kind is .StartTag {
                     stack.push(XmlParent { parent, mark, name: d.atoms.intern(q) })
@@ -211,7 +227,7 @@ pub fn parse_xml_checked(text: str) -> dom.Document fails { XmlError } {
     d
 }
 
-priv fn xml_doctype(mut d: dom.Document, s: str, at: u64) -> base.NodeId fails { XmlError } {
+priv fn xml_doctype(mut d: dom.Document, s: str, at: u64) -> (base.NodeId, bool) fails { XmlError } {
     let b: [u8] = s
     let start = skip_space(b, 0)
     let i = start
@@ -236,7 +252,19 @@ priv fn xml_doctype(mut d: dom.Document, s: str, at: u64) -> base.NodeId fails {
         i = skip_space(b, i)
         if i < b.len() && b[i] != '[' { fail XmlError { at } }
     }
-    d.create_doctype(name, ids[0], ids[1])
+    (d.create_doctype(name, ids[0], ids[1]), xml_known_catalog(ids[0]))
+}
+
+priv fn xml_known_catalog(id: str) -> bool {
+    match id {
+        "-//W3C//DTD XHTML 1.0 Transitional//EN" | "-//W3C//DTD XHTML 1.1//EN" |
+        "-//W3C//DTD XHTML 1.0 Strict//EN" | "-//W3C//DTD XHTML 1.0 Frameset//EN" |
+        "-//W3C//DTD XHTML Basic 1.0//EN" | "-//W3C//DTD XHTML 1.1 plus MathML 2.0//EN" |
+        "-//W3C//DTD XHTML 1.1 plus MathML 2.0 plus SVG 1.1//EN" | "-//W3C//DTD MathML 2.0//EN" |
+        "-//WAPFORUM//DTD XHTML Mobile 1.0//EN" | "-//WAPFORUM//DTD XHTML Mobile 1.1//EN" |
+        "-//WAPFORUM//DTD XHTML Mobile 1.2//EN" => true
+        _ => false
+    }
 }
 
 /// XML declarations are not general processing instructions. Attributes are

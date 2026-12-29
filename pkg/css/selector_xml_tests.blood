@@ -17,3 +17,18 @@ test "type selectors only fold case for HTML elements in HTML documents" {
     st = e.style_all(mut d)
     assert st.pool[st.of_node[h.ix]].width == Dim.Auto
 }
+
+
+test "attribute namespaces consider all candidates and XML attributes preserve name and value case" {
+    let d = dom.Document.new()
+    d.content_type = "application/xhtml+xml"
+    let a = d.create_element("div")
+    d.append(d.root,a)
+    let foo = d.atoms.intern("foo")
+    d.set_attr(a,foo,"wrong")
+    d.set_attr(a,base.atom.ALIGN,"UP")
+    d.set_attr_in(a,foo,dom.Namespace { ns:.Xml },base.NO_ATOM,"BAR")
+    assert matches(d,a,parse_selector("[*|foo=bar i]")?)
+    assert !matches(d,a,parse_selector("[|foo=bar i], [FOO], [align=up]")?)
+    assert matches(d,a,parse_selector("[align=up i]")?)
+}

@@ -1,13 +1,13 @@
 namespace js
 
-priv fn fixture_module(_h: web.Host, from: str, name: str) -> Option<str> {
+priv fn fixture_module(_h: web.Host, from: str, name: str, _kind: ModuleKind) -> Option<str> {
     if name == "pkg" { return .Some("https://example.org/a.js") }
     let .Ok(url) = try std.url.resolve(from, name) else { return .None }
     .Some(url.text.clone())
 }
 
-priv fn fixture_load(mut _h: web.Host, url: str, json: bool) -> Option<str> {
-    if json && url == "https://example.org/data.json" { return .Some("{\"x\":3}") }
+priv fn fixture_load(mut _h: web.Host, url: str, kind: ModuleKind) -> Option<str> {
+    if kind is .Json && url == "https://example.org/data.json" { return .Some("{\"x\":3}") }
     if url == "https://example.org/a.js" { return .Some("export let n=1; export function inc(){n++} export default import.meta.url") }
     if url == "https://example.org/tla.js" { return .Some("export const x = await Promise.resolve(37)") }
     if url == "https://example.org/error.js" { return .Some("throw await 42") }
@@ -54,7 +54,7 @@ test "default export names and import from eval" {
     verify_module("globalThis.out=(await new Function('u','return import(u)')('./a.js')).n", "1")?
 }
 
-priv fn fixture_request(mut _h: web.Host, _url: str, _json: bool) -> u32 { 4 }
+priv fn fixture_request(mut _h: web.Host, _url: str, _kind: ModuleKind) -> u32 { 4 }
 
 test "delayed host imports root promises through collection" {
     let rt = Runtime.new()?

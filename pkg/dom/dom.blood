@@ -119,6 +119,8 @@ priv fn changed_at(mut d: Document, node: base.NodeId, part: u32) {
 }
 
 pub struct Document {
+    pub custom_states: Map<u32,Vec<str>> = Map.new()
+    pub custom_state_bytes: u64 = 0
     /// Modal dialogs and popovers paint in order of entry, not DOM order.
     /// Keyed by node index, with the document version on entry as the rank.
     pub top_layer: Map<u32,u64> = Map.new()
@@ -156,6 +158,7 @@ pub struct Document {
     pub inline_version: u64 = 0
     pub inline_target: base.NodeId = base.NO_NODE
     pub log_mutations: bool = false
+    pub watch_parser_text: bool = false
     pub changes: Vec<Change> = []
     /// While `watch_places`: where changes were made, though styles may have read and cleared the log since. The reader empties it.
     pub watch_places: bool = false

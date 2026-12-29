@@ -333,8 +333,8 @@ test "worker scheme and path syntax errors are distinct from origin and response
         """)?
     serve_script(mut p,"")
     assert worker_wait(mut p,"log==='TypeErrorSecurityError'")
-    assert worker_javascript("application/x-javascript") && worker_javascript("text/javascript1.4")
-    assert !worker_javascript("application/json") && !worker_javascript("")
+    assert javascript_mime("application/x-javascript") && javascript_mime("text/javascript1.4")
+    assert !javascript_mime("application/json") && !javascript_mime("")
 }
 
 test "unregister removes future scope lookup without dropping a live controller" {

@@ -87,6 +87,19 @@ pub fn Picture.natural(p: Picture) -> layout.Replaced {
     }
 }
 
+/// Replaced document embeddings use SVG's intrinsic data, with the usual
+/// default dimensions only when no aspect ratio supplies a missing side.
+pub fn svg_document_size(d: dom.Document) -> Option<layout.Replaced> {
+    let root = svg_root(d)
+    if root.is_none() { return .None }
+    let size = svg_natural(d,root)
+    if size.ratio <= 0.0 {
+        if size.w <= 0.0 { size.w = 300.0 }
+        if size.h <= 0.0 { size.h = 150.0 }
+    }
+    .Some(size)
+}
+
 priv fn sized(w: u32, h: u32) -> layout.Replaced {
     layout.Replaced { w: w.to_f32(), h: h.to_f32(), ratio: if h == 0 { 0.0 } else { w.to_f32() / h.to_f32() } }
 }

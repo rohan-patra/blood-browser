@@ -75,12 +75,6 @@ pub fn Window_custom_elements(mut rt: js.Runtime) -> js.Value {
     win_object(mut rt, CLS_CUSTOM_ELEMENT_REGISTRY)
 }
 
-pub fn valid_custom_name(s: str) -> bool {
-    if !valid_element_name(s) || has_upper(s) || !s.contains("-") || s.byte(0) < 'a' || s.byte(0) > 'z' { return false }
-    !(s == "annotation-xml" || s == "color-profile" || s == "font-face" || s == "font-face-src" || s == "font-face-uri"
-        || s == "font-face-format" || s == "font-face-name" || s == "missing-glyph")
-}
-
 priv fn texts_of(mut rt: js.Runtime, o: js.Value, name: str) -> Vec<str> fails { js.Throw } {
     let v = rt.get_str(o, name)?
     let out: Vec<str> = []
@@ -91,7 +85,7 @@ priv fn texts_of(mut rt: js.Runtime, o: js.Value, name: str) -> Vec<str> fails {
 
 pub fn CustomElementRegistry_define(mut rt: js.Runtime, this: Ref, name: str, ctor: js.Value, options: ElementDefinitionOptions) fails { js.Throw } {
     if !rt.is_constructor(ctor) { fail rt.type_error("The constructor of '$name' is not a constructor") }
-    if !valid_custom_name(name) { fail dom_error(mut rt, "SyntaxError", "\"$name\" is not a valid custom element name") }
+    if !dom.valid_custom_name(name) { fail dom_error(mut rt, "SyntaxError", "\"$name\" is not a valid custom element name") }
     let a = rt.host.doc.atoms.intern(name)
     if rt.host.dom.custom.by_name.contains(registry_key(this.ix, a)) { fail dom_error(mut rt, "NotSupportedError", "the name \"$name\" has already been used with this registry") }
     for i in 0..rt.host.dom.custom.defs.len() {
@@ -99,7 +93,7 @@ pub fn CustomElementRegistry_define(mut rt: js.Runtime, this: Ref, name: str, ct
     }
     let local = a
     if options.extends is .Some(tag) {
-        if valid_custom_name(tag) || html_class(tag) == CLS_HTML_UNKNOWN_ELEMENT { fail dom_error(mut rt, "NotSupportedError", "'$tag' can't be extended") }
+        if dom.valid_custom_name(tag) || html_class(tag) == CLS_HTML_UNKNOWN_ELEMENT { fail dom_error(mut rt, "NotSupportedError", "'$tag' can't be extended") }
         local = rt.host.doc.atoms.intern(tag)
     }
     if rt.host.dom.custom.defining.contains(this.ix) { fail dom_error(mut rt, "NotSupportedError", "An element is being defined already") }
@@ -149,7 +143,7 @@ pub fn CustomElementRegistry_get_name(rt: js.Runtime, this: Ref, ctor: js.Value)
     .None
 }
 pub fn CustomElementRegistry_when_defined(mut rt: js.Runtime, this: Ref, name: str) -> js.Value fails { js.Throw } {
-    if !valid_custom_name(name) { fail dom_error(mut rt, "SyntaxError", "\"$name\" is not a valid custom element name") }
+    if !dom.valid_custom_name(name) { fail dom_error(mut rt, "SyntaxError", "\"$name\" is not a valid custom element name") }
     let a = rt.host.doc.atoms.intern(name)
     let c = CustomElementRegistry_get(rt, this, name)
     if !c.is_undefined() {
@@ -177,9 +171,7 @@ priv fn look_up(s: CustomState, registry: u32, local: base.Atom, is: base.Atom) 
 }
 
 priv fn is_name(h: Host, n: base.NodeId) -> base.Atom {
-    if h.doc.is_names.get_view(n.ix) is .Some(a) { return a.to_owned() }
-    if h.doc.nodes[n.ix].flags & dom.F_SCRIPT_MADE != 0 { return base.NO_ATOM }
-    if h.doc.attr(n, base.atom.IS) is .Some(v) { h.doc.atoms.find(v) ?? base.NO_ATOM } else { base.NO_ATOM }
+    h.doc.is_names.lookup(n.ix) ?? base.NO_ATOM
 }
 
 /// Feature opt-outs follow the current registry. Only when adoption has
@@ -195,7 +187,7 @@ priv fn feature_definition(h: Host, n: base.NodeId) -> Option<u32> {
 priv fn candidate(h: Host, n: base.NodeId) -> Option<u32> {
     let e: view dom.Node = h.doc.nodes[n.ix]
     if !(e.kind is .Element) || !(e.ns is .Html) || e.flags & (dom.F_CUSTOM_DEFINED | dom.F_CUSTOM_FAILED) != 0 { return .None }
-    look_up(h.dom.custom, registry_of(h, n), e.name, if e.attrs.is_empty() && h.doc.is_names.len() == 0 { base.NO_ATOM } else { is_name(h, n) })
+    look_up(h.dom.custom, registry_of(h, n), e.name, if h.doc.is_names.is_empty() { base.NO_ATOM } else { is_name(h, n) })
 }
 
 /// The next node in shadow-including tree order: a host's shadow tree comes before its children.
@@ -460,7 +452,7 @@ priv fn custom_create(mut rt: js.Runtime, owner: base.NodeId, name: base.Atom, p
     }
     let n = make_element(mut rt, owner, name, dom.Namespace { ns: .Html }, prefix)
     associate(mut rt.host, n, registry)
-    if is_atom != base.NO_ATOM { rt.host.doc.is_names.insert(n.ix, is_atom) }
+    if is.is_some() { rt.host.doc.is_names.insert(n.ix, is_atom) }
     if found is .Some(d) { upgrade(mut rt, n, d) }
     n
 }
@@ -532,12 +524,11 @@ priv fn custom_attr(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, ns: dom
     watch_attr(mut rt, n, d, name, ns, old, now)
 }
 
-/// After cloning: `is` values and clonable shadow roots go along, and custom elements upgrade.
+/// After cloning: clonable shadow roots go along, and custom elements upgrade.
 priv fn cloned_steps(mut rt: js.Runtime, from: base.NodeId, to: base.NodeId, subtree: bool, fallback: Option<u32>) {
     let a = from
     let b = to
     while a.is_some() && b.is_some() {
-        if rt.host.doc.is_names.lookup(a.ix) is .Some(is) { rt.host.doc.is_names.insert(b.ix, is) }
         if rt.host.doc.nodes[a.ix].kind is .Element {
             let registry = registry_of(rt.host, a)
             if registry == NO_SLOT && fallback is .Some(ix) { registry = ix }

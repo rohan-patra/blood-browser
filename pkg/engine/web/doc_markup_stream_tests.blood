@@ -9,3 +9,42 @@ test "a document without a window takes what is written to it" {
     assert run(mut rt, "document.body.firstChild.textContent") == "page"
     assert run(mut rt, "globalThis.r='';try{new DOMParser().parseFromString('<p/>','text/xml').write('a')}catch(e){r=e.name};r") == "InvalidStateError"
 }
+
+
+test "document.open reports one removal with all original children" {
+    let p = input_page("<!doctype html><body>old</body>")?
+    defer p.close()
+    assert p.evaluate(r#"
+        let old=[...document.childNodes], observer=new MutationObserver(()=>{});
+        observer.observe(document,{subtree:true,childList:true});
+        document.open();
+        let records=observer.takeRecords();
+        records.length===1 && records[0].target===document &&
+          records[0].removedNodes.length===old.length && old.every((n,i)=>records[0].removedNodes[i]===n)
+    "#)? == "true"
+}
+
+test "markup stream methods reject an XML document even when it uses the Document interface" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><p>page</p>")
+    assert run(mut rt, "['open','write','writeln','close'].every(k=>{try{new Document()[k]('x');return false}catch(e){return e.name==='InvalidStateError'}})") == "true"
+}
+
+test "parser records coalesced character tokens across a frame document write" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+        const d = frames[0].document;
+        d.open(); d.write('<div id=target>');
+        const target = d.getElementById('target');
+        const observer = new MutationObserver(() => {});
+        observer.observe(target, {childList:true, subtree:true, characterDataOldValue:true});
+        d.write('a&amp;b</ignored>second'); d.write('third</div>'); d.close();
+        const r = observer.takeRecords();
+        target.childNodes.length === 1 && target.textContent === 'a&bsecondthird' &&
+            r.length === 3 && r[0].type === 'childList' && r[0].target === target &&
+            r[1].type === 'characterData' && r[1].oldValue === 'a&b' &&
+            r[2].target === target.firstChild && r[2].oldValue === 'a&bsecond'
+        """)? == "true"
+}

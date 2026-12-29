@@ -226,8 +226,8 @@ priv fn clear_detached_modals(mut h: Host) {
     }
 }
 
-/// `last`: no more go in the same step. What looks at the whole document waits for that.
-priv fn take_out(mut rt: js.Runtime, n: base.NodeId, record: bool, last: bool = true) {
+/// `alone`: not one of many that go in the same step, whose caller looks at the document and the parent once.
+priv fn take_out(mut rt: js.Runtime, n: base.NodeId, record: bool, alone: bool = true) {
     if registry_of(rt.host, n) == NO_SLOT && template_content(rt.host, rt.host.doc.root_of(n)) { left_template(mut rt.host, n) }
     let parent = rt.host.doc.at(n).parent
     if parent.is_none() { return }
@@ -247,11 +247,10 @@ priv fn take_out(mut rt: js.Runtime, n: base.NodeId, record: bool, last: bool = 
         transient_watches(mut rt, n, parent)
         if record { record_children(mut rt, parent, [], [n], prev, next) }
     }
-    if last { rt.host.after_removal() }
     if rt.host.view.base_node.is_some() && !rt.host.doc.is_connected(rt.host.view.base_node) { find_base(mut rt.host) }
     if rt.host.doc.is_element(n, base.atom.SOURCE) { rt.host.sources_changed(parent); queue_images(mut rt) }
     if rt.host.doc.is_element(n, base.atom.IMG) { image_left(mut rt.host, n, parent); queue_images(mut rt) }
-    children_changed(mut rt, parent)
+    if alone { rt.host.after_removal(); children_changed(mut rt, parent) }
 }
 
 /// Replacing light children leaves the parent and its own shadow tree intact.
@@ -299,8 +298,9 @@ priv fn remove_children(mut rt: js.Runtime, parent: base.NodeId) -> Vec<base.Nod
     while rt.host.doc.at(parent).first.is_some() {
         let c = rt.host.doc.at(parent).first
         out.push(c)
-        take_out(mut rt, c, false, rt.host.doc.at(c).next.is_none())
+        take_out(mut rt, c, false, false)
     }
+    rt.host.after_removal()
     out
 }
 

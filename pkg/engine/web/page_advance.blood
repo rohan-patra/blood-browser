@@ -43,6 +43,7 @@ pub fn Page.step_time(mut p: Page, budget_ns: u64) -> bool {
     let end = p.host.scheduler.virtual_ns + budget_ns
     loop {
         if now() >= limit || p.host.unsettled { return false }
+        if !p.host.view.scripts.media_events.is_empty() && script_tasks(mut p) { continue }
         if next_task(mut p, limit) == 0 { continue }
         if p.host.scheduler.virtual_ns == end { return true }
         // A disabled page cannot consume its alarms.

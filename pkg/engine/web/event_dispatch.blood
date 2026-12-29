@@ -193,6 +193,19 @@ priv fn matching_listener(l: EventListenerRecord, capture: bool, name: str, time
     .Some((l.callback, l.handler, l.once, l.passive))
 }
 
+priv fn listeners_active(h: Host) -> bool {
+    if h.view.leaving { return true }
+    if h.view.retired { return false }
+    let doc = h.view.parent
+    for _ in 0..MAX_FRAME_DEPTH {
+        if doc == NO_SLOT { return true }
+        let parent: view View = frame_view(h, doc)
+        if parent.retired { return false }
+        doc = parent.parent
+    }
+    doc == NO_SLOT
+}
+
 priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, pos: u64, capture: bool) {
     let i = h.ix
     let step = rt.host.slots.event.at[i].path[pos]
@@ -203,6 +216,12 @@ priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, p
     rt.host.slots.event.at[i].target = target
     rt.host.slots.event.at[i].related = related
     if rt.host.slots.event.at[i].stopped { return }
+    // A form sees descendant submit and reset events in capture only.
+    if !capture && !at_target && name is "submit" | "reset" && step.invocation.cls == CLS_HTML_FORM_ELEMENT &&
+        rt.host.slots.event.at[i].path[0].invocation.as_node().is_some() {
+        rt.host.slots.event.at[i].stopped = true
+        return
+    }
     sync_handler(mut rt, step.invocation, handler_property(name))
     if Event_is_trusted(rt, h) && (name is "animationstart" | "animationiteration" | "animationend" | "transitionend") {
         let old = legacy_type([], name, true)
@@ -224,6 +243,8 @@ priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, p
         // `document.open()` in a listener takes all listeners away.
         if j >= rt.host.events.lists[k].len() || rt.host.events.index.lookup(key) != .Some(k) { break }
         let .Some((cb, handler, once, passive)) = matching_listener(rt.host.events.lists[k][j], capture, delivered, timed) else { continue }
+        // A listener that ran just before this one may have removed the frame.
+        if !listeners_active(rt.host) { break }
         rt.host.slots.event.at[i].passive = passive
         if !hears(rt, rt.host.slots.event.at[i].only, cb) { continue }
         if once { forget_listener(mut rt.host.events, k, j) }
@@ -312,9 +333,6 @@ pub fn lifecycle_event(mut rt: js.Runtime, name: str, target: base.NodeId) {
         return
     }
     let _ = fire_event(mut rt, r, name, name == "DOMContentLoaded", false, false)
-    // Parsing sets readyState synchronously; queued notifications run
-    // before the following DOMContentLoaded and load tasks.
-    if name == "readystatechange" && rt.host.view.phase is .Interactive { notify_rejections(mut rt) }
 }
 
 pub fn transition_event(mut rt: js.Runtime, name: str, persisted: bool) {

@@ -423,6 +423,7 @@ priv fn document_parsed(mut h: Host) {
     restore_history_form_state(mut h)
     h.view.phase = .Interactive
     h.platform.realm.timing.interactive = milestone(h, h.platform.realm.timing.interactive)
+    if blank_document(h.doc.url) { h.platform.realm.timing.nav.finish = h.platform.realm.timing.interactive }
     h.view.scripts.dom_ready = !h.o.scripts
     maybe_complete(mut h)
 }
@@ -519,6 +520,14 @@ priv fn xml_document(mut h: Host, bytes: [u8]) -> bool {
     h.doc.encoding = webhtml.encoding_name(label) ?? "UTF-8"
     let parsed = webhtml.parse_xml_checked(webhtml.decode(bytes, h.doc.encoding)) catch { webhtml.XmlError { .. } => return false }
     h.doc.quirks = .No
+    let owner = object_owner(h)
+    if owner.is_some() && h.doc.content_type == "image/svg+xml" {
+        h.view.svg_intrinsic = paint.svg_document_size(parsed)
+        let child = h.at
+        h.view_at(h.view.parent) { mut parent =>
+            if parent.frames.lookup(owner.ix) == .Some(child) { parent.layout_dirty = true }
+        }
+    }
     if h.view.parent == NO_SLOT && unstyled_xml(parsed) { xml_source(mut h, parsed); return true }
     let root = h.doc.root
     let c = parsed.nodes[parsed.root.ix].first
@@ -558,7 +567,9 @@ priv fn text_document(mut h: Host, text: str) {
     let pre = h.doc.create_element("pre")
     h.doc.set_attr(pre, base.atom.STYLE, "word-wrap: break-word; white-space: pre-wrap;")
     h.doc.append(made.1, pre)
-    let t = h.doc.create_text(text)
+    // Plain text goes through the HTML input newline rules too.
+    let t = if text.contains("\r") { h.doc.create_text(text.replace("\r\n", "\n").replace("\r", "\n")) }
+        else { h.doc.create_text(text) }
     h.doc.append(pre, t)
 }
 

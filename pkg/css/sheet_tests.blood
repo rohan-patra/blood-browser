@@ -275,3 +275,10 @@ test "display takes the inner keyword alone, and a line's list item stays in the
         assert computed_text(st,a,.None,"display") == out
     }
 }
+
+
+test "font support conditions accept the formats and color tables the engine loads" {
+    assert supports("font-tech(color-COLRv1) and font-format(woff2)")
+    assert supports("font-format(opentype)") && !supports("font-format(invalid)")
+    assert !supports("font-format(woff extra)") && !supports("font-format(woff")
+}

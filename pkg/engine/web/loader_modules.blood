@@ -67,13 +67,16 @@ priv fn module_imports(mut h: Host, ix: u32) {
             return
         }
         let attrs = tree.list(r.attributes)
-        let json = attrs.len() == 2 && tree.str(attrs[0]).eq("type") && tree.str(attrs[1]).eq("json")
-        if !attrs.is_empty() && !json {
-            h.view.scripts.items[ix].state = .Failed
-            h.note("unsupported import attributes")
-            return
+        let kind: js.ModuleKind = .JavaScript
+        if !attrs.is_empty() {
+            if attrs.len() != 2 || !tree.str(attrs[0]).eq("type") || !(tree.str(attrs[1]).eq("json") || tree.str(attrs[1]).eq("text")) {
+                h.view.scripts.items[ix].state = .Failed
+                h.note("unsupported import attributes")
+                return
+            }
+            kind = if tree.str(attrs[1]).eq("json") { .Json } else { .Text }
         }
-        let dep = module_dependency(mut h, url, json)
+        let dep = module_dependency(mut h, url, kind)
         if dep == NO_SLOT { h.view.scripts.items[ix].state = .Failed; return }
         h.view.scripts.items[ix].deps.push(dep)
     }
@@ -114,16 +117,20 @@ priv fn runnable(s: Scripts, ix: u32) -> bool {
 }
 
 
-priv fn module_dependency(mut h: Host, url: str, json: bool) -> u32 {
-    if h.view.scripts.modules.lookup(url) is .Some(dep) {
-        return if h.view.scripts.items[dep].json == json { dep } else { NO_SLOT }
-    }
+priv fn script_module_key(url: str, kind: js.ModuleKind) -> str {
+    // URL keys begin with a scheme, so an initial space keeps data types separate.
+    match kind { .Json => " json $url", .Text => " text $url", _ => base.own(url) }
+}
+
+priv fn module_dependency(mut h: Host, url: str, kind: js.ModuleKind) -> u32 {
+    let key = script_module_key(url, kind)
+    if h.view.scripts.modules.lookup(key) is .Some(dep) { return dep }
     if h.view.scripts.modules.len() >= 1024 { h.note("too many module imports"); return NO_SLOT }
     let dep = h.view.scripts.items.len().to_u32()
-    h.view.scripts.modules.insert(base.own(url), dep)
+    h.view.scripts.modules.insert(move key, dep)
     h.view.scripts.items.push(Script {
         node: base.NO_NODE, order: .Dependency, module: true, external: true
-        state: .Loading, src: "", url: base.own(url), json
+        state: .Loading, src: "", url: base.own(url), kind
     })
     request_script(mut h, dep, url, true)
     dep
@@ -133,27 +140,26 @@ priv fn page_module_loader() -> js.ModuleLoader {
     js.ModuleLoader { load: module_text, resolve: .Some(module_address), request: .Some(import_request) }
 }
 
-priv fn module_address(h: Host, from: str, name: str) -> Option<str> {
+priv fn module_address(h: Host, from: str, name: str, kind: js.ModuleKind) -> Option<str> {
     // What a tool evaluates has a name, not an address: its imports are the document's.
     let asker = if (try std.url.parse(from)) is .Ok(_) { base.own(from) }
         else if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
     let .Some(url) = mapped_url(h.view.scripts.imports, name, asker) else { return .None }
-    if h.view.scripts.modules.lookup(url) is .Some(k) { return .Some(h.view.scripts.items[k].url.clone()) }
+    if h.view.scripts.modules.lookup(script_module_key(url, kind)) is .Some(k) { return .Some(h.view.scripts.items[k].url.clone()) }
     .Some(base.own(url))
 }
 
-priv fn import_request(mut h: Host, url: str, json: bool) -> u32 {
-    let ix = module_dependency(mut h, url, json)
+priv fn import_request(mut h: Host, url: str, kind: js.ModuleKind) -> u32 {
+    let ix = module_dependency(mut h, url, kind)
     if ix != NO_SLOT { h.view.scripts.items[ix].importing = true }
     ix
 }
 
-// JS trees are transferred without copying. JSON is decoded but not parsed
-// by the HTML loader; the JS linker builds its synthetic default export.
-priv fn module_text(mut h: Host, url: str, json: bool) -> Option<str> {
-    if json {
+// JS trees are transferred without copying. The linker makes the default export of data modules.
+priv fn module_text(mut h: Host, url: str, kind: js.ModuleKind) -> Option<str> {
+    if !(kind is .JavaScript) {
         for s in h.view.scripts.items {
-            if s.json && s.state is .Done && s.url == url { return .Some(s.src.clone()) }
+            if s.kind == kind && s.state is .Done && s.url == url { return .Some(s.src.clone()) }
         }
     }
     .None

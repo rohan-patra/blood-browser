@@ -25,3 +25,95 @@ test "resource timing phases remain numeric for opaque, cached and compressed re
         cached.transferSize===0 && cached.encodedBodySize===32
         """)? == js.TRUE
 }
+
+test "HTTP phases are visible only to the requesting origin or with TAO" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt,false)
+    rt.host.doc.url = "https://a.test/"
+    rt.host.o.scripts = true
+    rt.host.platform.realm.epoch = now() - 100_000_000
+    let epoch = rt.host.platform.realm.epoch
+    for (url,allowed,reused,opaque,opaque_doc) in [("https://a.test/new",false,false,false,false), ("https://a.test/reused",false,true,false,false),
+        ("https://b.test/denied",false,false,true,false), ("https://b.test/allowed",true,false,true,false),
+        ("https://a.test/sandbox",false,false,false,true)] {
+        rt.host.view.opaque_origin = opaque_doc
+        let id = rt.host.fetch(net.Request { url:url.clone(), dest:.Image },0,0)
+        let start = now() - epoch
+        rt.host.on_event(.Head { id, head: net.Head {
+            status:200, status_text:"OK", url:url.clone(), protocol:"h2", opaque, redirected:false, headers:[], timing_allowed:allowed,
+            phases:.Some(net.HttpPhases { opening:epoch+start+1, resolved:epoch+start+2,
+                connected:epoch+start+3, ready:epoch+start+4, sent:epoch+start+5, reused })
+        } })
+        rt.host.on_event(.Done { id,bytes:[] })
+    }
+    assert win_eval(mut rt,"""
+        var [fresh,reused,denied,allowed,sandbox] = performance.getEntriesByType('resource');
+        var fields=['domainLookupStart','domainLookupEnd','connectStart','secureConnectionStart','connectEnd','requestStart'];
+        fresh.domainLookupEnd===fresh.connectStart && fresh.domainLookupStart<fresh.domainLookupEnd &&
+          fresh.connectStart<fresh.secureConnectionStart && fresh.secureConnectionStart<fresh.connectEnd &&
+          fresh.connectEnd<fresh.requestStart && fresh.requestStart===fresh.toJSON().requestStart &&
+          fields.slice(0,-1).every(k=>reused[k]===reused.fetchStart) && reused.requestStart>reused.fetchStart &&
+          fields.every(k=>denied[k]===0 && allowed[k]>0 && sandbox[k]===0)
+        """)? == js.TRUE
+}
+
+test "navigation transport phases feed both timing APIs" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt,false)
+    rt.host.doc.url = "https://nav.test/"
+    rt.host.o.scripts = true
+    let t = now()
+    rt.host.platform.realm.epoch = t - 100_000_000
+    rt.host.scheduler.virtual_ns = t
+    let id = net.ReqId { raw: 44 }
+    rt.host.time_navigation(id.raw)
+    rt.host.scheduler.virtual_ns = t + 40_000_000
+    let doc = rt.host.at
+    timing_event(mut rt.host,id.raw,doc,.Head { id, head: net.Head {
+        status:200, status_text:"OK", url:"https://nav.test/", protocol:"h2", redirected:false, headers:[],
+        phases:.Some(net.HttpPhases { opening:t+1_000_000, resolved:t+2_000_000, connected:t+3_000_000,
+            ready:t+4_000_000, sent:t+5_000_000 })
+    } })
+    assert win_eval(mut rt,"""
+        var n=performance.getEntriesByType('navigation')[0], t=performance.timing;
+        n.fetchStart===100 && n.domainLookupStart===101 && n.domainLookupEnd===102 && n.connectStart===102 &&
+          n.secureConnectionStart===103 && n.connectEnd===104 && n.requestStart===105 &&
+          t.requestStart-t.fetchStart===5 && t.connectEnd-t.secureConnectionStart===1
+        """)? == js.TRUE
+}
+
+test "resource response metadata follows CORS independently of TAO" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    rt.host.doc.url = "https://a.test/"
+    rt.host.o.scripts = true
+    for i in 0..3 {
+        let url = if i == 0 { "https://a.test/local" } else { "https://b.test/$i" }
+        let mode: net.Mode = if i == 1 { .Cors } else { .NoCors }
+        let id = rt.host.fetch(net.Request { url: url.clone(), dest: .Fetch, mode }, 0, 0)
+        let head = net.Head { url:move url, status:201, status_text:"Created", protocol:"h2", redirected:false, opaque:i==2,
+            headers:[net.Header { name:"content-type", value:"TEXT/PLAIN; charset=utf-8" }] }
+        let coding = net.Header { name:"content-encoding", value:if i == 0 { "GZip " } else { "br, gzip" } }
+        if i == 1 { head.timing_headers.push(move coding) } else { head.headers.push(move coding) }
+        if i == 2 { head.headers.push(net.Header { name:"timing-allow-origin", value:"*" }) }
+        rt.host.on_event(.Head { id, head:move head })
+        rt.host.on_event(.Done { id, bytes: [1,2,3] })
+    }
+    assert win_eval(mut rt, "performance.getEntriesByType('resource').map(e=>[e.contentType,e.toJSON().contentEncoding,e.responseStatus,e.nextHopProtocol].join(':')).join() === 'text/plain:gzip:201:h2,text/plain:multiple:201:,::0:h2'")? == js.TRUE
+}
+
+
+test "an iframe navigation has a resource entry in its owner document" {
+    let p = input_page("<iframe src='https://events.test/child'></iframe>")?
+    defer p.close()
+    let found: u64 = 0
+    for id in p.host.loads.keys_view() { if p.host.loads.get_view(id) is .Some(r) && r.what is .Document && r.doc != 0 { found = id } }
+    assert found != 0
+    let id = net.ReqId { raw: found }
+    p.host.on_event(.Head { id, head: net.Head { url: "https://events.test/child", status: 200, status_text: "OK", protocol: "h2", redirected: false, headers: [] } })
+    p.host.on_event(.Done { id, bytes: [] })
+    assert p.evaluate("performance.getEntriesByName('https://events.test/child')[0].initiatorType === 'iframe'")? == "true"
+}

@@ -377,7 +377,7 @@ priv fn prepend_implicit(mut v:Vec<Track>,n:u32) {
 priv fn grid(mut c:Ctx,b:u32,w:f32,h:f32) -> Grid {
     let id = c.grid_of.get(c.w[b].ls) ?? NONE
     let vertical = !(c.tx(b).mode is .HorizontalTb)
-    let g = Grid { vertical,gx:c.gap(c.st(b).column_gap,w,0.0),gy:c.gap(c.st(b).row_gap,h,0.0) }
+    let g = Grid { vertical,gx:c.gap(c.st(b).column_gap,w,0.0),gy:c.gap(c.st(b).row_gap,h,or_else(c.dim(c.st(b).row_gap,0.0),0.0)) }
     let area_x:u64 = 0
     let area_y:u64 = 0
     if id != NONE {
@@ -1054,6 +1054,11 @@ pub fn Ctx.layout_grid(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,lo:f32,hi:f32,grows:bo
         let relative = for t in g.y {
             if dim_pct(t.min_fn) || dim_pct(t.max_fn) { break true }
         } else { false }
+        // The gap between the rows is such a percentage too.
+        if !g.vertical && dim_pct(c.st(b).row_gap) {
+            g.gy = c.gap(c.st(b).row_gap,height,0.0)
+            relative = true
+        }
         if relative {
             for t in mut g.y {
                 let fresh = sizing(c,t.min_fn,t.max_fn,t.fraction,height)

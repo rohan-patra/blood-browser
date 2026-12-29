@@ -325,7 +325,23 @@ priv fn insert_void(mut p: Parser, mut doc: dom.Document) -> base.NodeId {
 
 priv fn insert_text(mut p: Parser, mut doc: dom.Document, s: str) {
     if s.len() == 0 { return }
-    insert_text_at(mut doc, place(p, doc), s)
+    let at = place(p, doc)
+    if !doc.watch_parser_text || !doc.log_mutations {
+        insert_text_at(mut doc, at, s)
+        return
+    }
+    if at.parent != p.text_place.parent || at.before != p.text_place.before {
+        flush_text(mut p, mut doc)
+        p.text_place = at
+    }
+    p.pending_text.push(s)
+}
+
+/// An observer sees adjoining character tokens as one insertion or replacement.
+priv fn flush_text(mut p: Parser, mut doc: dom.Document) {
+    if p.pending_text.is_empty() { return }
+    let s = std.mem.take(mut p.pending_text)
+    insert_text_at(mut doc, p.text_place, s)
 }
 
 priv fn insert_text_at(mut doc: dom.Document, at: Place, s: str) {

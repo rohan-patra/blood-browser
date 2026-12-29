@@ -77,6 +77,8 @@ pub struct Parser {
     priv foster: bool = false
     priv skip_lf: bool = false
     priv table_text: str = ""
+    priv pending_text: str = ""
+    priv text_place: Place = Place { parent: base.NO_NODE }
     priv spell: Spellings = Spellings {}
     /// Lines before byte `rows_at` of the network's text, and the bytes of the line that is there.
     priv rows: u32 = 0
@@ -159,7 +161,7 @@ priv fn pump(mut p: Parser, mut doc: dom.Document) -> Step {
     let floor = if p.marks.len() > 0 { p.marks[p.marks.len() - 1] } else { 0 }
     loop {
         let n = p.segments.len()
-        if n <= floor { return .NeedInput }
+        if n <= floor { flush_text(mut p, mut doc); return .NeedInput }
         if n == 1 && p.segments[0].at >= p.segments[0].text.len() {
             let done = std.mem.take(mut p.segments[0].text)
             count_rows(mut p, done, done.len())
@@ -169,7 +171,7 @@ priv fn pump(mut p: Parser, mut doc: dom.Document) -> Step {
             p.segments[0].at = 0
             take_source(mut p, mut doc)
             if p.segments[0].text.len() == 0 {
-                if !p.ended { return .NeedInput }
+                if !p.ended { flush_text(mut p, mut doc); return .NeedInput }
                 tokenize_end(mut p, mut doc)
                 on_end(mut p, mut doc)
                 p.done = true
@@ -289,7 +291,7 @@ priv fn push_newlines(mut out: str, text: str, mut cr: bool) {
 
 /// A `<meta>` that may name the encoding.
 priv fn on_meta(mut p: Parser, doc: dom.Document, n: base.NodeId) {
-    if !p.source.tentative || p.context.node.is_some() { return }
+    if !p.source.tentative || p.source.closed_head || p.context.node.is_some() { return }
     let label: str = ""
     if doc.attr(n, base.atom.CHARSET) is .Some(s) { label = base.own(s) }
     if label.len() == 0 && attr_lower(doc, n, base.atom.HTTP_EQUIV) == "content-type" {

@@ -42,6 +42,15 @@ test "String padding, normalization, case, trimming and HTML escaping" {
     assert num_method(mut rt, repeated, "lastIndexOf", [fill])? == Value.int(4)
 }
 
+test "non-locale casing of ASCII strings, slices and ropes" {
+    verify_script("""
+        let calls=0, x={toString(){ calls++; return '@AZ[az{'; }};
+        [String.prototype.toLowerCase.call(x), String.prototype.toUpperCase.call(x), calls,
+         'ΩYes'.slice(1).toLowerCase(), ('A'.repeat(4096)+'b'.repeat(4096)).toUpperCase().slice(4094,4098),
+         'Aß'.toUpperCase(), 'AÉ'.toLowerCase(), 'Iİ'.toLowerCase(), 'II'.toLocaleLowerCase('tr')].join('/')
+        """, "@az[az{/@AZ[AZ{/2/yes/AABB/ASS/aé/ii̇/ıı")?
+}
+
 test "TextEncoder and TextDecoder split scalars, retain streaming state and reject malformed sequences" {
     verify_script("let e=new TextEncoder();let b=e.encode('a😀');new TextDecoder().decode(b)", "a😀")?
     verify_script("let b=new Uint8Array(4);let r=new TextEncoder().encodeInto('a😀',b);r.read+':'+r.written", "1:1")?

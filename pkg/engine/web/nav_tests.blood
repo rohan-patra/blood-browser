@@ -125,3 +125,47 @@ test "without a profile there is no PDF viewer and the lists are empty" {
     rt.host.tools.identify("", "")
     assert nav_gives(mut rt, "var P=navigator.plugins, M=navigator.mimeTypes; put([navigator.pdfViewerEnabled, P.length, M.length, Object.getOwnPropertyNames(P).length, Object.getOwnPropertyNames(M).length].join()); put([P.item(0), P.namedItem('PDF Viewer'), M.item(0), M.namedItem('application/pdf'), P[0], P['PDF Viewer'], M['application/pdf']].map(String).join())", "false,0,0,0,0|null,null,null,null,undefined,undefined,undefined")?
 }
+
+test "Chrome profile exposes the secure WebAuthn surface without making credentials" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.tools.browser = true
+    rt.host.doc.url = "https://a.test/"
+    install_bindings(mut rt,false)
+    let _ = win_eval(mut rt,"var log=[], put=x=>log.push(String(x));")?
+    assert nav_gives(mut rt,"""
+        var P=PublicKeyCredential, A=AuthenticatorAttestationResponse, R=AuthenticatorResponse;
+        put(Object.getPrototypeOf(P)===Credential && Object.getPrototypeOf(P.prototype)===Credential.prototype);
+        put(Object.getPrototypeOf(A)===R && Object.getPrototypeOf(AuthenticatorAssertionResponse)===R);
+        put(Object.getOwnPropertyNames(P.prototype).sort().join());
+        try{new P}catch(e){put(e.name)}
+        try{A.prototype.getTransports.call({})}catch(e){put(e.name)}
+        ""","true|true|authenticatorAttachment,constructor,getClientExtensionResults,rawId,response,toJSON|TypeError|TypeError")?
+    assert nav_gives(mut rt,"""
+        Promise.all([P.isUserVerifyingPlatformAuthenticatorAvailable(),P.isConditionalMediationAvailable(),
+          P.getClientCapabilities()]).then(([uv,conditional,c])=>put([uv,conditional,Object.keys(c).length,
+          c.conditionalGet,c.passkeyPlatformAuthenticator,c['extension:prf'],c['extension:payment']]));
+        ""","false,true,24,true,false,true,false")?
+    assert nav_gives(mut rt,"""
+        var publicKey={challenge:new Uint8Array([1])}, creds=navigator.credentials;
+        var create={...publicKey, rp:{name:'test'},user:{id:new Uint8Array([1]),name:'me',displayName:'Me'},
+          pubKeyCredParams:[{alg:-7,type:'public-key'}]};
+        Promise.allSettled([creds.get({publicKey}),creds.create({publicKey:create}),creds.get({publicKey:{}}),
+          creds.get({publicKey:{...publicKey,rpId:'invalid.test'}}),
+          creds.get({publicKey,signal:AbortSignal.abort()})]).then(r=>put(r.map(x=>x.reason.name)));
+        ""","NotAllowedError,NotAllowedError,TypeError,SecurityError,AbortError")?
+    assert nav_gives(mut rt,"""
+        var options=P.parseRequestOptionsFromJSON({challenge:'_w',allowCredentials:[{id:'AQ',type:'public-key'}]});
+        put([new Uint8Array(options.challenge)[0],new Uint8Array(options.allowCredentials[0].id)[0],options.userVerification]);
+        try{P.parseRequestOptionsFromJSON({challenge:'+/8='})}catch(e){put(e.name)}
+        ""","255,1,preferred|EncodingError")?
+}
+
+test "Chrome profile keeps WebAuthn interfaces off insecure windows" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.tools.browser = true
+    rt.host.doc.url = "http://a.test/"
+    install_bindings(mut rt,false)
+    assert win_eval(mut rt,"typeof PublicKeyCredential==='undefined' && typeof AuthenticatorResponse==='undefined' && !('credentials' in navigator)")? == js.TRUE
+}

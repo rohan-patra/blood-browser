@@ -1,0 +1,155 @@
+namespace web
+
+priv const FRAME_HANDLE_LIMIT: u64 = 262144
+priv const FRAME_GC_STEP: u32 = 1024
+
+@derive(Copy)
+pub struct PeerExport { pub root: js.Root, users: u32 = 0, queued: bool = false }
+
+@derive(Copy)
+pub struct WeakPeer { proxy: u32, target: u32, index: u32 }
+
+priv fn charge_frame_handle(mut rt: js.Runtime) {
+    rt.frame_debt = rt.frame_debt.wrapping_add(1)
+    if rt.frame_debt == FRAME_GC_STEP { rt.want_gc() }
+}
+
+priv fn request_frame_gc(mut rt: js.Runtime) {
+    rt.frame_debt = FRAME_GC_STEP
+    rt.want_gc()
+}
+
+priv fn frame_handle_limit(mut rt: js.Runtime) -> js.Throw {
+    // No new handles can count toward the next collection once the table is full.
+    request_frame_gc(mut rt)
+    rt.range_error("Frame handle limit")
+}
+
+priv fn reserve_peer_ref(mut b: FrameBridge, r: PeerRef) -> Option<u32> {
+    if (try b.free_refs.pop()).ok() is .Some(i) {
+        b.refs[i] = r
+        return .Some(i)
+    }
+    if b.refs.len() >= FRAME_HANDLE_LIMIT { return .None }
+    let i = b.refs.len().to_u32()
+    b.refs.push(r)
+    .Some(i)
+}
+
+priv fn hold_peer_export(mut b: FrameBridge, r: PeerRef) {
+    let key = peer_key(r.doc, r.ix)
+    if b.exported.lookup(key) is .Some(found) {
+        let e = found
+        e.users += 1
+        b.exported.insert(key, e)
+    }
+}
+
+priv fn forget_peer(mut b: FrameBridge, doc: u32, w: WeakPeer) -> PeerRef {
+    let r = b.refs[w.index]
+    let _ = b.imports.remove((doc, peer_key(r.doc, r.ix)))
+    let _ = b.wrappers.remove(peer_key(doc, w.proxy))
+    let _ = b.targets.remove(peer_key(doc, w.target))
+    b.free_refs.push(w.index)
+    r
+}
+
+/// Weak like the DOM wrapper cache. Exports with users are roots, so cycles through heaps can stay alive.
+pub fn drop_frame_proxies(mut rt: js.Runtime, partial: bool) {
+    let left: u64 = 0
+    let doc = rt.host.at
+    for i in 0..rt.frame_proxies.len() {
+        let w = rt.frame_proxies[i]
+        if rt.reached(w.proxy) {
+            rt.frame_proxies[left] = w
+            left += 1
+            continue
+        }
+        let r = forget_peer(mut rt.host.html_api.bridge, doc, w)
+        let key = peer_key(r.doc, r.ix)
+        let .Some(found) = rt.host.html_api.bridge.exported.lookup(key) else { continue }
+        let e = found
+        e.users -= 1
+        if e.users == 0 {
+            let realm = frame_view(rt.host, r.doc).scripts.realm
+            let pos = rt.host.html_api.bridge.positions.get(realm.to_u64()) ?? NO_SLOT
+            if pos < rt.peer_heaps.len_linear() {
+                if !partial && rt.host.html_api.bridge.depth == 0 {
+                    rt.peer_heaps[pos].unroot(e.root)
+                    let _ = rt.host.html_api.bridge.exported.remove(key)
+                    continue
+                }
+                if !e.queued { rt.peer_heaps[pos].frame_exports.push(r.ix); e.queued = true }
+                let _ = rt.host.html_api.bridge.pending_exports.insert(r.doc)
+            } else if frame_view(rt.host, r.doc).gone {
+                let _ = rt.host.html_api.bridge.exported.remove(key)
+                continue
+            }
+        }
+        rt.host.html_api.bridge.exported.insert(key, e)
+    }
+    rt.frame_proxies.truncate(left)
+}
+
+/// A returned object may still be on its way to another heap. Only a full collection (in an idle
+/// peer or outside a crossing) can release an export that never got an importer or lost its last one.
+pub fn drop_frame_exports(mut rt: js.Runtime) {
+    if rt.host.html_api.bridge.depth != 0 && !rt.host.html_api.bridge.idle_collect { return }
+    for i in 0..rt.frame_exports.len() {
+        let key = peer_key(rt.host.at, rt.frame_exports[i])
+        if release_unused_export(mut rt.host.html_api.bridge, key) is .Some(root) { rt.unroot(root) }
+    }
+    rt.frame_exports.clear()
+}
+
+priv fn release_unused_export(mut b: FrameBridge, key: u64) -> Option<js.Root> {
+    let .Some(found) = b.exported.lookup(key) else { return .None }
+    if found.users == 0 {
+        let _ = b.exported.remove(key)
+        return .Some(found.root)
+    }
+    if found.queued {
+        let e = found
+        e.queued = false
+        b.exported.insert(key, e)
+    }
+    .None
+}
+
+/// Nothing is crossing at the end of a task. Release roots even if their heap stays idle.
+priv fn finish_frame_exports(mut rt: js.Runtime) {
+    let docs = std.mem.replace(mut rt.host.html_api.bridge.pending_exports, Set.new())
+    for doc in docs.items_view() {
+        if doc == rt.host.at { drop_frame_exports(mut rt); continue }
+        let realm = frame_view(rt.host, doc).scripts.realm
+        let pos = rt.host.html_api.bridge.positions.get(realm.to_u64()) ?? NO_SLOT
+        if pos >= rt.peer_heaps.len_linear() { continue }
+        for i in 0..rt.peer_heaps[pos].frame_exports.len() {
+            let key = peer_key(doc, rt.peer_heaps[pos].frame_exports[i])
+            if release_unused_export(mut rt.host.html_api.bridge, key) is .Some(root) { rt.peer_heaps[pos].unroot(root) }
+        }
+        rt.peer_heaps[pos].frame_exports.clear()
+    }
+}
+
+/// A discarded heap will not collect again. Forget its weak imports before reusing the heap slot.
+priv fn discard_frame_handles(mut p: Page, doc: u32, realm: u32) {
+    for i in 0..p.runtimes[realm].frame_proxies.len() {
+        let r = forget_peer(mut p.host.html_api.bridge, doc, p.runtimes[realm].frame_proxies[i])
+        let key = peer_key(r.doc, r.ix)
+        let .Some(found) = p.host.html_api.bridge.exported.lookup(key) else { continue }
+        if found.users == 1 {
+            let other = frame_view(p.host, r.doc).scripts.realm
+            if other < p.runtimes.len_linear() { p.runtimes[other].unroot(found.root) }
+            let _ = p.host.html_api.bridge.exported.remove(key)
+        } else {
+            let e = found
+            e.users -= 1
+            p.host.html_api.bridge.exported.insert(key, e)
+        }
+    }
+    for i in 0..p.runtimes[realm].frame_exports.len() {
+        let key = peer_key(doc, p.runtimes[realm].frame_exports[i])
+        let _ = release_unused_export(mut p.host.html_api.bridge, key)
+    }
+}

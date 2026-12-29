@@ -94,6 +94,7 @@ priv fn page_spec_with_intro(move intro: str) -> cli.Spec {
     flag(mut s, "landscape", "PDF: turn paper sideways")
     flag(mut s, "print-background", "PDF: include backgrounds")
     flag(mut s, "header-footer", "PDF: document title and page numbers in margins")
+    flag(mut s, "tagged-pdf", "PDF: tag headings, paragraphs and table cells")
     flag(mut s, "full-page", "Capture the whole page")
     option(mut s, "selector", "", "Limit output to a CSS selector")
     option(mut s, "format", "", "Screenshot: png or jpeg (default png unless .jpg/.jpeg); tables: json or csv")
@@ -219,7 +220,7 @@ priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs, std.sys.E
             set_field(mut r, key, .Str(text), true)?
         }
     }
-    for name in ["landscape","print-background","header-footer","dark","full-page","transparent","main-only","prefer-markdown","insecure","json","timings"] {
+    for name in ["landscape","print-background","header-footer","tagged-pdf","dark","full-page","transparent","main-only","prefer-markdown","insecure","json","timings"] {
         if has(m, name) { set_field(mut r, name.replace("-", "_"), .Bool(true), true)? }
     }
     if has(m, "viewport") {

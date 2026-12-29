@@ -147,11 +147,13 @@ priv fn render_pooled(job:Job, timezone:str, move io:net.Handle, mut cache:web.W
 // Windows preview builds use the unoptimized Job default.
 priv const NATIVE_DEPTH: u32 = if std.os.target() is .Windows { 92 } else { 640 }
 
-/// Eight times that where the system lets the stack of this process grow to 64 MB, which Linux allows a running one.
-/// It takes memory only as far as calls go. Chrome manages 1000 to 5000 levels of most kinds.
+/// On Linux leave room for the deepest native calls without growing into mappings made at exec.
+/// The extra stack uses physical memory only when needed.
 priv fn native_depth() -> u32 needs { Sys } {
-    let room: u64 = 64 << 20
-    if std.os.target() is .Linux && Sys.setrlimit(RLIMIT_STACK, Rlimit { cur: room, max: room }) == 0 { NATIVE_DEPTH * 8 } else { NATIVE_DEPTH }
+    let room: u64 = 96 << 20
+    if std.os.target() is .Linux && Sys.setrlimit(RLIMIT_STACK, Rlimit { cur: room, max: room }) == 0 { return NATIVE_DEPTH * 12 }
+    let old: u64 = 64 << 20
+    if std.os.target() is .Linux && Sys.setrlimit(RLIMIT_STACK, Rlimit { cur: old, max: old }) == 0 { NATIVE_DEPTH * 8 } else { NATIVE_DEPTH }
 }
 
 priv fn page_options(job: Job) -> web.PageOptions {
