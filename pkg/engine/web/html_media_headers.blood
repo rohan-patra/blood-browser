@@ -88,7 +88,8 @@ priv fn mp4_header(b: [u8], offset: u64, total: u64) -> MediaHeader {
         if end > b.len() && total != 0 { return .Skip(offset + end) }
         at = end
     }
-    if b.len() >= at && b.len() - at < 16 { .More } else { .Unknown }
+    let have = b.len().saturating_sub(at)
+    if have < 8 || have < 16 && media_be(b,at,4) == 1 { .More } else { .Unknown }
 }
 
 priv fn ebml_int(b: [u8], at: u64, id: bool) -> Option<(u64, u64)> {

@@ -1,17 +1,19 @@
 namespace web
 
-priv const MEDIA_MP4_HEAD: [u8] = b"\x00\x00\x00\x0cftypisom\x00\x01\x86\xa8mdat"
-priv const MEDIA_MP4_MOOV: [u8] = b"\x00\x00\x00\x88\x6d\x6f\x6f\x76\x00\x00\x00\x1c\x6d\x76\x68\x64\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\xe8\x00\x00\x05\xdc\x00\x00\x00\x64\x74\x72\x61\x6b\x00\x00\x00\x5c\x74\x6b\x68\x64\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x40\x00\x00\x00\xb4\x00\x00"
+priv fn media_mp4_head() -> Vec<u8> { b"\x00\x00\x00\x0cftypisom\x00\x01\x86\xa8mdat".to_vec() }
+priv fn media_mp4_moov() -> Vec<u8> { b"\x00\x00\x00\x88\x6d\x6f\x6f\x76\x00\x00\x00\x1c\x6d\x76\x68\x64\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\xe8\x00\x00\x05\xdc\x00\x00\x00\x64\x74\x72\x61\x6b\x00\x00\x00\x5c\x74\x6b\x68\x64\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x40\x00\x00\x00\xb4\x00\x00".to_vec() }
 
 test "MP4 skips a large payload but does not trust a box extending past its file" {
-    let total = 100020 + MEDIA_MP4_MOOV.len()
-    assert media_header(MEDIA_MP4_HEAD,0,total) is .Skip(100020)
-    assert media_header(MEDIA_MP4_HEAD,0,100019) is .Unknown
-    assert media_header(MEDIA_MP4_HEAD[..16],0,total) is .More
-    assert media_header(MEDIA_MP4_MOOV[..20],100020,total) is .More
-    let .Known(m) = media_header(MEDIA_MP4_MOOV,100020,total) else { assert false; return }
+    let head = media_mp4_head()
+    let moov = media_mp4_moov()
+    let total = 100020 + moov.len()
+    assert media_header(head[..],0,total) is .Skip(100020)
+    assert media_header(head[..],0,100019) is .Unknown
+    assert media_header(head[..16],0,total) is .More
+    assert media_header(moov[..20],100020,total) is .More
+    let .Known(m) = media_header(moov[..],100020,total) else { assert false; return }
     assert m.duration == 1.5 && m.w == 320 && m.h == 180
-    let bad = MEDIA_MP4_MOOV.to_vec()
+    let bad = moov.clone()
     bad[8] = 127
     assert media_header(bad[..],100020,total) is .Unknown
 }
@@ -43,10 +45,12 @@ test "an MP4 moov at the back is fetched as a new range" {
     p.host.tools.browser = true
     let _ = p.set_content("<video id=v src=v></video>", "https://a.test/")
     p.wait(.Function("v.networkState === 2"),1000)?
-    let total = 100020 + MEDIA_MP4_MOOV.len()
-    assert media_serve(mut p,206,"bytes 0-${MEDIA_MP4_HEAD.len()-1}/$total",MEDIA_MP4_HEAD.to_vec())
+    let head = media_mp4_head()
+    let moov = media_mp4_moov()
+    let total = 100020 + moov.len()
+    assert media_serve(mut p,206,"bytes 0-${head.len()-1}/$total",move head)
     assert p.host.html_api.media[0].offset == 100020
-    assert media_serve(mut p,206,"bytes 100020-${total-1}/$total",MEDIA_MP4_MOOV.to_vec())
+    assert media_serve(mut p,206,"bytes 100020-${total-1}/$total",move moov)
     p.wait(.Load,1000)?
     assert p.evaluate("[v.duration,v.videoWidth,v.videoHeight,v.readyState]")? == "[1.5,320,180,4]"
 }
