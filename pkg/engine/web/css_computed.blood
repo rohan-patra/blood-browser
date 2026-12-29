@@ -169,8 +169,11 @@ priv fn used_value(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, id: u32, p: 
     let parent = x.parent
     if s.position is .Sticky {
         let .Len(l) = s.inset[side] else { return .Some("auto") }
-        for pin in h.view.tree.pins {
-            if pin.box == b && !pin.fixed { parent = pin.port; break }
+        parent = x.origin
+        while parent != layout.NONE && parent != 0 {
+            let node = h.view.tree.boxes[parent].node
+            if node.is_some() && scroll_container(h,node) { break }
+            parent = h.view.tree.boxes[parent].origin
         }
         if parent == layout.NONE { return .None }
         let port: view layout.LBox = h.view.tree.boxes[parent]

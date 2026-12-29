@@ -90,10 +90,12 @@ test "styles: a failed named import still establishes the layer" {
 }
 
 test "styles: frame media and imports follow the frame width during style reads" {
-    let p = input_page("<iframe id=f width=100 srcdoc='<style>@import url(&quot;data:text/css,p%7Bcolor:green%7D&quot;) (min-width:200px); @media (min-width:200px){p{font-size:30px}}</style><p>text</p>'></iframe>")?
+    let p = input_page("<iframe id=f width=100 srcdoc='<style>@import url(&quot;https://events.test/wide.css&quot;) (min-width:200px); @media (min-width:200px){p{font-size:30px}}</style><p>text</p>'></iframe>")?
     defer p.close()
     p.wait_for_function("!!f.contentDocument?.querySelector('p')", 1500)?
     assert p.evaluate("var cl=()=>getComputedStyle(f.contentDocument.querySelector('p'));cl().fontSize")? == "\"16px\""
-    p.wait_for_function("f.contentDocument.readyState==='complete'", 1500)?
+    let id = import_id(p)
+    assert id != 0
+    p.host.on_event(.Done { id:net.ReqId { raw:id }, bytes:std.bytes.of_str("p {color:green}") })
     assert p.evaluate("f.width=300;[cl().fontSize,cl().color].join()")? == "\"30px,rgb(0, 128, 0)\""
 }

@@ -12,5 +12,5 @@ test "computed pseudos accept escaped names and find generated boxes of display 
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, "<!doctype html><style>#c::after{content:' ';display:block;width:50%}</style><div style='width:100px'><div id=c style='display:contents'></div></div><div id=f style='display:flex'></div>")
-    assert run(mut rt, "[getComputedStyle(c,'::\\000041fter').width,getComputedStyle(c,'::after ').width,getComputedStyle(f,'::before').display].join()") == "50px,,block"
+    assert run(mut rt, r#"[getComputedStyle(c,'::\\000041fter').width,getComputedStyle(c,'::after ').width,getComputedStyle(f,'::before').display].join()"#) == "50px,,block"
 }
