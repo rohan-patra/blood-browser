@@ -389,6 +389,9 @@ test "errors that a worker does not handle reach its Worker object" {
         """)?
     assert worker_wait(mut p,"log.length===2")
     assert p.evaluate("log.join('|')==='ErrorEvent,Uncaught TypeError: top,2,true,true,|alive'")? == "true"
+    let _ = p.evaluate("log = []; make(\"var a = 1;\\nlet let = 3\")")?
+    assert worker_wait(mut p,"log.length===1")
+    assert p.evaluate("log[0].startsWith('ErrorEvent,Uncaught SyntaxError: ') && log[0].endsWith(',2,true,true,')")? == "true"
     let _ = p.evaluate("log = []; make(\"setTimeout(() => {\\n null.x }, 0)\")")?
     assert worker_wait(mut p,"log.length===1")
     assert p.evaluate("log[0].startsWith('ErrorEvent,Uncaught TypeError: ') && log[0].endsWith(',2,true,true,')")? == "true"

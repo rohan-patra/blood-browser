@@ -357,13 +357,13 @@ priv fn run_worker(mut rt: js.Runtime, ix: u32) fails { js.Throw } {
     }
     rt.host.platform.workers[ix].loaded = true
     let module = rt.host.platform.workers[ix].module
-    let tree = js.parse.parse(source, if module { .Module } else { .Script }, js.parse.Options {}) catch {
-        js.ast.SyntaxError { message, .. } => fail win_error(mut rt, "SyntaxError", message)
-    }
     // A service worker whose script throws is not registered. Any other goes on after an error, like a page does.
     let strict = rt.host.platform.workers[ix].service != NO_SLOT
     if module {
         // Parse/link failures throw; evaluation failures reject the returned promise.
+        let tree = js.parse.parse(source, .Module, js.parse.Options {}) catch {
+            js.ast.SyntaxError { message, .. } => fail win_error(mut rt, "SyntaxError", message)
+        }
         let promise = rt.eval_program(move tree, url)?
         if strict && rt.class_of(promise) == js.CLASS_PROMISE && rt.hidden(promise, 0).bits == 2 {
             rt.set_hidden(promise, 4, js.TRUE)
@@ -373,7 +373,7 @@ priv fn run_worker(mut rt: js.Runtime, ix: u32) fails { js.Throw } {
         let failed = rt.new_native(m, 0, "", 1)
         let _ = rt.then(promise, js.UNDEFINED, failed)
     } else {
-        let _ = rt.eval_program(move tree, url) catch {
+        let _ = rt.eval_script(source, url) catch {
             js.Throw { v } => { if rt.terminated || strict { fail js.Throw { v } }; report_event_error(mut rt, v); js.UNDEFINED }
         }
     }
