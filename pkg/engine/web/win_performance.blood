@@ -94,15 +94,33 @@ pub fn Performance_to_json(mut rt: js.Runtime) -> js.Value {
     o
 }
 
-priv fn timing_reserved(s: str) -> bool {
-    match s {
-        "navigationStart" | "unloadEventStart" | "unloadEventEnd" | "redirectStart" | "redirectEnd" |
-        "fetchStart" | "domainLookupStart" | "domainLookupEnd" | "connectStart" | "connectEnd" |
-        "secureConnectionStart" | "requestStart" | "responseStart" | "responseEnd" | "domLoading" |
-        "domInteractive" | "domContentLoadedEventStart" | "domContentLoadedEventEnd" |
-        "domComplete" | "loadEventStart" | "loadEventEnd" => true
-        _ => false
-    }
+/// What `performance.timing` says under this name: `mark` keeps off these names, `measure` takes them.
+priv fn timing_named(rt: js.Runtime, name: str) -> Option<u64> {
+    if rt.host.platform.realm.worker_cls != 0 { return .None }
+    .Some(match name {
+        "navigationStart" => PerformanceTiming_navigation_start(rt)
+        "unloadEventStart" => PerformanceTiming_unload_event_start(rt)
+        "unloadEventEnd" => PerformanceTiming_unload_event_end(rt)
+        "redirectStart" => PerformanceTiming_redirect_start(rt)
+        "redirectEnd" => PerformanceTiming_redirect_end(rt)
+        "fetchStart" => PerformanceTiming_fetch_start(rt)
+        "domainLookupStart" => PerformanceTiming_domain_lookup_start(rt)
+        "domainLookupEnd" => PerformanceTiming_domain_lookup_end(rt)
+        "connectStart" => PerformanceTiming_connect_start(rt)
+        "connectEnd" => PerformanceTiming_connect_end(rt)
+        "secureConnectionStart" => PerformanceTiming_secure_connection_start(rt)
+        "requestStart" => PerformanceTiming_request_start(rt)
+        "responseStart" => PerformanceTiming_response_start(rt)
+        "responseEnd" => PerformanceTiming_response_end(rt)
+        "domLoading" => PerformanceTiming_dom_loading(rt)
+        "domInteractive" => PerformanceTiming_dom_interactive(rt)
+        "domContentLoadedEventStart" => PerformanceTiming_dom_content_loaded_event_start(rt)
+        "domContentLoadedEventEnd" => PerformanceTiming_dom_content_loaded_event_end(rt)
+        "domComplete" => PerformanceTiming_dom_complete(rt)
+        "loadEventStart" => PerformanceTiming_load_event_start(rt)
+        "loadEventEnd" => PerformanceTiming_load_event_end(rt)
+        _ => return .None
+    })
 }
 
 priv fn timing_detail(mut rt: js.Runtime, detail: js.Value) -> js.Value fails { js.Throw } {
@@ -110,7 +128,9 @@ priv fn timing_detail(mut rt: js.Runtime, detail: js.Value) -> js.Value fails { 
 }
 
 pub fn PerformanceMark_new(mut rt: js.Runtime, move name: str, opts: PerformanceMarkOptions) -> Handle fails { js.Throw } {
-    if timing_reserved(name) { fail win_error(mut rt, "SyntaxError", "Reserved performance timing name") }
+    if timing_named(rt, name).is_some() {
+        fail win_error(mut rt, "SyntaxError", "'$name' is part of the PerformanceTiming interface, and cannot be used as a mark name.")
+    }
     let start = opts.start_time ?? Performance_now(rt)
     if start < 0.0 { fail rt.type_error("Negative start time") }
     let detail = timing_detail(mut rt, opts.detail)?
@@ -147,24 +167,16 @@ priv fn mark_time(mut rt: js.Runtime, v: js.Value) -> f64 fails { js.Throw } {
         return n
     }
     let name = rt.to_text(v)?
-    if name == "navigationStart" { return 0.0 }
-    let stamp = match name {
-        "domInteractive" => PerformanceNavigationTiming_dom_interactive(rt)
-        "domContentLoadedEventStart" => PerformanceNavigationTiming_dom_content_loaded_event_start(rt)
-        "domContentLoadedEventEnd" => PerformanceNavigationTiming_dom_content_loaded_event_end(rt)
-        "domComplete" => PerformanceNavigationTiming_dom_complete(rt)
-        "loadEventStart" => PerformanceNavigationTiming_load_event_start(rt)
-        "loadEventEnd" => PerformanceNavigationTiming_load_event_end(rt)
-        _ => 0.0
-    }
-    if stamp > 0.0 { return stamp }
     let index = rt.host.platform.realm.timeline.len()
     while index > 0 {
         index -= 1
         let e: view PerformanceEntry = rt.host.slots.performance_entry.at[rt.host.platform.realm.timeline[index].0.ix]
         if e.kind == "mark" && e.name == name { return e.start }
     }
-    if timing_reserved(name) { fail win_error(mut rt, "InvalidAccessError", "Timing not available") }
+    if timing_named(rt, name) is .Some(at) {
+        if at == 0 { fail win_error(mut rt, "InvalidAccessError", "'$name' is empty: either the event hasn't happened yet, or it would provide cross-origin timing information.") }
+        return (at - PerformanceTiming_navigation_start(rt)).to_f64()
+    }
     fail win_error(mut rt, "SyntaxError", "The mark '$name' does not exist.")
 }
 

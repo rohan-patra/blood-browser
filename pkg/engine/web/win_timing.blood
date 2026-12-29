@@ -269,12 +269,15 @@ pub fn PerformanceTiming_redirect_start(rt: js.Runtime) -> u64 { epoch_time(rt, 
 pub fn PerformanceTiming_redirect_end(rt: js.Runtime) -> u64 {
     if rt.host.platform.realm.timing.nav.redirect_start == 0.0 { 0 } else { PerformanceTiming_fetch_start(rt) }
 }
-pub fn PerformanceTiming_domain_lookup_start(rt: js.Runtime) -> u64 { 0 }
-pub fn PerformanceTiming_domain_lookup_end(rt: js.Runtime) -> u64 { 0 }
-pub fn PerformanceTiming_connect_start(rt: js.Runtime) -> u64 { 0 }
-pub fn PerformanceTiming_connect_end(rt: js.Runtime) -> u64 { 0 }
-pub fn PerformanceTiming_secure_connection_start(rt: js.Runtime) -> u64 { 0 }
-pub fn PerformanceTiming_request_start(rt: js.Runtime) -> u64 { 0 }
+// As for resources, and as Chrome says of a connection it had already.
+pub fn PerformanceTiming_domain_lookup_start(rt: js.Runtime) -> u64 { PerformanceTiming_fetch_start(rt) }
+pub fn PerformanceTiming_domain_lookup_end(rt: js.Runtime) -> u64 { PerformanceTiming_fetch_start(rt) }
+pub fn PerformanceTiming_connect_start(rt: js.Runtime) -> u64 { PerformanceTiming_fetch_start(rt) }
+pub fn PerformanceTiming_connect_end(rt: js.Runtime) -> u64 { PerformanceTiming_fetch_start(rt) }
+pub fn PerformanceTiming_secure_connection_start(rt: js.Runtime) -> u64 {
+    if rt.host.platform.realm.timing.nav.url.starts_with("https:") { PerformanceTiming_fetch_start(rt) } else { 0 }
+}
+pub fn PerformanceTiming_request_start(rt: js.Runtime) -> u64 { PerformanceTiming_fetch_start(rt) }
 pub fn PerformanceTiming_dom_content_loaded_event_start(rt: js.Runtime) -> u64 { epoch_time(rt,rt.host.platform.realm.timing.content_start) }
 pub fn PerformanceTiming_dom_content_loaded_event_end(rt: js.Runtime) -> u64 { epoch_time(rt,rt.host.platform.realm.timing.content_end) }
 pub fn PerformanceTiming_load_event_end(rt: js.Runtime) -> u64 { epoch_time(rt,rt.host.platform.realm.timing.load_end) }
