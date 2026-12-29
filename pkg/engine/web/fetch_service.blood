@@ -320,7 +320,7 @@ priv fn service_script(mut rt: js.Runtime, reg:u32, move ev:net.Event) {
                 service_error(mut rt,reg,"Invalid Service-Worker-Allowed header",true)
                 return
             }
-            if head.redirected || head.opaque || !worker_javascript(mime) ||
+            if head.redirected || head.opaque || !javascript_mime(mime) ||
                 fetch_origin(head.url) != fetch_origin(base_url) || fetch_origin(limit.text) != fetch_origin(base_url) ||
                 !rt.host.services.registrations[reg].scope.starts_with(limit.text) {
                 service_error(mut rt,reg,"Invalid service worker MIME type, origin or scope",true)

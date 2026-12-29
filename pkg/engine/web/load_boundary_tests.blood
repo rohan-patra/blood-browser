@@ -33,3 +33,31 @@ test "repeated frame reinsertion cannot hold the initial load forever" {
     p.wait(.Load, 5000)?
     assert p.evaluate("turns > 0")? == "true"
 }
+
+
+test "document JSON modules reject a malformed response MIME type" {
+    let h = Host.offline()?
+    defer h.close()
+    h.view.scripts.items.push(Script { node: base.NO_NODE, order: .Dependency, module: true, kind: .Json,
+        state: .Loading, src: "", url: "https://example.test/data", external: true })
+    script_response(mut h, 0, 200, "text+json", "{}", .None)
+    assert h.view.scripts.items[0].state is .Failed
+    script_response(mut h, 0, 200, "application/problem+json; charset=latin1", "{}", .None)
+    assert h.view.scripts.items[0].state is .Done
+}
+
+
+test "script attributes distinguish empty type, JavaScript MIME, and language fallback" {
+    let p = input_page("""
+        <script>var seen=[]</script>
+        <script type=" ">seen.push('spaces')</script>
+        <script type="application/x-ecmascript">seen.push('mime')</script>
+        <script type=" text/javascript ">seen.push('trimmed')</script>
+        <script type=" module ">seen.push('module')</script>
+        <script language="vbscript">seen.push('wrong language')</script>
+        <script language="javascript1.5">seen.push('legacy')</script>
+        <script language="vbscript" type="">seen.push('empty')</script>
+        """)?
+    defer p.close()
+    assert p.evaluate("seen.join()")? == "\"mime,trimmed,legacy,empty\""
+}
