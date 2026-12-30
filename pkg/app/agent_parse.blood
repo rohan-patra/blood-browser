@@ -21,7 +21,7 @@ blood-browser agent [--no-llm] [--url URL] [--task TEXT] [--save [FILE.js]]
   --search-base-url URL   Override the chosen search API endpoint
   --search-url URL   Prefix for browser-based search
   --window-size WxH   Tab viewport in CSS pixels (alias: --viewport)
-  --profile NAME      Look like a browser (blood-browser profiles; env BLOOD_PROFILE)
+  --profile NAME      Browser identity to present (blood-browser profiles; env BLOOD_PROFILE)
   --download-dir DIR   permit leaf files here for /load, /save and screenshots
   --allow-origin URL   Restrict browser requests to this exact origin (repeatable)
   --allow-private-networks   allow trusted sites on the private network

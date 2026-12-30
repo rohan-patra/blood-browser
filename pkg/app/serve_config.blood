@@ -28,7 +28,7 @@ priv fn service_spec() -> cli.Spec {
     option(mut s, "io-timeout", "", "Read, keep-alive or write deadline in ms (10000)")
     option(mut s, "token", "", "Bearer token (prefer BLOOD_BROWSER_TOKEN or --token-file)")
     option(mut s, "token-file", "", "Read bearer token from file")
-    option(mut s, "profile", "", "Browser pages look like unless a request says (env BLOOD_PROFILE; see profiles)")
+    option(mut s, "profile", "", "Browser identity unless a request says (env BLOOD_PROFILE; see profiles)")
     flag(mut s, "allow-private-networks", "Allow private destinations even with authentication")
     s
 }

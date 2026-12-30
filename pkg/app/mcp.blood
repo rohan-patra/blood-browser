@@ -16,7 +16,7 @@ blood-browser serve --mcp [--host IP] [--port N] [--max-clients N] [--tools LIST
 Both: --allow-origin URL (repeat to restrict browser network origins);
   --allow-private-networks for trusted private sites; --search-url HTTPS_PREFIX;
   --window-size WIDTHxHEIGHT (800x600, alias: --viewport); --download-dir DIR to enable saving downloads;
-  --profile NAME to look like a browser (see blood-browser profiles, or set BLOOD_PROFILE).
+  --profile NAME for the browser identity to present (see blood-browser profiles, or set BLOOD_PROFILE).
 Without --tools all tools are available. Local files and private networks are off by default.
 """
 

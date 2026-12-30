@@ -1,4 +1,4 @@
-/// Which Chrome release a session looks like: the `profile` name as every surface takes it.
+/// Which Chrome release a session presents: the `profile` name as every surface takes it.
 namespace app
 
 priv const PROFILE_HELP: str = "write chrome, a name that `blood-browser profiles` lists, or none"

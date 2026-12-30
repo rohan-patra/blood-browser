@@ -116,7 +116,7 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
             p.host.tools.slowdown = std.f64.min(rate, 100.0)
         }
         "Emulation.setDocumentCookieDisabled" => p.host.tools.no_cookies = j_bool(v, "disabled", false)
-        "Emulation.setAutomationOverride" => p.host.tools.automated = .Some(j_bool(v, "enabled", false))
+        "Emulation.setAutomationOverride" => p.host.tools.driver_flag = .Some(j_bool(v, "enabled", false))
         "Emulation.setHardwareConcurrencyOverride" => {
             let n = j_num(v, "hardwareConcurrency", 0.0)
             if !(n >= 1.0 && n <= 1024.0) { fail cdp_params("HardwareConcurrency must be a positive number") }

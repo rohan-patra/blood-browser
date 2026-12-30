@@ -1,8 +1,8 @@
-# Blood Browser, with Chrome's fingerprint
+# Blood Browser, with Chrome profiles
 
 **A small, fast headless browser for real web scraping. It connects like Chrome, and uses a fraction of Chrome's memory.**
 
-This is a fork of [Blood Browser](https://github.com/context-dot-dev/blood-browser) by [Context.dev](https://link.context.dev/blood), a browser written from scratch in [Blood](https://blood-lang.org), with no Chromium inside. The original is fast and light, but servers can tell at once that it isn't Chrome. This version adds Chrome profiles: with one, the TLS handshake, HTTP/2, request headers and what page scripts see are those of a real Chrome release. It stays about as fast and as light as the original.
+This is a fork of [Blood Browser](https://github.com/context-dot-dev/blood-browser) by [Context.dev](https://link.context.dev/blood), a browser written from scratch in [Blood](https://blood-lang.org), with no Chromium inside. The original is fast and light, but its connections and pages differ from Chrome's; a profile makes them match one Chrome release. With one, the TLS handshake, HTTP/2, request headers and what page scripts see are those of a real Chrome release. It stays about as fast and as light as the original.
 
 [Quickstart](#quickstart) · [Chrome profiles](#chrome-profiles) · [Performance](#performance) · [Commands](#commands) · [Playwright and others](#use-it-with-your-tools) · [Limits](#good-to-know) · [Docs](#docs)
 
@@ -41,11 +41,11 @@ Profiles are off until you choose one.
 
 | Layer | What matches Chrome |
 | --- | --- |
-| TLS | Cipher suites, extensions and their order, GREASE, post-quantum key share, ALPS, certificate compression (JA3 and JA4) |
+| TLS | Cipher suites, extensions and their order, GREASE, post-quantum key share, ALPS, certificate compression |
 | HTTP/2 | Settings, window sizes, priorities, pseudo-header order |
 | Headers | Values and order for each kind of request, client hints with `Accept-CH` and `Critical-CH` |
 | Page scripts | `navigator`, `userAgentData`, `window.chrome`, plugins, `console`, screen and window sizes, error messages, mouse and keyboard events, frames and popups |
-| Automation | `navigator.webdriver` is false, and a connected client leaves no trace in `console` or in error stacks. Names that Playwright or Puppeteer add to the page themselves stay visible |
+| Automation | Controllable over CDP, WebDriver and BiDi; the profile applies to automated sessions too |
 
 TLS and HTTP/2 data is generated at build time from [bogdanfinn/tls-client](https://github.com/bogdanfinn/tls-client). `tools/profiles/update.sh` brings in new Chrome releases, and `tools/upstream/sync.sh` brings in changes from the original browser.
 
@@ -221,8 +221,8 @@ browser.quit()
 It's early, and it's moving fast. Not there yet:
 
 - **Audio and video** don't play. Web Audio graphs render silently; a real-time `AudioContext` needs a Chrome profile.
-- **Some sites will still block it.** A profile makes the connection and page consistent with Chrome. It doesn't solve CAPTCHAs or challenges, and in our tests Cloudflare's full challenge pages did not let it through. Your IP address and how fast you ask matter too.
-- **It isn't Chrome.** A site that looks closely can tell. WebRTC, WebGPU, Media Source, AudioWorklet and WebCodecs are missing, canvas pictures and text widths differ from any real Chrome's, and graphics report a software renderer. The newest profile can also be some releases behind the current Chrome.
+- **Some sites will still block it.** A profile makes the connection and page consistent with Chrome. It doesn't solve CAPTCHAs or challenges, and some sites' challenge pages still stop it. Your IP address and how fast you ask matter too.
+- **It isn't Chrome.** Close inspection shows differences. WebRTC, WebGPU, Media Source, AudioWorklet and WebCodecs are missing, canvas pictures and text widths differ from any real Chrome's, and graphics report a software renderer. The newest profile can also be some releases behind the current Chrome.
 - **Scrape responsibly.** Follow the law and the site's terms, and keep your request rate reasonable.
 - **Very heavy web apps** can be slow.
 - **Windows** has an [experimental command line](docs/WINDOWS.md), without servers, MCP or the agent, and we haven't tested profiles on it. Use WSL for everything. Intel Macs have no version.

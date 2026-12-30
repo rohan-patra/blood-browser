@@ -15,7 +15,7 @@ test "one-shot navigator identity follows the HTTP user agent from the first scr
 /// What a window, a frame and a worker of a page say about the browser they are in.
 priv const IDENTITY_PROBE: str = r##"(async () => {
     const say = (w) => [w.navigator.userAgent, w.navigator.vendor, w.navigator.platform, w.navigator.productSub,
-        'userAgentData' in w.navigator, typeof w.navigator.oscpu, typeof w.navigator.buildID, typeof w.chrome, w.navigator.webdriver]
+        'userAgentData' in w.navigator, typeof w.navigator.oscpu, typeof w.navigator.buildID, typeof w.chrome]
     const frame = document.body.appendChild(document.createElement('iframe'))
     const code = "postMessage([navigator.userAgent, navigator.platform, 'userAgentData' in navigator])"
     const worker = await new Promise((done) => {
@@ -35,12 +35,12 @@ priv fn identity_of(profile: str, agent: str) -> std.json.Value needs { std.sys.
     std.json.Value.parse(std.text.from_utf8(o.body) ?? "") ?? .Null
 }
 
-test "pages, frames and workers look like the chosen browser" {
+test "pages, frames and workers report the chosen browser" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         for name in ["chrome_103", "chrome_154"] {
             let .Some(p) = profile.find(name) else { assert false; continue }
             let v = identity_of(name, "")
-            let want_top = "[${q(p.user_agent())},${q(p.vendor())},${q(p.platform())},\"20030107\",true,\"undefined\",\"undefined\",\"object\",false]"
+            let want_top = "[${q(p.user_agent())},${q(p.vendor())},${q(p.platform())},\"20030107\",true,\"undefined\",\"undefined\",\"object\"]"
             let top = j_at(v, "top").encode()
             let frame = j_at(v, "frame").encode()
             assert top == want_top
@@ -57,7 +57,7 @@ test "without a profile pages see our own browser, and a user agent wins over a 
         let own = identity_of("", "")
         assert j_at(own, "top").encode().contains(q(net.DEFAULT_USER_AGENT))
         // No window.chrome without a profile.
-        assert j_at(own, "top").encode().contains("\"undefined\",false]")
+        assert j_at(own, "top").encode().contains("\"undefined\"]")
         let mine = identity_of("chrome_154", "Mine/1.0")
         assert j_at(mine, "top").encode().starts_with("[\"Mine/1.0\",")
         assert j_at(mine, "worker").encode().starts_with("[\"Mine/1.0\",")

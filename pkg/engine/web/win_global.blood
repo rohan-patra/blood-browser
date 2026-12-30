@@ -150,7 +150,7 @@ pub fn NavigatorLanguage_languages(rt: js.Runtime) -> Vec<str> {
 pub fn NavigatorOnLine_on_line(rt: js.Runtime) -> bool { !rt.host.tools.offline }
 pub fn NavigatorConcurrentHardware_hardware_concurrency(rt: js.Runtime) -> u64 { rt.host.tools.cores }
 /// Whether a program controls this page: https://w3c.github.io/webdriver/#interface.
-pub fn NavigatorAutomationInformation_webdriver(rt: js.Runtime) -> bool { rt.host.tools.on && (rt.host.tools.automated ?? !rt.host.tools.browser) }
+pub fn NavigatorAutomationInformation_webdriver(rt: js.Runtime) -> bool { rt.host.tools.on && (rt.host.tools.driver_flag ?? !rt.host.tools.browser) }
 pub fn Navigator_max_touch_points(rt: js.Runtime) -> i32 { if rt.host.tools.touch { rt.host.tools.max_touch_points } else { 0 } }
 pub fn NavigatorCookies_cookie_enabled(rt: js.Runtime) -> bool { rt.host.io.waker.is_some() }
 pub fn NavigatorPlugins_java_enabled() -> bool { false }

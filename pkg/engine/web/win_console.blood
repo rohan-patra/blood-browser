@@ -9,8 +9,7 @@ priv fn console_line(mut rt: js.Runtime, level: str, text: str) {
     rt.host.platform.output.push(ConsoleLine { level: base.own(level), text: move s })
 }
 
-/// An error as Chrome's console prints it: its text conversion runs once, as Chrome runs it (the
-/// page's own toString, and the name and message getters), and no stack is formatted.
+/// Formats an error for the console as Chrome does.
 priv fn error_preview(mut rt: js.Runtime, v: js.Value) -> str {
     rt.to_text(v) ?? rt.error_summary(v)
 }

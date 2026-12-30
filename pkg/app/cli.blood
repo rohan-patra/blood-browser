@@ -29,7 +29,7 @@ CONNECT & OPERATE
 
 UTILITY
   doctor                            Check this host
-  profiles                          List browsers --profile can look like
+  profiles                          List browser identities --profile can present
   version                           Print the version
   reference                         Print environment and job errors as JSON
   help                              Show this guide
@@ -118,7 +118,7 @@ priv fn page_spec_with_intro(move intro: str) -> cli.Spec {
     option(mut s, "cookie", "b", "name=value (repeatable)")
     option(mut s, "cookie-file", "", "JSON object or array, Netscape file or name=value lines")
     option(mut s, "user-agent", "A", "User-Agent header")
-    option(mut s, "profile", "", "Look like Chrome: chrome or a version (see profiles); none for our own")
+    option(mut s, "profile", "", "Browser identity to present: chrome or a version (see profiles); none for our own")
     option(mut s, "language", "", "Accept-Language header")
     option(mut s, "proxy", "", "HTTP(S) or SOCKS5 proxy URL")
     option(mut s, "no-proxy", "", "Comma-separated hosts to bypass proxy")

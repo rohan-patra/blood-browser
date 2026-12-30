@@ -159,7 +159,7 @@ priv struct CdpPageConfig {
     /// What `TZ` named for the page's process.
     tz: str = ""
     user_agent: str = ""
-    /// The browser the pages look like, "" for our own. A `user_agent` wins over its name.
+    /// The browser identity pages present, "" for our own. A `user_agent` wins over its name.
     profile: str = ""
     language: str = ""
     proxy: str = ""

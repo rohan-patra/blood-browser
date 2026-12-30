@@ -665,6 +665,7 @@ priv fn wire_frame(mut c: Cdp, mut p: web.Page, f: [u8]) needs { std.tasks.Tasks
     c.home = 0
     c.whole = false
     if inner { p.top = window_top }
+    // Chrome reports loaded worker scripts when a client attaches.
     if c.extension_worker && method == "Runtime.enable" {
         c.emit_to(session,"Inspector.workerScriptLoaded","{}")
     }

@@ -35,7 +35,7 @@ blood-browser run FILE.js [--allow-origin URL] [--allow-private-networks] [--dow
   --tools LIST limits calls. --secret NAME=https://site grants a named
   credential to page.fill({selector:"#password",secret:"NAME"}).
   --attach PATH binds a named upload for replay. Tabs accept @1, @2 in list order.
-  --profile NAME looks like a browser; see blood-browser profiles. Env BLOOD_PROFILE.
+  --profile NAME sets the browser identity; see blood-browser profiles. Env BLOOD_PROFILE.
   --trace writes step metadata (not arguments) as JSON lines on stderr.
 """
 

@@ -1,7 +1,6 @@
 # Connection profiles
 
-A profile makes a session look like one release of Chrome to the server it
-talks to, and gives the page the same names. It is off unless you choose one.
+A profile makes the connection and page report one Chrome release. It is off unless you choose one.
 Without it nothing changes: the browser says what it is.
 
 ## Choose one
@@ -39,8 +38,7 @@ string; `null` is the same as leaving it out, and anything else is an error.
   their opener's profile. The page then has the window and time zone of one that
   started with that profile, apart from what a client sized or set.
 - An MCP or agent tool call can set the profile only while the browser has no
-  tab, usually on the first call. One browser doesn't mix identities that a
-  site could link.
+  tab, usually on the first call. A browser keeps one profile, so its state stays consistent.
 - A user agent you set (`--user-agent`, `user_agent`, DevTools overrides) wins
   over the profile's, both in the header and in `navigator.userAgent`. The TLS
   and HTTP/2 behaviour stays the profile's. The profile's client hints are not
@@ -49,8 +47,7 @@ string; `null` is the same as leaving it out, and anything else is an error.
 
 ## State is kept per profile
 
-A site that sets a cookie under one name and reads it under another knows they
-are the same visitor. So each profile of a browser context, named HTTP session,
+Each profile of a browser context, named HTTP session,
 `--cookie-jar` file or user data directory has its own:
 
 - cookies;
@@ -73,7 +70,7 @@ when the server now runs with `--profile`. A family name such as `chrome`
 means a newer release after an update, which starts empty: pin the full name
 to keep a login.
 
-Not kept apart, so a site can still link two profiles by them:
+Shared between profiles:
 
 - the DNS cache and fetched intermediate certificates;
 - `window.name` and the session history of a popup (addresses and
@@ -102,18 +99,15 @@ network identity: a change in one of them changes it for all.
   `navigator.pdfViewerEnabled`, five `plugins` and two `mimeTypes`. No PDF is
   shown, so a page that embeds one instead of linking it shows nothing. Without
   a profile there is no viewer.
-- **Under automation:** `navigator.webdriver` is `false` under CDP, WebDriver
-  and BiDi, unless a client asks for it with
-  `Emulation.setAutomationOverride`. A window nobody sized is 1280x900 at 10,10 on a 1920x1080 screen
-  (a later window a CDP client creates is 10,10 on from the newest one open, as in Chrome)
-  (the screen keeps a 40-pixel bottom panel out of `availHeight`, until a client
-  names a screen or emulates one)
-  (`eval`, `render` and the other commands give their page its 1280x813 inside),
-  and a size a client names (`--window-size`, window bounds, a window rect) is
+- **Window and screen:** a window nobody sized is 1280x900 at 10,10
+  (a later window a CDP client creates is 10,10 on from the newest one open, as in Chrome),
+  with the screen reserving a taskbar strip in `availHeight` until a client names a screen or emulates one
+  (`eval`, `render` and the other commands give their page its 1280x813 inside).
+  A size a client names (`--window-size`, window bounds, a window rect) is
   the outer one, with Chrome's 87-pixel toolbar inside it unless it is
   fullscreen; a viewport you set is exact, and the window reported around one
-  that doesn't fit grows to hold it. Playwright sets 1280x720 itself unless told
-  otherwise, so pass `viewport: null`, or a size of your own, to `newContext`.
+  that doesn't fit grows to hold it. Some client libraries set a 1280x720
+  viewport; pass `viewport: null` to keep the window size.
   A popup a page opens with a width and a height is where `left` and `top`
   put it (0 for one left out); any other popup is the browser window again,
   10,10 further on. Both stay on the screen.
@@ -166,8 +160,8 @@ Older Chrome releases are assumed to behave like Chrome 159.
 
 ## What it doesn't cover
 
-A profile is about the connection and the names. **Page script can still tell
-this browser from the one it names.** These stay ours:
+A profile is about the connection and the names. **Page scripts can still see differences
+from that browser.** These stay ours:
 
 - canvas, WebGL, audio and video;
 - fonts, text measurement and layout;
@@ -184,11 +178,7 @@ Known gaps a page can see, with or without automation:
   `localStorage`: Chrome keeps it apart;
 - `window.open` without a click opens a window: Chrome blocks it.
 
-Under Playwright or Puppeteer, the library's own wrapper names show in error
-stacks and its bindings on `window`, as they do with Chrome.
-
-A profile doesn't get you past a site's bot detection by itself, and using one
-doesn't change what a site permits.
+A profile doesn't change what a site permits.
 
 ## Offered but not supported
 

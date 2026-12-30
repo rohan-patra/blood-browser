@@ -64,7 +64,7 @@ priv fn tool_keys(t: Tool) -> Vec<str> {
 
 priv fn tool_detail(t: Tool, k: str) -> str {
     match k {
-        "profile" => ",\"description\":${q("Look like Chrome to sites. Leave it out for our own honest identity; use it only when a site needs a particular browser. Set it on the first call: a browser keeps one identity, since switching would make it inconsistent. One of none, chrome, or a version: ${std.text.join(profile.names(), ", ")}.")}"
+        "profile" => ",\"description\":${q("Browser identity to present: chrome, a version, or none. Leave it out for this browser's own identity; set it only when a site requires a specific version. Set it on the first call: a browser keeps one profile, since switching changes its values. One of none, chrome, or a version: ${std.text.join(profile.names(), ", ")}.")}"
         "browser" => ",\"description\":\"Modern HTTP only: return the opaque browser handle from a previous call to continue it.\""
         "transparent" => ",\"description\":\"Keep the default background transparent for this screenshot. Defaults to false.\""
         "frame" => ",\"minimum\":0,\"description\":\"Frame number from tree; main frame is 0.\""

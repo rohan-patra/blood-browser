@@ -34,7 +34,7 @@ priv const SURFACE_PROBE: str = r##"(async () => {
     return { top: eval(look), frame: frame.contentWindow.eval(look), worker, about }
 })()"##
 
-test "with a Chrome profile the names Chrome lacks are absent" {
+test "names Chrome doesn't define are absent under a profile" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let o = render(Job { what:.Evaluate, source:SURFACE_PROBE, profile:"chrome", url:"https://surface.test/",
             html:.Some("<body></body>") })

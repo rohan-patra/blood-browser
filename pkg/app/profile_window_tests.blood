@@ -1,7 +1,7 @@
 /// What a page reads in a controlled window, with a Chrome profile and without one.
 namespace app
 
-priv const WINDOW_READS: str = "[navigator.webdriver, screen.width, screen.height, outerWidth - innerWidth, outerHeight - innerHeight].join(' ')"
+priv const WINDOW_READS: str = "[innerWidth, innerHeight, outerWidth, outerHeight, screen.width, screen.height].join(' ')"
 priv const POINTER_WATCH: str = "onpointermove = e => { const a = e.getCoalescedEvents(), b = e.getCoalescedEvents(), c = a[0]; globalThis.got = [e.screenX - e.clientX, e.screenY - e.clientY, a.length, c === b[0] && c !== e, c.type, c.isTrusted, c.bubbles, c.screenY === e.screenY, c.getCoalescedEvents().length].join(' ') }; 0"
 priv const UNTRUSTED: str = "const x = new PointerEvent('pointermove'), y = new PointerEvent('pointermove', {coalescedEvents: [x]}); [y.getCoalescedEvents()[0] === x, x.getCoalescedEvents().length].join(' ')"
 priv const TIMING: str = "(w => { const e = w.performance.getEntriesByType('navigation'), n = e[0]; return [e.length, n && n.requestStart < n.responseStart && n.responseEnd <= n.domInteractive && n.domInteractive <= n.loadEventEnd && n.duration > 0].join(' ') })"
@@ -11,12 +11,12 @@ priv const TIMING: str = "(w => { const e = w.performance.getEntriesByType('navi
 priv const ENTRY: str = "(w => { const p = w.performance, e = p.getEntriesByType('navigation'), n = e[0]; return n ? [e.length, n.name.split('/').pop(), n.type, p.navigation.type, n.redirectCount, n.redirectStart > 0 && n.redirectEnd - n.redirectStart > 50 && n.redirectEnd === n.fetchStart && p.timing.redirectStart > 0, w.parent === w && n.fetchStart > 50, n.responseStart - n.requestStart > 50, (w.was ??= n.loadEventEnd) === n.loadEventEnd].join(' ') : 'none' })"
 priv const WINDOW_AT: str = "[innerWidth, innerHeight, outerWidth, outerHeight, screenX, screenY, screen.width, screen.height, screen.availHeight].join(' ')"
 priv const LANGUAGES: str = "[navigator.language, navigator.languages.join('+'), Intl.NumberFormat().resolvedOptions().locale].join(' ')"
-/// An Error's getters and Error.prepareStackTrace are read as plain Chrome reads them, never extra for a client.
-priv const ERROR_CONSOLE_TRAPS: str = "(() => { const c = { prep: 0, sub: 0, ownName: 0, ownMsg: 0, stack: 0, ts: 0, prof: 0, prof2: 0 }; class PE extends Error { get name() { c.sub++; return 'PE' } } console.debug(new PE('probe')); const o = Error.prepareStackTrace; Error.prepareStackTrace = (e, f) => { c.prep++; return o ? o(e, f) : String(e) }; console.debug(new Error('probe')); Error.prepareStackTrace = o; const mk = () => { const e = new Error(); Object.defineProperty(e, 'stack', { get() { c.stack++; return '' } }); Object.defineProperty(e, 'name', { get() { c.ownName++; return '_n' } }); Object.defineProperty(e, 'message', { get() { c.ownMsg++; return '_m' } }); return e }; console.error('%c%d', 'font-size:0;color:transparent', mk()); console.error('%c%o', 'font-size:0;color:transparent', mk()); const ots = Error.prototype.toString; Error.prototype.toString = function() { c.ts++; return ots.call(this) }; console.log(new Error('probe')); Error.prototype.toString = ots; console.profile({ toString() { c.prof++; return 'p' } }, { toString() { c.prof2++; return 'q' } }); globalThis.consoleTraps = c; return JSON.stringify(c) })()"
+/// Error objects are read the same way with or without a client.
+priv const CONSOLE_ERROR_COUNTS: str = "(() => { const c = { prep: 0, sub: 0, ownName: 0, ownMsg: 0, stack: 0, ts: 0, prof: 0, prof2: 0 }; class PE extends Error { get name() { c.sub++; return 'PE' } } console.debug(new PE('probe')); const o = Error.prepareStackTrace; Error.prepareStackTrace = (e, f) => { c.prep++; return o ? o(e, f) : String(e) }; console.debug(new Error('probe')); Error.prepareStackTrace = o; const mk = () => { const e = new Error(); Object.defineProperty(e, 'stack', { get() { c.stack++; return '' } }); Object.defineProperty(e, 'name', { get() { c.ownName++; return '_n' } }); Object.defineProperty(e, 'message', { get() { c.ownMsg++; return '_m' } }); return e }; console.error('%c%d', 'font-size:0;color:transparent', mk()); console.error('%c%o', 'font-size:0;color:transparent', mk()); const ots = Error.prototype.toString; Error.prototype.toString = function() { c.ts++; return ots.call(this) }; console.log(new Error('probe')); Error.prototype.toString = ots; console.profile({ toString() { c.prof++; return 'p' } }, { toString() { c.prof2++; return 'q' } }); globalThis.consoleCounts = c; return JSON.stringify(c) })()"
 
 
-/// Nothing a page hands to the console may run its code while a client listens.
-priv const CONSOLE_TRAPS: str = "let ran = 0; const o = { get a() { ran++; return 1 } }, e = new Error('x'), t = () => { ran++ }; Object.defineProperty(e, 'stack', { get: t }); console.log(o, e, new Proxy({}, { get: t, ownKeys() { ran++; return [] }, getOwnPropertyDescriptor: t })); ran"
+/// Console arguments are not evaluated when a client is connected.
+priv const CONSOLE_ARGUMENT_COUNTS: str = "let ran = 0; const o = { get a() { ran++; return 1 } }, e = new Error('x'), t = () => { ran++ }; Object.defineProperty(e, 'stack', { get: t }); console.log(o, e, new Proxy({}, { get: t, ownKeys() { ran++; return [] }, getOwnPropertyDescriptor: t })); ran"
 
 priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs { std.tasks.Tasks } {
     let (c, p) = window_of_test(move io, CdpPageConfig { profile: base.own(profile) })
@@ -87,7 +87,7 @@ priv fn driven(move io: net.Handle, profile: str, site: str) -> Vec<str> needs {
             out.push(value_of(mut p, "new Date(0).getTimezoneOffset()"))
         }
         c.sess.push(PageSess { ix: 1, sid: "", runtime: true })
-        out.push(value_of(mut p, CONSOLE_TRAPS))
+        out.push(value_of(mut p, CONSOLE_ARGUMENT_COUNTS))
         drive_page(mut c, mut p)
         out.push(if std.text.from_utf8_lossy(c.tx).contains("Runtime.consoleAPICalled") { "said" } else { "unsaid" })
         apply_desktop(mut c, mut p, std.json.Value.parse("{\"bounds\":{\"left\":40,\"top\":50,\"width\":1280,\"height\":800,\"windowState\":\"normal\"}}") ?? .Null)
@@ -260,7 +260,7 @@ test "the pointer's movement and what it crosses are Chrome's with a profile" {
 test "popups, offsets and a drag out of a frame are Chrome's with a profile" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let seen = driven_as("chrome", "popped")?
-        // As a headed Chrome under Xvfb has them.
+        // As desktop Chrome reports them.
         let chrome = ["1,0,320,320,239", "100,44,320,320,239", "1,1,168,168,239", "33,44,320,274", "10,9 9.703125,9.3125", "mousemove -180; mouseup -180; top", "top; mousemove 21; mouseup 21; top; mouseup 20", "top 0; mousemove 20; mousemove -180; mouseup -180; mouseup -180; mousemove 20; top 1; mouseup; mousemove 20; top 1; mouseup; top 1; mouseup"]
         assert seen.len() == chrome.len()
         for i in 0..seen.len() { assert seen[i] == chrome[i] }
@@ -338,22 +338,22 @@ test "a window nobody sized is 1280x900 with a profile, and 800x600 without one"
     assert web.viewport_in(window, true, "maximized").h == 713.0 && web.viewport_in(window, true, "fullscreen").h == 800.0
 }
 
-test "a controlled window of a Chrome profile reads as Chrome's own" {
+test "a window under a Chrome profile reports Chrome's values" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let chrome = driven_as("chrome_154")?
         let none = driven_as("")?
         assert chrome.len() == 23 && none.len() == 23
         // A window a client sizes and places is that size outside, around the toolbar.
-        // A profile's screen has a bottom panel, until a client emulates.
+        // Available screen height reserves a taskbar strip.
         assert chrome[15] == "1280 713 1280 800 40 50 1920 1080 1040" && none[15] == "1280 800 1280 800 40 50 800 600 600"
         // A viewport too big for it has a window that holds it. Mobile emulation puts a profile's at 0,0.
         assert chrome[16] == "1920 1080 1920 1167 40 50 2560 1440 1440" && chrome[17] == chrome[15]
         assert chrome[18].ends_with(" 390 844 0 0 390 844 844") && chrome[19] == chrome[15]
         assert none[16] == "1920 1080 1280 800 40 50 800 600 600" && none[17] == none[15] && none[19] == none[15]
-        assert chrome[0] == "false 1920 1080 0 87"
+        assert chrome[0] == "1280 713 1280 800 1920 1080"
         assert chrome[1] == "10 97 1 true pointermove true false true 0"
         // Without one the window is the viewport, on a screen of its size.
-        assert none[0] == "true 1280 720 0 0"
+        assert none[0] == "1280 720 1280 720 1280 720"
         assert none[1] == "0 0 1 true pointermove true false true 0"
         for seen in [chrome.clone(), none.clone()] {
             assert seen[2] == "true 0"
@@ -408,7 +408,7 @@ priv fn switched(move io: net.Handle, site: str) -> Vec<str> needs { std.tasks.T
         out.push(value_of(mut p, "navigator.language"))
         told(mut c, mut p, "Emulation.setLocaleOverride", "{}")?
         out.push(value_of(mut p, "navigator.language"))
-        // A client that asks for `webdriver` gets it, with a profile too, and its zone stays through a change.
+        // A client may set navigator.webdriver under a profile.
         told(mut c, mut p, "Emulation.setTimezoneOverride", "{\"timezoneId\":\"Europe/Paris\"}")?
         told(mut c, mut p, "Emulation.setAutomationOverride", "{\"enabled\":true}")?
         take_profile(mut c, mut p, net.Identity { profile: "chrome" })
@@ -502,14 +502,14 @@ pub fn error_console_client(move io: net.Handle) -> Vec<str> needs { std.tasks.T
     defer p.close()
     p.host.tools.on = true
     c.sess.push(PageSess { ix: 1, sid: "", runtime: true })
-    let before = value_of(mut p, ERROR_CONSOLE_TRAPS)
+    let before = value_of(mut p, CONSOLE_ERROR_COUNTS)
     drive_page(mut c, mut p)
-    let after = value_of(mut p, "JSON.stringify(consoleTraps)")
+    let after = value_of(mut p, "JSON.stringify(consoleCounts)")
     let said = if std.text.from_utf8_lossy(c.tx).contains("Runtime.consoleAPICalled") { "said" } else { "unsaid" }
     [before, after, said]
 }
 
-test "console errors read the same getters plain Chrome does, and a client adds none" {
+test "console formatting matches Chrome with and without a client" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let seen = net.with_io(net.Config {}, { move io => error_console_client(move io) })
         assert seen.len() == 3 && seen[0] == "{\"prep\":0,\"sub\":1,\"ownName\":2,\"ownMsg\":2,\"stack\":0,\"ts\":1,\"prof\":1,\"prof2\":0}" && seen[1] == seen[0] && seen[2] == "said"

@@ -12,7 +12,7 @@ WebDriver HTTP and WebDriver BiDi server. Keep it private.
   --block-request=HOST,METHOD,TYPE  Block matching requests (* for any field, repeatable)
   --max-sessions=N  WebDriver session limit (16; range 1 to 128)
   --url-base=PATH  Prefix WebDriver routes, not DevTools routes
-  --profile=NAME  Look like a browser (see blood-browser profiles); BLOOD_PROFILE
+  --profile=NAME  Browser identity to present (see blood-browser profiles); BLOOD_PROFILE
   --process-per-page  Start a fresh process for every independent page; disable reuse
   --cdp  Also accept DevTools connections on this port
 """
@@ -48,7 +48,7 @@ Browser control server, separate from the rendering API.
   --disable-frame-rate-limit  Run page frames up to 1000 times a second instead of 60
   --window-size=W,H  Initial viewport width and height
   --user-agent=TEXT  User-Agent
-  --profile=NAME  Look like Chrome: chrome or a version (see profiles); BLOOD_PROFILE
+  --profile=NAME  Browser identity to present: chrome or a version (see profiles); BLOOD_PROFILE
   --lang=TEXT  Language
   --proxy-server=URL  Proxy for page requests; also --proxy
   --no-proxy-server  Disable proxying, overriding --proxy-server
@@ -71,7 +71,7 @@ priv fn reference_json() -> str {
     }
     let environment: Vec<Pair> = [
         Pair { name: "BLOOD_BROWSER_TOKEN", value: "Bearer token for HTTP, DevTools and WebDriver. A token file (HTTP only) or explicit token takes precedence." },
-        Pair { name: "BLOOD_PROFILE", value: "Browser to look like when no --profile, field or capability says: a name from blood-browser profiles, or none." },
+        Pair { name: "BLOOD_PROFILE", value: "Browser identity to present when no --profile, field or capability says: a name from blood-browser profiles, or none." },
         Pair { name: "TZ", value: "Default time zone for command-line and HTTP page jobs when no timezone field or --timezone is supplied. Takes an IANA name, UTC or a numeric offset." },
         Pair { name: "BLOOD_TRACE_CLI", value: "Set to 1 with --timings for CLI start and finish timestamps in nanoseconds on stderr (one page)." },
         Pair { name: "BLOOD_LOAD_TRACE", value: "Set to 1 with --timings to list the order of page tasks and network turns, for diagnosis." },

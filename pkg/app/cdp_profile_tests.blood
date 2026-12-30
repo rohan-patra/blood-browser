@@ -922,7 +922,7 @@ priv fn in_tab(mut tabs: Vec<Cdp>, mut p: web.Page, i: u64, source: str) -> str 
     said
 }
 
-test "windows of two profiles share nothing that either could tell the other by" {
+test "windows of two profiles share no state" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions { backlog: 16 })?
         defer { std.sys.Net.close_quiet(move listener) }

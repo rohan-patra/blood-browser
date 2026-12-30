@@ -48,7 +48,7 @@ description: Options from the built-in help for each mode.
 | `-b, --cookie <COOKIE>` | name=value (repeatable) |
 | `--cookie-file <COOKIE-FILE>` | JSON object or array, Netscape file or name=value lines |
 | `-A, --user-agent <USER-AGENT>` | User-Agent header |
-| `--profile <PROFILE>` | Look like Chrome: chrome or a version (see profiles); none for our own |
+| `--profile <PROFILE>` | Browser identity to present: chrome or a version (see profiles); none for our own |
 | `--language <LANGUAGE>` | Accept-Language header |
 | `--proxy <PROXY>` | HTTP(S) or SOCKS5 proxy URL |
 | `--no-proxy <NO-PROXY>` | Comma-separated hosts to bypass proxy |
@@ -91,7 +91,7 @@ description: Options from the built-in help for each mode.
 | `--io-timeout <IO-TIMEOUT>` | Read, keep-alive or write deadline in ms (10000) |
 | `--token <TOKEN>` | Bearer token (prefer BLOOD_BROWSER_TOKEN or --token-file) |
 | `--token-file <TOKEN-FILE>` | Read bearer token from file |
-| `--profile <PROFILE>` | Browser pages look like unless a request says (env BLOOD_PROFILE; see profiles) |
+| `--profile <PROFILE>` | Browser identity unless a request says (env BLOOD_PROFILE; see profiles) |
 | `--allow-private-networks` | Allow private destinations even with authentication |
 | `-h, --help` | Print help |
 
@@ -129,7 +129,7 @@ description: Options from the built-in help for each mode.
 | `--disable-frame-rate-limit` | Run page frames up to 1000 times a second instead of 60 |
 | `--window-size=W,H` | Initial viewport width and height |
 | `--user-agent=TEXT` | User-Agent |
-| `--profile=NAME` | Look like Chrome: chrome or a version (see profiles); BLOOD_PROFILE |
+| `--profile=NAME` | Browser identity to present: chrome or a version (see profiles); BLOOD_PROFILE |
 | `--lang=TEXT` | Language |
 | `--proxy-server=URL` | Proxy for page requests |
 | `--no-proxy-server` | Disable proxying, overriding --proxy-server |
@@ -151,7 +151,7 @@ description: Options from the built-in help for each mode.
 | `--block-request=HOST,METHOD,TYPE` | Block matching requests (* for any field, repeatable) |
 | `--max-sessions=N` | WebDriver session limit (16; range 1 to 128) |
 | `--url-base=PATH` | Prefix WebDriver routes, not DevTools routes |
-| `--profile=NAME` | Look like a browser (see blood-browser profiles); BLOOD_PROFILE |
+| `--profile=NAME` | Browser identity to present (see blood-browser profiles); BLOOD_PROFILE |
 | `--process-per-page` | Start a fresh process for every independent page; disable reuse |
 | `--cdp` | Also accept DevTools connections on this port |
 

@@ -26,7 +26,7 @@ blood-browser serve --mcp [--host IP] [--port N] [--max-clients N] [--tools LIST
 | Both | `--search-url` HTTPS_PREFIX |
 | Both | `--window-size` WIDTHxHEIGHT (800x600) |
 | Both | `--download-dir` DIR to enable saving downloads |
-| Both | `--profile` NAME to look like a browser (see blood-browser profiles, or set BLOOD_PROFILE). |
+| Both | `--profile` NAME for the browser identity to present (see blood-browser profiles, or set BLOOD_PROFILE). |
 | Both | Without `--tools` all tools are available. Local files and private networks are off by default. |
 
 ## Calls
@@ -81,7 +81,7 @@ Unknown fields are rejected.
 | `ms` | `integer`; minimum 0; maximum 60000 |
 | `name` | `string`; Exact accessible name, optionally with role. |
 | `offset` | `integer`; minimum 0; Continue at nextOffset from the previous result. |
-| `profile` | `string`; Look like Chrome to sites. Leave it out for our own honest identity; use it only when a site needs a particular browser. Set it on the first call: a browser keeps one identity, since switching would make it inconsistent. One of none, chrome, or a version: chrome_103, chrome_104, chrome_105, chrome_106, chrome_107, chrome_108, chrome_109, chrome_110, chrome_111, chrome_112, chrome_116, chrome_117, chrome_120, chrome_130, chrome_131, chrome_133, chrome_144, chrome_146, chrome_150, chrome_152, chrome_154. |
+| `profile` | `string`; Browser identity to present: chrome, a version, or none. Leave it out for this browser's own identity; set it only when a site requires a specific version. Set it on the first call: a browser keeps one profile, since switching changes its values. One of none, chrome, or a version: chrome_103, chrome_104, chrome_105, chrome_106, chrome_107, chrome_108, chrome_109, chrome_110, chrome_111, chrome_112, chrome_116, chrome_117, chrome_120, chrome_130, chrome_131, chrome_133, chrome_144, chrome_146, chrome_150, chrome_152, chrome_154. |
 | `query` | `string` |
 | `ref` | `string`; Short reference from tree or elements, e.g. e3. |
 | `role` | `string` |

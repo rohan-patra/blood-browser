@@ -2,7 +2,7 @@
 /// Chrome 161.
 namespace net
 
-/// The release that requests are to look like. Without a profile nothing is set and everything is ours.
+/// The release that requests are to present. Without a profile nothing is set and everything is ours.
 struct Browser {
     named: bool = false
     major: u32 = 0

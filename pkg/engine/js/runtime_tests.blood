@@ -371,7 +371,7 @@ test "a NaN keeps the sign x86 and V8 give it, and is still one value" {
         """, "1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,false,false,0,true,true,-1,1,7")?
 }
 
-test "a Chrome profile's Math rounds to the nearest double, as Chrome's does" {
+test "Math rounding matches Chrome under a profile" {
     let rt = Runtime.new()?
     defer rt.close()
     rt.host.tools.browser = true

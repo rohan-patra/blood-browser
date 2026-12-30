@@ -159,7 +159,7 @@ pub fn chrome_hide_intrinsics(mut rt: js.Runtime) {
     let _ = chrome_show_trace_limit(mut rt)
 }
 
-/// `Object.keys(Error)` names `stackTraceLimit` in Chrome.
+/// Chrome exposes stackTraceLimit on Error.
 priv fn chrome_show_trace_limit(mut rt: js.Runtime) -> bool {
     try {
         let error = rt.get_str(rt.global(), "Error")?
