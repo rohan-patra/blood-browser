@@ -166,6 +166,6 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
         }
     }
     keep_cookies(mut f, c, who, cookies_json(all))
-    share_cookies(mut f, c, .None, who)
+    share_cookies(mut f, c, who)
     if bidi { "{$partition}" } else { "null" }
 }

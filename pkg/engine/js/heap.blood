@@ -126,20 +126,23 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
     // don't break up the room there: to miss a run is to grow. Looking costs no more than clearing the cell will.
     let n = rt.runs.len()
     let large = words >= 16384
-    let fast = std.num.min(n, words.to_u64() + 8)
-    let i = for k in 0..fast {
-        let i = if large { k } else { n - 1 - k }
-        if (rt.runs[i] >> 32) >= words.to_u64() { break i }
-    } else {
-        // Small holes can hide usable runs from the bounded search. Only
-        // take a fallback run big enough to amortize the longer search.
-        let want = std.num.max(words, REGION / 16).to_u64()
-        let from = if large { 0 } else { fast }
-        let to = if large { n - fast } else { n }
-        for k in from..to {
-            let i = n - 1 - k
-            if (rt.runs[i] >> 32) >= want { break i }
-        } else { n }
+    let i = n
+    if n > 0 && rt.max_run >= words {
+        let fast = std.num.min(n, words.to_u64() + 8)
+        i = for k in 0..fast {
+            let at = if large { k } else { n - 1 - k }
+            if (rt.runs[at] >> 32) >= words.to_u64() { break at }
+        } else {
+            // Small holes can hide usable runs from the bounded search. Only
+            // take a fallback run big enough to amortize the longer search.
+            let want = std.num.max(words, REGION / 16).to_u64()
+            let from = if large { 0 } else { fast }
+            let to = if large { n - fast } else { n }
+            for k in from..to {
+                let at = n - 1 - k
+                if (rt.runs[at] >> 32) >= want { break at }
+            } else { n }
+        }
     }
     if i != n {
         let run = rt.runs[i]
@@ -242,6 +245,7 @@ pub fn Runtime.retire(mut rt: Runtime, from: u32, to: u32) {
         rt.free_lists[len / 2] = from
     } else {
         rt.heap[from + 1] = 0
+        if len > rt.max_run { rt.max_run = len }
         rt.runs.push(from.to_u64() | (len.to_u64() << 32))
         rt.free_run_bytes += len.to_u64() * 8
     }
@@ -671,7 +675,8 @@ priv fn mark_older(mut rt: Runtime) {
 }
 
 priv fn heap_pressure(rt: Runtime) -> bool {
-    rt.live_bytes + rt.debt >= rt.heap_limit - rt.heap_limit / 4
+    let cap = std.num.min(rt.heap_limit, page_limit(rt))
+    rt.live_bytes + rt.debt >= cap - cap / 4
 }
 
 /// Syntax beyond this goes with a full collection. Whatever runs later is parsed again on its own.
@@ -756,7 +761,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     rt.gc_due = false
     rt.sifted_from = if partial { rt.entry.handed } else { 0 }
     rt.sifted_to = rt.handed
-    rt.gc_at = std.num.max(rt.gc_min, rt.live_bytes)
+    if !partial { rt.gc_at = std.num.max(rt.gc_min, rt.live_bytes) }
     let size = std.perf.rss_bytes() ?? 0
     rt.gc_size = enough(memory_in_use(rt, size))
     rt.gc_ns += std.perf.now_ns() - t0
@@ -765,7 +770,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     // collection can clear that provisional failure. Never resume the
     // interrupted task: only set_deadline can clear terminated.
     if !partial && rt.full_due && rt.live_bytes <= rt.heap_limit { rt.out_of_memory = false }
-    rt.full_due = partial && heap_pressure(rt)
+    rt.full_due = partial && (rt.full_due || heap_pressure(rt) || rt.live_bytes > rt.gc_at.saturating_mul(2))
     if rt.live_bytes > rt.heap_limit { rt.out_of_memory = true }
 }
 
@@ -810,6 +815,7 @@ priv fn sweep(mut rt: Runtime, full: bool) -> Vec<bool> {
     for i in 0..rt.free_lists.len() { rt.free_lists[i] = 0 }
     rt.runs.clear()
     rt.free_run_bytes = 0
+    rt.max_run = 0
     rt.live_chars.clear()
     rt.live_wide.clear()
     let at: u32 = 2
@@ -852,7 +858,10 @@ priv fn sweep(mut rt: Runtime, full: bool) -> Vec<bool> {
         }
         at += n
     }
-    if run != 0 { rt.retire(run, end) }
+    if run != 0 {
+        if full && run >= 2 { rt.heap.truncate(run.to_u64()) }
+        else { rt.retire(run, end) }
+    }
     rt.runs.reverse()
     rt.heap[0] = KIND_LIST.to_u64() << 32
     let before = rt.latin.len() + rt.wide.len() * 2

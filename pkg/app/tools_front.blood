@@ -152,7 +152,7 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
         let who = if find_target(f,tab) is .Some(t) { window_profile(f,t.to_u64(),c) } else { shown_of(f,c) }
         if action == "clear" {
             keep_cookies(mut f,c,who,"[]")
-            share_cookies(mut f,c,.None,who)
+            share_cookies(mut f,c,who)
             return .Some(ToolResult { text:"Cookies cleared." })
         } else {
             let text = ""

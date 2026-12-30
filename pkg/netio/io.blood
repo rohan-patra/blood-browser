@@ -122,6 +122,7 @@ pub linear struct Io {
     /// Cookies are kept by profile: a change of identity must not take them along to link the
     /// two. One entry for each profile that had any to do with cookies.
     jars: Vec<ProfileJar> = []
+    watch_cookies: bool = false
     root_checks: Vec<RootCheck>
     cache: Cache
     /// What each origin's `Accept-CH` asked for, the least recently said first.
@@ -316,7 +317,7 @@ priv fn refuse_all(cmds: std.sync.Channel<net.Cmd>, events: std.sync.Sink<net.Ev
             .Cookie { id, .. } => { let _ = events.send(.Cookies { id, text: "" }) }
             .BeginPage {id,..} => { let _ = events.send(.Done {id,bytes:[]}) }
             .SnapshotHttp(id) => { let _ = events.send(.Done { id, bytes: [] }) }
-            .AllCookies { id, .. } => { let _ = events.send(.CookieList { id, cookies: [] }) }
+            .AllCookies { id, .. } | .CookieChanges { id, .. } => { let _ = events.send(.CookieList { id, cookies: [] }) }
             .LoadCache { id, .. } => { let _ = events.send(.Done { id, bytes: [] }) }
             .ListFonts(id) | .CheckFonts { id, .. } => { let _ = events.send(.Fonts { id, files: [] }) }
             _ => {}
@@ -503,12 +504,12 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
         .PutCookies(lines) => {
             let k = io.current_jar()
             for i in 0..lines.len() {
-                if (try std.url.parse(lines[i].0)).ok() is .Some(u) { io.jars[k].jar.set_line(u, lines[i].1, CookieFrom.Http, .Same, true, io.unix) }
+                if (try std.url.parse(lines[i].0)).ok() is .Some(u) { io.set_cookie(io.config.profile.clone(), u, lines[i].1, CookieFrom.Http, .Same, true, io.unix) }
             }
         }
         .AnsweredCookie { who, url, line } => {
-            let k = if who is .Some(w) { io.jar_of(w.profile) } else { io.current_jar() }
-            if (try std.url.parse(url)).ok() is .Some(u) { io.jars[k].jar.set_line(u, line, CookieFrom.Http, .Same, true, io.unix) }
+            let profile = if who is .Some(w) { w.profile.clone() } else { io.jars[io.current_jar()].profile.clone() }
+            if (try std.url.parse(url)).ok() is .Some(u) { io.set_cookie(profile, u, line, CookieFrom.Http, .Same, true, io.unix) }
         }
         .RestoreHttp(text) => restore_session(mut io, text)
         .SnapshotHttp(id) => {
@@ -519,6 +520,15 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             let k = if profile is .Some(name) { io.jar_of(name) } else { io.current_jar() }
             let all = io.jars[k].jar.all(io.unix)
             io.emit(.CookieList { id, cookies: move all })
+        }
+        .WatchCookies => {
+            io.watch_cookies = true
+            for i in 0..io.jars.len() { io.jars[i].jar.watch_changes() }
+        }
+        .CookieChanges { id, profile } => {
+            let k = if profile is .Some(name) { io.jar_of(name) } else { io.current_jar() }
+            let changes = io.jars[k].jar.take_changes()
+            io.emit(.CookieList { id, cookies: move changes })
         }
         .LoadCookies(list) => {
             let k = io.current_jar()

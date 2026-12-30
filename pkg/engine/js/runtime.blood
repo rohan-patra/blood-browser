@@ -257,6 +257,7 @@ pub linear struct Runtime {
     pub runs: Vec<u64>
     /// Bytes listed in `runs`; free lists and the current bump area are not counted.
     pub free_run_bytes: u64 = 0
+    pub max_run: u32 = 0
     pub latin: Vec<u8>
     pub wide: Vec<u16>
     /// Contents of array buffers.

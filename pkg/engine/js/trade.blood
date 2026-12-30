@@ -62,6 +62,7 @@ pub fn Runtime.trade(mut a: Runtime, mut b: Runtime) {
     swap(mut a.free_lists, mut b.free_lists)
     swap(mut a.runs, mut b.runs)
     swap(mut a.free_run_bytes, mut b.free_run_bytes)
+    swap(mut a.max_run, mut b.max_run)
     swap(mut a.latin, mut b.latin)
     swap(mut a.wide, mut b.wide)
     swap(mut a.buffers, mut b.buffers)

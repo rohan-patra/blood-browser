@@ -71,6 +71,7 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.free_lists = source.free_lists.clone()
     rt.runs = source.runs.clone()
     rt.free_run_bytes = source.free_run_bytes
+    rt.max_run = source.max_run
     rt.latin = source.latin.clone()
     rt.wide = source.wide.clone()
     rt.buffers = source.buffers.clone()

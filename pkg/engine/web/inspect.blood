@@ -448,15 +448,43 @@ priv fn user_unload(mut rt: js.Runtime) -> bool {
     free && !rt.truthy(asked)
 }
 
+/// A full batch can arrive during a script, before buffered replies go out.
+/// Put both full batches and the remaining changes on the same writer in order.
+pub fn Tools.send_cookie_changes(t: Tools, win: u32, profile: str, changes: Vec<net.Cookie>) {
+    if !t.on || t.out.is_none() || changes.is_empty() { return }
+    t.tell_front(win,"{\"op\":\"cookie_changes\",\"profile\":${std.json.encode(profile)},\"list\":${std.json.encode(changes)}}")
+}
+
+pub fn Host.publish_cookie_batch(h: Host, profile: str, cookies: Vec<net.Cookie>) {
+    let win = if top_index(h,h.window_of(h.at)) is .Some(i) { h.tops[i].number } else { 0 }
+    h.tools.send_cookie_changes(win,profile,cookies)
+}
+
+/// A synchronous wait can defer HTTP batches with unrelated responses. Drain
+/// those batches before newer ones or the remaining network journal tail.
+pub fn Host.drain_cookie_batches(mut h: Host) {
+    if !h.backlog.any({ ev => ev is .CookieBatch { .. } }) { return }
+    let deferred = std.mem.take(mut h.backlog)
+    for event in move deferred {
+        if event is .CookieBatch { profile: who, cookies: batch } { h.publish_cookie_batch(who,batch) }
+        else { h.backlog.push(move event) }
+    }
+}
+
 /// Every cookie the page's jar holds. Other events that come first wait in the backlog.
-pub fn Page.all_cookies(mut p: Page, move profile: Option<str> = .None) -> Vec<net.Cookie> {
+pub fn Page.all_cookies(mut p: Page, move profile: Option<str> = .None) -> Vec<net.Cookie> { page_cookies(mut p,move profile,false) }
+/// Drain only local script and HTTP mutations. Replicated cookies never enter this journal.
+pub fn Page.cookie_changes(mut p: Page, move profile: Option<str> = .None) -> Vec<net.Cookie> { page_cookies(mut p,move profile,true) }
+priv fn page_cookies(mut p: Page, move profile: Option<str>, changes: bool) -> Vec<net.Cookie> {
+    p.host.drain_cookie_batches()
     let id = p.host.io.fresh_id()
-    p.host.io.send(.AllCookies { id, profile })
+    p.host.io.send(if changes { .CookieChanges { id, profile: profile.clone() } } else { .AllCookies { id, profile } })
     let until = now() + 2_000_000_000
     while now() < until {
         let t = now()
         if p.host.io.next(if until > t { until - t } else { 0 }) is .Some(ev) {
             match ev {
+                .CookieBatch { profile: who, cookies } => { p.host.drain_cookie_batches(); p.host.publish_cookie_batch(who,cookies) }
                 .CookieList { id: x, cookies } if x == id => return cookies.clone()
                 _ => p.host.backlog.push(ev.clone())
             }

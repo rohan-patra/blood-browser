@@ -296,6 +296,25 @@ pub fn csp_eval(mut rt: js.Runtime) -> Option<str> {
     out
 }
 
+/// Why a script may not compile or instantiate a WebAssembly module now, `None` when it may.
+pub fn csp_wasm(mut rt: js.Runtime) -> Option<str> {
+    if rt.host.view.csp.is_empty() || rt.host.tools.asked { return .None }
+    let out: Option<str> = .None
+    for i in 0..rt.host.view.csp.len() {
+        let k = csp_rule(rt.host.view.csp[i], "script-src") ?? continue
+        let r: view CspRule = rt.host.view.csp[i].rules[k]
+        if r.sources.any({ s => base.own(s).ascii_lower_str() == "'wasm-unsafe-eval'" }) || r.sources.any({ s => base.own(s).ascii_lower_str() == "'unsafe-eval'" }) { continue }
+        let report = rt.host.view.csp[i].report
+        let all = csp_text(r)
+        let start = "Compiling or instantiating WebAssembly module violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive: "
+        let url = rt.host.doc.url.clone()
+        csp_say(mut rt.host, if report { "info" } else { "error" }, "$start\"$all\".\n${if report { "The policy is report-only, so the violation has been logged but no further action has been taken." } else { " The action has been blocked." }}", url)
+        csp_breach(mut rt.host, "script-src", all, "wasm-eval", report, base.NO_NODE)
+        if !report && out.is_none() { out = .Some("$start\"$all\".\n") }
+    }
+    out
+}
+
 priv const CSP_BREACHES: u64 = 256
 
 priv fn csp_breach(mut h: Host, name: str, policy: str, blocked: str, report: bool, node: base.NodeId) {
