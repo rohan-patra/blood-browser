@@ -123,6 +123,9 @@ pub linear struct Io {
     /// two. One entry for each profile that had any to do with cookies.
     jars: Vec<ProfileJar> = []
     watch_cookies: bool = false
+    roots_loaded: i64 = 0
+    roots_insecure: bool = false
+    roots_custom_ca: bool = false
     root_checks: Vec<RootCheck>
     cache: Cache
     /// What each origin's `Accept-CH` asked for, the least recently said first.

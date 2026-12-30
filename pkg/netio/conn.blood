@@ -335,7 +335,13 @@ priv fn Io.conn_drop_dials(mut io: Io, c: u64) needs { std.sys.Net, std.sys.Poll
 /// first connection needs it. Each profile has its own, which says its hello and keeps its sessions.
 pub fn Io.load_roots(mut io: Io, name: str) needs { std.sys.Fs, std.sys.TlsRoots } {
     if io.client_of(name) is .Some(_) { return }
-    let store = io.read_roots()
+    let store = if io.config.insecure { tls.TrustStore.new() } else { io.read_roots() }
+    // The age is the oldest client's: a later one must not put off reading them all again.
+    if io.roots.is_empty() {
+        io.roots_loaded = io.unix
+        io.roots_insecure = io.config.insecure
+        io.roots_custom_ca = !io.config.ca_files.is_empty()
+    }
     let client = tls12.Client.new(move store, tls12.Options { insecure: io.config.insecure })
     client.imitate(match profile.find(name) { .Some(p) => .Some(p.hello), .None => .None })
     for der in io.intermediates { let _ = client.add_intermediate(der) }

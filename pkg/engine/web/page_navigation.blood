@@ -11,25 +11,38 @@ pub fn data_refused(mut p: Page, doc: u32, url: str) -> bool {
     true
 }
 
+/// These travel together, even when the target is another document or a
+/// navigate listener runs before the request. Never read the target's URL
+/// as the source of a policy supplied by another window.
+pub struct NavigationSource {
+    doc: u32 = NO_SLOT
+    pub url: str = ""
+    pub policy: str = ""
+}
+
+priv fn navigation_source(h: Host) -> NavigationSource {
+    NavigationSource { doc: h.at, url: h.doc.url.clone(), policy: h.view.referer_policy.clone() }
+}
 priv fn pending_navigation(mut p: Page) -> bool {
     // Only a connected DevTools client can take over navigation via
     // Page.take_navigation. Preload scripts and passive exception collection
     // alone must not strand the page on an intermediate document.
     if p.host.tools.out is .Some(_) { return false }
-    let target: Option<(str, Option<str>)> = .None
+    let target: Option<(str, NavigationSource)> = .None
     let ix = p.host.view.scripts.realm
     if ix < p.runtimes.len_linear() { target = std.mem.take(mut p.runtimes[ix].host.events.navigation) }
     let form = if p.host.html_api.nav_doc == p.host.at { std.mem.take(mut p.host.html_api.navigation) } else { Option<net.Request>.None }
-    if form is .Some(req) { target = .Some((req.url.clone(), .None)) }
+    if form is .Some(req) { target = .Some((req.url.clone(), NavigationSource { doc: p.host.at, url: req.referrer.clone(), policy: req.referer_policy.clone() })) }
     if target.is_none() && p.host.view.phase is .Complete {
         // reload(), history.go(0) and assigning the current URL ask for a
         // new document. Only skip a periodic self-refresh, not an immediate
         // one. A script that keeps reloading still hits MAX_REFRESHES.
         if p.host.view.refresh is .Some(r) && r.0 <= REFRESH_SECONDS && (r.0 == 0.0 || r.1 != p.host.doc.url) {
-            target = .Some((r.1.clone(), .None))
+            target = .Some((r.1.clone(), r.2.clone()))
         }
     }
     let .Some(nav) = target else { return false }
+    p.host.view.initiator = nav.1.doc
     let frame = p.host.view.parent != NO_SLOT
     if !frame && !(p.host.view.arrival is .Traverse) && data_refused(mut p, p.host.at, nav.0) {
         p.host.view.refresh = .None
@@ -43,7 +56,7 @@ priv fn pending_navigation(mut p: Page) -> bool {
         p.host.note("navigation limit reached")
         return false
     }
-    if frame && p.host.view.blank && form.is_none() && nav.1.is_none() && (nav.0.starts_with("http:") || nav.0.starts_with("https:")) {
+    if frame && p.host.view.blank && form.is_none() && (nav.0.starts_with("http:") || nav.0.starts_with("https:")) {
         let parent = p.host.view.parent
         let from = request_client(p.host, if p.host.view.initiator == NO_SLOT { parent } else { p.host.view.initiator })
         let here = p.host.at
@@ -51,15 +64,14 @@ priv fn pending_navigation(mut p: Page) -> bool {
         p.host.view.refresh = .None
         note_sandbox(mut p.host, here)
         p.host.view_at(parent) { v => v.pending += 1 }
-        p.host.view.referrer = from.clone()
-        p.host.view.initial_request = p.host.request(net.Request { url: nav.0.clone(), dest: .Frame, mode: .Navigate, stream: true, referrer: from }, .Document).raw
+        p.host.view.referrer = document_referrer_policy(from, nav.0, nav.1.policy)
+        p.host.view.initial_request = p.host.request(net.Request { url: nav.0.clone(), dest: .Frame, mode: .Navigate, stream: true, referrer: from, referer_policy: nav.1.policy.clone() }, .Document).raw
         return true
     }
     // Nobody is there to ask, so an objection changes nothing.
     let here = p.host.at
     if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
     let _ = p.may_leave(here)
-    let from = if p.sent_by_parent(p.host.at) { frame_tree(p.host, p.host.view.parent).url.clone() } else { p.host.doc.url.clone() }
     if frame {
         replace_frame(mut p, if sent { 0 } else { hops + 1 }, nav.0)
     } else if p.host.window_of(p.host.at) != 0 {
@@ -72,17 +84,10 @@ priv fn pending_navigation(mut p: Page) -> bool {
     if move form is .Some(req) {
         p.host.view.phase = .Requested
         p.host.doc.url = req.url.clone()
-        p.host.view.referrer = from.clone()
+        p.host.view.referrer = document_referrer_policy(req.referrer, req.url, req.referer_policy)
         req.dest = if frame { .Frame } else { .Document }
         let _ = p.host.request(move req, .Document)
-    } else if nav.1 is .Some(body) {
-        p.host.view.phase = .Requested
-        p.host.doc.url = nav.0.clone()
-        p.host.view.referrer = from.clone()
-        let header = net.Header { name: "Content-Type", value: "application/x-www-form-urlencoded" }
-        let _ = p.host.request(net.Request { url: nav.0.clone(), dest: if frame { .Frame } else { .Document }, mode: .Navigate, method: "POST",
-            headers: [header], body: std.bytes.of_str(body), stream: true, referrer: from }, .Document)
-    } else { p.host.navigate(nav.0, from) }
+    } else { p.host.navigate(nav.0, nav.1.url, false, nav.1.policy) }
     true
 }
 

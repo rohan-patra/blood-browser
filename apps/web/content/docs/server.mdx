@@ -39,8 +39,14 @@ This serves CDP, WebDriver and WebDriver BiDi on port 9222. Connect with
 and any other argument runs that command: `docker run --rm blood-browser doctor`.
 
 **Never open the port to the internet.** Whoever reaches it with the token
-can make the browser visit any address your server can. Without
-`BLOOD_BROWSER_TOKEN` the container makes one up and prints it.
+can make the browser visit any address your server can.
+
+Set `BLOOD_BROWSER_TOKEN` or point `BLOOD_BROWSER_TOKEN_FILE` at a file
+inside the container. Otherwise the container generates a token on each
+start and logs only the path to its private file. Read it with
+`docker exec CONTAINER cat PATH`, using the path from the latest startup.
+If the container can't save the token, it won't start. Supply a token or
+give it a writable temporary directory (`TMPDIR`, by default `/tmp`).
 
 To run both, with a restart after failures, put `BLOOD_BROWSER_TOKEN=…`
 in a file named `.env` and use `compose.yaml`:

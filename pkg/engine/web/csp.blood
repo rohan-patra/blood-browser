@@ -202,6 +202,42 @@ priv fn csp_url(mut h: Host, name: str, url: str, node: base.NodeId, parser: boo
     csp_url_from(mut h, name, url, net.csp_origin(origin) ?? net.CspOrigin {}, node, parser, quiet, redirected)
 }
 
+/// The directive that governs a request of this destination, or "" when none does.
+pub fn csp_directive_for(dest: net.Dest) -> str {
+    match dest {
+        .Image => "img-src", .Font => "font-src", .Media => "media-src"
+        .Fetch | .Xhr | .WebSocket => "connect-src", .Worker => "worker-src"
+        .Script => "script-src-elem", .Style => "style-src-elem", .Frame => "frame-src"
+        _ => ""
+    }
+}
+
+/// The enforced policies' sources for `name`, for judging redirect targets without paths.
+/// Nonces, integrity hashes and `'strict-dynamic'` already authorize the request whatever its URL.
+pub fn csp_redirect_policy(h: Host, name: str, node: base.NodeId) -> Option<net.CspRedirectPolicy> {
+    if h.view.csp.is_empty() { return .None }
+    let origin = if h.view.opaque_origin { fetch_origin(h.doc.url) } else { frame_origin(h, h.at) }
+    let policy = net.CspRedirectPolicy { own: net.csp_origin(origin) ?? net.CspOrigin {} }
+    let nonce = if name is "script-src-elem" | "style-src-elem" { csp_nonce(h, node) } else { "" }
+    let sums = if name == "script-src-elem" { integrity_sums(h, node) } else { [] }
+    for p in h.view.csp {
+        if p.report { continue }
+        let k = csp_rule(p, name) ?? continue
+        let rule: view CspRule = p.rules[k]
+        if nonce != "" && rule.sources.contains("'nonce-$nonce'") { continue }
+        if !sums.is_empty() && sums.all({ s => rule.sources.contains(s) }) { continue }
+        if csp_strict(rule, name) { continue }
+        let sources: Vec<str> = []
+        for s in rule.sources {
+            let from = if (try s.find("://")) is .Ok(i) { i + 3 } else { 0 }
+            let end = s.find_from("/", from) ?? s.len()
+            sources.push(base.own(s[..end]))
+        }
+        policy.sources.push(move sources)
+    }
+    if policy.sources.is_empty() { .None } else { .Some(move policy) }
+}
+
 /// Whether text in the document may be used: a script, a handler, a sheet or a `style` attribute.
 priv fn csp_inline(mut h: Host, name: str, node: base.NodeId, text: str) -> bool {
     if h.view.csp.is_empty() { return true }

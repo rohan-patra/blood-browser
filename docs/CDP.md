@@ -197,6 +197,19 @@ Rules that keep it whole: a command's function answers `Some(json)`, or `None` w
 - `Browser.getVersion` says `Chrome/151` because both libraries read a version there; with a connection profile it says that Chrome's full version, as does WebDriver's `browserVersion`. The `User-Agent` stays the engine's own, unless a [connection profile](PROFILES.md) or `--user-agent` says otherwise.
 - **Commands of our own:** `Blood.setProfile {profile}` changes a page's profile from its next document ([state is kept per profile](PROFILES.md#state-is-kept-per-profile)), `Blood.getProfiles` lists the names, and `Target.createBrowserContext` takes `bloodProfile`.
 
+## Restrict network origins
+
+Pass `--allow-origin=https://shop.example` at launch or with `serve --cdp`.
+Repeat the flag for each HTTP, HTTPS, WS or WSS origin the pages may contact
+(up to 128). The scheme, host and port must match, including on redirects.
+For example, a page that opens a WebSocket also needs
+`--allow-origin=wss://shop.example`. Omit the flag to leave origins unrestricted.
+
+The same [origin rules as MCP](MCP.md#trust-boundaries-and-limits) apply.
+The list applies to page traffic. It leaves access to private networks,
+local files and the DevTools listener unchanged. To block specific methods
+or resource types on an allowed origin, add [request rules](#blocking-requests-at-startup).
+
 ## Blocking requests at startup
 
 Pass `--block-request=HOST,METHOD,TYPE` to `serve --cdp`, `serve --webdriver`

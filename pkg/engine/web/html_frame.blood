@@ -202,7 +202,9 @@ priv fn commit_initial_frame(mut h: Host, old: u32, id: u64, url: str) -> u32 {
     frame_sandbox(mut v, frame_view(h, parent), attr)
     v.allow = frame_rules(h, parent, owner)
     v.phase = .Requested
-    v.referrer = h.view.referrer.clone()
+    // A response the transport made carries its own filtered referrer. Without one, don't give
+    // another origin what the blank document was told.
+    v.referrer = document_referrer_policy(h.view.referrer, url, "")
     let timing = h.platform.realm.timing.loading.remove(id)
     h.view.initial_request = 0
     let doc = old
@@ -250,14 +252,15 @@ priv fn replace_child_frame(mut h: Host, n: base.NodeId) {
             let .Some(url) = h.resolve(v) else { return }
             if is_script_url(url) { send_script_url(mut h, old, url); return }
             if frame_loop(h, url) { return }
+            let policy = navigation_referrer_policy(h.doc, n, h.view.referer_policy.clone())
             if frame_view(h, old).blank && fragment_only(frame_tree(h, old).url, url) {
-                send_to(mut h, old, url)
+                send_to(mut h, old, url, policy)
                 return
             }
             // A page that has loaded stays until the new one answers, as with `location=`.
             let v = frame_view(h, old)
             if url.starts_with("http") && v.load_over && (h.view.scripts.loaded || v.blank) && !std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.LOADING), "lazy") &&
-                csp_url(mut h, "frame-src", url, n, true, true) { send_to(mut h, old, url); return }
+                csp_url(mut h, "frame-src", url, n, true, true) { send_to(mut h, old, url, policy); return }
         }
     }
     let from = h.parked[old].doc.url.clone()

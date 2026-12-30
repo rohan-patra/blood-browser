@@ -95,6 +95,9 @@ priv fn cell_words(h: u64) -> u32 {
 @inline
 @overflow(wrap)
 pub fn Runtime.alloc(mut rt: Runtime, words: u32) -> u32 {
+    // A callback may use only a few words of a large free run. Count
+    // the words it uses, including those taken from the current bump range.
+    if rt.entry.level != 0 { rt.handed += words.to_u64() }
     let at = rt.bump
     if rt.bump_end - at >= words {
         rt.bump = at + words
@@ -197,7 +200,6 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
 priv fn hand_out(mut rt: Runtime, from: u32, to: u32) {
     if rt.entry.level != 0 {
         rt.young.push((from.to_u64() << 32) | to.to_u64())
-        rt.handed += (to - from).to_u64()
     }
 }
 
@@ -571,6 +573,7 @@ pub fn Runtime.restrict(mut rt: Runtime, held: u32) { rt.no_gc = held }
 pub fn Runtime.collect(mut rt: Runtime) {
     rt.entry = Entry {}
     rt.young.clear()
+    rt.handed = 0
     collection(mut rt, false)
 }
 
@@ -618,7 +621,7 @@ priv fn last_chance(mut rt: Runtime, result: Value) {
     // else begin again on the way out.
     let seen = rt.sifted_to.saturating_sub(std.num.max(rt.sifted_from, rt.entry.handed))
     let words = rt.handed - rt.entry.handed - seen
-    if words * 8 < LEFTOVER || words * 32 < rt.live_bytes { return }
+    if !worth_collecting(rt, words) { return }
     let top = rt.top
     let _ = rt.push(result)
     rt.collect_young()
@@ -627,10 +630,24 @@ priv fn last_chance(mut rt: Runtime, result: Value) {
 const LEFTOVER: u64 = 8_388_608
 
 @inline
+priv fn worth_collecting(rt: Runtime, words: u64) -> bool {
+    words * 8 >= LEFTOVER && words * 32 >= rt.live_bytes
+}
+
+@inline
 priv fn leave(mut rt: Runtime, before: Entry) {
     rt.entry = before
-    // The waiting script can collect all of it, or whoever is next begins anew.
-    if before.level == 0 { rt.young.clear() }
+    if before.level == 0 {
+        rt.young.clear()
+        // No entry refers to the old counts now. A young collection can
+        // reclaim only its own range, leaving earlier callbacks to a full one.
+        if rt.sifted_to != 0 {
+            rt.handed -= rt.sifted_to - rt.sifted_from
+            rt.sifted_from = 0
+            rt.sifted_to = 0
+        }
+        if worth_collecting(rt, rt.handed) { rt.full_due = true }
+    }
 }
 
 /// Collect while natives further down the stack hold values nobody can see. They were allocated before

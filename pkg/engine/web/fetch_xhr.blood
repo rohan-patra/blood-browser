@@ -376,6 +376,7 @@ priv fn xhr_sync(mut rt: js.Runtime, h: Handle, id: u64, deadline: u64) fails { 
                 if rt.host.observe && rt.host.cause.epoch == rt.host.observation && e is .Head | .Data | .Done {
                     rt.host.cause.response = id
                 }
+                report_blocked_redirect(mut rt.host, API_XHR, e)
                 xhr_event(mut rt,h,move e)
                 rt.host.cause = previous
                 if failed { fail dom_error(mut rt,"NetworkError","Failed to load") }
