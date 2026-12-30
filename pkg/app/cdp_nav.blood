@@ -481,7 +481,9 @@ priv fn share_page_storage(mut c:Cdp,mut p:web.Page) {
         for name in std.mem.take(mut p.host.tools.cookie_profiles) { if !names.contains(name) { names.push(name.clone()) } }
         for name in names {
             let changes = p.cookie_changes(.Some(name.clone()))
-            p.host.tools.send_cookie_changes(c.win, name.clone(), changes)
+            if changes.is_empty() { continue }
+            if p.host.tools.out is .Some(_) { p.host.tools.send_cookie_changes(c.win, name.clone(), changes) }
+            else { c.tell_front("{\"op\":\"cookie_changes\",\"profile\":${q(name)},\"list\":${std.json.encode(changes)}}") }
         }
     }
 }
