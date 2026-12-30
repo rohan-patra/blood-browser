@@ -78,7 +78,7 @@ test "tools that open a browser take a profile, described for a model" {
         let .Some(t) = tool_named(name) else { assert false; return }
         let schema = t.schema()
         assert schema.contains("\"profile\":{\"type\":\"string\",\"description\":")
-        assert schema.contains("chrome_154") && schema.contains("honest identity")
+        assert schema.contains("chrome_154") && schema.contains("this browser's own identity")
     }
     let .Some(goto) = tool_named("goto") else { assert false; return }
     let args = std.json.Value.parse(r#"{"url":"https://example.test","profile":"chrome_120"}"#)?

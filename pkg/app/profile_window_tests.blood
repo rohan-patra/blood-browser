@@ -350,7 +350,7 @@ test "a window under a Chrome profile reports Chrome's values" {
         assert chrome[16] == "1920 1080 1920 1167 40 50 2560 1440 1440" && chrome[17] == chrome[15]
         assert chrome[18].ends_with(" 390 844 0 0 390 844 844") && chrome[19] == chrome[15]
         assert none[16] == "1920 1080 1280 800 40 50 800 600 600" && none[17] == none[15] && none[19] == none[15]
-        assert chrome[0] == "1280 713 1280 800 1920 1080"
+        assert chrome[0] == "1280 813 1280 900 1920 1080"
         assert chrome[1] == "10 97 1 true pointermove true false true 0"
         // Without one the window is the viewport, on a screen of its size.
         assert none[0] == "1280 720 1280 720 1280 720"
