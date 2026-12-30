@@ -549,7 +549,7 @@ priv fn tools_world(mut rt: js.Runtime) {
     if window && (rt.host.tools.local_identity || !rt.host.tools.test_devices.is_empty()) { expose_test_credentials(mut rt) }
     if window && rt.host.tools.radios.contains(rt.host.window_of(rt.host.at)) { expose_adapter(mut rt) }
     if window { rt.install(g, m, [
-        js.Def { name: "alert", id: TOOL_DIALOGS }, js.Def { name: "confirm", id: TOOL_DIALOGS + 1 }, js.Def { name: "prompt", id: TOOL_DIALOGS + 2 }
+        js.Def { name: "alert", id: TOOL_DIALOGS, flags: 7 }, js.Def { name: "confirm", id: TOOL_DIALOGS + 1, flags: 7 }, js.Def { name: "prompt", id: TOOL_DIALOGS + 2, flags: 7 }
     ]) }
     let key = world_key(rt)
     let shown = window
