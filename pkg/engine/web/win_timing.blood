@@ -18,6 +18,7 @@ priv struct ResourceClock {
     body_visible: bool = false
     redirects: u16 = 0
     redirect_start: f64 = 0.0
+    redirect_known: bool = false
     how: NavigationTimingType = .Navigate
     opaque: bool = true
     bytes: u64 = 0
@@ -97,6 +98,7 @@ pub fn Host.time_navigation(mut h: Host, id: u64, since: u64 = 0, hop: u64 = 0, 
         clock.start = std.num.min(clock.start, 1.0)
     }
     if hop != 0 {
+        clock.redirect_known = true
         if hops != 0 { clock.redirects = hops; clock.redirect_start = clock.start }
         clock.start += (hop - since).to_f64() / 1000000.0
     }
@@ -157,7 +159,7 @@ priv fn timing_event(mut h: Host, id: u64, doc: u32, event: net.Event) {
         }
         if !clock.opaque {
             clock.protocol = head.protocol.clone()
-            if head.redirected { clock.redirects = 1 }
+            if head.redirected && !clock.redirect_known { clock.redirects = 1 }
             // Never to an opaque document or from an opaque response.
             if !h.view.opaque_origin && !head.opaque {
                 let value = joined_header(head,"server-timing")

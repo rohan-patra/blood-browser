@@ -238,7 +238,10 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
             if c.net.reqs.get_view(nav.req) is .Some(previous) {
                 redirect_upload(mut req, previous.req, head.status)
                 redirect_referrer(mut req, previous.req, head)
-            } else { req.referer_source = "" }
+            } else {
+                req.referer_source = ""
+                req.chain.hops = nav.hops + 1
+            }
             let id = p.host.start_control_navigation(move req)
             let crossed = nav.crossed || !web.same_origin_url(nav.url, to)
             c.nav = .Some(Nav { req: id.raw, at: nav.at, hop: std.perf.now_ns(), crossed, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, who: nav.who.clone() })
@@ -587,6 +590,7 @@ priv fn redirect_upload(mut next: net.Request, old: net.Request, status: u16) {
     // A redirect may drop the body without changing who submitted it.
     next.chain.secure_context = old.chain.secure_context
     next.chain.dropped_body = old.chain.dropped_body
+    next.chain.hops = old.chain.hops + 1
     if status == 303 && old.method != "HEAD" || ((status == 301 || status == 302) && old.method == "POST") {
         next.chain.dropped_body = next.chain.dropped_body || old.method != "GET"
         return

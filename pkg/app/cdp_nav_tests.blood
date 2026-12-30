@@ -8,6 +8,7 @@ test "redirect only replays the upload on a preserving hop" {
     for status in [301u16,302u16,303u16,307u16,308u16] {
         let next = net.Request { url: "https://b.example/end" }
         redirect_upload(mut next, old, status)
+        assert next.chain.hops == old.chain.hops + 1
         if status >= 307 {
             assert next.method == "POST" && next.body == old.body
             assert next.headers.len() == 1 && next.headers[0].name == "Content-Type"
@@ -207,6 +208,7 @@ test "an HTTPS form stays protected only across redirects that keep its POST, in
     for status in [302u16, 303u16, 307u16, 308u16] {
         let next = net.Request { url: "http://a.example/result", mode: .Navigate, dest: .Document }
         redirect_upload(mut next, first, status)
+        assert next.chain.hops == 1
         assert next.chain.secure_context && next.chain.form_submission == (status >= 307)
         assert (next.method == "POST" && next.body == form.body) == (status >= 307)
         assert (net.mixed_verdict(std.url.parse(next.url)?, next) is .Block) == (status >= 307)
