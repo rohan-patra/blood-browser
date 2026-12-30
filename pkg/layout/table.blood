@@ -125,7 +125,7 @@ pub fn Ctx.table_intrinsic(mut c:Ctx,b:u32) -> (f32,f32) {
     let fixed = c.st(b).table_fixed && !(c.st(b).width is .Auto | .MaxContent | .FitContent)
     collect_columns(mut c,mut t,fixed)
     let limits = column_limits(t)
-    let lo = if fixed { 0.0 } else { limits.0 }
+    let lo = if fixed { fixed_minimum(t) } else { limits.0 }
     let hi = limits.1
     if t.cols.any({ v => v.percent > 0.0 }) && table_enclosed(c,b) {
         c.wide_tables.insert(b,hi)

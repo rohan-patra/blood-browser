@@ -9,8 +9,10 @@ test "worker accounting reads the running process, not a Linux page size constan
         assert std.mem.size_of<TaskInfo>() == 96
         if std.os.target() is .MacOs {
             assert MSG_DONTWAIT == 128 && MSG_NOSIGNAL == 524288
-        } else {
+        } else if std.os.target() is .Linux {
             assert MSG_DONTWAIT == 64 && MSG_NOSIGNAL == 16384
+        } else {
+            assert MSG_DONTWAIT == 128
         }
     }
 }

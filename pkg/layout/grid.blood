@@ -619,7 +619,7 @@ priv fn limits(mut v:Vec<Track>,gap:f32) -> (f32,f32) {
 
 priv fn collapsed(t:Track) -> bool { t.fit && !t.occupied }
 
-priv fn resolve_tracks(mut v:Vec<Track>,gap:f32,whole:f32,align:css.Align) -> f32 {
+priv fn resolve_tracks(mut v:Vec<Track>,gap:f32,whole:f32,align:css.Align,safe:bool = false) -> f32 {
     let count:u64 = 0
     let autos:f32 = 0.0
     let total:f32 = 0.0
@@ -681,7 +681,8 @@ priv fn resolve_tracks(mut v:Vec<Track>,gap:f32,whole:f32,align:css.Align) -> f3
         for t in mut v { if t.auto && !collapsed(t) { t.size += add } }
         total = whole
     }
-    let d = distribute(align,or_else(whole,total) - total,count,false)
+    let room = or_else(whole,total) - total
+    let d = distribute(fitting(align,safe,room),room,count,false)
     let pos = d.0
     for t in mut v {
         t.pos = pos
@@ -942,6 +943,11 @@ priv fn item_offset(c:Ctx,x:u32,horizontal:bool,a:css.Align,space:f32) -> f32 {
     let start = flex_auto(c,x,horizontal,false)
     let end = flex_auto(c,x,horizontal,true)
     if start || end { return if start { if end { half(fmax(0.0,space)) } else { fmax(0.0,space) } } else { 0.0 } }
+    let own = if horizontal { c.st(x).justify_self } else { c.st(x).align_self }
+    let safe = if own is .Auto { c.st(c.t.boxes[x].parent).safe & (if horizontal { SAFE_JUSTIFY_ITEMS } else { SAFE_ALIGN_ITEMS }) }
+        else { c.st(x).safe & (if horizontal { SAFE_JUSTIFY_SELF } else { SAFE_ALIGN_SELF }) }
+    // The start is on the right in a grid that runs from right to left.
+    if safe != 0 && space < 0.0 { return if axis_reverse(c,c.t.boxes[x].parent,horizontal) { space } else { 0.0 } }
     distribute(a,space,1,false).0
 }
 
@@ -1044,7 +1050,7 @@ pub fn Ctx.layout_grid(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,lo:f32,hi:f32,grows:bo
     let g = grid(mut c,b,w,h)
     let _intrinsic = grid_widths(mut c,mut g)
 
-    let _width = resolve_tracks(mut g.x,g.gx,w,c.st(b).justify_content)
+    let _width = resolve_tracks(mut g.x,g.gx,w,c.st(b).justify_content,c.st(b).safe & SAFE_JUSTIFY_CONTENT != 0)
     measure_cells(mut c,mut g,b,ph)
     let natural = grid_heights(mut c,mut g,b,h)
     let height = or_else(h,within(natural,(lo,hi)))
@@ -1070,7 +1076,7 @@ pub fn Ctx.layout_grid(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,lo:f32,hi:f32,grows:bo
             let _resolved = grid_heights(mut c,mut g,b,height)
         }
     }
-    let used = resolve_tracks(mut g.y,g.gy,height,c.st(b).align_content)
+    let used = resolve_tracks(mut g.y,g.gy,height,c.st(b).align_content,c.st(b).safe & SAFE_ALIGN_CONTENT != 0)
     if grows { height = fmax(height,fmin(used,hi)) }
     grid_positioned(mut c,b,g,w,height)
     let baseline = std.f32.NAN

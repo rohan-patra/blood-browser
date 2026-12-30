@@ -815,11 +815,13 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let o = rt.stack[base + b]
                 // The primary own-property cache is the overwhelmingly common
                 // framework-object case. `fill_site` writes a nonzero inline
-                // offset only for a writable data property in the receiver,
-                // so it cannot be an accessor/sentinel address. Finish this
-                // hit directly instead of routing through generic slot logic.
+                // offset only for an own data property in the receiver (with
+                // bit 4 of `watched` set when read-only), so it cannot be an
+                // accessor/sentinel address. Finish this hit directly instead
+                // of routing through generic slot logic.
                 if o.is_object() && rt.sites[c].inline_offset != 0 &&
-                    rt.sites[c].shapes[0] == rt.heap[o.ix()].to_u32() {
+                    rt.sites[c].shapes[0] == rt.heap[o.ix()].to_u32() &&
+                    (op == GET || rt.sites[c].watched & 16 == 0) {
                     let at = o.ix() + rt.sites[c].inline_offset
                     if op == GET { rt.stack[dst] = Value { bits: rt.heap[at] } }
                     else { rt.heap[at] = rt.stack[dst].bits }
@@ -855,7 +857,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                             cache_transition(mut rt, c, before, rt.shape_of(o.ix()), k)
                         }
                     }
-                    fill_site(mut rt, c, o)
+                    fill_site(mut rt, c, o, op == GET)
                 }
             }
             CALL | NEW | DIRECT | BARE_CALL | INVOKE => {
@@ -1512,9 +1514,56 @@ priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> fails { Throw } {
     move args
 }
 
+priv fn key_omitted(mut rt: Runtime, list: u32, n: u32, k: Key) -> bool fails { Throw } {
+    for i in 0u32..n {
+        if rt.to_key(rt.list_get(list, i))? == k { return true }
+    }
+    false
+}
+
 priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) fails { Throw } {
     if src.is_nullish() && omit.is_undefined() { return }
     let o = rt.to_object(src)?
+    let at = o.ix()
+    let shape = rt.shape_of(at)
+    let s = rt.shapes[shape]
+    if s.class == CLASS_OBJECT && rt.heap[at] & HF_LAZY == 0 && s.flags & SF_INDEXES == 0 && rt.elems(at) == 0 &&
+        rt.class_of(dst) == CLASS_OBJECT && dst != o {
+        let has_accessor = false
+        let has_symbols = false
+        for i in 0u32..s.count {
+            let p = rt.tables[s.table].props[i]
+            if p.key == 0 || p.flags & ENUMERABLE == 0 { continue }
+            if p.flags & ACCESSOR != 0 { has_accessor = true; break }
+            let k = Key { bits: p.key }
+            if k.is_symbol() && rt.heap[k.ix()] & HF_PRIVATE == 0 { has_symbols = true }
+        }
+        if !has_accessor {
+            let omit_n = if omit.is_object() { rt.array_len(omit.ix()) } else { 0 }
+            let omit_list = if omit_n > 0 { rt.elems(omit.ix()) } else { 0 }
+            for i in 0u32..s.count {
+                let p = rt.tables[s.table].props[i]
+                if p.key == 0 || p.flags & ENUMERABLE == 0 { continue }
+                let k = Key { bits: p.key }
+                if !k.is_string() { continue }
+                if omit_n > 0 && key_omitted(mut rt, omit_list, omit_n, k)? { continue }
+                let val = rt.val(rt.slot_at(at, shape, p.slot))
+                rt.create(dst, k, val)?
+            }
+            if has_symbols {
+                for i in 0u32..s.count {
+                    let p = rt.tables[s.table].props[i]
+                    if p.key == 0 || p.flags & ENUMERABLE == 0 { continue }
+                    let k = Key { bits: p.key }
+                    if !k.is_symbol() || rt.heap[k.ix()] & HF_PRIVATE != 0 { continue }
+                    if omit_n > 0 && key_omitted(mut rt, omit_list, omit_n, k)? { continue }
+                    let val = rt.val(rt.slot_at(at, shape, p.slot))
+                    rt.create(dst, k, val)?
+                }
+            }
+            return
+        }
+    }
     for k in rt.own_keys(o.ix())? {
         let skip = false
         if omit.is_object() {

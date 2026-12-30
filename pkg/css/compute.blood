@@ -226,6 +226,7 @@ priv fn apply_box_value(mut st: Styles, mut b: ComputedStyle, p: u16, v: Val, cc
         let rtl = st.texts[b.text].direction is .Rtl
         k = if (k == kw.INLINE_START) == rtl { kw.RIGHT } else { kw.LEFT }
     }
+    if k == kw.SAFE && p >= prop.JUSTIFY_CONTENT && p <= prop.JUSTIFY_SELF { b.safe |= 1u8 << (p - prop.JUSTIFY_CONTENT).to_u8() }
     let x = scalar(v)
     if p >= prop.MARGIN_TOP && p <= prop.MARGIN_LEFT { b.margin[p - prop.MARGIN_TOP] = auto_len(mut st, v); return }
     if p >= prop.PADDING_TOP && p <= prop.PADDING_LEFT { b.padding[p - prop.PADDING_TOP] = length(mut st, v); return }

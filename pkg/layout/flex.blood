@@ -11,6 +11,7 @@ pub struct FlexItem {
     pub cross:f32
     pub baseline:f32 = std.f32.NAN
     pub align:css.Align
+    pub safe:bool = false
     pub before:f32
     pub after:f32
     pub start:f32
@@ -49,6 +50,17 @@ priv fn distribute(a:css.Align, extra:f32, count:u64, reverse:bool) -> (f32,f32)
 priv fn self_align(a:css.Align, parent:css.Align) -> css.Align {
     if a is .Auto { parent } else { a }
 }
+
+// Bits of `LStyle.safe`.
+priv const SAFE_JUSTIFY_CONTENT:u8 = 1
+priv const SAFE_ALIGN_CONTENT:u8 = 2
+priv const SAFE_ALIGN_ITEMS:u8 = 4
+priv const SAFE_ALIGN_SELF:u8 = 8
+priv const SAFE_JUSTIFY_ITEMS:u8 = 16
+priv const SAFE_JUSTIFY_SELF:u8 = 32
+
+/// `safe` alignment gives way to `start` where there isn't enough room.
+priv fn fitting(a:css.Align,safe:bool,room:f32) -> css.Align { if safe && room < 0.0 { .Start } else { a } }
 
 priv fn stretches(a:css.Align) -> bool { a is .Stretch | .Normal | .Auto }
 
@@ -323,7 +335,8 @@ priv fn flex_item(mut c:Ctx,p:u32,b:u32,w:f32,h:f32,row:bool,rev:bool,flip:bool)
     let y = if row { m.r } else { m.b }
     let u = if row { m.t } else { m.l }
     let v = if row { m.b } else { m.r }
-    FlexItem { b,basis:main,inner:fmax(main - bp,0.0),limits,target:within(main,limits),cross,align
+    let safe = if c.ls[i].align_self is .Auto { c.st(p).safe & SAFE_ALIGN_ITEMS != 0 } else { c.ls[i].safe & SAFE_ALIGN_SELF != 0 }
+    FlexItem { b,basis:main,inner:fmax(main - bp,0.0),limits,target:within(main,limits),cross,align,safe
         before:if rev { y } else { x }, after:if rev { x } else { y }
         start:if flip { v } else { u }, end:if flip { u } else { v }, late, free:unbound }
 }
@@ -549,7 +562,7 @@ pub fn Ctx.layout_flex(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,lo:f32,hi:f32) -> f32 
     if cross.is_nan() { cross = within(used,(lo,hi)) }
     let extra = cross - used
     let content = c.ls[s].align_content
-    let dist = distribute(content,extra,lines,cross_reverse)
+    let dist = distribute(fitting(content,c.ls[s].safe & SAFE_ALIGN_CONTENT != 0,extra),extra,lines,cross_reverse)
     let line_at = if wrap { dist.0 } else { 0.0 }
     let x0 = c.left_edge(b)
     let y0 = c.top_edge(b)
@@ -568,7 +581,9 @@ pub fn Ctx.layout_flex(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,lo:f32,hi:f32) -> f32 
             if flex_auto(c,a.b,row,true) { autos += 1 }
         }
         let share = if autos > 0 && free > 0.0 { free / autos.to_f32() } else { 0.0 }
-        let d = distribute(c.ls[s].justify_content,free - share * autos.to_f32(),line.until - j,if c.ls[s].justify_content is .Left | .Right { rev } else { main_reverse })
+        let room = free - share * autos.to_f32()
+        let justify = fitting(c.ls[s].justify_content,c.ls[s].safe & SAFE_JUSTIFY_CONTENT != 0,room)
+        let d = distribute(justify,room,line.until - j,if justify is .Left | .Right { rev } else { main_reverse })
         let pos = d.0
         for i in j..line.until {
             let a = c.flex[i]
@@ -583,7 +598,7 @@ pub fn Ctx.layout_flex(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,lo:f32,hi:f32) -> f32 
             let after = flex_auto(c,x,!row,!flip)
             let delta = if before || after {
                 if before { if after { half(fmax(rem,0.0)) } else { fmax(rem,0.0) } } else { 0.0 }
-            } else if !a.baseline.is_nan() { line.ascent - a.baseline - a.start } else { distribute(a.align,rem,1,cross_reverse).0 }
+            } else if !a.baseline.is_nan() { line.ascent - a.baseline - a.start } else { distribute(fitting(a.align,a.safe,rem),rem,1,cross_reverse).0 }
             let u = if rev { main - pos - a.target } else { pos }
             let v = line_at + a.start + delta
             if flip { v = cross - v - a.cross }

@@ -166,6 +166,7 @@ priv fn cache_transition(mut rt: Runtime, site: u32, before: u32, after: u32, ke
     let at = s.proto
     for _ in 0..8 {
         if at == 0 {
+            remember_method(mut rt.sites[site], rt.epoch)
             rt.sites[site].inherited = before
             rt.sites[site].holder = 0
             rt.sites[site].slot = after
@@ -276,6 +277,6 @@ priv fn method_lookup(mut rt: Runtime, site: u32, receiver: Value) -> Value fail
     if at != 0 { return rt.val(at) }
     let key = rt.sites[site].key
     let value = rt.get(receiver, key)?
-    fill_site(mut rt, site, receiver)
+    fill_site(mut rt, site, receiver, true)
     value
 }

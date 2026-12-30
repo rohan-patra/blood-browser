@@ -654,18 +654,20 @@ priv fn mark_older(mut rt: Runtime) {
     let end = rt.heap.len().to_u32()
     while at < end {
         let h = rt.heap[at]
-        while k < rt.young.len() && (rt.young[k] & 0xFFFF_FFFF).to_u32() <= at { k += 1 }
-        let old = k >= rt.young.len() || (rt.young[k] >> 32).to_u32() > at
-        let kind = (h >> 32).to_u8()
-        if h & HF_MARK == 0 && kind != KIND_FREE {
-            // The native may know a web object by the number of its state, which goes with its last wrapper.
-            if old || (kind == CLASS_HOST || kind == CLASS_HOST_EXOTIC || kind == CLASS_HOST_ALL) && !web.made_since(rt, at, e.clock) {
-                rt.mark_cell(at)
-                drain_marks(mut rt)
+        if h & HF_MARK == 0 {
+            let kind = (h >> 32).to_u8()
+            if kind != KIND_FREE {
+                while k < rt.young.len() && (rt.young[k] & 0xFFFF_FFFF).to_u32() <= at { k += 1 }
+                let old = k >= rt.young.len() || (rt.young[k] >> 32).to_u32() > at
+                // The native may know a web object by the number of its state, which goes with its last wrapper.
+                if old || (kind == CLASS_HOST || kind == CLASS_HOST_EXOTIC || kind == CLASS_HOST_ALL) && !web.made_since(rt, at, e.clock) {
+                    rt.mark_cell(at)
+                }
             }
         }
         at += cell_words(h)
     }
+    drain_marks(mut rt)
 }
 
 priv fn heap_pressure(rt: Runtime) -> bool {
@@ -820,12 +822,20 @@ priv fn sweep(mut rt: Runtime, full: bool) -> Vec<bool> {
         if h & HF_MARK != 0 {
             rt.heap[at] = h & ~HF_MARK
             let kind = (h >> 32).to_u8()
-            if !full {}
-            else if kind == CLASS_FUNCTION { used[rt.funcs[rt.hidden(Value.object(at), 0).ix()].unit] = true }
-            else if kind == CLASS_NATIVE { if default_class(rt, Value.object(at)) is .Some(c) { used[c.0] = true } }
+            if full {
+                if kind == CLASS_FUNCTION { used[rt.funcs[rt.hidden(Value.object(at), 0).ix()].unit] = true }
+                else if kind == CLASS_NATIVE { if default_class(rt, Value.object(at)) is .Some(c) { used[c.0] = true } }
+            }
             if kind == KIND_STRING && h & HF_ROPE == 0 {
-                let e = (rt.heap[at + 1] << 32) | at.to_u64()
-                if h & HF_WIDE != 0 { rt.live_wide.push(e) } else { rt.live_chars.push(e) }
+                // Strings completely within [0, entry.latin/wide) cannot move during partial GC
+                // and cannot extend compact_text's initial pinned range.
+                let off = rt.heap[at + 1].to_u32().to_u64()
+                let wide = h & HF_WIDE != 0
+                let lim = if wide { rt.entry.wide } else { rt.entry.latin }
+                if off + h.to_u32().to_u64() > lim {
+                    let e = (off << 32) | at.to_u64()
+                    if wide { rt.live_wide.push(e) } else { rt.live_chars.push(e) }
+                }
             }
             if run != 0 {
                 rt.retire(run, at)

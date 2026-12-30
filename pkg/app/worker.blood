@@ -66,7 +66,7 @@ pub struct Rlimit { cur: u64, max: u64 }
 pub struct TaskInfo { virtual_bytes: u64, resident_bytes: u64, rest: [u64; 10] }
 
 const MSG_NOSIGNAL: i32 = if std.os.target() is .MacOs { 0x80000 } else { std.os.MSG_NOSIGNAL }
-const MSG_DONTWAIT: i32 = if std.os.target() is .MacOs { 0x80 } else { 0x40 }
+const MSG_DONTWAIT: i32 = if std.os.target() is .Linux { 0x40 } else { 0x80 }
 const PR_SET_PDEATHSIG: i32 = 1
 const PR_SET_DUMPABLE: i32 = 4
 const PR_SET_NO_NEW_PRIVS: i32 = 38
