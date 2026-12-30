@@ -12,7 +12,7 @@ priv const ENTRY: str = "(w => { const p = w.performance, e = p.getEntriesByType
 priv const WINDOW_AT: str = "[innerWidth, innerHeight, outerWidth, outerHeight, screenX, screenY, screen.width, screen.height, screen.availHeight].join(' ')"
 priv const LANGUAGES: str = "[navigator.language, navigator.languages.join('+'), Intl.NumberFormat().resolvedOptions().locale].join(' ')"
 /// An Error's getters and Error.prepareStackTrace are read as plain Chrome reads them, never extra for a client.
-priv const ERROR_CONSOLE_TRAPS: str = "(() => { const c = { prep: 0, sub: 0, ownName: 0, ownMsg: 0, stack: 0 }; class PE extends Error { get name() { c.sub++; return 'PE' } } console.debug(new PE('probe')); const o = Error.prepareStackTrace; Error.prepareStackTrace = (e, f) => { c.prep++; return o ? o(e, f) : String(e) }; console.debug(new Error('probe')); Error.prepareStackTrace = o; const mk = () => { const e = new Error(); Object.defineProperty(e, 'stack', { get() { c.stack++; return '' } }); Object.defineProperty(e, 'name', { get() { c.ownName++; return '_n' } }); Object.defineProperty(e, 'message', { get() { c.ownMsg++; return '_m' } }); return e }; console.error('%c%d', 'font-size:0;color:transparent', mk()); console.error('%c%o', 'font-size:0;color:transparent', mk()); globalThis.consoleTraps = c; return JSON.stringify(c) })()"
+priv const ERROR_CONSOLE_TRAPS: str = "(() => { const c = { prep: 0, sub: 0, ownName: 0, ownMsg: 0, stack: 0, ts: 0, prof: 0, prof2: 0 }; class PE extends Error { get name() { c.sub++; return 'PE' } } console.debug(new PE('probe')); const o = Error.prepareStackTrace; Error.prepareStackTrace = (e, f) => { c.prep++; return o ? o(e, f) : String(e) }; console.debug(new Error('probe')); Error.prepareStackTrace = o; const mk = () => { const e = new Error(); Object.defineProperty(e, 'stack', { get() { c.stack++; return '' } }); Object.defineProperty(e, 'name', { get() { c.ownName++; return '_n' } }); Object.defineProperty(e, 'message', { get() { c.ownMsg++; return '_m' } }); return e }; console.error('%c%d', 'font-size:0;color:transparent', mk()); console.error('%c%o', 'font-size:0;color:transparent', mk()); const ots = Error.prototype.toString; Error.prototype.toString = function() { c.ts++; return ots.call(this) }; console.log(new Error('probe')); Error.prototype.toString = ots; console.profile({ toString() { c.prof++; return 'p' } }, { toString() { c.prof2++; return 'q' } }); globalThis.consoleTraps = c; return JSON.stringify(c) })()"
 
 
 /// Nothing a page hands to the console may run its code while a client listens.
@@ -512,6 +512,6 @@ pub fn error_console_client(move io: net.Handle) -> Vec<str> needs { std.tasks.T
 test "console errors read the same getters plain Chrome does, and a client adds none" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let seen = net.with_io(net.Config {}, { move io => error_console_client(move io) })
-        assert seen.len() == 3 && seen[0] == "{\"prep\":0,\"sub\":1,\"ownName\":2,\"ownMsg\":2,\"stack\":0}" && seen[1] == seen[0] && seen[2] == "said"
+        assert seen.len() == 3 && seen[0] == "{\"prep\":0,\"sub\":1,\"ownName\":2,\"ownMsg\":2,\"stack\":0,\"ts\":1,\"prof\":1,\"prof2\":0}" && seen[1] == seen[0] && seen[2] == "said"
     }
 }
