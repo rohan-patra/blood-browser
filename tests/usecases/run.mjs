@@ -22,10 +22,10 @@ import { network } from './network.mjs';
 const {values: opts} = parseArgs({options: {
   bin: {type:'string', default:'blood-browser'}, shard: {type:'string'},
   jobs: {type:'string', default:String(Math.min(8, os.availableParallelism()))}, match: {type:'string'},
-  report: {type:'string'}, list: {type:'boolean'}, help: {type:'boolean'}
+  report: {type:'string'}, list: {type:'boolean'}, help: {type:'boolean'}, 'skip-missing': {type:'boolean'}
 }});
 if (opts.help) {
-  console.log('tests/usecases/run [--bin PATH] [--jobs N] [--shard 1/4] [--match REGEX] [--list] [--report FILE]');
+  console.log('tests/usecases/run [--bin PATH] [--jobs N] [--shard 1/4] [--match REGEX] [--list] [--report FILE] [--skip-missing]');
   process.exit();
 }
 if (opts.bin.includes('/')) opts.bin = path.resolve(opts.bin);
@@ -44,6 +44,15 @@ function stop() {
   if (service?.pid) try { process.kill(-service.pid, 'SIGKILL'); } catch {}
 }
 process.on('exit', stop);
+// External helpers a case reads its result with. Without one the case can't be judged.
+const helpers = new Map();
+function onPath(name) {
+  if (!helpers.has(name)) helpers.set(name, (process.env.PATH || '').split(path.delimiter).some(dir => {
+    try { const file = path.join(dir || '.', name); fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); }
+    catch { return false; }
+  }));
+  return helpers.get(name);
+}
 for (const signal of ['SIGINT','SIGTERM']) process.on(signal, () => process.exit(130));
 
 async function launch() {
@@ -86,7 +95,7 @@ try {
   // Lab modules read BB_LAB on import. Shards must not race generating the same CA.
   site = await origins();
   const cases = [];
-  const add = (id, test) => cases.push({id, test});
+  const add = (id, test, {needs=[]}={}) => cases.push({id, test, needs});
   const context = {site, add, api, cli, tmp, run, bin:opts.bin, serviceURL:()=>base, shell};
   for (const generate of [encodings,catalog,pictures,network,errors,flows,sessions,documents,bundle,printCases,examples]) {
     generate(context);
@@ -98,21 +107,31 @@ try {
   else {
     assert(selected.length, 'no cases selected');
     await launch();
-    const groups = {}, failed = [];
-    await pool(selected,jobs,async ({id,test})=>{
+    const groups = {}, failed = [], skipped = [];
+    await pool(selected,jobs,async ({id,test,needs})=>{
       const group = groups[id.split('/')[0]] ??= {pass:0,total:0};
+      const absent = needs.filter(name=>!onPath(name));
+      if (absent.length && opts['skip-missing']) {
+        group.skipped = (group.skipped || 0) + 1;
+        skipped.push({id, reason:absent.join(', ')+' not on PATH'});
+        return;
+      }
       group.total++;
-      try { await test(); group.pass++; }
+      try {
+        if (absent.length) throw Error(absent.join(', ')+' not on PATH; --skip-missing skips such cases');
+        await test(); group.pass++;
+      }
       catch (e) {
         const error = String(e.stack || e).slice(0,1800);
         failed.push({id,error});
         if (failed.length <= 8) console.error(id,error);
       }
     });
-    const pass = selected.length-failed.length, seconds = +((performance.now()-start)/1000).toFixed(2);
+    const ran = selected.length-skipped.length, pass = ran-failed.length, seconds = +((performance.now()-start)/1000).toFixed(2);
     console.table(groups);
-    console.log(pass+'/'+selected.length+' in '+seconds+'s; '+failed.length+' failed');
-    if (opts.report) writeJson(opts.report, {opts,seconds,groups,failed,ids:selected.map(c=>c.id)});
+    const why = [...new Set(skipped.map(s=>s.reason))].map(r=>skipped.filter(s=>s.reason===r).length+' as '+r).join(', ');
+    console.log(pass+'/'+ran+' in '+seconds+'s; '+failed.length+' failed'+(skipped.length ? '; '+skipped.length+' skipped ('+why+')' : ''));
+    if (opts.report) writeJson(opts.report, {opts,seconds,groups,failed,skipped,ids:selected.map(c=>c.id)});
     if (failed.length) process.exitCode = 1;
   }
 } finally {

@@ -15,13 +15,14 @@ export async function receipt(input,run,landscape=false) {
 export function printCases({site,add,api,cli,run}) {
   const html = '<h1>Receipt</h1><p>Order 56</p><style>@media print{small{display:none}}</style><small>Screen</small>';
   const url = site.page('/order',html);
+  const needs = ['pdfinfo','pdftotext'];
   for (const landscape of [false,true]) for (const literal of [false,true]) {
     const id = 'pdf/'+(landscape?'landscape':'portrait')+'/'+(literal?'literal':'url');
-    add(id+'/api',()=>api('pdf',{...(literal?{html}:{url}),...(landscape?{landscape:true}:{})},buf=>receipt(buf,run,landscape),{type:'application/pdf'}));
+    add(id+'/api',()=>api('pdf',{...(literal?{html}:{url}),...(landscape?{landscape:true}:{})},buf=>receipt(buf,run,landscape),{type:'application/pdf'}),{needs});
     add(id+'/cli',async()=>{
       const c = await cli(['pdf',...(landscape?['--landscape']:[]),...(literal?['--html',html]:[url])]);
       assert.equal(c.code,0,c.stderr);
       await receipt(c.stdout,run,landscape);
-    });
+    },{needs});
   }
 }

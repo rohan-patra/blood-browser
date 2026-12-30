@@ -133,6 +133,29 @@ priv fn visit(mut p: web.Page, url: str, budget: u64) fails { web.LoadError } {
     p.wait(.NetworkIdle, 2000)?
 }
 
+/// What nobody caught, as Chrome describes it to tools: the stack of an error, or the text a muted
+/// error is reported with. Read once the page is drawn, since opening a heap runs its promise jobs.
+priv fn thrown(mut p: web.Page) -> Vec<str> {
+    let said: Vec<str> = []
+    let events = std.mem.take(mut p.host.tools.events)
+    for e in events {
+        if e is .Exception { doc, value, promise, muted, .. } {
+            if muted is .Some(text) {
+                said.push("Uncaught${if promise { " (in promise)" } else { "" }} $text")
+                continue
+            }
+            let h = p.open_heap(doc) ?? continue
+            if p.runtimes[h.ix].owns(value) {
+                let v = p.runtimes[h.ix].rooted(value)
+                said.push(p.runtimes[h.ix].format_uncaught(v))
+                p.runtimes[h.ix].unroot(value)
+            }
+            p.close_heap(h)
+        }
+    }
+    said
+}
+
 priv fn render(move io: net.Handle, a: Archive, png: str, budget: u64, compare_lcd: str) -> Row needs { std.sys.Fs } {
     let p = web.Page.open(move io, web.PageOptions { scripts: true, timings: true })
     defer p.close()
@@ -145,11 +168,9 @@ priv fn render(move io: net.Handle, a: Archive, png: str, budget: u64, compare_l
     row.active = p.host.active
     row.backlog = p.host.backlog.len()
     row.text = body_text(p.host.doc)
-    for e in p.host.tools.events {
-        if e is .Exception { text, .. } { row.errors.push(text.clone()) }
-    }
     row.notes = std.mem.take(mut p.host.notes)
-    let bitmap = p.screenshot(web.ShotOptions {}) catch { web.LoadError { message, .. } => { row.failure = message.clone(); return row } }
+    let bitmap = p.screenshot(web.ShotOptions {}) catch { web.LoadError { message, .. } => { row.failure = message.clone(); row.errors = thrown(mut p); return row } }
+    row.errors = thrown(mut p)
     // Change only glyph rasterization for the same tree and prepared images.
     // Do not advance script time, repump requests or score this as the page.
     if (compare_lcd == "1" || compare_lcd == "0") && !p.host.view.styles.pool.is_empty() {

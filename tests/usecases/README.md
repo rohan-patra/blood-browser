@@ -49,7 +49,8 @@ not a count of pages on the web or an estimate of standards conformance.
   the test binary on PATH and BB set to its own service URL, and inspects stdout/files.
 
 No npm packages or downloads. Full runs also need curl (examples), pdfinfo and
-pdftotext (poppler-utils). Missing helpers are errors, never skips. The script
+pdftotext (poppler-utils). Missing helpers are errors. Only `--skip-missing` skips the
+cases that need one, and the summary and report name each case and the helper. The script
 creates a disposable workspace, a separate lab CA per invocation and random loopback
 ports, so shards can run simultaneously. Set a shell timeout on the whole run as
 above; each browser invocation and HTTP request has its own watchdog.

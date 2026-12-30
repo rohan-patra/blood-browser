@@ -1,0 +1,36 @@
+/// Referrer policies of the navigation a frame starts when its iframe's src changes after it loaded.
+namespace web
+
+test "referrer: a loaded iframe whose src changes navigates with its referrerpolicy, else the document's" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    p.host.view.referer_policy = "no-referrer"
+    let page = "https://events.test/dir/start?q"
+    let _ = p.set_content("<iframe id=a referrerpolicy=origin></iframe><iframe id=b></iframe><iframe id=c referrerpolicy=bogus></iframe>", page)
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("a.src = 'https://frame.test/a'; b.src = 'https://frame.test/b'; c.src = 'https://frame.test/c'; 1")?
+    let said: Vec<str> = []
+    for d in 1..p.host.documents() {
+        if p.take_refresh(d) is .Some(r) {
+            assert r.0 == 0.0 && r.2.url == page
+            said.push("${r.1} ${r.2.policy}")
+        }
+    }
+    assert said.len() == 3
+    assert said.contains("https://frame.test/a origin")
+    assert said.contains("https://frame.test/b no-referrer")
+    assert said.contains("https://frame.test/c no-referrer")
+}
+
+test "referrer: a fragment change of a blank iframe's src keeps the iframe's referrerpolicy" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    p.host.view.referer_policy = "no-referrer"
+    let _ = p.set_content("<iframe id=a src='about:blank' referrerpolicy=unsafe-url></iframe>", "https://events.test/start")
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("a.src = 'about:blank#next'; 1")?
+    // Only the fragment changes, so the frame itself takes the navigation, with the policy it was sent with.
+    let v = frame_view(p.host, 1)
+    assert v.script_urls.len() == 1
+    assert v.script_urls[0].0 == "about:blank#next" && v.script_urls[0].1.policy == "unsafe-url"
+}

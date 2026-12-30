@@ -91,6 +91,13 @@ async function candidate(bin,dir,entry,refdir,budget) {
     chromeErrors:ref.errors.length,errors:got.errors.length,extra:errors.length,first:errors[0]?.slice(0,300),
     ref:x.length,got:y.length,equal:x===y,dice:textSimilarity(x,y),missing:got.missing.length};
 }
+// Font files Chrome may use. A missing directory holds none; other errors still stop the run.
+export function fontFiles(dirs=['/usr/share/fonts','/usr/local/share/fonts']) {
+  const present=dirs.filter(dir=>fs.existsSync(dir));
+  if(!present.length) return [];
+  return execFileSync('find',[...present,'-type','f'],{encoding:'utf8'}).split('\n')
+    .filter(x=>/\.(ttf|otf|ttc|otc|woff2?)$/i.test(x)).sort();
+}
 export function summary(rows) {
   const count=f=>rows.filter(f).length;
   const median=k=>quantile(rows.filter(x=>x[k]!=null).map(x=>x[k]),.5);
@@ -107,8 +114,7 @@ if(process.argv[1]===new URL(import.meta.url).pathname) {
   if(!opt.refs&&(!opt.bin||!opt.out)) throw Error('supply --refs or --bin BINARY --out NAME');
   const budget=Number(opt.deadline||0);
   if(!Number.isInteger(budget)||budget<0||budget>120000) throw Error('bad --deadline');
-  const fonts=execFileSync('find',['/usr/share/fonts','/usr/local/share/fonts','-type','f'],{encoding:'utf8'}).split('\n')
-    .filter(x=>/\.(ttf|otf|ttc|otc|woff2?)$/i.test(x)).sort();
+  const fonts=fontFiles();
   // The shared driver controls launch flags (notably LCD rendering).
   const version=[fontHash(),execFileSync(CHROME,['--version'],{encoding:'utf8'}).trim(),
     ...['../lab/cdp.mjs','./chrome.mjs'].map(p=>sha(fs.readFileSync(new URL(p,import.meta.url))))];

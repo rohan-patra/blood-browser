@@ -645,6 +645,26 @@ test "with a Chrome profile, a canvas doesn't grow past the page's budget" {
         """)? == "\"true,37442\""
 }
 
+test "with a Chrome profile, setAttribute resizes a canvas within the page's budget as the properties do" {
+    let p = budget_page()?
+    defer p.close()
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate(HOLD)?
+    // Attributes that are there already take the plain path of setAttribute.
+    assert p.evaluate("""
+        var full = make(document, 6), more = make(document, 1, 2048), a = make(document, 1, 16)[0], b = make(document, 1, 16)[0];
+        for (const x of [a, b]) { x.canvas.setAttribute('width', '4096'); x.canvas.setAttribute('height', '4096'); x.fillRect(0, 0, 1, 1) }
+        [has(a), has(b)].join()
+        """)? == "\"255,0\""
+    // New ones, named in capitals, are added without an observer to tell.
+    assert p.evaluate("""
+        a.canvas.setAttribute('width', '0');
+        var g = document.createElement('canvas').getContext('webgl', { depth: false, antialias: false });
+        g.canvas.setAttribute('WIDTH', '4096'); g.canvas.setAttribute('Height', '4096');
+        [g.isContextLost(), g.getError(), g.canvas.getAttribute('width'), g.canvas.height].join()
+        """)? == "\"true,37442,4096,4096\""
+}
+
 test "draw buffers are iterated, depth is sized in WebGL 2 and each kind of error is kept" {
     let rt = canvas_lab("chrome")?
     defer rt.close()

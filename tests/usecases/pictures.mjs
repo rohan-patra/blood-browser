@@ -57,6 +57,6 @@ export function pictures({add,api,run}) {
       assert(frame>=0);
       pixels({w:input.readUInt16BE(frame+7),h:input.readUInt16BE(frame+5),data:c.stdout},
         96*scale,48*scale,(_,y)=>y<24*scale?0x000000ff:0xffffffff);
-    },{type:'image/jpeg'}));
+    },{type:'image/jpeg'}),{needs:['convert']});
   }
 }

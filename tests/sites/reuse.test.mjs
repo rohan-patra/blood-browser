@@ -6,6 +6,25 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sha } from '../lab/util.mjs';
+import { fontFiles } from './compare.mjs';
+
+test('font listing leaves out missing directories and keeps every font of present ones', {skip:process.platform !== 'linux'}, t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-fonts-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const fonts = path.join(dir, 'fonts');
+  fs.mkdirSync(path.join(fonts, 'truetype'), {recursive:true});
+  for (const name of ['b.TTF', 'truetype/a.woff2', 'truetype/c.otc', 'notes.txt', 'truetype/d.pfb']) fs.writeFileSync(path.join(fonts, name), '');
+  const missing = path.join(dir, 'missing');
+  assert.deepEqual(fontFiles([missing]), []);
+  assert.deepEqual(fontFiles([missing, fonts]), [path.join(fonts, 'b.TTF'), path.join(fonts, 'truetype/a.woff2'), path.join(fonts, 'truetype/c.otc')]);
+  // A directory that exists but cannot be read is still an error, not an empty list. Root reads it anyway.
+  if (process.getuid() !== 0) {
+    const closed = path.join(fonts, 'closed');
+    fs.mkdirSync(closed, {mode:0});
+    try { assert.throws(() => fontFiles([fonts]), {status:1}); }
+    finally { fs.chmodSync(closed, 0o700); }
+  }
+});
 
 test('--reuse hashes an unchanged candidate once across sites and detects rebuilds', {skip:process.platform !== 'linux'}, t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-sites-'));
@@ -48,7 +67,11 @@ test('--reuse hashes an unchanged candidate once across sites and detects rebuil
   assert.notEqual(rebuilt.binary, original.binary);
 });
 
-test('unreadable first executable and a changed build cannot leave reusable results', {skip:process.platform !== 'linux'}, t => {
+// The candidate runs under GNU time and prlimit, as in compare.mjs.
+const onPath = name => (process.env.PATH || '').split(path.delimiter).some(dir => dir && fs.existsSync(path.join(dir, name)));
+const launcher = process.platform !== 'linux' ||
+  (!fs.existsSync('/usr/bin/time') ? '/usr/bin/time (GNU time) is not installed' : !onPath('prlimit') ? 'prlimit is not on PATH' : false);
+test('unreadable first executable and a changed build cannot leave reusable results', {skip:launcher}, t => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bb-recheck-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const cli=fileURLToPath(new URL('./compare.mjs',import.meta.url));
