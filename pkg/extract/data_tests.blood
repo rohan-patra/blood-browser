@@ -42,6 +42,14 @@ test "absolute extraction distinguishes an empty URL from a missing attribute" {
     assert select(d, r#"{"raw":{"selector":"a","attr":"href"}}"#) == r#"{"raw":""}"#
 }
 
+test "nested absolute fields use the current document base on each selection" {
+    let d = page("<base href='../menu/'><li><a href='soup'>Soup</a><li><a href='#pie'>Pie</a>")
+    let spec = r#"{"rows":{"selector":"li","all":true,"fields":{"url":{"selector":"a","attr":"href","absolute":true},"raw":{"selector":"a","attr":"href"}}}}"#
+    assert select(d, spec) == r##"{"rows":[{"url":"https://example.org/menu/soup","raw":"soup"},{"url":"https://example.org/menu/#pie","raw":"#pie"}]}"##
+    d.base_url = "https://other.test/today/"
+    assert select(d, spec) == r##"{"rows":[{"url":"https://other.test/today/soup","raw":"soup"},{"url":"https://other.test/today/#pie","raw":"#pie"}]}"##
+}
+
 test "title selector extracts document title text even inside head" {
     let d = page("<html><head><title>  Test   Title  </title></head><body><h1>Heading</h1><p>Paragraph</p></body></html>")
     assert select(d, "{\"title\":\"title\",\"head_title\":\"head title\",\"h1\":\"h1\",\"p\":\"p\"}") == "{\"title\":\"Test Title\",\"head_title\":\"Test Title\",\"h1\":\"Heading\",\"p\":\"Paragraph\"}"

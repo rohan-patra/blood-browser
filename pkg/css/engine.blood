@@ -494,7 +494,14 @@ priv fn collect(e: Engine, d: dom.Document, n: base.NodeId, refs: [Ref], tree: b
     let root = d.at(n).parent == d.root
     let host = d.at(n).shadow.is_some()
     let flags = d.at(n).flags
-    for candidate in refs {
+    for i in 0..refs.len() {
+        // Direct and projected entries have neither requirement. Reject
+        // misses before copying the hit and checking element state.
+        let mask = refs[i].subject
+        if mask != 0 && mask & subject == 0 { continue }
+        let ix = refs[i].bloom.slots[0]
+        if ix != 0 && bloom.bits[ix >> 6] & (1u64 << (ix & 63)) == 0 { continue }
+        let candidate = refs[i]
         if candidate.direct {
             if candidate.hit.r.origin == 0 || candidate.tree == tree || (candidate.tree.is_none() && tree == d.root) { hits.push(candidate.hit) }
             continue
@@ -502,8 +509,7 @@ priv fn collect(e: Engine, d: dom.Document, n: base.NodeId, refs: [Ref], tree: b
         // Only `:host` rules of its own shadow tree come from another tree, apart from projected ones.
         if candidate.tree != tree && candidate.tree.is_some() && !candidate.projected && candidate.tree != d.at(n).shadow { continue }
         if !candidate.projected && ((candidate.root_only && !root) || (candidate.host && !host) || candidate.state & flags != candidate.state) { continue }
-        if candidate.subject != 0 && candidate.subject & subject == 0 { continue }
-        if missing(bloom, candidate.bloom) { continue }
+        if ix != 0 && missing_tail(bloom, candidate.bloom) { continue }
         let r = candidate.hit.r
         let rule = rule_at(e,r)
         let sel = rule.selectors.items[r.sel]
