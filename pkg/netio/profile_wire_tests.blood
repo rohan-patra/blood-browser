@@ -259,7 +259,7 @@ test "Chrome orders fetches and loads apart, and encodings follow the version" {
         Header { name: "X-Mine", value: "1" }
     ] }
     assert names(sent("chrome_154", post, "POST", "https://a.test", true, Config {})) ==
-        "content-length x-mine sec-ch-ua-platform user-agent sec-ch-ua content-type sec-ch-ua-mobile accept origin sec-fetch-site sec-fetch-mode sec-fetch-dest referer accept-encoding accept-language cookie priority"
+        "content-length sec-ch-ua-platform user-agent sec-ch-ua content-type sec-ch-ua-mobile x-mine accept origin sec-fetch-site sec-fetch-mode sec-fetch-dest referer accept-encoding accept-language cookie priority"
     let font = Request { url: "https://a.test/f", dest: .Font, mode: .Cors }
     assert names(sent("chrome_154", font, "GET", "https://a.test", true, Config {})).starts_with("origin sec-ch-ua-platform user-agent sec-ch-ua sec-ch-ua-mobile accept sec-fetch-site")
     assert header_all(sent("chrome_120", font, "GET", "", true, Config {}), "accept-encoding") == "gzip, deflate, br"

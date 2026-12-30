@@ -63,7 +63,7 @@ fn chromium_order(i: HeaderInput, who: Browser, secure: bool, set: u64) -> str {
         return "$start $NAV_HINTS $mid $fetch $tail"
     }
     let first = if i.hops > 0 { i.req.chain.first } else { set }
-    if (first & ~HINT_DEFAULTS) == 0 || i.req.dest == .Worker { return chrome_order(i.req, nav, secure) }
+    if i.req.dest == .Worker { return chrome_order(i.req, nav, secure) }
     hash_order(i, first)
 }
 
