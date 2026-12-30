@@ -144,19 +144,31 @@ pub fn Io.conn_open(mut io: Io, group: u32, host: str, port: u16, secure: bool, 
     io.open += 1
     if group != NONE { io.groups[group.to_u64()].conns.push(slot) }
     io.soon(io.conns[slot.to_u64()].deadline_ns)
-    let first = if io.conns[slot.to_u64()].stage == .AskTarget { net.own(host) } else { io.dial_host(slot) }
+    let first = if io.conns[slot.to_u64()].stage == .AskTarget { io.target_host(slot) } else { io.dial_host(slot) }
     io.conn_ask(slot, first)
     slot
 }
 
 priv fn Io.conn_route(io: Io, ci: u32) -> Option<Proxy> { io.config.proxy_to(io.conns[ci.to_u64()].secure) }
 
-/// The host to connect to: the proxy's when there is one.
-priv fn Io.dial_host(io: Io, ci: u32) -> str {
-    if io.conns[ci.to_u64()].via != .Direct { if io.conn_route(ci) is .Some(p) { return p.host.clone() } }
+/// The target host after `--host-resolver-rules`, whether the request goes directly or through a proxy.
+priv fn Io.target_host(io: Io, ci: u32) -> str {
     let host = io.conns[ci.to_u64()].host.clone()
     if io.config.host_rules != "" && mapped_host(io.config.host_rules, host) is .Some(to) { return to.0 }
     host
+}
+
+/// The target port after `--host-resolver-rules`.
+priv fn Io.target_port(io: Io, ci: u32) -> u16 {
+    let host = io.conns[ci.to_u64()].host.clone()
+    if io.config.host_rules != "" && mapped_host(io.config.host_rules, host) is .Some(to) && to.1 != 0 { return to.1 }
+    io.conns[ci.to_u64()].port
+}
+
+/// The host to connect to: the proxy's when there is one.
+priv fn Io.dial_host(io: Io, ci: u32) -> str {
+    if io.conns[ci.to_u64()].via != .Direct { if io.conn_route(ci) is .Some(p) { return p.host.clone() } }
+    io.target_host(ci)
 }
 
 /// Where `rules` send connections for `host`: another name or address, and a port or 0. The first `MAP`
@@ -187,8 +199,7 @@ priv fn host_fits(pattern: str, host: str) -> bool {
 
 priv fn Io.dial_port(io: Io, ci: u32) -> u16 {
     if io.conns[ci.to_u64()].via != .Direct { if io.conn_route(ci) is .Some(p) { return p.port } }
-    if io.config.host_rules != "" && mapped_host(io.config.host_rules, io.conns[ci.to_u64()].host) is .Some(to) && to.1 != 0 { return to.1 }
-    io.conns[ci.to_u64()].port
+    io.target_port(ci)
 }
 
 priv fn Io.conn_ask(mut io: Io, ci: u32, host: str) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
@@ -412,7 +423,7 @@ priv fn Io.conn_proxy(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, st
     match io.conns[c].via {
         .Direct | .Plain => io.conn_secure(ci)
         .Tunnel => {
-            let at = "${io.conns[c].host}:${io.conns[c].port}"
+            let at = "${io.target_host(ci)}:${io.target_port(ci)}"
             let m = std.bytes.Bytes.new()
             m.push_str("CONNECT $at HTTP/1.1\r\nHost: $at\r\nProxy-Connection: keep-alive\r\n")
             let agent = io.conns[c].agent.clone()
@@ -460,19 +471,20 @@ priv fn Io.socks_connect(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll,
     let c = ci.to_u64()
     let m = std.bytes.Bytes.new()
     m.push_bytes(b"\x05\x01\x00")
-    let ip = if io.conns[c].via == .Socks { io.conns[c].target } else { host_ip(io.conns[c].host) }
+    let target = io.target_host(ci)
+    let ip = if io.conns[c].via == .Socks { io.conns[c].target } else { host_ip(target) }
     match ip {
         .Some(.V4(a)) => { m.push_byte(1); m.push_u32_be(a.addr) }
         .Some(.V6(a)) => { m.push_byte(4); m.push_u64_be(a.hi); m.push_u64_be(a.lo) }
         .None => {
-            let host = io.conns[c].host.clone()
+            let host = target
             if host.len() > 255 { io.conn_fail(ci, .Proxy, "the host name is too long for SOCKS"); return }
             m.push_byte(3)
             m.push_byte(host.len().to_u8())
             m.push_str(host)
         }
     }
-    m.push_u16_be(io.conns[c].port)
+    m.push_u16_be(io.target_port(ci))
     io.conns[c].stage = .SocksReply
     io.conn_put_outer(c, m)
     let _ = io.conn_flush(ci)

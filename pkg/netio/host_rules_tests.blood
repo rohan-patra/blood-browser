@@ -1,0 +1,41 @@
+namespace net
+
+priv fn connect_head(listener: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let conn = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close_quiet(move conn) }
+    let got = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Net.recv_upto(conn, mut got, 4096)? == 0 { return "" }
+        let text = std.text.from_utf8_lossy(got)
+        if text.contains("\r\n\r\n") {
+            std.sys.Net.send(conn, std.bytes.of_str("HTTP/1.1 200 OK\r\n\r\n"))?
+            return text.lower()
+        }
+    }
+}
+
+test "host resolver rules map a proxy's CONNECT target and port" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }
+        let listener = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 4 })?
+        defer { std.sys.Net.close_quiet(move listener) }
+        let port = std.sys.Net.local_port(listener)?
+        let seen = ""
+        scope {
+            let server = fork { connect_head(listener) catch { std.sys.IoError { .. } => "" } }
+            let _ = with_io(Config {
+                proxy: .Some(Proxy { scheme: "http", host: "127.0.0.1", port: port })
+                host_rules: "MAP target.test 104.18.16.146:8443"
+                timeout_ms: 1500
+                connect_timeout_ms: 1500
+            }, { move h =>
+                let _ = h.start(Request { url: "https://target.test/path" })
+                let _ = h.next(1500000000)
+                h.close()
+            })
+            if std.tasks.Task.join(move server) is .Ok(head) { seen = move head }
+        }
+        assert seen.starts_with("connect 104.18.16.146:8443 http/1.1\r\n")
+        assert seen.contains("\r\nhost: 104.18.16.146:8443\r\n")
+    }
+}
