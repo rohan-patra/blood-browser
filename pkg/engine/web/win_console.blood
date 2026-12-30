@@ -9,6 +9,17 @@ priv fn console_line(mut rt: js.Runtime, level: str, text: str) {
     rt.host.platform.output.push(ConsoleLine { level: base.own(level), text: move s })
 }
 
+/// An error as Chrome's console prints it: its name and message are read as properties (running their
+/// getters once, as Chrome does) and no stack is formatted. DOMException has none of its own, but the
+/// Web IDL getters have the same effect.
+priv fn error_preview(mut rt: js.Runtime, v: js.Value) -> str {
+    let name = rt.get(v, js.sym.NAME) catch { js.Throw { .. } => return rt.error_summary(v) }
+    let message = rt.get(v, js.sym.MESSAGE) catch { js.Throw { .. } => js.UNDEFINED }
+    let text = if name.is_string() && rt.str_len(name) != 0 { rt.to_utf8(name) } else { "Error" }
+    if message.is_string() && rt.str_len(message) != 0 { text.push(": "); text.push(rt.to_utf8(message)) }
+    text
+}
+
 /// Inspect ordinary objects without invoking user-defined getters or toString.
 priv fn preview(mut rt: js.Runtime, v: js.Value, depth: u32) -> str {
     if v.is_symbol() { return "Symbol()" }
@@ -19,7 +30,7 @@ priv fn preview(mut rt: js.Runtime, v: js.Value, depth: u32) -> str {
         return s
     }
     let kind = rt.class_of(v)
-    if kind == js.CLASS_ERROR || unwrap(rt, v).cls == CLS_DOM_EXCEPTION { return rt.error_summary(v) }
+    if kind == js.CLASS_ERROR || unwrap(rt, v).cls == CLS_DOM_EXCEPTION { return error_preview(mut rt, v) }
     let array = kind == js.CLASS_ARRAY
     if rt.is_callable(v) { return "ƒ" }
     if !array && kind != js.CLASS_OBJECT { return "[object Object]" }
@@ -197,9 +208,10 @@ pub fn console_warn(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "warn",
 pub fn console_dir(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "dir", "dir", a) }
 pub fn console_dirxml(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "dirxml", "dirxml", a) }
 pub fn console_time_stamp(mut rt: js.Runtime, a: js.Args) { print_args(mut rt, "timeStamp", "time_stamp", a) }
-// Chrome sends a profile to its profiler, not to the console's listeners.
-pub fn console_profile(mut rt: js.Runtime, a: js.Args) { if !rt.host.tools.on && a.argc != 0 { let line = console_list(mut rt, a, 0); console_line(mut rt, "profile", line) } }
-pub fn console_profile_end(mut rt: js.Runtime, a: js.Args) { if !rt.host.tools.on && a.argc != 0 { let line = console_list(mut rt, a, 0); console_line(mut rt, "profile_end", line) } }
+// Chrome sends a profile to its profiler, not to the console's listeners; the arguments are still
+// read the same with one, as with every other call.
+pub fn console_profile(mut rt: js.Runtime, a: js.Args) { if a.argc != 0 { let line = console_list(mut rt, a, 0); if !rt.host.tools.on { console_line(mut rt, "profile", line) } } }
+pub fn console_profile_end(mut rt: js.Runtime, a: js.Args) { if a.argc != 0 { let line = console_list(mut rt, a, 0); if !rt.host.tools.on { console_line(mut rt, "profile_end", line) } } }
 
 priv const CONTEXT_CALLS: [str; 22] = [
     "dir", "dirxml", "table", "groupEnd", "clear", "count", "countReset", "profile", "profileEnd", "debug", "error"
