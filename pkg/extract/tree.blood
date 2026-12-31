@@ -108,7 +108,7 @@ priv fn kids(doc: dom.Document, n: base.NodeId, styled: bool) -> Kids {
     }
     if doc.nodes[n.ix].name == base.atom.SLOT && doc.nodes[n.ix].ns is .Html {
         let host = shadow_host(doc, n)
-        if host.is_some() && first_slot(doc, host, n) {
+        if host.is_some() && first_slot(doc, host, attr_or(doc, n, base.atom.NAME)) == n {
             let c = assigned(doc, n, doc.nodes[host.ix].first)
             if c.is_some() { return Kids { first: c, slot: n } }
         }
@@ -421,24 +421,29 @@ priv fn keeps_lines(styles: Option<view css.Styles>, n: base.NodeId) -> bool {
 }
 
 /// Only the first slot of a name receives assigned nodes. Later slots show fallback.
-priv fn first_slot(d: dom.Document, host: base.NodeId, n: base.NodeId) -> bool {
+priv fn first_slot(d: dom.Document, host: base.NodeId, name: str) -> base.NodeId {
     let root = d.nodes[host.ix].shadow
-    if root.is_none() { return false }
+    if root.is_none() { return base.NO_NODE }
     let at = d.nodes[root.ix].first
-    let name: view str = attr_or(d, n, base.atom.NAME)
-    while at.is_some() && at != n {
-        if d.is_element(at, base.atom.SLOT) && attr_or(d, at, base.atom.NAME) == name { return false }
+    while at.is_some() {
+        if d.is_element(at, base.atom.SLOT) && attr_or(d, at, base.atom.NAME) == name { return at }
         at = d.next_in(at, root)
     }
-    true
+    base.NO_NODE
 }
 
 /// A CSS selector may start us deep inside an excluded subtree. A descendant
 /// can override visibility, but not a display:none ancestor.
 priv fn excluded(d: dom.Document, styles: Option<view css.Styles>, root: base.NodeId, tags: [Tag], known: [ClassFlag]) -> bool {
     if styles.is_some() && d.disclosure_hidden(root) { return true }
+    let child = root
     let n = d.nodes[root.ix].parent
     while n.is_some() {
+        // Starting below a host bypasses the slot assignment in kids().
+        if d.nodes[n.ix].shadow.is_some() && d.nodes[n.ix].kind is .Element {
+            if first_slot(d, n, attr_or(d, child, base.atom.SLOT)).is_none() { return true }
+        }
+        child = n
         if styles.is_some() && d.disclosure_hidden(n) { return true }
         if d.nodes[n.ix].kind is .Element {
             let tag = tag_of(tags, d.nodes[n.ix])

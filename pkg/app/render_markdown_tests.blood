@@ -34,6 +34,14 @@ test "a static extraction doesn't request geometry but a script can force it" {
     }
 }
 
+test "label textContent slice honors UTF-16 code units for non-ASCII labels" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let html = "<label for=a>é12</label><input id=a><label for=b>é34</label><input id=b><p id=out></p><script>'use strict';const b=document.querySelectorAll('input');function sum(s){let t=0;for(let i=0;i<b.length;i++)t+=Number(b[i].labels[0].textContent.slice(2))+s;return t}let acc=0;for(let k=0;k<40;k++)acc+=sum(k%2);document.getElementById('out').textContent=sum(0)+':'+acc;</script>"
+        let r = render(Job { what:.Text, html:.Some(html) })
+        assert r.ok() && std.bytes.to_str(r.body)?.contains("6:280")
+    }
+}
+
 test "the reader projection cannot affect JS style queries or a later evaluation" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let html = "<style>p{margin-left:39px}</style><p id=x>before</p><script>x.textContent=getComputedStyle(x).marginLeft</script>"

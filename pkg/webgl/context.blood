@@ -164,6 +164,10 @@ priv struct Target {
     unemptied: bool = false
     // Set until the canvas has been given this buffer once.
     stale: bool = true
+    /// The page thread stopped the current draw at a triangle worth splitting, after this many smaller ones.
+    handed: bool = false
+    shaded: u64 = 0
+    draw_stop: u64 = 0
     samples: u64 = 0
     /// Samples stored per pixel: `color`, `fp`, `depth` and `stencil` hold this many times w*h.
     multi: u32 = 1

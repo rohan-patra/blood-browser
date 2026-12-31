@@ -77,6 +77,8 @@ pub struct Scripts {
     /// `document.open` made the parser: only `document.close` ends its input. And how often it did.
     pub opened: bool = false
     pub opens: u32 = 0
+    /// `stop()` cut the parser off: `document.open` and `document.write` do nothing from then on.
+    pub aborted: bool = false
     /// Steps within the document: entries of the session history made, changed or gone to.
     pub moves: u32 = 0
     pub ignore_destructive_writes: bool = false

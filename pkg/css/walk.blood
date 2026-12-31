@@ -412,6 +412,17 @@ pub struct Still {
 
 priv fn list_container(mut st:Styles, n:base.NodeId) { if !st.containers.contains(n) { st.containers.push(n) } }
 
+priv fn has_sibling_func(style: str) -> bool {
+    style.len() >= 8 && (try std.text.find_fold_from(style, "sibling-", 0)).is_ok()
+}
+
+priv fn has_inline_sibling_func(attrs: [dom.Attr]) -> bool {
+    for a in attrs {
+        if a.name == base.atom.STYLE && a.ns is .None { return has_sibling_func(a.value) }
+    }
+    false
+}
+
 /// Style `top` and what is below it, as far as `plan` says that something can be different there. `all`:
 /// everything can. `alone`: end at `top` and tell what those below it have to know.
 priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: Plan, top: base.NodeId, depth: u32, all: bool, alone: bool = false) -> u8 {
@@ -576,7 +587,7 @@ priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: P
                 hits.retain { h => h.r.phases & START_RULE == 0 }
             }
             if flags & (8 | 16 | START_RULE) != 0 { share = false }
-            if doc.attr(n, base.atom.STYLE) is .Some(style) && to_lower(style).contains("sibling-") { share = false }
+            if share && !el.attrs.is_empty() && has_inline_sibling_func(el.attrs) { share = false }
             // An animated style belongs to one element, and to one frame.
             let steady = share
             if moving { share = false }
@@ -978,7 +989,7 @@ pub fn Engine.restyle(mut e: Engine, mut doc: dom.Document, mut styles: Styles) 
         let .Attr { target,name,.. } = doc.changes[i] else { only = base.NO_NODE; break }
         if target != only || (name != base.atom.STYLE && name != base.atom.CLASS) { only = base.NO_NODE; break }
     }
-    if only.is_some() && (swept || e.shadows || !e.anims.is_empty() || styles.local_edits >= 256 || styles.of_node[only.ix] == NO_STYLE) { only = base.NO_NODE }
+    if only.is_some() && (swept || e.shadows || !e.anims.is_empty() || styles.local_edits >= 65536 || styles.of_node[only.ix] == NO_STYLE) { only = base.NO_NODE }
     let had_generated = only.is_some() && generated(styles,only)
     styles.walk += 1
     e.last_why = plan.why

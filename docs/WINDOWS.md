@@ -20,6 +20,15 @@ For a specific release, put its `SHA256SUMS`, `NOTICES.txt` and `blood-browser-w
 
 To download and install a specific release instead of the latest, pass its tag, for example `.\install.ps1 -Version v1.2.3`. The release must include the Windows executable.
 
+Automatic updates are off by default. To opt in, run `.\install.ps1 -UpdateMode auto`
+and use the installed copy instead of any standalone download. Windows has no
+prompt mode. Reinstalling the latest release keeps your verified choice.
+Use `-UpdateMode off` to opt out. Installing with `-Version` or `-FromDirectory`
+also disables automatic updates.
+
+The CLI checks at most once a day on use. It skips checks when running as
+administrator, in CI or with `BLOOD_BROWSER_NO_UPDATE_NOTIFIER=1`.
+
 ## Standalone executable
 
 Download `blood-browser-windows-x64.exe` and `SHA256SUMS` from the same GitHub release. The experimental executable is unsigned and requires an x86-64-v3 CPU, including AVX2. In PowerShell, check the hash before running it.
@@ -32,7 +41,7 @@ if (-not ((Get-Content SHA256SUMS) -contains "$hash  $exe")) { throw 'Unexpected
 .\blood-browser-windows-x64.exe html example.com
 ```
 
-The original Blood Browser's npm package, without the profiles, also works with `npx -y @context-dot-dev/blood-browser html example.com` in releases that contain its Windows package. Leave optional dependencies enabled. Node and the launcher resolve a matching `@context-dot-dev/blood-browser-win32-x64` package locally.
+The original Blood Browser's npm package, without the profiles, also works with `npx -y @context-dot-dev/blood-browser@latest html example.com` in releases that contain its Windows package. Leave optional dependencies enabled. Node and the launcher resolve a matching `@context-dot-dev/blood-browser-win32-x64` package locally.
 
 ## Scope
 

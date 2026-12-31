@@ -66,7 +66,7 @@ priv fn agent_start(args:Vec<str>) -> u8 needs { std.tasks.Tasks, std.sys.Host, 
     let cfg = tool_config(opts.flags)?
     let signals = std.sys.Signals.open([.Term,.Int])?
     defer { std.sys.Signals.close(move signals) ?? () }
-    let f = Front { cfg:move cfg,poller:std.sys.Poll.open()?,port:0,browser_id:uuid(),by_sid:Map.new(),env:[],scratch:std.bytes.Bytes.zeroed(262144) }
+    let f = Front { cfg:move cfg,poller:std.sys.Poll.open()?,port:0,browser_id:uuid(),by_sid:Map.new(),env:tool_worker_env(),scratch:std.bytes.Bytes.zeroed(262144) }
     defer {
         for t in 0..f.targets.len() { stop_page(mut f,t) }
         for k in 0..f.dead.len() { let pid = f.dead[k]; let st = std.sys.SpawnStatus { value:0 }; let _ = std.sys.ProcSys.wait(pid,mut st,0) ?? 0 }

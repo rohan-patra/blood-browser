@@ -36,6 +36,19 @@ test "Intl decimal quantization, grouping, bound format" {
     verify_script("new Intl.NumberFormat('en',{style:'percent'}).format(-0)","-0%")?
 }
 
+test "Intl compact words follow the plural category of the shortened number" {
+    let f = "let f=(l,...n)=>{let c=new Intl.NumberFormat(l,{notation:'compact',compactDisplay:'long'});return n.map(x=>c.format(x)).join('|').replaceAll('\\u00a0',' ')};"
+    verify_script("${f}f('de',1e6,2e6,1.5e6,1e9)","1 Million|2 Millionen|1,5 Millionen|1 Milliarde")?
+    verify_script("${f}f('fr',1e3,1.5e3,2e3,1e6,1.5e6,2e6)","mille|1,5 millier|2 mille|1 million|1,5 million|2 millions")?
+    verify_script("${f}[f('es',1e6,2e6),f('pt',1e6,2e6),f('it',1e3,1e6,2e6)].join('|')","1 millón|2 millones|1 milhão|2 milhões|mille|1 milione|2 milioni")?
+    verify_script("${f}f('pl',1e6,2e6,5e6,1.5e6,22e6)","1 milion|2 miliony|5 milionów|1,5 miliona|22 miliony")?
+    verify_script("${f}[f('ru',1e3,2e3,5e3,21e3),f('en',1e6,2e6)].join('|')","1 тысяча|2 тысячи|5 тысяч|21 тысяча|1 million|2 million")?
+    // The form of French for exactly 1 goes by the signed and rounded value. Expected values are ICU 78.3's.
+    let g = "let g=(l,n,o)=>new Intl.NumberFormat(l,{notation:'compact',compactDisplay:'long',...o}).format(n).replaceAll('\\u00a0',' ');"
+    verify_script("${g}[g('fr',-1e3),g('fr',1e3,{minimumIntegerDigits:2}),g('fr',1e3,{minimumFractionDigits:1}),g('fr',999.99),g('fr',2e3,{minimumFractionDigits:1})].join('|')","-1 millier|mille|mille|mille|2,0 mille")?
+    verify_script("${g}[g('it',1e3),g('it',-1e3),g('it',1e3,{minimumFractionDigits:1}),g('fr',1e6,{minimumFractionDigits:1})].join('|')","mille|-mille|1,0 mila|1,0 million")?
+}
+
 test "Intl plural operands" {
     verify_script("new Intl.PluralRules('ru').select(102)","few")?
     verify_script("new Intl.PluralRules('en',{type:'ordinal'}).select(23)","few")?

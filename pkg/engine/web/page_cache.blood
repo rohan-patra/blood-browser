@@ -64,6 +64,10 @@ priv fn switch_host(mut live: Host, mut slot: Host) {
     std.mem.swap(mut live, mut slot)
     std.mem.swap(mut live.io, mut slot.io)
     std.mem.swap(mut live.gl_pool, mut slot.gl_pool)
+    // Worker ownership and counters belong to the assignment, not a document.
+    std.mem.swap(mut live.jit, mut slot.jit)
+    std.mem.swap(mut live.jit_stats, mut slot.jit_stats)
+    renew_jit(mut live)
     std.mem.swap(mut live.tools, mut slot.tools)
     std.mem.swap(mut live.platform.areas, mut slot.platform.areas)
     std.mem.swap(mut live.platform.notices, mut slot.platform.notices)

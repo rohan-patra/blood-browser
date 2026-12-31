@@ -184,3 +184,11 @@ test "identical source labels with different rendered case both remain" {
     assert markdown(d, .Some(s), Options {}) == "ShopShop\n"
     assert select_styled(d, .Some(s), r#"{"label":"p"}"#) == r#"{"label":"ShopSHOP"}"#
 }
+
+test "repeated labels compare after language-specific capitalization of a text sibling" {
+    let d = page("<p lang=tr>istanbul<span aria-hidden=true>İstanbul</span></p>")
+    let s = styled(mut d, "p{text-transform:capitalize}")
+    assert text(d, .Some(s), Options {}) == "İstanbul"
+    assert markdown(d, .Some(s), Options {}) == "istanbul\n"
+    assert select_styled(d, .Some(s), r#"{"label":"p"}"#) == r#"{"label":"İstanbul"}"#
+}

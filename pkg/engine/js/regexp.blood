@@ -84,6 +84,7 @@ pub struct Regex {
     live: Vec<Live>
     /// Bits per input position to remember every state, or 0 when states can't be remembered.
     slots: u64
+    pub linear: bool = false
 }
 
 /// Compiles a pattern given as UTF-16 with its flags.

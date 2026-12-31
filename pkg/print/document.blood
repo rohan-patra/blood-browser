@@ -34,7 +34,7 @@ priv fn band(mut p: Pdf, mut s: str, mut db: fonts.FontDb, t: layout.Tree, d: do
     let k = 0.75*paper.scale
     let y = (paper.h-paper.margin.t)*0.75+(clip.y-offset)*k
     s.push("q ${num(k)} 0 0 ${num(-k)} ${num(paper.margin.l*0.75)} ${num(y)} cm\n${rect(clip)}W n\n")
-    replay(mut p,mut s,mut db,t,d,images,ops)
+    replay(mut p,mut s,mut db,t,d,images,ops,clip)
     s.push("Q\n")
 }
 

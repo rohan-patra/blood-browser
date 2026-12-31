@@ -121,7 +121,12 @@ Measured by the original project against headless Chromium, without a profile:
 | Save a PDF | `blood-browser pdf example.com -o page.pdf` |
 | Start a server for your scripts | `blood-browser serve` |
 
-`blood-browser --help` lists everything.
+`blood-browser --help` lists the command-line options.
+
+Hot JavaScript can use a [native execution tier](docs/JS-JIT.md)
+automatically on supported Linux x86-64 hosts. No flags or extra downloads
+are needed. Other environments use the interpreter. Set `BLOOD_JS_JIT=0`
+to opt out or use `--timings` to see which paths actually ran.
 
 ## Use it with your tools
 

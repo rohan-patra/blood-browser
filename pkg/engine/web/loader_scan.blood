@@ -149,7 +149,7 @@ pub fn Host.attr_changed(mut h: Host, n: base.NodeId, name: base.Atom) {
         for i in 0..h.view.sheets.len() {
             if h.view.sheets[i].owner != n || h.view.sheets[i].dead || h.view.sheets[i].depth != 0 { continue }
             h.view.sheets[i].media = base.own(media)
-            if h.cssom.by_slot.lookup((h.at,i.to_u32())) is .Some(id) { h.cssom.sheets[id].media = css.media_list(media) }
+            if h.cssom.by_slot.lookup((h.at.to_u64() << 32) | i.to_u32().to_u64()) is .Some(id) { h.cssom.sheets[id].media = css.media_list(media) }
             h.view.sheets_dirty = true
         }
         return

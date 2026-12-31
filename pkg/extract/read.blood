@@ -80,17 +80,16 @@ priv struct Plain {
     bytes: std.bytes.Bytes
     gap: bool = false
     lines: u64 = 0
-    tab: bool = false
 }
 
 priv fn flush_plain(mut p: Plain) {
     if p.lines > 0 {
         for _ in 0..p.lines { p.bytes.push_byte('\n') }
-    } else if p.tab {
-        p.bytes.push_byte('\t')
-    } else if p.gap && p.bytes.len() > 0 && p.bytes.byte(p.bytes.len()-1) != '\n' { p.bytes.push_byte(' ') }
+    } else if p.gap && p.bytes.len() > 0 {
+        let last = p.bytes.byte(p.bytes.len()-1)
+        if last != '\n' && last != '\t' { p.bytes.push_byte(' ') }
+    }
     p.lines = 0
-    p.tab = false
     p.gap = false
 }
 
@@ -120,12 +119,21 @@ priv fn collapse(s: str) -> str {
     p.bytes.into_str_lossy()
 }
 
-priv fn text_mode(st: Option<view css.Styles>, n: base.NodeId, fallback: (css.WhiteSpace, css.TextTransform)) -> (css.WhiteSpace, css.TextTransform) {
+/// Use the same bounded lookbehind as innerText across inline nodes.
+priv fn plain_in_word(p: Plain) -> bool {
+    if p.gap || p.lines > 0 { return false }
+    let b: [u8] = p.bytes.view_of()
+    let from = if b.len() > 24 { b.len() - 24 } else { 0 }
+    while from < b.len() && b[from] & 0xC0 == 0x80 { from += 1 }
+    layout.inside_word(std.text.from_utf8_lossy(b[from..]))
+}
+
+priv fn text_mode(st: Option<view css.Styles>, n: base.NodeId, fallback: (css.WhiteSpace, css.TextTransform, u8)) -> (css.WhiteSpace, css.TextTransform, u8) {
     if st is .Some(styles) && n.ix.to_u64() < styles.of_node.len() {
         let ix = styles.of_node[n.ix]
         if ix != css.NO_STYLE {
             let t: view css.TextStyle = styles.texts[styles.pool[ix].text]
-            return (t.white_space, t.transform)
+            return (t.white_space, t.transform, if t.transform is .Capitalize { unorm.case_language(t.lang) } else { 0 })
         }
     }
     fallback
@@ -134,7 +142,8 @@ priv fn text_mode(st: Option<view css.Styles>, n: base.NodeId, fallback: (css.Wh
 priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.NodeId, tags: [Tag], known: [ClassFlag], prune: bool, alt: bool, deduplicate: bool = true) -> str {
     let r = Reader { at: top, prune, deduplicate }
     let p = Plain { bytes: std.bytes.Bytes.new() }
-    let modes: Vec<(css.WhiteSpace, css.TextTransform)> = [(.Normal, .None)]
+    let last_cell_parent = base.NO_NODE
+    let modes: Vec<(css.WhiteSpace, css.TextTransform, u8)> = [(.Normal, .None, 0)]
     while read_event(mut r, d, st, tags, known) is .Some(e) {
         let n = e.n
         let x: view dom.Node = d.nodes[n.ix]
@@ -146,6 +155,7 @@ priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.Nod
             match mode.1 {
                 .Uppercase => plain_run(mut p, std.text.upper(x.text), mode.0)
                 .Lowercase => plain_run(mut p, std.text.lower(x.text), mode.0)
+                .Capitalize => plain_run(mut p, layout.capitalize(x.text, mode.2, plain_in_word(p)), mode.0)
                 _ => plain_run(mut p, x.text, mode.0)
             }
             continue
@@ -165,7 +175,14 @@ priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.Nod
             if alt && e.tag is .Img && !e.mute { plain_run(mut p, attr_or(d, n, base.atom.ALT), .Normal) }
         }
         if e.tag is .Cell {
-            if e.leave { p.tab = true }
+            // Separate visible cells, even when neither contains a text run.
+            if e.leave {
+                last_cell_parent = x.parent
+            } else if last_cell_parent.is_some() && last_cell_parent == x.parent {
+                p.gap = false
+                flush_plain(mut p)
+                p.bytes.push_byte('\t')
+            }
             continue
         }
         let flow = flow_of(st, n)

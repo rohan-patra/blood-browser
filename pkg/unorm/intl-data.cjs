@@ -49,10 +49,22 @@ table("numbers", l=>{
     ...["decimal","percent","currency","currency"].map((style,i)=>pattern(nf(l,{style,currency:i==3?"ZZZ":sign}).formatToParts(1)))]
 })
 table("compact",l=>["short","long"].flatMap(compactDisplay=>{
-  const f=nf(l,{notation:"compact",compactDisplay,useGrouping:false})
+  const f=nf(l,{notation:"compact",compactDisplay,useGrouping:false,maximumFractionDigits:1}), pr=new Intl.PluralRules(l)
   return Array.from({length:13},(_,i)=>{
     const p=f.formatToParts(2*10**(i+3)), k=i+4-value(p,"integer").length
-    return value(p,"compact")?k+pattern(p):""
+    if(!value(p,"compact"))return ""
+    // The word follows the plural category of the shortened number. "=" is
+    // for exactly 1, where French and Italian leave the number out.
+    const low=10**(i+3-k), forms={}
+    for(const n of [...Array.from({length:30},(_,j)=>low+j).filter(n=>n<low*10),low+.5]) {
+      if(n!==1)forms[pr.select(n)]??=pattern(f.formatToParts(n*10**k))
+    }
+    const one=low===1?pattern(f.formatToParts(10**k)):undefined
+    if(one)forms[pr.select(1)]??=one
+    const def=forms.other??forms.many??forms.few??forms.one
+    const rest=Object.keys(forms).filter(c=>forms[c]!==def).map(c=>"~"+c[0]+forms[c])
+    if(one&&one!==forms[pr.select(1)])rest.push("~="+one)
+    return k+def+rest.join("")
   })
 }))
 const widths=["long","short","narrow"]

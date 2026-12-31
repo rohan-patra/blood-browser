@@ -45,7 +45,7 @@ priv fn many(b: Batch) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys,
         match move batch_step(mut p, done) {
             .Print(f) => {
                 done += 1
-                code = std.num.max(code, emit(b, done, as_output(f.end))?)
+                code = std.num.max(code, emit_batch(b, done, as_output(f.end))?)
                 continue
             }
             .GiveUp => {

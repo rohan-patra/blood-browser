@@ -50,6 +50,8 @@ Keep these changes when a merge touches them:
 - The MCP docs and the website's MCP example register the built program with Codex and `--profile chrome`, and say
   that other clients run the same command. The plugin files (`packaging/claude-plugin`, `.claude-plugin`) are the
   original's, unchanged and not linked from the docs.
+- `compose.yaml` runs the image built here, not the original's. The update checks (`pkg/app/update_notice.blood`,
+  `packaging/windows/update.ps1`) ask for this repository's releases.
 - The Dockerfiles copy every licence text, and `.dockerignore` lets them in. The image labels name this fork.
 - `THIRD-PARTY.md` credits what the profiles and Web Audio code take from others.
 - CI and PR tests run on `ubuntu-24.04` instead of the `jog-*` runners, CodeQL checks out the submodule, and

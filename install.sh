@@ -1,7 +1,7 @@
 #!/bin/sh
 # Blood Browser in one step: fetches the finished program, checks it and puts it in ~/.local/bin.
 #
-#   ./install.sh [install|build|doctor|update|uninstall] [--prefix DIR] [--version TAG] [--from DIR]
+#   ./install.sh [install|build|doctor|update|uninstall] [--prefix DIR] [--version TAG] [--from DIR] [--update-mode auto|prompt|off]
 #
 #   install     the finished program for Linux (x86-64, Arm64) or an Apple silicon Mac (default). No checkout, compiler or administrator
 #   build       compile it from this checkout: Linux and macOS, about 20 GB of memory, 5 to 20 minutes
@@ -13,13 +13,13 @@ set -eu
 repo=rohan-patra/blood-browser
 usage() { sed -n '4,10p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2 || :; exit 2; }
 if test "$(id -u)" = 0; then prefix=${PREFIX:-/usr/local}; else prefix=${PREFIX:-"${HOME:-}/.local"}; fi
-action=install release=latest from=
+action=install release=latest from= mode=
 while test $# -gt 0; do
     case $1 in
         install|build|toolchain|doctor|uninstall) action=$1 ;;
         update) if test "$action" = build; then action=update-build; fi ;;
-        --prefix|--version|--from) test $# -ge 2 || usage
-            case $1 in --prefix) prefix=$2 ;; --version) release=$2 ;; --from) from=$2 ;; esac; shift ;;
+        --prefix|--version|--from|--update-mode) test $# -ge 2 || usage
+            case $1 in --prefix) prefix=$2 ;; --version) release=$2 ;; --from) from=${2:?} ;; --update-mode) case $2 in auto|prompt|off) mode=$2 ;; *) usage ;; esac ;; esac; shift ;;
         *) usage ;;
     esac
     shift
@@ -27,6 +27,8 @@ done
 test -n "$prefix" || usage
 case "$prefix" in /*) ;; *) prefix=$PWD/$prefix ;; esac
 case "$from" in ''|/*) ;; *) from=$PWD/$from ;; esac
+# Pins and local artifacts never follow latest. Building clears the receipt.
+if test "$release" != latest || test -n "$from"; then mode=off; fi
 dest=$prefix/bin/blood-browser
 # The licences and notices of the code in the finished program, as install.ps1 and the npm package carry them.
 notices=$prefix/share/doc/blood-browser/NOTICES.txt
@@ -50,15 +52,20 @@ place() { # FILE [NOTICES]: into the prefix. Both are written beside their place
         test ! -d "$notices" || nothing "$notices is a directory."
         staged_notices=$(mktemp "$notices.XXXXXXXX") || nothing "Can't write in $(dirname "$notices")."
         { cat "$2" >"$staged_notices" && chmod 644 "$staged_notices"; } || nothing "Can't write $staged_notices."
+    fi
+    if test -n "$receipt_digest"; then
+        receipt_stage=$(mktemp "$prefix/bin/.blood-browser-installer.XXXXXXXX")
+        printf '%s %s\n' "$mode" "$receipt_digest" >"$receipt_stage"
+        chmod 644 "$receipt_stage"
+        test ! -d "$receipt"
+    fi
+    if test -n "$staged_notices"; then
         # The notices first: if the program can't follow, the one installed before still runs.
         mv -f "$staged_notices" "$notices" || nothing "Can't replace $notices."
         staged_notices=
     fi
     mv -f "$stage" "$dest" || { echo "Can't replace $dest; the program installed before is still there." >&2; exit 1; }
-    if test -n "$receipt_digest"; then
-        receipt_stage=$(mktemp "$prefix/bin/.blood-browser-installer.XXXXXXXX")
-        printf '%s\n' "$receipt_digest" >"$receipt_stage"
-        chmod 644 "$receipt_stage"
+    if test -n "$receipt_stage"; then
         mv -f "$receipt_stage" "$receipt"
         receipt_stage=
         receipt_digest=
@@ -118,18 +125,30 @@ finished() {
         command -v curl >/dev/null || { echo 'Missing curl.' >&2; exit 1; }
         case $release in latest) at=latest/download ;; *) at=download/$release ;; esac
         for name in SHA256SUMS "$asset" NOTICES.txt; do
-            curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 -o "$work/$name" \
+            curl -qfsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 -o "$work/$name" \
                 "https://github.com/$repo/releases/$at/$name" || { test "$name" != SHA256SUMS || unreleased; echo "Can't download $name." >&2; exit 1; }
         done
     fi
     if command -v sha256sum >/dev/null; then sum=sha256sum; else sum='shasum -a 256'; fi
+    digest() { $sum <"$1" | awk '{print $1}'; }
     for name in "$asset" NOTICES.txt; do
-        (cd "$work" && grep " $name\$" SHA256SUMS >sum && $sum -c sum >/dev/null 2>&1) ||
+        hash=$(digest "$work/$name")
+        test "${#hash}" = 64 && grep -Fx "$hash  $name" "$work/SHA256SUMS" >/dev/null ||
             { echo "$name doesn't match its SHA-256. Nothing was installed." >&2; exit 1; }
     done
     gunzip -c "$work/$asset" >"$work/blood-browser"
-    # Hash staged verified bytes; place publishes the receipt only after moving the binary.
-    if command -v sha256sum >/dev/null; then receipt_digest=$(sha256sum "$work/blood-browser" | awk '{print $1}'); else receipt_digest=$(shasum -a 256 "$work/blood-browser" | awk '{print $1}'); fi
+    receipt_digest=$(digest "$work/blood-browser")
+    test "${#receipt_digest}" = 64
+    if test -z "$mode"; then
+        mode=prompt
+        if test -f "$receipt" && test ! -L "$receipt" && test -f "$dest" && test ! -L "$dest"; then
+            previous=$(cat "$receipt")
+            case $previous in
+                'off '*) mode=off ;;
+                'auto '*) if test "$previous" = "auto $(digest "$dest")"; then mode=auto; fi ;;
+            esac
+        fi
+    fi
     place "$work/blood-browser" "$work/NOTICES.txt"
     on_path
     if test "$(uname -s)" = Linux && test -z "$(find /usr/share/fonts /usr/local/share/fonts "${HOME:-/nonexistent}/.fonts" "${HOME:-/nonexistent}/.local/share/fonts" \
@@ -140,7 +159,7 @@ finished() {
 
 case $action in
     uninstall)
-        rm -f "$dest" "$notices" "$receipt"
+        rm -f "$dest" "$notices" "$receipt" "$receipt.check" "$receipt.check.lock"
         rmdir "$(dirname "$notices")" 2>/dev/null || :
         echo "Removed $dest and its notices; Blood and user data were not touched."
         exit ;;
@@ -297,7 +316,7 @@ test "$missing" = 0 || exit 1
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/blood-browser.XXXXXXXX")
 if ! blood --version 2>/dev/null | grep -Fq "blood $version "; then
-    curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 60 -o "$work/install" \
+    curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 60 -o "$work/install" \
         "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
     (
         cd "$work"

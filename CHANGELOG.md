@@ -21,6 +21,8 @@ All notable changes to Blood Browser are documented in this file.
 - Reduced script memory use by allocating property-key and top-level name
   caches only when needed. Module key tables remain available during linking.
 - Made reading and iterating `classList` faster by reusing the element's class tokens.
+- Avoided copying every inline `style` value just to look for the
+  `sibling-` function prefix during style sharing.
 - Updated the website header and Context.dev links, including a GitHub link and
   a link-preview image.
 - Sped up `querySelectorAll('#id')` when an ID is unique or missing.
@@ -33,6 +35,8 @@ All notable changes to Blood Browser are documented in this file.
 - Sped up `indexOf`, `lastIndexOf` and `includes` on byte arrays.
 - Made depth-tested WebGL draws faster: large triangles are shaded in parallel and
   hidden samples are not shaded, so more of a scene fits the unchanged draw limits.
+- Made WebGL draws of small triangles faster on machines with four or more cores: they no longer
+  move to a worker thread that has nothing to split.
 
 ### Added
 
@@ -47,6 +51,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- PowerShell tab completion lists the commands again. It reads the sections of the new
+  command-line help.
 - `Page.addScriptToEvaluateOnNewDocument` with `runImmediately` and a `worldName`
   makes that isolated world at once even when `source` is empty, as Chrome does.
 - The `fill` tool sets date, time, month, week, range and color inputs, and fails

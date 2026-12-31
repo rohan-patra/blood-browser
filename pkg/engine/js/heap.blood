@@ -195,6 +195,44 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
     at
 }
 
+/// Ensure `rt.bump_end - rt.bump >= words` (`words < 1024`) from `rt.runs` or heap growth (never `free_lists`).
+@inline(never)
+pub fn Runtime.ensure_bump(mut rt: Runtime, words: u32) {
+    if rt.bump_end - rt.bump >= words { return }
+    let n = rt.runs.len()
+    for back in 0u64..std.num.min(n, 8) {
+        let i = n - 1 - back
+        let run = rt.runs[i]
+        let len = (run >> 32).to_u32()
+        if len >= words {
+            let at = run.to_u32()
+            let _ = try rt.runs.swap_remove(i)
+            hand_out(mut rt, at, at + len)
+            rt.retire(rt.bump, rt.bump_end)
+            rt.bump = at
+            rt.bump_end = at + len
+            return
+        }
+    }
+    let end = rt.heap.len().to_u32()
+    if rt.bump_end != end {
+        rt.retire(rt.bump, rt.bump_end)
+        rt.bump = end
+    }
+    let have = end - rt.bump
+    let need = words - have
+    let grow = if need > REGION { need } else if end < REGION { std.num.max(8192u32, need) } else { REGION }
+    let left = grow
+    while left > 0 {
+        let m = std.num.min(left, REGION).to_u64()
+        grow_words(mut rt, m)
+        left -= m.to_u32()
+    }
+    rt.bump_end = end + grow
+    hand_out(mut rt, end, end + grow)
+    rt.charge(grow.to_u64() * 8)
+}
+
 /// Remember that what lies in `from..to` was allocated under the present `entry`.
 @inline
 priv fn hand_out(mut rt: Runtime, from: u32, to: u32) {
@@ -774,6 +812,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     let used = sweep(mut rt, !partial)
     if !partial { free_units(mut rt, mut used) }
     rt.gc_count += 1
+    // I_JSON_* shape caches refer to append-only rt.shapes (permanently marked in mark_roots) and are epoch-guarded.
     rt.debt = 0
     rt.gc_due = false
     rt.sifted_from = if partial { rt.entry.handed } else { 0 }

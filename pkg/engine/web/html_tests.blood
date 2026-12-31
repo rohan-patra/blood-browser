@@ -552,7 +552,6 @@ test "table part replacement reports removal and insertion in order" {
         """)? == "true"
 }
 
-
 test "default attribute value folding follows the element's own document" {
     let rt = js.Runtime.new()?
     defer rt.close()
@@ -584,4 +583,76 @@ test "multipart form submission encodes names and values but preserves file byte
     }
     let end = "--$boundary--\r\n"
     assert data.len() >= end.len() && data[data.len()-end.len()..].eq(end)
+}
+
+test "HTML: multipart and plain text forms are sent in the encoding of the page" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f method=post action='/go' accept-charset=windows-1251><input name='имя' value='да +☃'><input type=hidden name=_charset_></form>")
+    for kind in ["text/plain", "multipart/form-data", ""] {
+        check_html(mut rt, "f.enctype='$kind'; f.submit(); true")?
+        let .Some(r) = rt.host.html_api.navigation else { fail rt.type_error("missing POST") }
+        // "имя" and "да +&#9731;" in windows-1251.
+        let name: Vec<u8> = [0xe8, 0xec, 0xff]
+        let value: Vec<u8> = [0xe4, 0xe0]
+        value.push_bytes(std.bytes.of_str(" +&#9731;\r\n"))
+        if kind == "" { assert std.text.from_utf8(r.body)? == "%E8%EC%FF=%E4%E0+%2B%26%239731%3B&_charset_=windows-1251"; continue }
+        let end = r.body.len()
+        assert std.bytes.find(r.body, 0, end, name) < end && std.bytes.find(r.body, 0, end, value) < end
+        assert std.text.from_utf8_lossy(r.body).contains(if kind == "text/plain" { "_charset_=windows-1251\r\n" } else { "name=\"_charset_\"\r\n\r\nwindows-1251\r\n" })
+    }
+    check_html(mut rt, "new FormData(f).get('_charset_')==='UTF-8'")?
+}
+
+test "HTML: a multipart name is escaped in its encoding, and a plain text form is measured in it" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f method=post action='/go' enctype=multipart/form-data accept-charset=iso-2022-jp><input name='あ' value='あ\"'></form><form id=g method=post accept-charset=windows-1251><textarea id=t name=t></textarea></form>")
+    check_html(mut rt, "f.submit(); true")?
+    let .Some(r) = rt.host.html_api.navigation else { fail rt.type_error("missing POST") }
+    // The second byte of the character is that of a quote. Only the one in the name is escaped, as in Chrome.
+    let text = std.text.from_utf8(r.body)?
+    assert text.contains("name=\"\u{1b}$$B$$%22\u{1b}(B\"\r\n\r\n\u{1b}$$B$$\"\u{1b}(B\"\r\n")
+    // Three bytes each in UTF-8, and seven as `&#9731;`.
+    check_html(mut rt, "t.value='☃'.repeat(1000); true")?
+    let g = base.NO_NODE
+    for i in 0..rt.host.doc.nodes.len() {
+        let n = base.NodeId { ix: i.to_u32() }
+        if ha(rt.host.doc, n, "id") == "g" { g = n }
+    }
+    let data = html_form_data(mut rt, g, base.NO_NODE)?
+    let index = form_encoding(mut rt.host, g)
+    let limit = rt.heap_limit
+    rt.heap_limit = 7000
+    let refused = (try submission_body(mut rt, data, "text/plain", index)).is_err()
+    rt.heap_limit = 7004
+    let sent = (try submission_body(mut rt, data, "text/plain", index)).is_ok()
+    rt.heap_limit = limit
+    assert refused && sent
+}
+
+test "HTML: POST navigation preserves the submitted legacy charset and formdata edits" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f method=post action='/go' enctype=text/plain accept-charset=windows-1251><input type=hidden name=_charset_></form>")
+    check_html(mut rt, """
+        (() => {
+            let calls = 0;
+            let seen = null;
+            navigation.addEventListener('navigate', e => {
+                seen = e.formData;
+            });
+            f.addEventListener('formdata', e => {
+                calls++;
+                e.formData.append('edit', String(calls));
+            });
+            f.submit();
+            return seen !== null && calls === 1 &&
+                seen.get('_charset_') === 'windows-1251' &&
+                seen.get('edit') === '1';
+        })()
+        """)?
+    let .Some(r) = rt.host.html_api.navigation else { fail rt.type_error("missing POST") }
+    assert std.text.from_utf8(r.body)? == "_charset_=windows-1251\r\nedit=1\r\n"
+    check_html(mut rt, "new FormData(f).get('_charset_') === 'UTF-8'")?
 }

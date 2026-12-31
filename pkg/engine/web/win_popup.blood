@@ -506,6 +506,7 @@ pub fn Page.fresh_document(mut p: Page, url: str) {
     let others = 0u32
     for t in p.host.tops { if !t.closed && t.context != context { others += 1 } }
     if others == 0 { restart_window(mut p, url); return }
+    renew_jit(mut p.host)
     let how = p.host.view.arrival
     let from = p.host.doc.url.clone()
     let blank = p.host.view.blank
@@ -629,7 +630,11 @@ priv fn sweep_documents(mut p: Page) {
 priv fn hollow(mut p: Page, d: u32) {
     // An answer still on its way names its script or sheet by a place in lists that are about to go.
     let late: Vec<u64> = []
-    p.host.loads.for_each { id, l => if l.doc == d && !(l.what is .FontFile(_) | .FontIndex) { late.push(id) } }
+    // Nor can a document still on its way into one of its frames be checked against it, or shown.
+    p.host.loads.for_each { id, l =>
+        let inner = l.what is .Document && frame_view(p.host, l.doc).parent == d
+        if (l.doc == d || inner) && !(l.what is .FontFile(_) | .FontIndex) { late.push(id) }
+    }
     for id in late {
         cancel_binding(mut p.host, net.ReqId { raw: id })
         let _ = p.host.loads.remove(id)

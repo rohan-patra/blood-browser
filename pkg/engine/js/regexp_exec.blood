@@ -732,3 +732,74 @@ priv fn lazy_stop<T: Unit>(r: Regex, xs: [T], l: Loop, from: u32, to: u32, mut f
     fuel -= ((q - from.to_u64()) >> 4).to_i64()
     if q < xs.len() && T.at(xs, q) == l.next { q.to_u32() } else { NONE }
 }
+
+/// Fast zero-allocation matcher for linear non-backtracking ASCII/Latin-1 patterns.
+/// Returns true on match and writes capture start/end offsets into `out[0..(group_count+1)*2]`.
+@overflow(wrap)
+pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, mut out: [i64; 20]) -> bool {
+    let n: u64 = input.len()
+    if start > n { return false }
+    let at: u64 = start
+    let nregs: u64 = (r.group_count.to_u64() + 1) * 2
+    loop {
+        if !sticky {
+            if r.seek == .Start {
+                if at != 0 { return false }
+            } else {
+                at = candidate(r, input, at, false)
+                if at > n { return false }
+            }
+        }
+        let pos: u64 = at
+        let ok = true
+        for k in 2..nregs { out[k] = -1 }
+        out[0] = at.to_i64()
+        let pc: u64 = 0
+        while pc < r.code.len() {
+            let inst = r.code[pc]
+            pc += 1
+            match inst.op {
+                .Match => { out[1] = pos.to_i64(); return true }
+                .Bol => if pos != 0 { ok = false; break }
+                .Eol => if pos != n { ok = false; break }
+                .Char => {
+                    if pos >= n || input[pos].to_u32() != inst.a { ok = false; break }
+                    pos += 1
+                }
+                .Text => {
+                    let tlen = inst.b.to_u64()
+                    if pos + tlen > n { ok = false; break }
+                    let off = inst.a.to_u64()
+                    let matched = true
+                    for k in 0..tlen {
+                        if input[pos + k].to_u16() != r.text[off + k] { matched = false; break }
+                    }
+                    if !matched { ok = false; break }
+                    pos += tlen
+                }
+                .Set => {
+                    if pos >= n || !in_bits(r, inst.a, input[pos].to_u32()) { ok = false; break }
+                    pos += 1
+                }
+                .Run => {
+                    let l = r.loops[inst.a.to_u64()]
+                    let max_end = if l.most == INF || l.most.to_u64() > n - pos { n } else { pos + l.most.to_u64() }
+                    let end = pos
+                    let row = l.class.to_u64() * 4
+                    while end < max_end {
+                        let ch = input[end]
+                        if ((r.bits[row + (ch >> 6).to_u64()] >> (ch & 63).to_u64()) & 1) == 0 { break }
+                        end += 1
+                    }
+                    if end - pos < l.least.to_u64() { ok = false; break }
+                    pos = end
+                }
+                .Save => { out[inst.a.to_u64()] = pos.to_i64() }
+                _ => { ok = false; break }
+            }
+        }
+        if ok { out[1] = pos.to_i64(); return true }
+        if sticky || at >= n || r.seek == .Start { return false }
+        at += 1
+    }
+}

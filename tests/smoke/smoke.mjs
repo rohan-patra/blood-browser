@@ -66,6 +66,15 @@ const run = (...args) => new Promise((resolve) => {
 let pass = 0, fail = 0;
 const check = (name, ok, detail = '') => { ok ? pass++ : fail++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `  ${String(detail).slice(0, 600)}`}`); };
 
+// Exercise the real batch loop. Only result 2 points at a directory.
+fs.mkdirSync(path.join(dir, 'result-2.txt'));
+const mixed = await run('text', '-j', '2', '--selector', 'b', '-o', path.join(dir, 'result-{n}.txt'),
+  'data:text/html,<p>A', 'data:text/html,<b>B', 'data:text/html,<b>C');
+const last = path.join(dir, 'result-3.txt');
+check('batch: retain the page error and continue after a write error',
+  mixed.code === 6 && mixed.err.includes('no_such_element') && mixed.err.includes('result-2.txt') &&
+  fs.existsSync(last) && fs.readFileSync(last, 'utf8').trim() === 'C', mixed.err);
+
 async function page(kind, url, linkBase) {
   const md = await run('markdown', url), t = md.out.toString();
   check(`${kind}: markdown exits 0`, md.code === 0, md.err || md.signal);

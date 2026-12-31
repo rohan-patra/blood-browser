@@ -61,6 +61,18 @@ read-only file system and no capabilities, and never needs `--privileged`, a
 larger `/dev/shm` or a seccomp profile. Give it 1 GB of memory or more;
 `compose.yaml` sets a limit of 4 GB.
 
+Compose runs the image named `blood-browser`. Build it first with one of
+the commands above, and build it again to update: a restart alone keeps the
+old image. Nothing updates inside the container. With the root `Dockerfile`,
+use `--no-cache` to refresh the latest download or `--build-arg VERSION=vX.Y.Z`
+to build a specific release.
+
+For another image, set `BLOOD_BROWSER_IMAGE` in `.env`, with
+`BLOOD_BROWSER_PULL_POLICY=always` to pull it on each `docker compose up -d`
+or `never` for offline use. The original Blood Browser's image, without this
+fork's Chrome profiles, is `ghcr.io/context-dot-dev/blood-browser`. Pin it with
+a published tag (for example `:0.1.13`, no leading v) or a digest.
+
 For more scripts than Latin, Greek and Cyrillic, build with
 `--build-arg FONTS="fonts-noto-cjk fonts-noto-core"`. To compile inside
 Docker instead, use `docker build -f packaging/source.Dockerfile`, which takes

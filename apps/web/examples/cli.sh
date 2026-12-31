@@ -1,5 +1,5 @@
 # Run it with npx, nothing to install: the original Blood Browser, without this fork's profiles
-npx -y @context-dot-dev/blood-browser html example.com
+npx -y @context-dot-dev/blood-browser@latest html example.com
 
 # Or install the command, for everything below
 npm install -g @context-dot-dev/blood-browser

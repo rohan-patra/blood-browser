@@ -168,6 +168,7 @@ pub fn reset_page(mut p: Page) {
     p.host.bindings = Bindings {}
     p.host.dom = DomState {}
     p.host.reset()
+    renew_jit(mut p.host)
 }
 
 /// Lend the page's state to heap `ix`, which keeps what belongs to itself.

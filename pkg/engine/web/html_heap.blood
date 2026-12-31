@@ -20,7 +20,7 @@ pub struct FrameBridge {
     pub wrappers: Map<u64, u32> = Map.new()
     /// The target of each stand-in's proxy to its place in `refs`, and the handlers they share, by document and realm.
     priv targets: Map<u64, u32> = Map.new()
-    priv handlers: Map<(u32, u32), js.Value> = Map.new()
+    priv handlers: Map<u64, js.Value> = Map.new()
     /// Local symbol identity to the identity of its first export.
     pub symbols: Map<u64, u64> = Map.new()
     pub refs: Vec<PeerRef> = []
@@ -30,7 +30,7 @@ pub struct FrameBridge {
     pub missed: js.Value = js.UNDEFINED
     twins: Vec<FarTwin> = []
     pub modules: Map<u32, u32> = Map.new()
-    pub senders: Map<(u32, u32), js.Value> = Map.new()
+    pub senders: Map<u64, js.Value> = Map.new()
     pub mail: Map<u32, FrameMail> = Map.new()
     pub next_mail: u32 = 0
     pub bytes: u64 = 0

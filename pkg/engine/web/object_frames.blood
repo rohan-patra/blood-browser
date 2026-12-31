@@ -39,8 +39,9 @@ pub fn Host.frame_request_dest(h: Host, doc: u32) -> str {
 
 /// The frame owner, only for documents embedded through object or embed.
 priv fn object_owner(h: Host) -> base.NodeId {
-    // The tree above goes when that document is swept, even if a script still holds this one.
-    if h.view.parent == NO_SLOT || h.view.owner.is_none() || frame_view(h, h.view.parent).gone || !holds_document(frame_tree(h, h.view.parent), h.view.owner) { return base.NO_NODE }
+    // The tree of a parent that was swept is empty, and the owner went with it.
+    if h.view.parent == NO_SLOT || h.view.owner.is_none() || frame_view(h, h.view.parent).gone { return base.NO_NODE }
+    if !holds_document(frame_tree(h, h.view.parent), h.view.owner) { return base.NO_NODE }
     h.view.owner
 }
 

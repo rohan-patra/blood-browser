@@ -11,7 +11,7 @@ pub struct FrameMail {
 }
 
 priv fn frame_sender(mut rt: js.Runtime, target: u32) -> js.Value {
-    let key = (rt.host.at, target)
+    let key = (rt.host.at.to_u64() << 32) | target.to_u64()
     if rt.host.html_api.bridge.senders.lookup(key) is .Some(f) { return f }
     let m = peer_module(mut rt)
     let f = rt.new_native_with(m, 31, "postMessage", 1, [js.Value.raw(target.to_u64())])

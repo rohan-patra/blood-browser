@@ -267,10 +267,27 @@ priv fn pending_geometry(h:Host) -> bool {
         (h.view.layout_dirty || h.view.sheets_dirty || h.view.styles.version != h.doc.version)
 }
 
+priv fn finish_offset_layout(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> bool {
+    let dirty = h.view.layout_dirty
+    let t = now()
+    if !solve_requested(mut h,reason,target,clean) { return false }
+    if dirty && !h.view.layout_dirty {
+        h.work.layouts += 1
+        h.work.layout_ns += now() - t
+        phone_zoom(mut h)
+    }
+    true
+}
+
 priv fn read_offset_parent(mut h:Host,n:base.NodeId) -> base.NodeId {
     if !pending_geometry(h) { return offset_parent(mut h,n) }
+    if h.view.parent != NO_SLOT { sync_frame_viewport(mut h) }
+    phone_fit(mut h)
     let clean = !h.view.layout_dirty && h.view.styled && !h.view.sheets_dirty && h.cssom.anims.is_empty()
+    let passes = h.view.style_pass
+    let t0 = now()
     h.ensure_style()
+    if h.view.style_pass != passes { h.work.styles += 1; h.work.style_ns += now() - t0 }
     let id = style_of(h,n)
     if h.view.layout_dirty && id < h.view.styles.pool.len() &&
         !(h.view.styles.pool[id].position is .Fixed) && layout.has_principal(h.doc,h.view.styles,n,box_limit(h)) {
@@ -280,7 +297,7 @@ priv fn read_offset_parent(mut h:Host,n:base.NodeId) -> base.NodeId {
         if h.o.check_layout { assert offset_parent(mut h,n) == answer }
         return answer
     }
-    if !solve_requested(mut h,"offset parent",n,clean) { return base.NO_NODE }
+    if !finish_offset_layout(mut h,"offset parent",n,clean) { return base.NO_NODE }
     offset_parent(mut h,n)
 }
 
@@ -354,8 +371,13 @@ priv fn local_height(mut h:Host,n:base.NodeId,id:u32) -> Option<f32> {
 
 priv fn read_offset_extent(mut h:Host,n:base.NodeId,width:bool) -> i32 {
     if pending_geometry(h) {
+        if h.view.parent != NO_SLOT { sync_frame_viewport(mut h) }
+        phone_fit(mut h)
         let clean = !h.view.layout_dirty && h.view.styled && !h.view.sheets_dirty && h.cssom.anims.is_empty()
+        let passes = h.view.style_pass
+        let t0 = now()
         h.ensure_style()
+        if h.view.style_pass != passes { h.work.styles += 1; h.work.style_ns += now() - t0 }
         let id = style_of(h,n)
         if !width && h.view.layout_dirty && h.cssom.anims.is_empty() && !h.view.tree.cut &&
             h.view.layout_fonts == h.db.version && !has_face_rules(h.view) &&
@@ -364,7 +386,7 @@ priv fn read_offset_extent(mut h:Host,n:base.NodeId,width:bool) -> i32 {
             if h.o.check_layout { assert answer == offset_size(mut h,n).1 }
             return answer
         }
-        if h.view.layout_dirty && !h.view.images.contains(n.ix) &&
+        if (h.doc.quirks is .No || h.work.layouts != 0) && h.view.layout_dirty && !h.view.images.contains(n.ix) &&
             !h.view.frames.contains(n.ix) && id < h.view.styles.pool.len() && h.view.styles.pool[id].content.is_empty() &&
             layout.definite_extent(h.doc,h.view.styles,n,id,width) is .Some(size) &&
             layout.has_principal(h.doc,h.view.styles,n,box_limit(h)) {
@@ -375,7 +397,7 @@ priv fn read_offset_extent(mut h:Host,n:base.NodeId,width:bool) -> i32 {
             }
             return answer
         }
-        if !solve_requested(mut h,"offset size",n,clean) { return 0 }
+        if !finish_offset_layout(mut h,"offset size",n,clean) { return 0 }
     }
     let both = offset_size(mut h,n)
     if width { both.0 } else { both.1 }

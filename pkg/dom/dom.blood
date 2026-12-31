@@ -69,6 +69,8 @@ pub struct Node {
 
 /// `Node.flags` bits.
 pub const F_SHADOW_ROOT: u32 = 1
+/// Set on the document root node once any element ID containing an ASCII uppercase letter is indexed.
+pub const F_UPPER_ID: u32 = 2
 pub const F_SHADOW_CLOSED: u32 = 2
 /// The parser created this script, or it has already run.
 pub const F_SCRIPT_STARTED: u32 = 4
@@ -511,6 +513,10 @@ priv fn index_attr(mut d: Document, n: base.NodeId, name: base.Atom, value: str)
         return
     }
     if name == base.atom.ID {
+        if !d.nodes.is_empty() && d.nodes[0].flags & F_UPPER_ID == 0 {
+            let vb: [u8] = value
+            for ch in vb { if ch >= 'A' && ch <= 'Z' { d.nodes[0].flags |= F_UPPER_ID; break } }
+        }
         let a = d.atoms.intern(value)
         reindex_id(mut d, n, a)
         if !value.is_empty() { let _ = d.names.insert(a.ix) }

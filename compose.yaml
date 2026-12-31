@@ -1,8 +1,10 @@
 # docker compose up -d     browser control (CDP, WebDriver, BiDi) on port 9222, the HTTP API on port 9223
 # Both listen on this machine only. Set BLOOD_BROWSER_TOKEN in the environment or in a file named .env.
 x-browser: &browser
-  image: blood-browser
+  # This fork publishes no image: this is the one built here. For another, set BLOOD_BROWSER_IMAGE.
+  image: ${BLOOD_BROWSER_IMAGE:-blood-browser}
   build: .
+  pull_policy: ${BLOOD_BROWSER_PULL_POLICY:-missing}
   init: true
   restart: unless-stopped
   environment:

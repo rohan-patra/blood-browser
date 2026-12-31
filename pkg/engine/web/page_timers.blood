@@ -110,7 +110,7 @@ priv fn timer_call(mut rt: js.Runtime, kind: Callback, handle: u32, stamp: f64) 
 /// string run before write returns; an external one suspends the parser.
 pub fn document_write(mut rt: js.Runtime, text: str) fails { js.Throw } {
     if rt.host.view.parser.is_empty() || before_parser_script(rt.host) {
-        if rt.host.view.scripts.ignore_destructive_writes { return }
+        if rt.host.view.scripts.ignore_destructive_writes || rt.host.view.scripts.aborted { return }
         document_open(mut rt)
     }
     if rt.host.view.parser.is_empty() || !(rt.host.view.scripts.opened || rt.host.view.parser[0].has_insertion_point()) { return }

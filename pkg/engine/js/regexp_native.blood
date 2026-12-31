@@ -82,8 +82,9 @@ pub fn install_regexp(mut rt: Runtime) {
     for i in 0..RX_FLAG_NAMES.len() {
         rt.install(proto, m, [Def { name: RX_FLAG_NAMES[i].clone(), id: 30 + i.to_u32(), kind: .Getter }])
     }
-    let statics = rt.new_object_with(NULL, CLASS_OBJECT, 14)
+    let statics = rt.new_object_with(NULL, CLASS_OBJECT, 27)
     rt.set_intrinsic(REGEXP_STATICS, statics)
+    for i in 14u32..27 { rt.set_hidden(statics, i, Value.raw(0)) }
     for i in 0..RX_LEGACY.len() {
         let k = (i % 14).to_u32()
         rt.set_hidden(statics, k, EMPTY_STRING)
@@ -135,6 +136,7 @@ priv fn rx_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
     if id >= 40 {
         if o != rt.proto(F_REGEXP) { fail rt.type_error("Invalid RegExp static receiver") }
         let state = rt.proto(REGEXP_STATICS)
+        rx_materialize_statics(mut rt, state)
         if id != 54 {
             let value = rt.hidden(state, id - 40)
             if value.is_undefined() { fail rt.type_error("Invalidated RegExp static property") }
@@ -221,16 +223,20 @@ pub fn Runtime.new_regexp(mut rt: Runtime, pattern: Value, flags: Value) -> Valu
 
 /// Each evaluation of a literal makes an object of its own.
 priv fn regexp_literal(mut rt: Runtime, pattern: Value, flags: Value) -> Value {
-    // The parser has checked it. Many are never used, so compiling waits for the first use.
-    // Every instance has lastIndex. Reserve an inline slot rather
-    // than allocating a separate property list for every literal.
-    let shape = rt.root_shape(rt.proto(P_REGEXP).ix(), CLASS_REGEXP, 4, 1)
-    let o = Value.object(rt.new_cell(shape))
-    rt.set_hidden(o, 0, pattern)
-    rt.set_hidden(o, 1, flags)
-    rt.set_hidden(o, 3, rt.proto(F_REGEXP))
-    rt.define_flags(o, js.sym.LAST_INDEX, Value.int(0), WRITABLE)
-    o
+    // Cache the single-property shape with inline writable `lastIndex` in realm intrinsics.
+    let sv = rt.proto(I_RX_LITERAL_SHAPE)
+    let shape = if sv.is_int() { sv.as_int().to_u32() } else {
+        let base = rt.root_shape(rt.proto(P_REGEXP).ix(), CLASS_REGEXP, 4, 1)
+        let sh = rt.shape_with(base, js.sym.LAST_INDEX, WRITABLE)
+        rt.set_intrinsic(I_RX_LITERAL_SHAPE, Value.int(sh.to_i32()))
+        sh
+    }
+    let at = rt.new_cell(shape)
+    rt.heap[at + 2] = pattern.bits
+    rt.heap[at + 3] = flags.bits
+    rt.heap[at + 5] = rt.proto(F_REGEXP).bits
+    rt.heap[at + 6] = Value.int(0).bits
+    Value.object(at)
 }
 
 priv fn rx_create(mut rt: Runtime, proto: Value, p: Value, f: Value, legacy: bool) -> Value fails { Throw } {
@@ -338,9 +344,25 @@ priv fn rx_exec(mut rt: Runtime, o: Value, text: Value) -> Value fails { Throw }
     rx_dispatch_exec(mut rt, o, text, false)?
 }
 
+/// Only a single own lastIndex and a direct, live data property
+/// containing this realm's original exec can elide generic lookup.
+priv fn ordinary_exec(rt: Runtime, o: Value) -> bool {
+    if rt.class_of(o) != CLASS_REGEXP || rt.heap[o.ix()] & HF_LAZY != 0 { return false }
+    let shape = rt.shape_of(o.ix())
+    let p = rt.shapes[shape].proto
+    if p != rt.proto(P_REGEXP).ix() || rt.shapes[shape].count != 1 ||
+        rt.prop_at(shape, 0).key != js.sym.LAST_INDEX.bits || rt.heap[p] & HF_LAZY != 0 { return false }
+    let parent = rt.shape_of(p)
+    let i = rt.find_prop(parent, js.sym.EXEC)
+    if i == NIL { return false }
+    let prop = rt.prop_at(parent, i)
+    prop.flags & ACCESSOR == 0 && rt.val(rt.slot_at(p, parent, prop.slot)) == rt.proto(F_RX_EXEC)
+}
+
 /// Always do Get(exec), including getters. Only the original intrinsic
 /// can skip constructing a result array when the caller just needs a bit.
 priv fn rx_dispatch_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -> Value fails { Throw } {
+    if testing && ordinary_exec(rt, o) { return rx_builtin_exec(mut rt, o, text, true)? }
     let exec = rt.get(o, js.sym.EXEC)?
     if (!testing || exec != rt.proto(F_RX_EXEC)) && rt.is_callable(exec) {
         let result = rt.call(exec, o, [text])?
@@ -359,12 +381,51 @@ priv fn rx_cached_slot(rt: Runtime, o: Value) -> u64 {
 }
 
 priv fn rx_builtin_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -> Value fails { Throw } {
-    let index = rt.to_length(rt.get(o, js.sym.LAST_INDEX)?)?
+    // Genuine RegExp has a non-configurable own lastIndex. A
+    // conversion can reenter JS: keep it before consulting the cache.
+    let shape = rt.shape_of(o.ix())
+    let last = EMPTY
+    if rt.shapes[shape].count != 0 && rt.heap[o.ix()] & HF_LAZY == 0 {
+        let p = rt.prop_at(shape, 0)
+        if p.key == js.sym.LAST_INDEX.bits && p.flags & ACCESSOR == 0 {
+            last = rt.val(rt.slot_at(o.ix(), shape, p.slot))
+        }
+    }
+    let index = rt.to_length(if last.is_empty() { rt.get(o, js.sym.LAST_INDEX)? } else { last })?
     let slot = rx_cached_slot(rt, o)
     if slot == RX_KEPT {
         slot = rx_compile(mut rt, o, rt.hidden(o, 0), rt.hidden(o, 1))?
     }
     let c = rt.chars(text)
+    if !c.wide && rt.regexp_cache.programs[slot].program.linear {
+        let caps_arr: [i64; 20] = [-1; 20]
+        let f_global = rt.regexp_cache.programs[slot].program.flags.global
+        let f_sticky = rt.regexp_cache.programs[slot].program.flags.sticky
+        let f_indices = rt.regexp_cache.programs[slot].program.flags.indices
+        let update = f_global || f_sticky
+        let start = if update { index } else { 0 }
+        let matched = rt.regexp_cache.programs[slot].program.exec_linear_latin(rt.narrow(c), start, f_sticky, mut caps_arr)
+        if update {
+            let end = if matched { caps_arr[1].to_u64() } else { 0 }
+            rt.set(o, js.sym.LAST_INDEX, Value.uint(end))?
+        }
+        if !matched { return NULL }
+        let owner = rt.hidden(o, 3)
+        let gcount = rt.regexp_cache.programs[slot].program.group_count
+        if testing {
+            rx_statics_lazy(mut rt, gcount, text, caps_arr, owner)
+            return TRUE
+        }
+        if !f_indices && rt.regexp_cache.programs[slot].program.group_names.is_empty() {
+            return rx_result_fast(mut rt, gcount, text, caps_arr, owner)
+        }
+        let ncaps = (gcount.to_u64() + 1) * 2
+        let vec_caps: Vec<i64> = Vec.with_capacity(ncaps)
+        for ci in 0..ncaps { vec_caps.push(caps_arr[ci]) }
+        let programs = std.mem.take(mut rt.regexp_cache.programs)
+        defer { rt.regexp_cache.programs = move programs }
+        return rx_result(mut rt, programs[slot].program, text, vec_caps, owner)
+    }
     // All conversions that can reenter us are done. No user code runs while using scratch:
     // lastIndex is a non-configurable own data property of a genuine RegExp.
     let programs = std.mem.take(mut rt.regexp_cache.programs)
@@ -405,10 +466,7 @@ priv fn rx_result(mut rt: Runtime, r: js.regexp.Regex, text: Value, caps: [i64],
     // The result always has these three own data properties, in
     // order. Use the same shape transitions as define, with inline
     // room after the array length, and fill the elements directly.
-    let shape = rt.root_shape(rt.proto(P_ARRAY).ix(), CLASS_ARRAY, 1, 3)
-    shape = rt.shape_with(shape, js.sym.INDEX, PLAIN)
-    shape = rt.shape_with(shape, js.sym.INPUT, PLAIN)
-    shape = rt.shape_with(shape, js.sym.GROUPS, PLAIN)
+    let shape = rx_match_shape(mut rt)
     let a = Value.object(rt.new_cell(shape))
     let n = (caps.len() / 2).to_u32()
     rt.set_array_len(a.ix(), n)
@@ -529,8 +587,115 @@ priv fn rx_source(mut rt: Runtime, x: Value) -> Value fails { Throw } {
 
 /// With test() there are no result items; materialize at most the groups
 /// observable through the legacy properties, even for /d.
+priv fn rx_match_shape(mut rt: Runtime) -> u32 {
+    let sv = rt.proto(I_RX_RESULT_SHAPE)
+    if sv.is_int() { return sv.as_int().to_u32() }
+    let shape = rt.root_shape(rt.proto(P_ARRAY).ix(), CLASS_ARRAY, 1, 3)
+    shape = rt.shape_with(shape, js.sym.INDEX, PLAIN)
+    shape = rt.shape_with(shape, js.sym.INPUT, PLAIN)
+    shape = rt.shape_with(shape, js.sym.GROUPS, PLAIN)
+    rt.set_intrinsic(I_RX_RESULT_SHAPE, Value.int(shape.to_i32()))
+    shape
+}
+
+priv fn rx_result_fast(mut rt: Runtime, group_count: u32, text: Value, caps: [i64; 20], owner: Value) -> Value {
+    let from = caps[0].to_u32()
+    let shape = rx_match_shape(mut rt)
+    let a = Value.object(rt.new_cell(shape))
+    let n = group_count + 1
+    rt.set_hidden(a, 0, Value.uint(n.to_u64()))
+    let items = rt.new_list(n)
+    rt.heap[a.ix() + 1] = items.to_u64()
+    for g in 0u32..n {
+        let start = caps[g.to_u64() * 2]
+        let end = caps[g.to_u64() * 2 + 1]
+        let v = if start < 0 { UNDEFINED } else { rt.substring(text, start.to_u32(), end.to_u32()) }
+        rt.list_set(items, g, v)
+    }
+    rx_statics_lazy(mut rt, group_count, text, caps, owner)
+    rt.set_val(a.ix() + 3, Value.uint(from.to_u64()))
+    rt.set_val(a.ix() + 4, text)
+    rt.set_val(a.ix() + 5, UNDEFINED)
+    a
+}
+
+@inline
+priv fn rx_pack_span(start: i64, end: i64) -> Value {
+    if start < 0 { Value.raw(0xFFFF_FFFF_FFFF) }
+    else { Value.raw(((start.to_u64() & 0xFF_FFFF) << 24) | (end.to_u64() & 0xFF_FFFF)) }
+}
+
+priv fn rx_statics_lazy(mut rt: Runtime, group_count: u32, text: Value, caps: [i64; 20], owner: Value) {
+    let statics = rt.proto(REGEXP_STATICS)
+    if owner.is_undefined() {
+        rt.set_hidden(statics, 14, Value.raw(0))
+        for i in 0u32..14 { rt.set_hidden(statics, i, UNDEFINED) }
+        return
+    }
+    if owner != rt.proto(F_REGEXP) { return }
+    let tlen = rt.str_len(text)
+    if tlen > 0xFF_FFFE {
+        // Long text (>16M) materializes eagerly so 24-bit offsets never truncate.
+        let n = std.num.min(group_count, 9)
+        rt.set_hidden(statics, 14, Value.raw(0))
+        rt.set_hidden(statics, 0, text)
+        rt.set_hidden(statics, 3, rt.substring(text, 0, caps[0].to_u32()))
+        rt.set_hidden(statics, 4, rt.substring(text, caps[1].to_u32(), tlen))
+        rt.set_hidden(statics, 1, rt.substring(text, caps[0].to_u32(), caps[1].to_u32()))
+        let lp = if group_count > 0 && caps[group_count.to_u64() * 2] >= 0 {
+            rt.substring(text, caps[group_count.to_u64() * 2].to_u32(), caps[group_count.to_u64() * 2 + 1].to_u32())
+        } else { EMPTY_STRING }
+        rt.set_hidden(statics, 2, lp)
+        for i in 1u32..10 {
+            let v = if i <= n && caps[i.to_u64() * 2] >= 0 {
+                rt.substring(text, caps[i.to_u64() * 2].to_u32(), caps[i.to_u64() * 2 + 1].to_u32())
+            } else { EMPTY_STRING }
+            rt.set_hidden(statics, i + 4, v)
+        }
+        return
+    }
+    rt.set_hidden(statics, 0, text)
+    rt.set_hidden(statics, 14, Value.raw(1 | (group_count.to_u64() << 8)))
+    rt.set_hidden(statics, 15, rx_pack_span(caps[0], caps[1]))
+    let lp_start = if group_count > 0 { caps[group_count.to_u64() * 2] } else { -1 }
+    let lp_end = if group_count > 0 { caps[group_count.to_u64() * 2 + 1] } else { -1 }
+    rt.set_hidden(statics, 16, rx_pack_span(lp_start, lp_end))
+    let max_g = std.num.min(group_count, 9)
+    for i in 1u32..=max_g {
+        rt.set_hidden(statics, 16 + i, rx_pack_span(caps[i.to_u64() * 2], caps[i.to_u64() * 2 + 1]))
+    }
+}
+
+priv fn rx_materialize_statics(mut rt: Runtime, statics: Value) {
+    let meta = rt.hidden(statics, 14).bits
+    if meta & 1 == 0 { return }
+    rt.set_hidden(statics, 14, Value.raw(0))
+    let text = rt.hidden(statics, 0)
+    let group_count = (meta >> 8).to_u32()
+    let m0 = rt.hidden(statics, 15).bits
+    let from = ((m0 >> 24) & 0xFF_FFFF).to_u32()
+    let to = (m0 & 0xFF_FFFF).to_u32()
+    rt.set_hidden(statics, 1, rt.substring(text, from, to))
+    rt.set_hidden(statics, 3, rt.substring(text, 0, from))
+    rt.set_hidden(statics, 4, rt.substring(text, to, rt.str_len(text)))
+    let lp = rt.hidden(statics, 16).bits
+    rt.set_hidden(statics, 2, if lp == 0xFFFF_FFFF_FFFF { EMPTY_STRING } else {
+        rt.substring(text, ((lp >> 24) & 0xFF_FFFF).to_u32(), (lp & 0xFF_FFFF).to_u32())
+    })
+    let max_g = std.num.min(group_count, 9)
+    for i in 1u32..10 {
+        let v = if i <= max_g {
+            let sp = rt.hidden(statics, 16 + i).bits
+            if sp == 0xFFFF_FFFF_FFFF { EMPTY_STRING }
+            else { rt.substring(text, ((sp >> 24) & 0xFF_FFFF).to_u32(), (sp & 0xFF_FFFF).to_u32()) }
+        } else { EMPTY_STRING }
+        rt.set_hidden(statics, i + 4, v)
+    }
+}
+
 priv fn rx_statics(mut rt: Runtime, r: js.regexp.Regex, text: Value, caps: [i64], owner: Value, items: u32) {
     let statics = rt.proto(REGEXP_STATICS)
+    rt.set_hidden(statics, 14, Value.raw(0))
     let from = caps[0].to_u32()
     let to = caps[1].to_u32()
     if owner.is_undefined() {
@@ -552,4 +717,45 @@ priv fn rx_statics(mut rt: Runtime, r: js.regexp.Regex, text: Value, caps: [i64]
             rt.set_hidden(statics, if i == 0 { 2 } else { i + 4 }, if v.is_undefined() { EMPTY_STRING } else { v })
         }
     }
+}
+
+/// Fast path for RegExp.prototype.test / exec called via quick.blood.
+@inline(never)
+priv fn quick_rx(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails { Throw } {
+    if rt.fuel <= 4 || rt.terminated || rt.out_of_memory || rt.live_bytes + rt.debt > rt.heap_limit ||
+        rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) ||
+        rt.heap[rt.stack[at].ix() + 2] >> 40 != rt.realm.to_u64() { return EMPTY }
+    let o = rt.stack[at + 1]
+    let x = if argc > 0 { rt.stack[at + 2] } else { UNDEFINED }
+    if !x.is_string() || rt.heap[x.ix()] & (HF_WIDE | HF_ROPE) != 0 || rt.class_of(o) != CLASS_REGEXP { return EMPTY }
+    let testing = q == Q_RX_TEST
+    if testing && !ordinary_exec(rt, o) { return EMPTY }
+    let slot = rx_cached_slot(rt, o)
+    if slot == RX_KEPT { return EMPTY }
+    if !rt.regexp_cache.programs[slot].program.linear { return EMPTY }
+    let f_global = rt.regexp_cache.programs[slot].program.flags.global
+    let f_sticky = rt.regexp_cache.programs[slot].program.flags.sticky
+    if f_global || f_sticky { return EMPTY }
+    if !testing && (rt.regexp_cache.programs[slot].program.flags.indices || !rt.regexp_cache.programs[slot].program.group_names.is_empty()) { return EMPTY }
+    // Verify own lastIndex is a non-negative int data property (no getter / coercion).
+    let shape = rt.shape_of(o.ix())
+    if rt.shapes[shape].count == 0 || rt.heap[o.ix()] & HF_LAZY != 0 { return EMPTY }
+    let pr = rt.prop_at(shape, 0)
+    if pr.key != js.sym.LAST_INDEX.bits || pr.flags & ACCESSOR != 0 { return EMPTY }
+    let last = rt.val(rt.slot_at(o.ix(), shape, pr.slot))
+    if !last.is_int() || last.as_int() < 0 { return EMPTY }
+    let c = rt.chars(x)
+    if c.len > 65536 { return EMPTY }
+    let caps_arr: [i64; 20] = [-1; 20]
+    let matched = rt.regexp_cache.programs[slot].program.exec_linear_latin(rt.narrow(c), 0, false, mut caps_arr)
+    rt.fuel -= 4
+    rt.ret = UNDEFINED
+    if !matched { return if testing { FALSE } else { NULL } }
+    let owner = rt.hidden(o, 3)
+    let gcount = rt.regexp_cache.programs[slot].program.group_count
+    if testing {
+        rx_statics_lazy(mut rt, gcount, x, caps_arr, owner)
+        return TRUE
+    }
+    rx_result_fast(mut rt, gcount, x, caps_arr, owner)
 }

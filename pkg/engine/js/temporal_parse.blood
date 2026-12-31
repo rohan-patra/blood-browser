@@ -61,7 +61,9 @@ priv fn tp_parse(text: str, k: u32) -> Option<TpParsed> {
     let s = TpScan { b: text }
     let out = TpParsed { t: TpTime {} }
     let base_len = text.find("[") ?? text.len()
-    let time_only = k == 2 && !(base_len >= 10 && text.byte(4) == '-') && !(text.len() >= 9 && text.byte(8) is 't' | 'T' | ' ') && !text.starts_with("+") && !text.starts_with("-")
+    // A minus after HHMM can start an offset, as in 2345-05:00.
+    let extended_date = base_len >= 10 && text.byte(4) == '-' && text.byte(7) == '-'
+    let time_only = k == 2 && !extended_date && !(text.len() >= 9 && text.byte(8) is 't' | 'T' | ' ') && !text.starts_with("+") && !text.starts_with("-")
     let short = false
     if !time_only {
         let y: i64 = 1972

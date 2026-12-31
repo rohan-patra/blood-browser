@@ -494,7 +494,7 @@ priv fn touch(mut h: Host, id: u32) {
 priv fn forget_slots(mut h: Host) {
     h.view.css.host_stamp = 0
     for i in 0..h.view.sheets.len().to_u32() {
-        let key = (h.at, i)
+        let key = (h.at.to_u64() << 32) | i.to_u64()
         let .Some(id) = h.cssom.by_slot.lookup(key) else { continue }
         h.cssom.sheets[id].hidden = !readable(h, i)
         if !h.cssom.sheets[id].hidden { read_rules(mut h, id) }
@@ -506,12 +506,12 @@ priv fn forget_slots(mut h: Host) {
 }
 
 priv fn sheet_of_slot(mut h: Host, slot: u32) -> u32 {
-    if h.cssom.by_slot.lookup((h.at, slot)) is .Some(id) { return id }
+    if h.cssom.by_slot.lookup((h.at.to_u64() << 32) | slot.to_u64()) is .Some(id) { return id }
     let id = h.cssom.sheets.len().to_u32()
     let s: view SheetSlot = h.view.sheets[slot]
     let node = SheetNode { doc: h.at, slot, media: css.media_list(s.media), disabled: s.disabled, base_url: s.sheet.base_url.clone() }
     h.cssom.sheets.push(move node)
-    h.cssom.by_slot.insert((h.at, slot), id)
+    h.cssom.by_slot.insert((h.at.to_u64() << 32) | slot.to_u64(), id)
     id
 }
 priv fn read_rules(mut h: Host, id: u32) {

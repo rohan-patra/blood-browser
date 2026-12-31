@@ -325,4 +325,12 @@ priv fn tool_action(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value,a:Node
         return
     }
     let _ = element_input(mut c,mut p,a,"click",.Null)?
+    // The page can refuse the change, or take the control away.
+    if name == "check" && a.doc < p.host.documents() {
+        p.host.enter(a.doc)
+        let there = !p.host.view.gone && !p.host.view.retired && p.host.doc.is_element(n,base.atom.INPUT) && p.host.doc.is_connected(n)
+        if there && web.HTMLInputElement_checked(p.host.doc,n) != j_bool(args,"checked",true) {
+            fail invalid_arg("The control was clicked, but its state did not change. The page may refuse it.")
+        }
+    }
 }

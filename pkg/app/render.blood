@@ -9,6 +9,39 @@ pub fn render(job: Job) -> Output needs { std.sys.Host, std.tasks.Tasks, std.sys
 }
 
 priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { std.sys.Host, std.tasks.Tasks, std.sys.Env } {
+    let port: Option<jsjit.Port> = .None
+    let out = render_with_port(job, mut cache, mut port)
+    if move port is .Some(p) { p.close() }
+    move out
+}
+
+priv fn render_cli(job: Job) -> Output needs { std.sys.Host, std.tasks.Tasks, jsjit.Native } {
+    let cache = web.WorkerFonts.new(false)
+    render_assigned(job, mut cache)
+}
+
+/// One page, poller and kernel worker at most. Blocking channel waits
+/// lend their task slot (including while the WebGL pool shades a draw).
+/// Nothing is started in the parent, between jobs or for static readers.
+priv fn render_assigned(job: Job, mut cache: web.WorkerFonts) -> Output needs { std.sys.Host, std.tasks.Tasks, jsjit.Native } {
+    let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
+    if !job.scripts || !jsjit.enabled(mode, 3) { return render_worker(job, mut cache) }
+    let (jobs, back, p) = jsjit.open()
+    defer jobs.release()
+    defer back.release()
+    let (result, stats) = scope {
+        let task = fork { jsjit.serve(jobs, back) }
+        let port = Option.Some(move p)
+        let out = render_with_port(job, mut cache, mut port)
+        if move port is .Some(old) { old.close() }
+        jobs.close()
+        (move out, std.tasks.Task.join_ok(move task))
+    }
+    if mode == "trace" { std.sys.Stdio.eprintln(stats.text()) }
+    move result
+}
+
+priv fn render_with_port(job: Job, mut cache: web.WorkerFonts, mut port: Option<jsjit.Port>) -> Output needs { std.sys.Host, std.tasks.Tasks, std.sys.Env } {
     if job.width == 0 || job.height == 0 || job.width > 1_000_000 || job.height > 1_000_000
         || !(job.scale.to_f32() > 0.01 && job.scale.to_f32() < 100.0) {
         return Output.failed(.BadJob, "invalid viewport or device scale")
@@ -33,7 +66,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
         let (ua, parse_us) = move prepared
         cache.prime(move ua)
         let up = std.perf.now_ns()
-        let (r,finished_io) = run_job(job, timezone.clone(), move io, mut cache,false,replay,replay_io,trace_turns,cap)
+        let (r,finished_io) = run_job(job, timezone.clone(), move io, mut cache,false,replay,replay_io,trace_turns,std.mem.replace(mut port, .None),cap)
         finished_io.close()
         if job.timings {
             if prime { r.timings.push(Timing { stage: "ua prepare", us:parse_us }) }
@@ -49,7 +82,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
 }
 
 /// A job on a page of its own. Holds no host service: everything outside goes through `io`.
-priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.WorkerFonts, retained:bool, replay:bool, replay_io:bool, trace_turns:bool, cap:u64 = 150) -> (Output,net.Handle) needs { std.tasks.Tasks } {
+priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.WorkerFonts, retained:bool, replay:bool, replay_io:bool, trace_turns:bool, move port: Option<jsjit.Port>, cap:u64 = 150) -> (Output,net.Handle) needs { std.tasks.Tasks } {
     let share = !job.prefer_markdown && job.session_jar.is_some() && !job.insecure && job.proxy.is_empty() && job.headers.is_empty()
     if share && !retained && !job.session_cache.is_empty() { io.send(.RestoreHttp(job.session_cache.clone())) }
     if job.session_jar is .Some(jar) { io.send(.LoadCookies(jar.clone())) }
@@ -63,6 +96,7 @@ priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.Wor
     }
     let opened = std.perf.now_ns()
     let page = web.Page.open(move io, page_options(job))
+    page.host.attach_jit(move port)
     page.host.o.replay_tasks = replay
     page.host.o.replay_io = replay_io
     page.host.o.trace_turns = trace_turns
@@ -87,6 +121,17 @@ priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.Wor
     out.pending_requests = pending
     if pending > 0 { out.notes.push(pending_request_note(pending)) }
     if job.timings {
+        // Match the existing timing convention: #n denotes counts,
+        // everything else is microseconds. Never include code or inputs.
+        if page.host.jit.is_some() || jsjit.stat_refused(page.host.jit_stats) != 0 {
+            out.timings.push(Timing { stage:"js native pages #n", us:jsjit.stat_pages(page.host.jit_stats).to_u64() })
+            out.timings.push(Timing { stage:"js native iterations #n", us:jsjit.stat_iterations(page.host.jit_stats) })
+            out.timings.push(Timing { stage:"js native exits #n", us:jsjit.stat_exits(page.host.jit_stats) })
+            out.timings.push(Timing { stage:"js native refused #n", us:jsjit.stat_refused(page.host.jit_stats) })
+            out.timings.push(Timing { stage:"js compile batches", us:jsjit.stat_build_ns(page.host.jit_stats)/1000 })
+            out.timings.push(Timing { stage:"js local folds #n", us:jsjit.stat_folded(page.host.jit_stats) })
+            out.timings.push(Timing { stage:"js fused predicates #n", us:jsjit.stat_fused(page.host.jit_stats) })
+        }
         for entry in page.host.clock.turns { out.timings.push(Timing { stage: entry.0.clone(), us: entry.1 }) }
         for i in 0..page.host.clock.names.len() {
             out.timings.push(Timing { stage: page.host.clock.names[i].clone(), us: page.host.clock.us[i] })
@@ -116,8 +161,8 @@ priv fn finish_job(mut page: web.Page, job: Job, timezone: str) -> Output needs 
 }
 
 /// Unlike a one-shot CLI job the service has an I/O task standing by.
-priv fn render_pooled(job:Job, timezone:str, move io:net.Handle, mut cache:web.WorkerFonts) -> (Output,net.Handle)
-    needs { std.sys.Clock, std.tasks.Tasks } {
+priv fn render_pooled(job:Job, timezone:str, move io:net.Handle, mut cache:web.WorkerFonts, mode:str) -> (Output,net.Handle)
+    needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, jsjit.Native } {
     let start = std.perf.now_ns()
     if job.width == 0 || job.height == 0 || job.width > 1_000_000 || job.height > 1_000_000
         || !(job.scale.to_f32() > 0.01 && job.scale.to_f32() < 100.0) {
@@ -131,7 +176,7 @@ priv fn render_pooled(job:Job, timezone:str, move io:net.Handle, mut cache:web.W
     // Parsed author data never crosses a session or network-policy boundary.
     cache.begin_assets(hit,job.session_ticket!=0 && job.session_jar.is_some())
     let replay = cache.replay_tasks && job.clock_ms > 0.0 && !job.seed.is_empty()
-    let (out,pipe) = run_job(job,timezone,move io,mut cache,hit,replay,false,false)
+    let (out,pipe) = retained_job(job,timezone,move io,mut cache,hit,replay,mode)
     let keep = out.ok() && out.session_jar.is_some()
     pipe.send(.ParkPage(if keep { job.session_ticket } else { 0 }))
     if job.timings {
@@ -139,6 +184,27 @@ priv fn render_pooled(job:Job, timezone:str, move io:net.Handle, mut cache:web.W
         out.timings.push(Timing {stage:"total",us:(std.perf.now_ns()-start)/1000})
     }
     (move out,move pipe)
+}
+
+/// A warm network session must not retain executable pages or
+/// tickets. Join this assignment before parking the network.
+priv fn retained_job(job: Job, zone: str, move io: net.Handle, mut cache: web.WorkerFonts,
+    hit: bool, replay: bool, mode: str) -> (Output, net.Handle)
+    needs { std.sys.Stdio, std.tasks.Tasks, jsjit.Native } {
+    if !job.scripts || !jsjit.enabled(mode, 3) {
+        return run_job(job,zone,move io,mut cache,hit,replay,false,false,.None)
+    }
+    let (jobs, back, port) = jsjit.open()
+    defer jobs.release()
+    defer back.release()
+    scope {
+        let task = fork { jsjit.serve(jobs, back) }
+        let (out,pipe) = run_job(job,zone,move io,mut cache,hit,replay,false,false,.Some(move port))
+        jobs.close()
+        let stats = std.tasks.Task.join_ok(move task)
+        if mode == "trace" { std.sys.Stdio.eprintln(stats.text()) }
+        (move out,move pipe)
+    }
 }
 
 /// For optimized builds. Walks over trees nest as deep as the trees are. The worst kinds

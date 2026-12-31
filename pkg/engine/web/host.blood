@@ -470,6 +470,8 @@ pub linear struct Host {
     pub events: Events = Events {}
     pub html_api: HtmlState = HtmlState {}
     pub io: net.Handle
+    pub jit_stats: Vec<u64> = []
+    pub jit: Option<jsjit.Port> = .None
     pub gl_pool: Option<webgl.Pool> = .None
     pub view: View
     pub o: PageOptions
@@ -497,7 +499,7 @@ pub linear struct Host {
     /// The context whose document hears `unload` now: nothing sends it elsewhere meanwhile.
     unloading: u32 = NO_SLOT
     /// Documents that went while a script ran, and whether another took their place: win_unload.blood.
-    leaving: Vec<(u32, bool)> = []
+    leaving: Vec<u64> = []
     telling: bool = false
     objected: bool = false
     /// Heaps of such documents, made new and waiting for a document.
@@ -526,7 +528,7 @@ pub linear struct Host {
     pub bound: Vec<BoundEvent>
     /// Things a person debugging the page would want to know: failed loads, script errors.
     pub notes: Vec<str>
-    priv rejection_counts: Map<str, (u64, u64)> = Map.new()
+    priv rejection_counts: Map<str, u64> = Map.new()
     pub task: Task = .None
     pub result: str = ""
     /// The promise `Page.evaluate` waits for, and the heap it's in.

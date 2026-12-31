@@ -179,6 +179,11 @@ pub linear struct Runtime {
     pub base: u32
     pub pc: u32
     pub frames: Vec<Frame>
+    // Packed fixed-stride kernel plans (`KERNEL_WORDS` u32s per entry, including
+    // generation owner and slot). Keeping `Kernel`'s scalar fields out of `Runtime`'s
+    // type graph keeps `Runtime` within Blood's `[access]` analysis budget.
+    priv kernels: Vec<u32> = []
+    priv packet: Vec<u64> = []
     pub code: Vec<u32>
     pub call_positions: Vec<(u32, u32)> = []
     pub sites: Vec<Site> = []
@@ -480,6 +485,13 @@ pub const F_REGEXP: u32 = 120
 pub const REGEXP_STATICS: u32 = 121
 /// Free for `web`: prototypes of platform objects.
 pub const P_HOST: u32 = 128
+pub const I_RX_RESULT_SHAPE: u32 = 505
+pub const I_RX_LITERAL_SHAPE: u32 = 506
+pub const I_JSON_ARR_SHAPE: u32 = 507
+pub const I_JSON_PARSE_SHAPE: u32 = 508
+pub const I_JSON_STR_SHAPE: u32 = 509
+pub const I_JSON_STR_ASHAPE: u32 = 510
+pub const I_JSON_STR_EPOCH: u32 = 511
 pub const INTRINSICS: u32 = 512
 
 /// An intrinsic of the current realm, usually a prototype.
@@ -708,7 +720,8 @@ pub fn Runtime.add_mod(mut rt: Runtime, m: NativeMod) -> u32 {
 
 const NATIVE_CTOR: u32 = 1
 const NATIVE_SAFE: u32 = 2
-priv const NATIVE_NODE_GETTER: u32 = 4
+pub const NATIVE_NODE_GETTER: u32 = 4
+pub const NATIVE_NODE_METHOD: u32 = 8
 
 priv fn native_cell(mut rt: Runtime, m: u32, id: u32, len: u32, flags: u32, name: Value, state: [Value]) -> Value {
     let shape = rt.root_shape(rt.proto(P_FUNCTION).ix(), CLASS_NATIVE, 2 + state.len().to_u32(), 0)
@@ -731,6 +744,12 @@ pub fn Runtime.new_native(mut rt: Runtime, m: u32, id: u32, name: str, len: u32)
 pub fn Runtime.node_getter(mut rt: Runtime, m: u32, id: u32, name: str, op: u32) -> Value {
     let n = rt.str(name)
     native_cell(mut rt, m, id, 0, NATIVE_NODE_GETTER, n, [Value.raw(op.to_u64())])
+}
+
+/// Hot DOM method with a zero-copy fast path; falls back to the usual WebIDL callback on any guard miss.
+pub fn Runtime.node_method(mut rt: Runtime, m: u32, id: u32, name: str, len: u32, op: u32) -> Value {
+    let n = rt.str(name)
+    native_cell(mut rt, m, id, len, NATIVE_NODE_METHOD, n, [Value.raw(op.to_u64())])
 }
 
 /// The same, carrying values the native finds in `rt.hidden(rt.callee(a), 2 + i)`.

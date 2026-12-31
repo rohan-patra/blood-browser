@@ -58,6 +58,8 @@ try {
     assert.ok(files.includes('package/LICENSE'), tarball + ' has no LICENSE');
     assert.match(fs.readFileSync(path.join(folder, 'NOTICES.txt'), 'utf8'), /Copyright \(C\) 2011 Apple Inc\. All rights reserved\./);
   }
+  assert.ok(manifest(path.dirname(launcher)).files.includes('update.cjs'));
+  assert.ok(fs.existsSync(path.join(dir, 'blood-browser/update.cjs')));
   execFileSync(process.execPath, [path.join(here, 'launcher-systems.cjs'), launcher], { stdio: 'inherit' });
 
   if (process.platform === 'win32' && process.arch === 'x64') {

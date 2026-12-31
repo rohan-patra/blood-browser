@@ -80,10 +80,49 @@ pub fn Runtime.string_to_number(mut rt: Runtime, v: Value) -> f64 {
     js.num.from_text(b)
 }
 
+/// Fast path for plain ASCII integer strings (1..9 digits, optional leading minus, excluding -0).
+@inline
+@overflow(wrap)
+priv fn fast_parse_int_bytes(b: [u8]) -> Value {
+    let n = b.len()
+    if n == 0 || n > 10 { return EMPTY }
+    let i: u64 = 0
+    let neg = false
+    if b[0] == '-' {
+        neg = true
+        i = 1
+        if n == 1 { return EMPTY }
+    }
+    let digits = n - i
+    if digits > 9 { return EMPTY }
+    let acc: i32 = 0
+    while i < n {
+        let c = b[i]
+        if c < '0' || c > '9' { return EMPTY }
+        acc = acc * 10 + (c - '0').to_i32()
+        i += 1
+    }
+    if neg {
+        if acc == 0 { return EMPTY }
+        return Value.int(-acc)
+    }
+    Value.int(acc)
+}
+
 /// ToNumeric: a number or BigInt value.
 @inline
 pub fn Runtime.to_numeric(mut rt: Runtime, v: Value) -> Value fails { Throw } {
     if v.is_number() { return v }
+    if v.is_string() {
+        let h = rt.heap[v.ix()]
+        if h & (HF_WIDE | HF_ROPE) == 0 {
+            let off = rt.heap[v.ix() + 1].to_u32().to_u64()
+            let len = h.to_u32().to_u64()
+            let fast = fast_parse_int_bytes(rt.latin[off..off + len])
+            if !fast.is_empty() { return fast }
+        }
+        return Value.num(rt.string_to_number(v))
+    }
     let p = rt.to_primitive(v, .Number)?
     if p.is_bigint() { return p }
     Value.num(rt.to_number(p)?)

@@ -78,7 +78,8 @@ pub fn Page.release_io(move p: Page) -> net.Handle {
     runtimes.drain_with { move rt => rt.close() }
     active.drain_with { move rt => rt.close() }
     storage_flush(host)
-    let Host { io, tools, gl_pool, .. } = move host
+    let Host { io, tools, gl_pool, jit, .. } = move host
+    if move jit is .Some(port) { port.close() }
     if move gl_pool is .Some(pool) { pool.close() }
     tools.close()
     move io

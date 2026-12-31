@@ -101,6 +101,11 @@ test "CLI publishes whole files in both modes and propagates save errors" {
         assert std.sys.Fs.read_text(path)? == "next"
         b.output = tmp.path()
         assert (try emit(b, 1, Output { body: b"bad" })).is_err()
+        let missing = emit_batch(b, 1, Output.failed(.NoSuchElement, "missing"))?
+        let write_error = emit_batch(b, 2, Output { body: b"bad" })?
+        assert write_error == 3 && std.num.max(missing, write_error) == 6
+        b.json = true
+        assert emit_batch(b, 2, Output.failed(.NoSuchElement, "missing"))? == 6
         assert std.sys.Fs.list(tmp.path())?.len() == 1
     }
 }

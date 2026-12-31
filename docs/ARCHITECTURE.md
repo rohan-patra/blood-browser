@@ -1,6 +1,6 @@
 # Architecture
 
-`blood-browser` is one native program: a command line, an HTTP service and a browser engine, all in Blood. This page says what the parts are, what each may touch, and the interfaces that let them be built at the same time.
+`blood-browser` is one native program: a command line, an HTTP service and a browser engine, in Blood, with a small optional [native JS kernel backend](JS-JIT.md). This page says what the parts are, what each may touch, and the interfaces that let them be built at the same time.
 
 ## Ideas that shape everything
 

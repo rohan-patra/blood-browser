@@ -292,7 +292,7 @@ priv fn page_options_of(c: CdpPageConfig) -> web.PageOptions {
 }
 
 /// Run a page for the front process at descriptor 0 until it goes away.
-pub fn cdp_page_main(move seed: web.WindowSeed) -> u8 needs { std.sys.Host, std.tasks.Tasks, Sys } {
+pub fn cdp_page_main(move seed: web.WindowSeed) -> u8 needs { std.sys.Host, std.tasks.Tasks, Sys, jsjit.Native } {
     let code = page_with_seed(mut seed)
     seed.close()
     code
@@ -330,8 +330,9 @@ priv fn take_turn(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut page: web
     let _ = page.pump(by)
 }
 
-priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed) -> (u64, bool) needs { std.sys.Env, std.tasks.Tasks, Replies } {
+priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed, move jit: Option<jsjit.Port>) -> (u64, bool) needs { std.sys.Env, std.tasks.Tasks, Replies } {
     if j_str(open,"op") == "install" {
+        if move jit is .Some(port) { port.close() }
         let handle = move io
         let result = app_install(mut handle,open) ?? "{}"
         handle.close()
@@ -347,6 +348,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, mut config: CdpPageC
     let popup = j_at(open, "popup")
     config.height = web.viewport_in(outer, config.profile != "", "", popup.len() == 2).h.to_u32()
     let page = web.Page.open(move io, page_options_of(config))
+    page.host.attach_jit(move jit)
     // Before the first realm: what `navigator` and `window` have depends on the browser.
     page.host.tools.identify(config.profile, config.user_agent)
     if config.profile != "" { page.host.tools.outer_size = .Some(outer) }

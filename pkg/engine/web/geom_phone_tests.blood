@@ -53,3 +53,26 @@ test "phone: a viewport that a script adds counts, media queries see the layout,
     let _ = q.set_content("<meta name=viewport content='width=500'>x", "https://desk.test/")
     assert q.evaluate("innerWidth + ',' + visualViewport.scale")? == "\"320,1\""
 }
+
+test "first offsetWidth read on an emulated phone resolves the phone viewport before media queries" {
+    let p = phone_page(
+        "<style>#box{width:100px}@media (min-width:600px){#box{width:200px}}</style>",
+        "<div id=box>x</div><script>window.firstFacts = document.getElementById('box').offsetWidth + ',' + innerWidth</script>",
+    )?
+    defer p.close()
+    assert p.evaluate("window.firstFacts")? == "\"200,980\""
+
+    let miss = phone_page(
+        "",
+        "<div id=auto>x</div><script>window.missFacts = document.getElementById('auto').offsetWidth + ',' + innerWidth</script>",
+    )?
+    defer miss.close()
+    assert miss.evaluate("window.missFacts")? == "\"980,980\""
+
+    let pmiss = phone_page(
+        "<style>#fix{position:fixed;width:40px}</style>",
+        "<div id=fix>x</div><script>window.parentMiss = (document.getElementById('fix').offsetParent === null) + ',' + innerWidth</script>",
+    )?
+    defer pmiss.close()
+    assert pmiss.evaluate("window.parentMiss")? == "\"true,980\""
+}

@@ -8,10 +8,12 @@ pub struct MotionEvent { pub doc: u32, pub at: f64, pub anim: u32, pub name: str
 pub struct StylesBefore { priv of_node: Vec<u32>, priv bases: Map<(u32, css.Pseudo), u32>, priv pseudos: Map<(u32, css.Pseudo), u32>, priv styled: bool, priv epoch: u64 = 0 }
 
 pub fn styles_before(mut h: Host) -> StylesBefore {
-    let watch = h.view.styled && (h.view.styles.motion & 1 != 0 || !h.cssom.anims.is_empty())
+    let watch = h.view.styled && (h.view.styles.motion != 0 || !h.cssom.anims.is_empty())
     h.view.css.keep_old = h.view.styled
     if !h.view.styled { return StylesBefore { of_node: [], bases: Map.new(), pseudos: Map.new(), styled: false } }
-    let _ = watch
+    if h.view.layout_dirty && !watch {
+        return StylesBefore { of_node: [], bases: Map.new(), pseudos: Map.new(), styled: true, epoch: h.view.styles.epoch }
+    }
     StylesBefore { of_node: h.view.styles.of_node.clone(), bases: h.view.styles.bases.clone(), pseudos: h.view.styles.pseudos.clone(), styled: true, epoch: h.view.styles.epoch }
 }
 

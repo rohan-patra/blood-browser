@@ -297,7 +297,102 @@ test "settle: a page that stopped its own load is done, not started anew" {
     let _ = p.set_content("<!doctype html><p id=a>0</p><img src=/held.png><script>setTimeout(() => { stop(); setTimeout(() => a.textContent = 1, 20) }, 20)</script>", "https://example.test/")
     let t = now()
     p.wait(.Settled, 20000)?
-    assert p.host.view.phase is .Failed
     assert !p.host.unsettled && now() - t < 3_000_000_000
     assert p.evaluate("a.textContent")? == "\"1\""
+}
+
+test "a page that stopped its own load goes on running" {
+    // Stopped once it was parsed, and from the middle of it.
+    for early in [false, true] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+        defer p.close()
+        p.host.io.tap.mode = .Hold
+        let how = if early { "stop();document.write('<p>written');document.open()" } else { "setTimeout(stop,20)" }
+        let _ = p.set_content("<!doctype html><p id=a>0</p><img src=/held.png><script>L=[];onload=()=>L.push('load');$how</script><p id=b>rest", "https://example.test/")
+        p.wait(.Load, 3000)?
+        assert p.host.view.stopped
+        // Only what it had asked for before is held back.
+        p.host.io.tap.mode = .Off
+        let _ = p.evaluate("let s=document.createElement('script');s.textContent='L.push(1)';document.head.append(s);let m=document.createElement('script');m.type='module';m.textContent='L.push(2)';document.head.append(m);1")?
+        let until = now() + 300_000_000
+        while now() < until { let _ = p.pump(now() + 5_000_000) }
+        let heard = p.evaluate("L.sort().join()+' '+document.readyState")?
+        assert heard == "\"1,2 complete\""
+        // The rest of a page cut off early never comes, nor does what it writes.
+        assert p.evaluate("document.querySelectorAll('p').length")? == (if early { "1" } else { "2" })
+    }
+}
+
+test "a page that stopped its own load can go elsewhere" {
+    for how in ["stop();location.href='about:blank'", "setTimeout(()=>{stop();location.href='about:blank'},20)"] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+        defer p.close()
+        p.host.io.tap.mode = .Hold
+        let _ = p.set_content("<p>before<img src=/held.png><script>$how</script>", "https://example.test/")
+        p.wait(.Settled, 3000)?
+        assert p.host.doc.url == "about:blank" && !p.html().contains("before")
+    }
+}
+
+test "a page that stopped its own load can retry the same image" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let url = "https://example.test/held.svg"
+    let _ = p.set_content("<body style='margin:0'><img src='/held.svg' style='display:block;width:20px;height:20px'>", "https://example.test/")
+    assert object_held(p.host, url).raw != 0
+    let _ = p.evaluate("stop(); 1")?
+    assert p.host.view.stopped && object_held(p.host, url).raw == 0
+    let _ = p.evaluate("let result='', retry=new Image(); retry.onload=()=>result='load'; retry.onerror=()=>result='error'; retry.src='/held.svg'; 1")?
+    assert object_held(p.host, url).raw != 0
+    object_answer(mut p, url, url, "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'><rect width='12' height='8' fill='red'/></svg>")
+    let _ = p.wait_for_function("result !== ''", 1000)?
+    assert p.evaluate("result + ':' + retry.naturalWidth")? == "\"load:12\""
+    // The retry shows its picture, the image that was cut off doesn't.
+    let _ = p.evaluate("retry.style='display:block;width:20px;height:20px';document.body.append(retry);1")?
+    let _ = p.screenshot(ShotOptions {})?
+    let shot = p.host.paint(base.Rect { x: 0.0, y: 0.0, w: 20.0, h: 40.0 }, base.WHITE)
+    let red = [0u64, 0u64]
+    for i in 0..800 { if shot.px[i * 4] == 255 && shot.px[i * 4 + 1] == 0 { red[i / 400] += 1 } }
+    assert red[0] == 0 && red[1] > 0
+}
+
+test "a stopped frame detaches from an image requested first by its parent" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let url = "https://example.test/shared.svg"
+    let _ = p.set_content("<script>L=[]</script><img src=/shared.svg onload=L.push(1) onerror=L.push(2)>", "https://example.test/")
+    let id = object_held(p.host, url).raw
+    assert id != 0
+    let _ = p.evaluate("let frame=document.createElement('iframe');frame.srcdoc=\"<img src=$url onload=parent.L.push('unexpected') onerror=parent.L.push('frame')>\";document.body.append(frame);1")?
+    let _ = p.wait_for_function("frame.contentDocument && frame.contentDocument.images.length === 1 && !frame.contentDocument.images[0].complete", 1000)?
+    let _ = p.evaluate("I=frame.contentDocument.images[0];frame.contentWindow.stop();1")?
+    assert object_held(p.host, url).raw == id
+    assert p.evaluate("I.complete")? == "true"
+    object_answer(mut p, url, url, "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'/>")
+    let _ = p.wait_for_function("L.length > 1", 1000)?
+    assert p.evaluate("L.sort().join()+' '+I.complete+I.naturalWidth+' '+document.images[0].naturalWidth")? == "\"1,frame true0 12\""
+}
+
+test "an image goes on loading for the page when a frame that wants it too stops" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let url = "https://example.test/shared.svg"
+    let _ = p.set_content("<script>L=[]</script><iframe name=f srcdoc=\"<img src=$url onerror=parent.L.push('frame')>\"></iframe>", "https://example.test/")
+    let until = now() + 300_000_000
+    while now() < until { let _ = p.pump(now() + 5_000_000) }
+    // The frame asked for it first.
+    assert object_held(p.host, url).raw != 0
+    let _ = p.evaluate("document.body.insertAdjacentHTML('beforeend','<img src=/shared.svg onload=L.push(1) onerror=L.push(2)>');1")?
+    let more = now() + 100_000_000
+    while now() < more { let _ = p.pump(now() + 5_000_000) }
+    let _ = p.evaluate("I=f.document.images[0];f.stop();1")?
+    assert object_held(p.host, url).raw != 0
+    assert p.evaluate("I.complete")? == "true"
+    object_answer(mut p, url, url, "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'/>")
+    let _ = p.wait_for_function("L.length > 1", 1000)?
+    // The frame's own image stays failed.
+    assert p.evaluate("L.sort().join()+' '+I.complete+I.naturalWidth+' '+document.images[0].naturalWidth")? == "\"1,frame true0 12\""
 }

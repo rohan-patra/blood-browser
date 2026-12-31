@@ -98,6 +98,40 @@ priv fn simple_callback(code: [u32], prefix: u32, regs: u32) -> bool {
     true
 }
 
+/// A frequent comparator is two live own fields, subtraction and an
+/// optional tie-breaker. Skip only a branch straight to the matching RET;
+/// replay ties, type changes, accessors and all other shapes normally.
+priv fn compare_sites(rt: Runtime, pc: u32, end: u32, first: u32) -> Option<(u32, u32, bool)> {
+    if pc > end || end-pc < 4 { return .None }
+    let l = rt.code[pc]
+    let r = rt.code[pc+1]
+    let sub = rt.code[pc+2]
+    let a = (l >> 8) & 255
+    let b = (r >> 8) & 255
+    if (l & 0xFF00FF) != (GET | (5 << 16)) || (r & 0xFF00FF) != (GET | (6 << 16)) ||
+        a == 6 || a == b || b >= 128 || (sub & 0xFFFF00FF) != ((BIN+1) | (a << 16) | (b << 24)) { return .None }
+    let ret = RET | (sub & 0xFF00)
+    let tie = rt.code[pc+3] != ret
+    if tie {
+        if end-pc < 8 || rt.code[pc+3] != (JT | 128) || rt.code[pc+4] != ((sub >> 8) & 255) { return .None }
+        let target = rt.code[pc+5]
+        if target < pc+7 || target >= end || rt.code[target] != ret { return .None }
+    }
+    .Some((first+(l >> 24), first+(r >> 24), tie))
+}
+
+priv fn compare_fields(rt: Runtime, pc: u32, end: u32, first: u32, args: [Value]) -> Value {
+    let .Some(sites) = compare_sites(rt, pc, end, first) else { return EMPTY }
+    let tie = sites.2
+    let x = field_slot(rt, args[0], sites.0)
+    let y = field_slot(rt, args[1], sites.1)
+    if x == 0 || y == 0 { return EMPTY }
+    let left = rt.val(x)
+    let right = rt.val(y)
+    if !left.is_int() || !right.is_int() || (tie && left == right) { return EMPTY }
+    Value.num(left.as_int().to_f64() - right.as_int().to_f64())
+}
+
 /// Short callbacks from native iterators. Execute the existing bytecode
 /// in scratch registers, without publishing another argument window or
 /// interpreter entry. Only reads and numeric operations: a miss can
@@ -110,6 +144,10 @@ priv fn callback_value(rt: Runtime, n: u32, f: Value, args: [Value]) -> Value {
     if prefix > args.len() { return EMPTY }
     let pc = rt.funcs[n].start + prefix
     let end = rt.funcs[n].end
+    if prefix == 2 && end-pc >= 4 && (rt.code[pc] & 255) == GET {
+        let v = compare_fields(rt, pc, end, rt.funcs[n].first_site, args)
+        if !v.is_empty() { return v }
+    }
     let r: [Value; 16] = [EMPTY; 16]
     r[0] = UNDEFINED
     for i in 0u32..prefix { r[5 + i] = args[i] }
@@ -145,7 +183,8 @@ priv fn callback_value(rt: Runtime, n: u32, f: Value, args: [Value]) -> Value {
             if rt.truthy(r[a]) == (op == JT) { pc = b }
         } else if op == JFCMP || (op >= BIN && op < BIN + 20) {
             let x = if op == JFCMP { r[a] } else { r[b] }
-            let y = if c < 16 { r[c] } else if c >= 128 && c < RHS_CONST { Value.int((c - 128).to_i32()) } else { return EMPTY }
+            let y = if c < 16 { r[c] } else if c >= 128 && c < RHS_CONST { Value.int((c - 128).to_i32()) }
+                else if c >= RHS_CONST && c < 0x8000_0000 { rt.consts[c ^ RHS_CONST] } else { return EMPTY }
             if !x.is_number() || !y.is_number() { return EMPTY }
             if op == JFCMP {
                 if b < pc { return EMPTY }
@@ -255,7 +294,7 @@ priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool) 
         !rt.worlds && rt.realm == rt.host.bindings.realm && raw >> 40 == rt.realm.to_u64() &&
         rt.depth < rt.max_depth && rt.fuel > 4 && !rt.terminated && !rt.out_of_memory &&
         rt.live_bytes + rt.debt <= rt.heap_limit {
-        let v = web.node_projection(rt, o, rt.heap[f.ix() + 4].to_u32())
+        let v = web.node_projection(mut rt, o, rt.heap[f.ix() + 4].to_u32())
         if !v.is_empty() {
             rt.fuel -= 4
             rt.ret = UNDEFINED

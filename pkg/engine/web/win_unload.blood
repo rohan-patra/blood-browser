@@ -72,16 +72,17 @@ priv fn tell_leaving(mut p: Page) {
     for _i in 0..64 {
         if p.host.leaving.is_empty() { break }
         let all = std.mem.take(mut p.host.leaving)
-        for l in all {
+        for entry in all {
+            let doc = (entry >> 1).to_u32()
             // Too late to stay, but a page that saves its state in `beforeunload` still gets to.
-            if l.1 { let _ = p.may_leave(l.0) }
-            farewell(mut p, l.0)
+            if entry & 1 != 0 { let _ = p.may_leave(doc) }
+            farewell(mut p, doc)
             // What's in the frames of a document that went, went too.
-            for d in family(p.host, l.0) { if d != l.0 { end_document(mut p.host, d) } }
+            for d in family(p.host, doc) { if d != doc { end_document(mut p.host, d) } }
         }
     }
     // Too many that took out others: these don't hear of it, but what's in them ends all the same.
-    for l in std.mem.take(mut p.host.leaving) { for d in family(p.host, l.0) { end_document(mut p.host, d) } }
+    for l in std.mem.take(mut p.host.leaving) { for d in family(p.host, (l >> 1).to_u32()) { end_document(mut p.host, d) } }
     p.host.telling = false
     // After the unload handlers, which may still read their canvases.
     cv_discard_gone(mut p)
@@ -99,7 +100,7 @@ priv fn end_document(mut h: Host, doc: u32) {
 
 /// `doc` was retired by a script that's still running; `replaced` when another document takes its place.
 priv fn will_tell(mut h: Host, doc: u32, replaced: bool) {
-    if h.o.scripts && !frame_view(h, doc).departed { h.leaving.push((doc, replaced)) }
+    if h.o.scripts && !frame_view(h, doc).departed { h.leaving.push((doc.to_u64() << 1) | (if replaced { 1u64 } else { 0 })) }
 }
 
 priv fn is_unloading(h: Host, doc: u32) -> bool { h.unloading != NO_SLOT && context_of(h, doc) == h.unloading }

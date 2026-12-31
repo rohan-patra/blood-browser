@@ -126,7 +126,36 @@ priv fn generate(move t: Tree, flags: Flags) -> Regex fails { Error } {
         r.canon_to = move m.to
     }
     r.group_names = move t.named_groups
+    r.linear = is_linear_latin(r)
     r
+}
+
+/// True when the compiled regex can run linearly over Latin-1 bytes with no backtracking
+/// stack or Scratch buffer: no Alternation/Split, no BackRef, no Lookaround, no case-folding
+/// or Unicode mode, and every greedy class Run is disjoint from what follows (or exact count).
+priv fn is_linear_latin(r: Regex) -> bool {
+    if r.flags.ignore_case || r.flags.multiline || r.flags.unicode || r.flags.unicode_sets || r.group_count > 9 { return false }
+    if r.code.len() == 0 || r.code.len() > 64 { return false }
+    for inst in r.code {
+        match inst.op {
+            .Bol | .Eol | .Match => {}
+            .Char => if inst.a >= 256 { return false }
+            .Text => {
+                let from = inst.a.to_u64()
+                let len = inst.b.to_u64()
+                if from + len > r.text.len() { return false }
+                for k in from..from + len { if r.text[k] >= 256 { return false } }
+            }
+            .Set => {}
+            .Run => {
+                let l = r.loops[inst.a.to_u64()]
+                if l.points || (!l.whole && l.least != l.most) { return false }
+            }
+            .Save => if inst.a >= 20 { return false }
+            _ => return false
+        }
+    }
+    true
 }
 
 @overflow(wrap)

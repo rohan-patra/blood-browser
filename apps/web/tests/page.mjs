@@ -32,8 +32,8 @@ const checks = {
       return p.evaluate(() => navigator.clipboard.readText());
     };
     assert.equal(await copied(0), 'curl -fsSL \\\n  https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh');
-    assert.equal(await copied(1), 'npx -y @context-dot-dev/blood-browser html example.com\n\nnpx -y @context-dot-dev/blood-browser mcp');
-    assert.equal(await copied(2), 'docker run --rm ghcr.io/context-dot-dev/blood-browser html example.com\n\ndocker run --rm -p 127.0.0.1:9222:9222 -e BLOOD_BROWSER_TOKEN=secret \\\n  ghcr.io/context-dot-dev/blood-browser');
+    assert.equal(await copied(1), 'npx -y @context-dot-dev/blood-browser@latest html example.com\n\nnpx -y @context-dot-dev/blood-browser@latest mcp');
+    assert.equal(await copied(2), 'docker run --rm --pull=always ghcr.io/context-dot-dev/blood-browser:latest html example.com\n\ndocker run --rm --pull=always -p 127.0.0.1:9222:9222 -e BLOOD_BROWSER_TOKEN=secret \\\n  ghcr.io/context-dot-dev/blood-browser:latest');
     assert.equal(await copied(3), 'git clone git@github.com:context-dot-dev/blood-browser.git\ncd blood-browser\n\n./install.sh doctor\n\n./install.sh build');
     const example = p.locator('.work [role=tabpanel]').first();
     await p.locator('.work [data-copy]').click();

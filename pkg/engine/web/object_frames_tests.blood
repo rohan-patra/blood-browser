@@ -95,3 +95,29 @@ test "objects: sniff missing Content-Type and reject unsupported bytes" {
     let _ = p.wait_for_function("L.length===3", 1000)?
     assert p.evaluate("L.join()")? == "\"1,3,2\""
 }
+
+test "objects: an answer for a document inside a swept frame is dropped" {
+    let p = input_page("<iframe id=f srcdoc='<p>1<p>2<p>3'></iframe>")?
+    defer p.close()
+    p.wait(.Load, 1000)?
+    p.host.io.tap.mode = .Hold
+    let _ = p.evaluate("var o=f.contentDocument.createElement('object'); o.data='https://events.test/late'; f.contentDocument.body.append(o)")?
+    let _ = p.evaluate("new Promise(r=>setTimeout(r,20))")?
+    let id = object_held(p.host, "https://events.test/late")
+    let inner = NO_SLOT
+    if p.host.loads.get_view(id.raw) is .Some(l) { inner = l.doc }
+    assert inner != NO_SLOT
+    let outer = frame_view(p.host, inner).parent
+    assert outer != p.top
+    let _ = p.evaluate("f.remove()")?
+    hollow(mut p, outer)
+    assert p.host.loads.get_view(id.raw).is_none()
+    p.host.on_event(.Head { id, head: net.Head { url: "https://events.test/late", status: 200, status_text: "OK", protocol: "h2", redirected: false, opaque: false,
+        headers: [net.Header { name: "content-type", value: "text/html" }] } })
+    // A script can still hold the window inside, and navigate it.
+    let back = p.host.at
+    p.host.enter(inner)
+    assert object_owner(p.host).is_none()
+    p.host.enter(back)
+    assert p.evaluate("frames.length")? == "0"
+}

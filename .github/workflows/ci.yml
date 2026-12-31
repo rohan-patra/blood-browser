@@ -19,6 +19,7 @@ jobs:
         run: |
           node --test packaging/publish.test.mjs
           node packaging/npm/test/windows.mjs
+          node packaging/npm/test/update.cjs
           packaging/ci/test/provision-compiler-memory.test.sh
       - name: Test upstream sync tooling
         run: |

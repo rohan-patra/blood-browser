@@ -157,28 +157,29 @@ priv fn html_form_data(mut rt: js.Runtime, form: base.NodeId, submitter: base.No
 priv fn submission_body(mut rt: js.Runtime, h: Handle, enc: str, index: u32) -> (Vec<u8>, str) fails { js.Throw } {
     if enc == "multipart/form-data" { return multipart(mut rt, h, index)? }
     let out = ""
+    let plain = std.bytes.Bytes.new()
     for e in rt.host.slots.form_data.at[h.ix].fields {
         let v = if e.1.is_string() { rt.to_utf8(e.1) } else { File_name(rt, Handle { ix: unwrap(rt, e.1).ix }) }
         if enc == "text/plain" {
-            out.push(form_lines(e.0))
+            multipart_text(rt.host, mut plain, "${form_lines(e.0)}=${form_lines(v)}\r\n", index, false)
+            // What the encoding lacks takes more bytes than it did, so the encoded text counts.
+            if plain.len() > rt.heap_limit { fail rt.range_error("Form data too large") }
+            continue
+        }
+        if !out.is_empty() { out.push("&") }
+        if index != NO_SLOT {
+            out.push(legacy_encode(rt.host.network.encodings[index],form_lines(e.0),true))
             out.push("=")
-            out.push(form_lines(v))
-            out.push("\r\n")
+            out.push(legacy_encode(rt.host.network.encodings[index],form_lines(v),true))
         } else {
-            if !out.is_empty() { out.push("&") }
-            if index != NO_SLOT {
-                out.push(legacy_encode(rt.host.network.encodings[index],form_lines(e.0),true))
-                out.push("=")
-                out.push(legacy_encode(rt.host.network.encodings[index],form_lines(v),true))
-            } else {
-                std.url.encode_form(mut out,form_lines(e.0))
-                out.push("=")
-                std.url.encode_form(mut out,form_lines(v))
-            }
+            std.url.encode_form(mut out,form_lines(e.0))
+            out.push("=")
+            std.url.encode_form(mut out,form_lines(v))
         }
         if out.len() > rt.heap_limit { fail rt.range_error("Form data too large") }
     }
-    (std.bytes.of_str(out), if enc == "text/plain" { "text/plain" } else { "application/x-www-form-urlencoded" })
+    if enc == "text/plain" { return (plain.into_vec(), "text/plain") }
+    (std.bytes.of_str(out), "application/x-www-form-urlencoded")
 }
 
 priv fn submit_setting(d: dom.Document, form: base.NodeId, button: base.NodeId, key: str) -> str {
@@ -254,7 +255,12 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
         return
     }
     if nav_object(rt).is_some() {
-        let form_data = if method == "post" { let h = FormData_new(mut rt, form, button) catch { js.Throw { .. } => return }; wrap_form_data(mut rt, h) } else { js.NULL }
+        let form_data = if method == "post" {
+            // Snapshot the submitted entries; a second construction would redispatch formdata.
+            let data = rt.host.slots.form_data.at[entries.ix].clone()
+            let h = add_form_data(mut rt, move data)
+            wrap_form_data(mut rt, h)
+        } else { js.NULL }
         let ask = NavAsk { kind: if req.url == rt.host.doc.url || !rt.host.view.load_over { .Replace } else { .Push }, url: req.url.clone(), user: validate, source: if button.is_some() { button } else { form }, form: form_data }
         if !(navigate_turn(mut rt, ask) ?? false) { return }
     }

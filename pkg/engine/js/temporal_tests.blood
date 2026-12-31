@@ -51,6 +51,9 @@ test "ISO annotation grammar, calendar conversion and time disambiguation" {
     verify_script("Temporal.PlainDate.from({year:2001,month:12,day:1,calendar:'2016-12-31T23:59:60'}).year", "2001")?
     verify_script("try{Temporal.PlainTime.from('2021-12')}catch(e){e.name}", "RangeError")?
     verify_script("Temporal.PlainTime.from('T2021-12').minute", "21")?
+    verify_script("Temporal.PlainTime.from('2345-05:00').toString()", "23:45:00")?
+    verify_script("Temporal.PlainTime.from('2345+05:00').toString()", "23:45:00")?
+    verify_script("Temporal.PlainTime.from('2021-12-31T23:45-05:00').toString()", "23:45:00")?
     verify_script("Temporal.Now.zonedDateTimeISO('2021-08-19T17:30-07:00').timeZoneId", "-07:00")?
 }
 

@@ -184,9 +184,9 @@ const template = JSON.parse(fs.readFileSync(path.join(here, 'blood-browser/packa
 template.version = version;
 template.optionalDependencies = Object.fromEntries(Object.keys(programs).sort().map((s) => [MAIN + '-' + s, version]));
 delete template.repository.directory;
-template.files = ['launcher.cjs', 'LICENSE-MIT', 'NOTICES.txt'];
+template.files = ['launcher.cjs', 'update.cjs', 'LICENSE-MIT', 'NOTICES.txt'];
 fs.writeFileSync(path.join(launcher, 'package.json'), JSON.stringify(template, null, 2) + '\n');
-fs.copyFileSync(path.join(here, 'blood-browser/launcher.cjs'), path.join(launcher, 'launcher.cjs'));
+for (const file of ['launcher.cjs', 'update.cjs']) fs.copyFileSync(path.join(here, 'blood-browser', file), path.join(launcher, file));
 fs.chmodSync(path.join(launcher, 'launcher.cjs'), 0o755);
 fs.copyFileSync(path.join(here, 'blood-browser/README.md'), path.join(launcher, 'README.md'));
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(launcher, 'LICENSE'));
