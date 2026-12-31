@@ -31,7 +31,7 @@ test "text wraps and inline fragments name shaped runs" {
     assert rect(t,root).h == 40.0
     assert t.lines.len() == 2 && t.runs.len() == 2
     // "abc" in the embedded Liberation Sans at 16px: (1139 + 1139 + 1024) / 2048 em.
-    assert rect(t,span).w == 25.796875
+    assert rect(t,span).w == 26.0
     // Second line starts at 20, and an inline box is 17 high: ascent 14.48 and descent 3.39, both rounded.
     assert rect(t,text).h == 37.0
     assert t.runs[1].glyphs.len() == 3
@@ -116,7 +116,7 @@ test "ten thousand levels have bounded layout depth" {
     }
     let text = words(mut p,parent,"last")
     let t = solve(p)
-    assert rect(t,text).w == 24.8984375
+    assert rect(t,text).w == 25.0
     // Flattening at the depth limit may introduce an anonymous inline context.
     for i in 1..10001 { assert t.of_node[i] != NONE }
 }

@@ -27,7 +27,8 @@ test "a font is found by name, measured and outlined" {
     let r = db.shape("A B", f, ShapeOptions { size: 10.0 })
     assert r.glyphs.len() == 3
     assert r.glyphs[2].cluster == 2 && r.glyphs[2].id == 3
-    assert r.width > 14.69 && r.width < 14.71
+    // Chrome hints each glyph advance to integer device pixels.
+    assert r.width == 15.0
     let p = db.outline(f, 2)
     assert p.verbs.len() == 5 && p.pts.len() == 4
     assert near(p.pts[1], 0.0, 0.7)

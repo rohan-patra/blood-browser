@@ -226,3 +226,19 @@ test "a combining mark its letter's font lacks takes no room" {
         assert got == "[0,0,0]"
     }
 }
+
+priv const GLOBAL_ORDER_PROBE: str = r##"(() => {
+    const n = Object.getOwnPropertyNames(window)
+    return [n.length, n.slice(0, 9).join(), n.slice(-10).join()]
+})()"##
+
+/// Scripts read the window's names and their order; they follow retail Chrome 159.
+test "with a Chrome profile window globals keep Chrome's order and late names" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:GLOBAL_ORDER_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"[1235,"Object,Function,Array,Number,parseFloat,parseInt,Infinity,NaN,undefined","Viewport,WebSocketError,WebSocketStream,webkitSpeechGrammar,webkitSpeechGrammarList,webkitSpeechRecognition,webkitSpeechRecognitionError,webkitSpeechRecognitionEvent,webkitRequestFileSystem,webkitResolveLocalFileSystemURL"]"##
+    }
+}

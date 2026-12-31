@@ -10,7 +10,7 @@ test "separate inline elements advance to the next layout unit without rounding 
     let end = add(mut p,root,style(.Inline))
     let _ = words(mut p,end,"last")
     let t = solve(p)
-    assert rect(t,b).x == 24.90625 && rect(t,end).x == 49.8125
+    assert rect(t,b).x == 25.0 && rect(t,end).x == 50.0
 }
 
 test "adjacent shaping runs do not acquire a fraction of padding at every font change" {

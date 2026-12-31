@@ -1,5 +1,11 @@
 namespace web
 
+test "text field clientWidth is its inner editor width without horizontal padding" {
+    let p = input_page("<input id=t type=text style='box-sizing:border-box;width:200px;height:40px;padding:10px;border:5px solid'><div id=d style='box-sizing:border-box;width:200px;height:40px;padding:10px;border:5px solid'></div>")?
+    defer p.close()
+    let actual = p.evaluate("t.offsetWidth===200&&t.clientWidth===170&&t.clientHeight===30&&d.offsetWidth===200&&d.clientWidth===190")?
+    assert actual == "true"
+}
 test "inline client rects, range bounds and hit testing include the line owner's scroll" {
     let p = input_page("<div style='width:160px;height:60px;line-height:20px;overflow:auto'>one<br>two<br>three<br>four<br>five<br>six<br><a href='#'>seven</a></div>")?
     defer p.close()

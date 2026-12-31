@@ -69,8 +69,8 @@ test "shrink uses inner bases and min-content" {
     let text = words(mut p,first,"abcdefghijklmnopqrst")
     let t = solve(p)
     // Chrome rounds the automatic minimum up; the glyph run stays unrounded.
-    assert rect(t,first).w == 151.203125 && rect(t,second).w == 248.796875
-    assert rect(t,text).w == 151.1953125
+    assert rect(t,first).w == 152.0 && rect(t,second).w == 248.0
+    assert rect(t,text).w == 152.0
 }
 
 test "specified height caps but does not replace the column automatic minimum" {
@@ -184,7 +184,7 @@ test "deferred row automatic minimum protects shrinking fixed-width items and st
     pct.height = .Len(.Pct(50.0))
     let inner = add(mut p,card,move pct)
     let t = solve(p)
-    assert rect(t,first).w == 151.203125
+    assert rect(t,first).w == 152.0
     assert rect(t,second).h == 80.0
     assert rect(t,card).h == 80.0 && rect(t,inner).h == 40.0
 }

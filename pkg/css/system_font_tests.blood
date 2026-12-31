@@ -1,0 +1,38 @@
+namespace css
+
+test "a lone system font keyword expands to the UI font Chrome reports on Linux" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root, root)
+    let kids: Vec<base.NodeId> = []
+    for keyword in ["caption", "icon", "menu", "message-box", "small-caption", "status-bar"] {
+        let n = d.create_element("span")
+        d.append(root, n)
+        d.set_attr(n, base.atom.STYLE, "font:$keyword")
+        kids.push(n)
+    }
+    let e = Engine.new(Media {})
+    let s = e.style_all(mut d)
+    for n in kids {
+        assert computed_text(s, n, .None, "font-family") == "\"Arial\""
+        assert computed_text(s, n, .None, "font-size") == "16px"
+        assert computed_text(s, n, .None, "font-style") == "normal"
+        assert computed_text(s, n, .None, "font-weight") == "400"
+        assert computed_text(s, n, .None, "line-height") == "normal"
+        assert computed_text(s, n, .None, "font-stretch") == "100%"
+        assert computed_text(s, n, .None, "font-variant") == "normal"
+    }
+}
+
+test "a system font keyword must stand alone in the font shorthand" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root, root)
+    let n = d.create_element("span")
+    d.append(root, n)
+    d.set_attr(n, base.atom.STYLE, "font:caption bold")
+    let e = Engine.new(Media {})
+    let s = e.style_all(mut d)
+    assert computed_text(s, n, .None, "font-family") == "\"Times New Roman\""
+    assert computed_text(s, n, .None, "font-size") == "16px"
+}

@@ -360,6 +360,18 @@ priv fn expand(s: Src, p: u16, a: u32, z: u32) -> Option<Vec<Field>> {
             }
         }
         .Font => {
+            // A lone system font keyword stands for the platform's UI font.
+            // Chrome on Linux resolves every one of them to Arial 16px, with
+            // the other longhands back at their initial values.
+            if z == a + 1 && tok_kw(s, a) is kw.CAPTION | kw.ICON | kw.MENU | kw.MESSAGE_BOX | kw.SMALL_CAPTION | kw.STATUS_BAR {
+                out[4].v = .Dim { v: 16.0, u: .Px }
+                out[5].v = .Kw(kw.NORMAL)
+                out[6].v = .Commas([.Str(base.own("Arial"))])
+                i = z
+                skip_ws(s, mut i, z)
+                if i != z { return .None }
+                return .Some(move out)
+            }
             while i < z {
                 if parse_part(s, prop.FONT_SIZE, mut i, z) is .Some(sz) { out[4].v = sz.clone(); break }
                 let old = i

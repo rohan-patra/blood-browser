@@ -428,7 +428,15 @@ pub fn Element_client_width(mut rt: js.Runtime, this: base.NodeId) -> i32 {
     if viewport { return whole(told_size(rt.host).w) }
     if !has_padding_box(rt.host, b) { return 0 }
     let x: view layout.LBox = rt.host.view.tree.boxes[b]
-    whole((x.client_width())/local_zoom(rt.host,this))
+    let w = x.client_width()
+    if html_tag(rt.host.doc, this) == "input" {
+        let ty = lower(ha(rt.host.doc, this, "type"))
+        match ty {
+            "" | "text" | "search" | "password" | "tel" | "email" | "url" | "number" => w = std.f32.max(0.0, w - x.padding.l - x.padding.r)
+            _ => {}
+        }
+    }
+    whole(w/local_zoom(rt.host,this))
 }
 pub fn Element_client_height(mut rt: js.Runtime, this: base.NodeId) -> i32 {
     let viewport = this == scrolling_element(rt.host)

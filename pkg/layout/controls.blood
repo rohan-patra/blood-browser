@@ -331,6 +331,7 @@ priv fn measure_control(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Style
                 w = (t.zero * 34.0).ceil()
                 h = fmax(line,(t.size * 0.905_273).round() + (t.size * 0.211_914).round() + (t.size * 0.032_715).round() + 6.0)
             }
+            "image" => if !doc.has_attr(n,base.atom.SRC) { w = 0.0; h = 0.0 }
             "date" | "month" | "week" | "time" | "datetime-local" => {
                 // Include space for each independently padded editing
                 // segment, separators and the picker. Resolve the font size
@@ -339,11 +340,11 @@ priv fn measure_control(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Style
                 let cell = if t.size > 0.0 { t.zero * ((t.size*64.0).floor()/64.0) / t.size } else { 0.0 }
                 let picker = ((if k == "time" { t.size*1.05 } else { t.size })*64.0).floor()/64.0
                 let (cells, inset) = match k {
-                    "month" => (16.0f32, 9.0f32)
-                    "week" => (15.0f32, 9.0f32)
-                    "time" => (7.5f32, 21.0f32)
-                    "datetime-local" => (21.5f32, 17.0f32)
-                    _ => (12.0f32, 11.0f32)
+                    "month" => (16.0f32, 8.0f32)
+                    "week" => (15.0f32, 8.0f32)
+                    "time" => (7.5f32, 24.0f32)
+                    "datetime-local" => (21.5f32, 20.0f32)
+                    _ => (12.0f32, 10.0f32)
                 }
                 w = (cells*cell + 0.05).floor() + inset + picker
                 h = fmax(line + 2.0, picker + (if k == "time" { 6.0 } else { 4.0 }))

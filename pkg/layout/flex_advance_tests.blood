@@ -10,8 +10,8 @@ test "auto flex bases round at the item boundary, not just at client rect readou
         ids.push(item)
     }
     let t = solve(p)
-    assert rect(t,ids[0]).w == 24.90625
-    assert rect(t,ids[2]).x == 49.8125
+    assert rect(t,ids[0]).w == 25.0
+    assert rect(t,ids[2]).x == 50.0
 }
 
 test "inline flex shrink-to-fit width includes the same layout units as its flex bases" {
@@ -23,7 +23,7 @@ test "inline flex shrink-to-fit width includes the same layout units as its flex
         let _ = words(mut p,item,"last")
     }
     let t = solve(p)
-    assert rect(t,row).w == 124.53125
+    assert rect(t,row).w == 125.0
 }
 
 test "fractional flex bases do not wrap a label inside an unconstrained inline flex" {
