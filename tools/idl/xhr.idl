@@ -61,6 +61,7 @@ interface XMLHttpRequest : XMLHttpRequestEventTarget {
   ByteString? getResponseHeader(ByteString name);
   ByteString getAllResponseHeaders();
   undefined overrideMimeType(DOMString mime);
+  undefined setPrivateToken(any value);
            attribute XMLHttpRequestResponseType responseType;
   readonly attribute any response;
   readonly attribute USVString responseText;

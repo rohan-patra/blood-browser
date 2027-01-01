@@ -125,26 +125,40 @@ pub fn call_animations(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> boo
                 rt.ret = web.bind.number(web.Animation_playback_rate(rt, this))
             }
             39 => animations_39(mut rt, a)?
-            // Animation.playState
+            // Animation.rangeStart
             40 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
+                let r = web.Animation_range_start(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            41 => animations_41(mut rt, a)?
+            // Animation.rangeEnd
+            42 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
+                let r = web.Animation_range_end(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            43 => animations_43(mut rt, a)?
+            // Animation.playState
+            44 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
                 let r = web.Animation_play_state(mut rt, this)
                 rt.ret = web.bind.text(mut rt, r.text())
             }
             // Animation.replaceState
-            42 => {
+            46 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
                 let r = web.Animation_replace_state(rt, this)
                 rt.ret = web.bind.text(mut rt, r.text())
             }
             // Animation.pending
-            44 => {
+            48 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
                 rt.ret = web.bind.boolean(web.Animation_pending(mut rt, this))
             }
-            46 => {
+            50 => {
                 try {
-                    animations_46_do(mut rt, a)?
+                    animations_50_do(mut rt, a)?
                     let result = rt.ret
                     rt.ret = rt.promise_of(result)?
                 } catch {
@@ -153,9 +167,9 @@ pub fn call_animations(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> boo
                     }
                 }
             }
-            48 => {
+            52 => {
                 try {
-                    animations_48_do(mut rt, a)?
+                    animations_52_do(mut rt, a)?
                     let result = rt.ret
                     rt.ret = rt.promise_of(result)?
                 } catch {
@@ -165,75 +179,81 @@ pub fn call_animations(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> boo
                 }
             }
             // Animation.cancel
-            56 => {
+            60 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
                 web.Animation_cancel(mut rt, this)
                 rt.ret = js.UNDEFINED
             }
             // Animation.finish
-            57 => {
+            61 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
                 web.Animation_finish(mut rt, this)?
                 rt.ret = js.UNDEFINED
             }
             // Animation.play
-            58 => {
+            62 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
                 web.Animation_play(mut rt, this)?
                 rt.ret = js.UNDEFINED
             }
             // Animation.pause
-            59 => {
+            63 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
                 web.Animation_pause(mut rt, this)?
                 rt.ret = js.UNDEFINED
             }
-            60 => animations_60(mut rt, a)?
+            64 => animations_64(mut rt, a)?
             // Animation.reverse
-            61 => {
+            65 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
                 web.Animation_reverse(mut rt, this)?
                 rt.ret = js.UNDEFINED
             }
             // Animation.persist
-            62 => {
+            66 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
                 web.Animation_persist(mut rt, this)
                 rt.ret = js.UNDEFINED
             }
-            63 => animations_63(mut rt, a)?
+            67 => animations_67(mut rt, a)?
+            // Animation.overallProgress
+            68 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
+                let r = web.Animation_overall_progress(mut rt, this)
+                rt.ret = (match r { .Some(x) => web.bind.number(x), .None => js.NULL })
+            }
             // CSSAnimation.animationName
-            64 => {
+            70 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_ANIMATION, web.CLS_CSS_ANIMATION)?
                 let r = web.CSSAnimation_animation_name(rt, this)
                 rt.ret = web.bind.text(mut rt, r)
             }
             // CSSTransition.transitionProperty
-            66 => {
+            72 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_CSS_TRANSITION, web.CLS_CSS_TRANSITION)?
                 let r = web.CSSTransition_transition_property(rt, this)
                 rt.ret = web.bind.text(mut rt, r)
             }
             // Document.timeline
-            68 => {
+            74 => {
                 let this = web.bind.this_node(mut rt, a, web.CLS_DOCUMENT, web.CLS_DOCUMENT_END)?
                 let r = web.Document_timeline(mut rt, this)
                 rt.ret = web.wrap_animation_timeline(mut rt, r)
             }
             // Document.getAnimations
-            70 => {
+            76 => {
                 let this = web.bind.this_node(mut rt, a, web.CLS_DOCUMENT, web.CLS_DOCUMENT_END)?
                 let r = web.DocumentOrShadowRoot_get_animations(mut rt, this)
                 rt.ret = web.gen.from_animation_list(mut rt, r)
             }
             // ShadowRoot.getAnimations
-            71 => {
+            77 => {
                 let this = web.bind.this_node(mut rt, a, web.CLS_SHADOW_ROOT, web.CLS_SHADOW_ROOT)?
                 let r = web.DocumentOrShadowRoot_get_animations(mut rt, this)
                 rt.ret = web.gen.from_animation_list(mut rt, r)
             }
-            72 => animations_72(mut rt, a)?
-            73 => animations_73(mut rt, a)?
+            78 => animations_78(mut rt, a)?
+            79 => animations_79(mut rt, a)?
             _ => web.bind.missing(mut rt)?
         }
         true
@@ -447,23 +467,45 @@ priv fn animations_39(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     rt.ret = js.UNDEFINED
 }
 
+/// set Animation.rangeStart
+@inline(never)
+priv fn animations_41(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    rt.ret = js.UNDEFINED
+    let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
+    let v = web.bind.arg(rt, a, 0)
+    let x: str = web.bind.to_text(mut rt, v)?
+    web.Animation_set_range_start(rt, this, x)
+    rt.ret = js.UNDEFINED
+}
+
+/// set Animation.rangeEnd
+@inline(never)
+priv fn animations_43(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    rt.ret = js.UNDEFINED
+    let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
+    let v = web.bind.arg(rt, a, 0)
+    let x: str = web.bind.to_text(mut rt, v)?
+    web.Animation_set_range_end(rt, this, x)
+    rt.ret = js.UNDEFINED
+}
+
 /// Animation.ready
 @inline(never)
-priv fn animations_46_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn animations_50_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
     rt.ret = web.Animation_ready(mut rt, this)
 }
 
 /// Animation.finished
 @inline(never)
-priv fn animations_48_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn animations_52_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
     rt.ret = web.Animation_finished(mut rt, this)
 }
 
 /// Animation.updatePlaybackRate
 @inline(never)
-priv fn animations_60(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn animations_64(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
     web.bind.need(mut rt, a, 1, "Animation.updatePlaybackRate")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -474,7 +516,7 @@ priv fn animations_60(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// Animation.commitStyles
 @inline(never)
-priv fn animations_63(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn animations_67(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_ANIMATION, web.CLS_ANIMATION_END)?
     let ce = web.bind.ce_enter(mut rt)
     let r = try web.Animation_commit_styles(mut rt, this)
@@ -485,7 +527,7 @@ priv fn animations_63(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// Element.animate
 @inline(never)
-priv fn animations_72(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn animations_78(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_ELEMENT, web.CLS_ELEMENT_END)?
     web.bind.need(mut rt, a, 1, "Element.animate")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -498,7 +540,7 @@ priv fn animations_72(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// Element.getAnimations
 @inline(never)
-priv fn animations_73(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn animations_79(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_ELEMENT, web.CLS_ELEMENT_END)?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: web.GetAnimationsOptions = web.GetAnimationsOptions.from_js(mut rt, v0)?

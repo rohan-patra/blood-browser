@@ -109,6 +109,12 @@ priv fn default_passive(d: dom.Document, target: Ref, name: str) -> bool {
     target == WINDOW || n == d.root || (n.is_some() && (d.at(n).parent == d.root || d.is_element(n, base.atom.BODY)))
 }
 
+pub fn EventTarget_when(mut rt: js.Runtime, this: Ref, move _name: str, _options: js.Value) -> js.Value {
+    let _ = this
+    let p = rt.new_promise()
+    rt.resolve(p, js.UNDEFINED)
+    p
+}
 pub fn EventTarget_add_event_listener(mut rt: js.Runtime, this: Ref, name: str, callback: js.Value, options: js.Value) fails { js.Throw } {
     if !callback.is_nullish() && !callback.is_object() { fail rt.type_error("Expected EventListener") }
     let l = EventListenerRecord { name: base.own(name), callback, passive: default_passive(rt.host.doc, this, name) }

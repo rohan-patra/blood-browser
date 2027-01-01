@@ -143,6 +143,7 @@ interface TrustedTypePolicyFactory {
   [SameObject] readonly attribute TrustedScript emptyScript;
   DOMString? getAttributeType(DOMString tagName, DOMString attribute, optional DOMString? elementNs = "", optional DOMString? attrNs = "");
   DOMString? getPropertyType(DOMString tagName, DOMString property, optional DOMString? elementNs = "");
+  any getTypeMapping();
   readonly attribute TrustedTypePolicy? defaultPolicy;
 };
 [Exposed=(Window,Worker)]
@@ -151,6 +152,7 @@ interface TrustedTypePolicy {
   TrustedHTML createHTML(DOMString input, any... arguments);
   TrustedScript createScript(DOMString input, any... arguments);
   TrustedScriptURL createScriptURL(DOMString input, any... arguments);
+  any createParserOptions();
 };
 dictionary TrustedTypePolicyOptions {
   CreateTrustedTypeCallback createHTML;

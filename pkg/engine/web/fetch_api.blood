@@ -120,7 +120,7 @@ priv fn extract_body(mut rt: js.Runtime, body: BodyInit, headers: js.Value) -> j
 priv fn init_empty(i: RequestInit) -> bool {
     i.method.is_none() && i.headers.is_none() && i.body.is_none() && i.referrer.is_none() && i.referrer_policy.is_none()
         && i.mode.is_none() && i.credentials.is_none() && i.cache.is_none() && i.redirect.is_none() && i.integrity.is_none()
-        && i.keepalive.is_none() && i.signal.is_none() && i.duplex.is_none() && i.priority.is_none() && i.window == js.UNDEFINED
+        && i.keepalive.is_none() && i.signal.is_none() && i.duplex.is_none() && i.priority.is_none()
 }
 
 pub fn Request_new(mut rt: js.Runtime, input: RequestInfo, init: RequestInit) -> Handle fails { js.Throw } {
@@ -128,7 +128,6 @@ pub fn Request_new(mut rt: js.Runtime, input: RequestInfo, init: RequestInit) ->
         .Request(h) => rt.host.slots.request.at[h.ix].clone()
         .Usv(url) => Request { url:request_url(mut rt,url)? }
     }
-    if !init.window.is_nullish() { fail rt.type_error("Only null is allowed for window") }
     if init.method is .Some(m) { r.method = request_method(mut rt,m)? }
     r.mode = init.mode ?? r.mode
     r.credentials = init.credentials ?? r.credentials
@@ -271,4 +270,9 @@ pub fn Response_clone(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Thr
         r.inner = wrap_response(mut rt,inner)
     }
     add_response(mut rt,move r)
+}
+
+pub fn Request_target_address_space(rt: js.Runtime, this: Handle) -> str {
+    let _ = this
+    "unknown"
 }

@@ -21,6 +21,15 @@ test "Error stack getter brands, assignment shadows, deletion reveals saved trac
     assert (try rt.eval_script("e.stack = 42", "bad.js")).is_err()
 }
 
+test "V8 stack frames and eval origins use an own function name" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let v = rt.eval_script("var f=function(){throw new Error('x')};Object.defineProperty(f,'name',{value:'renamed'});try{f()}catch(e){e.stack.split('\\n')[1].trim()}", "n.js")?
+    assert rt.to_utf8(v).starts_with("at renamed (n.js:")
+    let e = rt.eval_script("var g=function(){return eval('new Error().stack')};Object.defineProperty(g,'name',{value:'outer'});g().split('\\n').slice(1).join('|')", "o.js")?
+    assert rt.to_utf8(e).contains("eval at outer (o.js:")
+}
+
 test "V8 frames for default constructors, field initializers and extends null" {
     let rt = Runtime.new()?
     defer rt.close()

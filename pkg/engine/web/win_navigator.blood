@@ -76,8 +76,10 @@ pub fn Clipboard_write_text(mut rt: js.Runtime, move value: str) -> js.Value {
 }
 pub fn Clipboard_read_text(mut rt: js.Runtime) -> js.Value fails { js.Throw } { clipboard_text(mut rt)? }
 pub fn Navigator_permissions(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_PERMISSIONS) }
+pub fn Navigator_gpu(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_GPU) }
+pub fn GPU_get_preferred_canvas_format(rt: js.Runtime) -> str { "rgba8unorm" }
 pub fn WorkerNavigator_permissions(mut rt: js.Runtime) -> js.Value { Navigator_permissions(mut rt) }
-priv const KNOWN_PERMISSIONS: str = "geolocation notifications push midi camera microphone background-fetch background-sync persistent-storage accelerometer gyroscope magnetometer screen-wake-lock display-capture clipboard-read clipboard-write payment-handler idle-detection periodic-background-sync storage-access window-management local-fonts captured-surface-control keyboard-lock pointer-lock fullscreen local-network-access"
+priv const KNOWN_PERMISSIONS: str = "geolocation notifications push midi camera microphone background-fetch background-sync persistent-storage accelerometer gyroscope magnetometer screen-wake-lock display-capture clipboard-read clipboard-write payment-handler idle-detection periodic-background-sync storage-access window-management local-fonts captured-surface-control keyboard-lock pointer-lock fullscreen local-network-access web-app-installation local-network loopback-network"
 pub fn known_permission(name: str) -> bool { name != "" && !name.contains(" ") && " $KNOWN_PERMISSIONS top-level-storage-access ambient-light-sensor nfc ".contains(" $name ") }
 /// `told` is the state its owner knows.
 pub struct PermissionStatus { priv name: str = "", priv told: PermissionState = .Prompt }
@@ -108,7 +110,6 @@ pub fn Permissions_query(mut rt: js.Runtime, desc: js.Value) -> js.Value fails {
         "ambient-light-sensor" => "GenericSensorExtraClasses flag is not enabled."
         "nfc" => "Web NFC is not enabled."
         "system-wake-lock" => "System Wake Lock is not enabled."
-        "web-app-installation" => "The Web App Install API is not enabled."
         "top-level-storage-access" => "The requested origin is invalid."
         "fullscreen" if gesture => "Fullscreen Permission only supports allowWithoutGesture:true."
         _ => ""

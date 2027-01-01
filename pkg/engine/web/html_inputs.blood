@@ -181,7 +181,7 @@ priv fn field_set(mut h: Host, n: base.NodeId, move v: str, changed: bool) {
         let end = html_units(v)
         h.html_api.data[i].start = end
         h.html_api.data[i].end = end
-        h.html_api.data[i].direction = "none"
+        h.html_api.data[i].direction = "forward"
         h.doc.note_state(n)
     }
     h.html_api.data[i].dirty = true
@@ -211,12 +211,13 @@ pub fn HTMLInputElement_set_type(mut rt: js.Runtime, this: base.NodeId, value: s
     if t == before { return }
     if before == "file" { clear_files(mut rt, this) }
     let i = field_ix(mut rt.host, this)
+    let dirty = rt.host.html_api.data[i].dirty
     if input_default_mode(t) || input_default_mode(before) || t == "file" {
         rt.host.html_api.data[i].dirty = false
-        if input_default_mode(t) && !input_default_mode(before) && old != "" {
+        if input_default_mode(t) && !input_default_mode(before) && dirty && old != "" {
             html_attr(mut rt, this, "value", .Some(old))
         }
-    } else if rt.host.html_api.data[i].dirty {
+    } else if dirty {
         let v = input_clean(rt.host.doc, this, t, old)
         rt.host.html_api.data[i].value = move v
     }

@@ -1,13 +1,13 @@
 /// `matchMedia` and the visual viewport.
 namespace web
 
-pub struct MediaQueryList { pub text: str = "", pub matched: bool = false }
+pub struct MediaQueryList { pub text: str = "", pub matched: bool = false, pub source: str = "" }
 
 pub fn Window_match_media(mut rt: js.Runtime, query: str) -> Handle {
     sync_frame_viewport(mut rt.host)
     let text = css.media_text(query)
-    let matched = query_matches(rt.host, text)
-    let h = add_media_query_list(mut rt, MediaQueryList { text: move text, matched })
+    let matched = query_matches(rt.host, query)
+    let h = add_media_query_list(mut rt, MediaQueryList { text: move text, matched, source: query.clone() })
     // A list with a listener reports changes though no script holds it, so the page keeps them, within
     // reason.
     if rt.host.cssom.queries.len() < 4096 {
@@ -20,10 +20,11 @@ pub fn Window_match_media(mut rt: js.Runtime, query: str) -> Handle {
     h
 }
 priv fn query_matches(h: Host, text: str) -> bool { css.media_matches(media_of(h.o, told_size(h)), text) }
+priv fn stored_matches(h: Host, q: MediaQueryList) -> bool { query_matches(h, if q.source.is_empty() { q.text.clone() } else { q.source.clone() }) }
 pub fn MediaQueryList_media(rt: js.Runtime, this: Handle) -> str { rt.host.slots.media_query_list.at[this.ix].text.clone() }
 pub fn MediaQueryList_matches(mut rt: js.Runtime, this: Handle) -> bool {
     sync_frame_viewport(mut rt.host)
-    query_matches(rt.host,rt.host.slots.media_query_list.at[this.ix].text)
+    stored_matches(rt.host, rt.host.slots.media_query_list.at[this.ix])
 }
 pub fn MediaQueryList_add_listener(mut rt: js.Runtime, this: Handle, callback: js.Value) fails { js.Throw } {
     EventTarget_add_event_listener(mut rt, Ref { cls: CLS_MEDIA_QUERY_LIST, ix: this.ix }, "change", callback, js.UNDEFINED)?
@@ -50,7 +51,7 @@ priv fn media_events(mut rt: js.Runtime) {
     let mine: Vec<Handle> = []
     for q in rt.host.cssom.queries { if q.0 == doc { mine.push(q.1) } }
     for q in mine {
-        let matches = query_matches(rt.host,rt.host.slots.media_query_list.at[q.ix].text)
+        let matches = stored_matches(rt.host, rt.host.slots.media_query_list.at[q.ix])
         if matches == rt.host.slots.media_query_list.at[q.ix].matched { continue }
         rt.host.slots.media_query_list.at[q.ix].matched = matches
         let media = rt.host.slots.media_query_list.at[q.ix].text.clone()

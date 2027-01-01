@@ -146,7 +146,7 @@ pub fn HTMLElement_draggable(d: dom.Document, this: base.NodeId) -> bool {
 }
 pub fn HTMLElement_set_draggable(mut rt: js.Runtime, this: base.NodeId, v: bool) { html_attr(mut rt, this, "draggable", .Some("$v")) }
 pub fn HTMLElement_spellcheck(d: dom.Document, this: base.NodeId) -> bool {
-    inherited_switch(d, this, "spellcheck", "true", "false", !d.is_element(this, base.atom.INPUT))
+    inherited_switch(d, this, "spellcheck", "true", "false", true)
 }
 pub fn HTMLElement_set_spellcheck(mut rt: js.Runtime, this: base.NodeId, v: bool) { html_attr(mut rt, this, "spellcheck", .Some("$v")) }
 pub fn HTMLElement_autocorrect(d: dom.Document, this: base.NodeId) -> bool { inherited_switch(d, this, "autocorrect", "on", "off", true) }

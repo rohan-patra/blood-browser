@@ -29,6 +29,15 @@ interface Lock {
   readonly attribute LockMode mode;
 };
 
+[Exposed=Window]
+interface GPU {
+  DOMString getPreferredCanvasFormat();
+};
+
+partial interface Navigator {
+  [SecureContext, SameObject] readonly attribute GPU gpu;
+};
+
 // ---- mediacapture-main, screen-capture ----
 partial interface Navigator {
   [SecureContext, SameObject] readonly attribute MediaDevices mediaDevices;

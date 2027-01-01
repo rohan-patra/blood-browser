@@ -31,7 +31,7 @@ SYSTEM = """accentcolor 0075ffff 0075ffff accentcolortext ffffffff ffffffff acti
 activecaption ffffffff 000000ff appworkspace ffffffff 000000ff background ffffffff 000000ff buttonborder 000000ff ffffffff
 buttonface efefefff 6b6b6bff buttonhighlight efefefff 6b6b6bff buttonshadow efefefff 6b6b6bff buttontext 000000ff ffffffff
 canvas ffffffff 121212ff canvastext 000000ff ffffffff captiontext 000000ff ffffffff field ffffffff 3b3b3bff fieldtext 000000ff ffffffff
-graytext 808080ff 808080ff highlight 1e90ffcc 1e90ffcc highlighttext 000000ff ffffffff inactiveborder 000000ff ffffffff
+graytext 808080ff 808080ff highlight 0041c6cc 0041c6cc highlighttext ffffffff ffffffff inactiveborder 000000ff ffffffff
 inactivecaption ffffffff 000000ff inactivecaptiontext 808080ff 808080ff infobackground ffffffff 000000ff infotext 000000ff ffffffff
 linktext 0000eeff 9e9effff mark ffff00ff ffff00ff marktext 000000ff 000000ff menu ffffffff 000000ff menutext 000000ff ffffffff
 scrollbar ffffffff 000000ff selecteditem 1e90ffcc 1e90ffcc selecteditemtext 000000ff ffffffff threeddarkshadow 000000ff ffffffff

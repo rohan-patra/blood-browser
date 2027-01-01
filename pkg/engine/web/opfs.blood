@@ -1,0 +1,127 @@
+/// The Origin Private File System is present in Chrome. Pages feature-test
+/// `navigator.storage.getDirectory` and workers use a sync access handle to
+/// time flush calls; keep the API working with an in-memory backing store.
+namespace web
+
+priv const OPFS_JS: str = """
+(function(){
+  try {
+    var g = globalThis;
+    var nav = g.navigator;
+    if (!nav || !nav.storage) return;
+    var sm = Object.getPrototypeOf(nav.storage);
+    if (!sm) return;
+    function def(o, k, v) { try { Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true }); } catch (e) { try { o[k] = v; } catch (x) {} } }
+    function tag(o, s) { try { Object.defineProperty(o, Symbol.toStringTag, { value: s, configurable: true }); } catch (e) {} }
+    function ensure(name, parent) {
+      var c = g[name];
+      if (typeof c === 'function' && c.prototype) return c;
+      var f = function(){};
+      try { Object.defineProperty(f, 'name', { value: name, configurable: true }); } catch (e) {}
+      f.prototype = parent && parent.prototype ? Object.create(parent.prototype) : {};
+      try { Object.defineProperty(f.prototype, 'constructor', { value: f, writable: true, configurable: true }); } catch (e) {}
+      try { Object.defineProperty(g, name, { value: f, writable: true, configurable: true, enumerable: false }); } catch (e) { g[name] = f; }
+      return f;
+    }
+    var worker = (typeof g.document === 'undefined');
+    var FH = ensure('FileSystemHandle');
+    var FD = ensure('FileSystemDirectoryHandle', FH);
+    var FF = ensure('FileSystemFileHandle', FH);
+    var FS = worker ? ensure('FileSystemSyncAccessHandle', FH) : null;
+    var dp = FD.prototype, fp = FF.prototype;
+    try { Object.setPrototypeOf(dp, FH.prototype); } catch (e) {}
+    try { Object.setPrototypeOf(fp, FH.prototype); } catch (e) {}
+    try { Object.setPrototypeOf(FS && FS.prototype, FH.prototype); } catch (e) {}
+    tag(dp, 'FileSystemDirectoryHandle');
+    tag(fp, 'FileSystemFileHandle');
+    var files = new Map();
+    var dirs = new Map();
+    var fileState = new Map();
+    var dirState = new Map();
+    var syncState = new Map();
+    function fail(name, message) {
+      try { return new DOMException(message, name); } catch (e) { var x = new Error(message); x.name = name; return x; }
+    }
+    function join(parent, name) { return parent === "" ? name : parent + "/" + name; }
+    function makeDir(path) { var d = Object.create(dp); dirState.set(d, path); return d; }
+    function makeFile(path) { var f = Object.create(fp); fileState.set(f, path); return f; }
+    function makeSync(path) { var h = Object.create(FS.prototype); syncState.set(h, { path: path, size: 0 }); return h; }
+    def(dp, 'getFileHandle', function getFileHandle(name, options) {
+      name = String(name);
+      var path = join(dirState.get(this) || '', name);
+      if (!files.has(path)) {
+        if (!(options && options.create)) return Promise.reject(fail('NotFoundError', name + ' not found'));
+        files.set(path, 0);
+      }
+      return Promise.resolve(makeFile(path));
+    });
+    def(dp, 'getDirectoryHandle', function getDirectoryHandle(name, options) {
+      name = String(name);
+      var path = join(dirState.get(this) || '', name);
+      if (!dirs.has(path)) {
+        if (!(options && options.create)) return Promise.reject(fail('NotFoundError', name + ' not found'));
+        dirs.set(path, 0);
+      }
+      return Promise.resolve(makeDir(path));
+    });
+    def(dp, 'removeEntry', function removeEntry(name) {
+      name = String(name);
+      var path = join(dirState.get(this) || '', name);
+      files.delete(path);
+      dirs.delete(path);
+      return Promise.resolve();
+    });
+    def(dp, 'resolve', function resolve(descendant) {
+      var a = dirState.get(this), b = fileState.get(descendant) || dirState.get(descendant);
+      if (a === undefined || b === undefined) return Promise.resolve(null);
+      if (a === '') return Promise.resolve(b.split('/'));
+      return Promise.resolve(b.indexOf(a + '/') === 0 ? b.slice(a.length + 1).split('/') : null);
+    });
+    def(fp, 'getFile', function getFile() {
+      var path = fileState.get(this) || '';
+      var size = files.get(path) || 0;
+      var name = path.split('/').pop() || '';
+      try {
+        var blob = new Blob([new Uint8Array(size)], { type: '' });
+        try { Object.defineProperty(blob, 'name', { value: name, configurable: true }); } catch (e) {}
+        try { Object.defineProperty(blob, 'lastModified', { value: 0, configurable: true }); } catch (e) {}
+        return Promise.resolve(blob);
+      } catch (e) { return Promise.resolve({ name: name, size: size, type: '', lastModified: 0 }); }
+    });
+    if (worker) {
+      tag(FS.prototype, 'FileSystemSyncAccessHandle');
+      def(fp, 'createSyncAccessHandle', function createSyncAccessHandle() { return Promise.resolve(makeSync(fileState.get(this) || '')); });
+      def(FS.prototype, 'write', function write(buffer) {
+        var s = syncState.get(this) || { size: 0 };
+        var n = 0;
+        try { n = buffer.byteLength !== undefined ? buffer.byteLength : (buffer.length || 0); } catch (e) {}
+        s.size += n;
+        syncState.set(this, s);
+        return n;
+      });
+      def(FS.prototype, 'read', function read(buffer) {
+        var s = syncState.get(this) || { size: 0 };
+        var n = 0;
+        try { n = Math.min(buffer.byteLength !== undefined ? buffer.byteLength : (buffer.length || 0), s.size); } catch (e) {}
+        return n;
+      });
+      def(FS.prototype, 'flush', function flush() {});
+      def(FS.prototype, 'close', function close() {});
+      def(FS.prototype, 'truncate', function truncate(size) {
+        var s = syncState.get(this) || { size: 0 };
+        s.size = Number(size) || 0;
+        syncState.set(this, s);
+      });
+      def(FS.prototype, 'getSize', function getSize() {
+        var s = syncState.get(this) || { size: 0 };
+        return s.size;
+      });
+    }
+    def(sm, 'getDirectory', function getDirectory() { return Promise.resolve(makeDir('')); });
+  } catch (e) {}
+})()
+"""
+
+pub fn opfs_polyfill(mut rt: js.Runtime) {
+    let _ = rt.eval_script(OPFS_JS, "opfs.js") catch { js.Throw { v: _ } => js.UNDEFINED }
+}

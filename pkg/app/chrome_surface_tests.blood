@@ -172,6 +172,22 @@ fn screen_answer(profile: str) -> str needs { std.sys.Host, std.tasks.Tasks } {
     std.text.from_utf8(o.body) ?? ""
 }
 
+test "with a Chrome profile frames inherit a secure context and CSS property keys match Chrome" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let src = r##"(() => {
+            const f = document.body.appendChild(document.createElement('iframe'));
+            const s = document.body.style, cs = getComputedStyle(document.body);
+            return [window.isSecureContext, f.contentWindow.isSecureContext, Object.keys(s).length,
+                Object.keys(cs).length, cs.length, s.marginTrim, cs.marginTrim, cs.windowDrag, cs.frameSizing,
+                cs.getPropertyValue('rule-inset'), cs.getPropertyValue('timeline-trigger'),
+                'webkitTransformOriginX' in s, Object.keys(Animation.prototype).length]
+        })()"##
+        let o = render(Job { what:.Evaluate, source:src, profile:"chrome", url:"https://surface.test/", html:.Some("<body></body>") })
+        assert o.ok()
+        assert (std.text.from_utf8(o.body) ?? "") == r##"[true,true,741,1221,480,"","none","none","auto","0px","none",true,25]"##
+    }
+}
+
 test "with a Chrome profile the window has a frame and the screen holds it" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         assert screen_answer("chrome") == "[1280,720,1280,807,1920,1080,1920,1040,\"continuous\",true,true,true,false]"
@@ -240,5 +256,48 @@ test "with a Chrome profile window globals keep Chrome's order and late names" {
         assert o.ok()
         let got = std.text.from_utf8(o.body) ?? ""
         assert got == r##"[1235,"Object,Function,Array,Number,parseFloat,parseInt,Infinity,NaN,undefined","Viewport,WebSocketError,WebSocketStream,webkitSpeechGrammar,webkitSpeechGrammarList,webkitSpeechRecognition,webkitSpeechRecognitionError,webkitSpeechRecognitionEvent,webkitRequestFileSystem,webkitResolveLocalFileSystemURL"]"##
+    }
+}
+
+/// OPFS is a real API in Chrome, including file and sync-access prototypes.
+priv const OPFS_PROBE: str = r##"(async () => {
+    const top = [typeof navigator.storage.getDirectory,
+        'getFileHandle' in FileSystemDirectoryHandle.prototype,
+        'getFile' in FileSystemFileHandle.prototype]
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    const fw = frame.contentWindow
+    const child = [typeof fw.navigator.storage.getDirectory,
+        'getFileHandle' in fw.FileSystemDirectoryHandle.prototype]
+    const src = `(async () => { try {
+        const d = await navigator.storage.getDirectory()
+        const f = await (await d.getFileHandle('_', { create: 1 })).createSyncAccessHandle()
+        const b = new Uint8Array(1); f.write(b); f.flush(); f.close()
+        postMessage([true, typeof FileSystemDirectoryHandle, 'createSyncAccessHandle' in FileSystemFileHandle.prototype])
+    } catch (e) { postMessage([false, String(e)]) } })()`
+    const worker = await new Promise((done) => {
+        const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })))
+        w.onmessage = (e) => done(e.data)
+        w.onerror = (e) => done([false, String(e.message)])
+    })
+    return [top, child, worker]
+})()"##
+
+test "with a Chrome profile OPFS works in windows, frames and workers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = render(Job { what:.Evaluate, source:OPFS_PROBE, profile:"chrome", url:"https://surface.test/",
+            html:.Some("<body></body>") })
+        assert o.ok()
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"[["function",true,true],["function",true],[true,"function",true]]"##
+    }
+}
+
+test "Chrome surfaces add the members and boolean globals it has" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let src = r##"[window.credentialless, Object.keys(window).includes('credentialless'), Object.keys(window).includes('offscreenBuffering'), Object.keys(window).includes('showOpenFilePicker'), Object.keys(XMLHttpRequest.prototype).length, Object.keys(Clipboard.prototype).length, Object.keys(TrustedTypePolicyFactory.prototype).length, Object.keys(TrustedTypePolicy.prototype).length, 'targetAddressSpace' in Request.prototype]"##
+        let o = render(Job { what:.Evaluate, source:src, profile:"chrome", url:"https://surface.test/", html:.Some("<body></body>") })
+        assert o.ok()
+        let got = std.text.from_utf8(o.body) ?? ""
+        assert got == r##"[false,true,false,true,25,5,10,5,true]"##
     }
 }

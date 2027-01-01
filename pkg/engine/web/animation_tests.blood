@@ -42,3 +42,11 @@ test "animation start times round-trip exactly across a control-navigation clock
     // is an exact coordinate transform, not a clamp of animation time.
     assert run(mut rt, "{let t=document.timeline.currentTime;let past=a.animate({opacity:[0,1]},1000);past.startTime=t-25;let future=a.animate({opacity:[0,1]},1000);future.startTime=t+25;let backwards=a.animate({opacity:[0,1]},1000);backwards.playbackRate=-1;backwards.startTime=t+25;[past.currentTime>0,future.currentTime<0,backwards.currentTime>0].join()}") == "true,true,true"
 }
+
+test "Animation.overallProgress is exposed and typed like Chrome" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=a></div>")
+    assert run(mut rt, "JSON.stringify([new Animation().overallProgress, 'overallProgress' in Animation.prototype, a.animate({opacity:[0,1]},1000).overallProgress])") == "[null,true,0]"
+    assert run(mut rt, "JSON.stringify([new Animation().rangeStart, new Animation().rangeEnd, Object.keys(Animation.prototype).length, Object.getOwnPropertyNames(Animation.prototype).length])") == "[\"normal\",\"normal\",25,26]"
+}

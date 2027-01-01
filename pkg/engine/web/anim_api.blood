@@ -483,6 +483,10 @@ pub fn Animation_set_current_time(mut rt: js.Runtime, this: Handle, v: Option<f6
     anim_seek(mut rt.host, a, t)
     flush_notes(mut rt)
 }
+pub fn Animation_range_start(rt: js.Runtime, this: Handle) -> str { let _ = aid(rt, this); "normal" }
+pub fn Animation_set_range_start(rt: js.Runtime, this: Handle, v: str) { let _ = aid(rt, this); let _ = v.len(); }
+pub fn Animation_range_end(rt: js.Runtime, this: Handle) -> str { let _ = aid(rt, this); "normal" }
+pub fn Animation_set_range_end(rt: js.Runtime, this: Handle, v: str) { let _ = aid(rt, this); let _ = v.len(); }
 pub fn Animation_playback_rate(rt: js.Runtime, this: Handle) -> f64 { rt.host.cssom.anims[aid(rt, this)].rate }
 pub fn Animation_set_playback_rate(mut rt: js.Runtime, this: Handle, v: f64) {
     anim_set_rate(mut rt.host, aid(rt, this), v)
@@ -1001,4 +1005,14 @@ pub fn DocumentOrShadowRoot_get_animations(mut rt: js.Runtime, this: base.NodeId
     let n = this
     while n.is_some() { inside.insert(n.ix); n = rt.host.doc.next_in(n, this) }
     anims_in(mut rt) { e => e.target.is_some() && inside.contains(e.target.ix) }
+}
+
+pub fn Animation_overall_progress(mut rt: js.Runtime, this: Handle) -> Option<f64> {
+    let a = aid(rt, this)
+    styled(mut rt, a)
+    let e = rt.host.cssom.anims[a].effect
+    if e == NO_SLOT { return .None }
+    let local = current_time(rt.host, a)?
+    let c = compute_timing(rt.host.cssom.effects[e], .Some(local), rt.host.cssom.anims[a].rate < 0.0)
+    c.progress
 }

@@ -84,7 +84,7 @@ pub fn Tools.downlink(t: Tools) -> f64 {
 }
 
 pub fn Tools.rtt(t: Tools) -> f64 {
-    if t.net_delay <= 0.0 { 50.0 } else { std.f64.min(3000.0, std.f64.round(t.net_delay / 50.0) * 50.0) }
+    if t.net_delay <= 0.0 { 100.0 } else { std.f64.min(3000.0, std.f64.round(t.net_delay / 50.0) * 50.0) }
 }
 
 /// By the limits of the Network Information API.

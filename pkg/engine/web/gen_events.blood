@@ -719,135 +719,136 @@ pub fn call_events(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             501 => events_501(mut rt, a)?
             502 => events_502(mut rt, a)?
             503 => events_503(mut rt, a)?
+            504 => events_504(mut rt, a)?
             // AbortSignal.aborted
-            504 => {
+            505 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ABORT_SIGNAL, web.CLS_ABORT_SIGNAL_END)?
                 rt.ret = web.bind.boolean(web.AbortSignal_aborted(rt, this))
             }
             // AbortSignal.reason
-            506 => {
+            507 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ABORT_SIGNAL, web.CLS_ABORT_SIGNAL_END)?
                 rt.ret = web.AbortSignal_reason(rt, this)
             }
             // AbortSignal.throwIfAborted
-            508 => {
+            509 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_ABORT_SIGNAL, web.CLS_ABORT_SIGNAL_END)?
                 web.AbortSignal_throw_if_aborted(rt, this)?
                 rt.ret = js.UNDEFINED
             }
-            511 => events_511(mut rt, a)?
+            512 => events_512(mut rt, a)?
             // EventSource.url
-            512 => {
+            513 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_EVENT_SOURCE, web.CLS_EVENT_SOURCE)?
                 let r = web.EventSource_url(rt, this)
                 rt.ret = web.bind.text(mut rt, r)
             }
             // EventSource.withCredentials
-            514 => {
+            515 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_EVENT_SOURCE, web.CLS_EVENT_SOURCE)?
                 rt.ret = web.bind.boolean(web.EventSource_with_credentials(rt, this))
             }
             // EventSource.readyState
-            516 => {
+            517 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_EVENT_SOURCE, web.CLS_EVENT_SOURCE)?
                 rt.ret = web.bind.int(web.EventSource_ready_state(rt, this).to_i32())
             }
             // EventSource.close
-            524 => {
+            525 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_EVENT_SOURCE, web.CLS_EVENT_SOURCE)?
                 web.EventSource_close(mut rt, this)
                 rt.ret = js.UNDEFINED
             }
-            525 => events_525(mut rt, a)?
+            526 => events_526(mut rt, a)?
             // Touch.identifier
-            526 => {
+            527 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_identifier(mut rt, this)
             }
             // Touch.target
-            528 => {
+            529 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_target(mut rt, this)
             }
             // Touch.screenX
-            530 => {
+            531 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_screen_x(mut rt, this)
             }
             // Touch.screenY
-            532 => {
+            533 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_screen_y(mut rt, this)
             }
             // Touch.clientX
-            534 => {
+            535 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_client_x(mut rt, this)
             }
             // Touch.clientY
-            536 => {
+            537 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_client_y(mut rt, this)
             }
             // Touch.pageX
-            538 => {
+            539 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_page_x(mut rt, this)
             }
             // Touch.pageY
-            540 => {
+            541 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_page_y(mut rt, this)
             }
             // Touch.radiusX
-            542 => {
+            543 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_radius_x(mut rt, this)
             }
             // Touch.radiusY
-            544 => {
+            545 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_radius_y(mut rt, this)
             }
             // Touch.rotationAngle
-            546 => {
+            547 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_rotation_angle(mut rt, this)
             }
             // Touch.force
-            548 => {
+            549 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_force(mut rt, this)
             }
             // Touch.altitudeAngle
-            550 => {
+            551 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_altitude_angle(mut rt, this)
             }
             // Touch.azimuthAngle
-            552 => {
+            553 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_azimuth_angle(mut rt, this)
             }
             // Touch.touchType
-            554 => {
+            555 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH, web.CLS_TOUCH)?
                 rt.ret = web.Touch_touch_type(mut rt, this)
             }
             // TouchList.length
-            556 => {
+            557 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH_LIST, web.CLS_TOUCH_LIST)?
                 rt.ret = web.bind.uint(web.TouchList_length(rt, this))
             }
-            558 => events_558(mut rt, a)?
+            559 => events_559(mut rt, a)?
             // Window.event
-            1059 => {
+            1060 => {
                 web.bind.check_global(mut rt, a)?
                 rt.ret = web.Window_event(rt)
             }
-            1060 => events_1060(mut rt, a)?
+            1061 => events_1061(mut rt, a)?
             // Navigator.maxTouchPoints
-            1299 => {
+            1300 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_NAVIGATOR, web.CLS_NAVIGATOR)?
                 rt.ret = web.bind.int(web.Navigator_max_touch_points(rt))
             }
@@ -1575,9 +1576,21 @@ priv fn events_500(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     rt.ret = web.bind.boolean(web.EventTarget_dispatch_event(mut rt, this, x0)?)
 }
 
-/// AbortSignal.abort
+/// EventTarget.when
 @inline(never)
 priv fn events_501(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_ref(mut rt, a, web.CLS_EVENT_TARGET, web.CLS_EVENT_TARGET_END)?
+    web.bind.need(mut rt, a, 1, "EventTarget.when")?
+    let v0 = web.bind.arg(rt, a, 0)
+    let x0: str = web.bind.to_text(mut rt, v0)?
+    let v1 = web.bind.arg(rt, a, 1)
+    let x1: js.Value = if v1 == js.UNDEFINED { js.UNDEFINED } else { v1 }
+    rt.ret = web.EventTarget_when(mut rt, this, move x0, x1)
+}
+
+/// AbortSignal.abort
+@inline(never)
+priv fn events_502(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let v0 = web.bind.arg(rt, a, 0)
     let x0: js.Value = v0
     let r = web.AbortSignal_abort(mut rt, x0)
@@ -1586,7 +1599,7 @@ priv fn events_501(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// AbortSignal.timeout
 @inline(never)
-priv fn events_502(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn events_503(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "AbortSignal.timeout")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: u64 = web.bind.to_u64_enforce(mut rt, v0)?
@@ -1596,7 +1609,7 @@ priv fn events_502(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// AbortSignal.any
 @inline(never)
-priv fn events_503(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn events_504(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "AbortSignal.any")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: Vec<web.Handle> = web.gen.to_abort_signal_list(mut rt, v0)?
@@ -1606,7 +1619,7 @@ priv fn events_503(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new EventSource
 @inline(never)
-priv fn events_511(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn events_512(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "EventSource")?
     web.bind.need(mut rt, a, 1, "EventSource")?
     let target = rt.new_target
@@ -1620,7 +1633,7 @@ priv fn events_511(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new Touch
 @inline(never)
-priv fn events_525(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn events_526(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "Touch")?
     web.bind.need(mut rt, a, 1, "Touch")?
     let target = rt.new_target
@@ -1632,7 +1645,7 @@ priv fn events_525(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TouchList.item
 @inline(never)
-priv fn events_558(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn events_559(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_TOUCH_LIST, web.CLS_TOUCH_LIST)?
     web.bind.need(mut rt, a, 1, "TouchList.item")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -1642,6 +1655,6 @@ priv fn events_558(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// set Window.event
 @inline(never)
-priv fn events_1060(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn events_1061(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.replace(mut rt, a, "event")?
 }

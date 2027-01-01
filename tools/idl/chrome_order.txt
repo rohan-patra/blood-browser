@@ -61,7 +61,7 @@ CookieStore delete get getAll set onchange
 CookieStoreManager getSubscriptions subscribe unsubscribe
 CountQueuingStrategy highWaterMark size
 CredentialsContainer create get preventSilentAccess store
-Crypto getRandomValues subtle randomUUID
+Crypto getRandomValues constructor subtle randomUUID
 CryptoKey type extractable algorithm usages
 CustomElementRegistry define get getName initialize upgrade whenDefined
 CustomEvent detail initCustomEvent
@@ -248,7 +248,7 @@ OffscreenCanvas width height oncontextlost oncontextrestored convertToBlob getCo
 OffscreenCanvasRenderingContext2D canvas lang font textAlign textBaseline direction fontKerning fontStretch fontVariantCaps letterSpacing textRendering wordSpacing globalCompositeOperation filter imageSmoothingQuality strokeStyle fillStyle shadowColor lineCap lineJoin globalAlpha imageSmoothingEnabled shadowOffsetX shadowOffsetY shadowBlur lineWidth miterLimit lineDashOffset clip createConicGradient createImageData createLinearGradient createPattern createRadialGradient drawImage fill fillText getImageData getLineDash getTransform isContextLost isPointInPath isPointInStroke measureText reset roundRect setLineDash strokeText arc arcTo beginPath bezierCurveTo clearRect closePath ellipse fillRect lineTo moveTo putImageData quadraticCurveTo rect resetTransform restore rotate save scale setTransform stroke strokeRect transform translate getContextAttributes drawElementImage
 Origin opaque isSameOrigin isSameSite
 Path2D addPath roundRect arc arcTo bezierCurveTo closePath ellipse lineTo moveTo quadraticCurveTo rect
-Performance timeOrigin onresourcetimingbufferfull clearMarks clearMeasures clearResourceTimings getEntries getEntriesByName getEntriesByType mark measure setResourceTimingBufferSize toJSON now timing navigation memory eventCounts interactionCount
+Performance timeOrigin onresourcetimingbufferfull clearMarks clearMeasures clearResourceTimings getEntries getEntriesByName getEntriesByType mark measure setResourceTimingBufferSize toJSON now constructor timing navigation memory eventCounts interactionCount
 PerformanceElementTiming renderTime loadTime intersectionRect identifier naturalWidth naturalHeight id element url paintTime presentationTime toJSON
 PerformanceEntry entryType startTime duration navigationId toJSON
 PerformanceEventTiming processingStart processingEnd cancelable target interactionId toJSON

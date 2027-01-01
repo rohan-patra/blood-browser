@@ -58,6 +58,7 @@ interface Request {
   readonly attribute boolean isHistoryNavigation;
   readonly attribute AbortSignal signal;
   readonly attribute RequestDuplex duplex;
+  readonly attribute DOMString targetAddressSpace;
 
   [NewObject] Request clone();
 };
@@ -79,7 +80,8 @@ dictionary RequestInit {
   [PreserveNull] AbortSignal? signal;
   RequestDuplex duplex;
   RequestPriority priority;
-  any window; // can only be set to null
+  any privateToken;
+  any targetAddressSpace;
 };
 
 enum RequestDestination { "", "audio", "audioworklet", "document", "embed", "font", "frame", "iframe", "image", "json", "manifest", "object", "paintworklet", "report", "script", "sharedworker", "style", "text", "track", "video", "worker", "xslt" };

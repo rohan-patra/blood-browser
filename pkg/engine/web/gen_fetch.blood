@@ -308,43 +308,27 @@ pub fn call_fetch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 let r = web.Request_duplex()
                 rt.ret = web.bind.text(mut rt, r.text())
             }
-            // Request.clone
+            // Request.targetAddressSpace
             114 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
+                let r = web.Request_target_address_space(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // Request.clone
+            116 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
                 let r = web.Request_clone(mut rt, this)?
                 rt.ret = web.wrap_request(mut rt, r)
             }
             // Request.body
-            115 => {
+            117 => {
                 let this = web.bind.this_ref(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
                 rt.ret = web.Body_body(rt, this)
             }
             // Request.bodyUsed
-            117 => {
+            119 => {
                 let this = web.bind.this_ref(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
                 rt.ret = web.bind.boolean(web.Body_body_used(rt, this))
-            }
-            119 => {
-                try {
-                    fetch_119_do(mut rt, a)?
-                    let result = rt.ret
-                    rt.ret = rt.promise_of(result)?
-                } catch {
-                    js.Throw { v } => {
-                        rt.ret = web.rejected_call(mut rt, a, v)
-                    }
-                }
-            }
-            120 => {
-                try {
-                    fetch_120_do(mut rt, a)?
-                    let result = rt.ret
-                    rt.ret = rt.promise_of(result)?
-                } catch {
-                    js.Throw { v } => {
-                        rt.ret = web.rejected_call(mut rt, a, v)
-                    }
-                }
             }
             121 => {
                 try {
@@ -390,91 +374,91 @@ pub fn call_fetch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                     }
                 }
             }
-            // Request.textStream
             125 => {
+                try {
+                    fetch_125_do(mut rt, a)?
+                    let result = rt.ret
+                    rt.ret = rt.promise_of(result)?
+                } catch {
+                    js.Throw { v } => {
+                        rt.ret = web.rejected_call(mut rt, a, v)
+                    }
+                }
+            }
+            126 => {
+                try {
+                    fetch_126_do(mut rt, a)?
+                    let result = rt.ret
+                    rt.ret = rt.promise_of(result)?
+                } catch {
+                    js.Throw { v } => {
+                        rt.ret = web.rejected_call(mut rt, a, v)
+                    }
+                }
+            }
+            // Request.textStream
+            127 => {
                 let this = web.bind.this_ref(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
                 let r = web.Body_text_stream(mut rt, this)?
                 rt.ret = web.wrap_readable_stream(mut rt, r)
             }
-            126 => fetch_126(mut rt, a)?
+            128 => fetch_128(mut rt, a)?
             // Response.error
-            127 => {
+            129 => {
                 let r = web.Response_error(mut rt)
                 rt.ret = web.wrap_response(mut rt, r)
             }
-            128 => fetch_128(mut rt, a)?
-            129 => fetch_129(mut rt, a)?
+            130 => fetch_130(mut rt, a)?
+            131 => fetch_131(mut rt, a)?
             // Response.type
-            130 => {
+            132 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
                 let r = web.Response_type(rt, this)
                 rt.ret = web.bind.text(mut rt, r.text())
             }
             // Response.url
-            132 => {
+            134 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
                 let r = web.Response_url(rt, this)
                 rt.ret = web.bind.text(mut rt, r)
             }
             // Response.redirected
-            134 => {
+            136 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
                 rt.ret = web.bind.boolean(web.Response_redirected(rt, this))
             }
             // Response.status
-            136 => {
+            138 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
                 rt.ret = web.bind.int(web.Response_status(rt, this).to_i32())
             }
             // Response.ok
-            138 => {
+            140 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
                 rt.ret = web.bind.boolean(web.Response_ok(rt, this))
             }
             // Response.statusText
-            140 => {
+            142 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
                 let r = web.Response_status_text(rt, this)
                 rt.ret = web.bind.text(mut rt, r)
             }
-            142 => fetch_142(mut rt, a)?
+            144 => fetch_144(mut rt, a)?
             // Response.clone
-            144 => {
+            146 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
                 let r = web.Response_clone(mut rt, this)?
                 rt.ret = web.wrap_response(mut rt, r)
             }
             // Response.body
-            145 => {
+            147 => {
                 let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
                 rt.ret = web.Body_body(rt, this)
             }
             // Response.bodyUsed
-            147 => {
+            149 => {
                 let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
                 rt.ret = web.bind.boolean(web.Body_body_used(rt, this))
-            }
-            149 => {
-                try {
-                    fetch_149_do(mut rt, a)?
-                    let result = rt.ret
-                    rt.ret = rt.promise_of(result)?
-                } catch {
-                    js.Throw { v } => {
-                        rt.ret = web.rejected_call(mut rt, a, v)
-                    }
-                }
-            }
-            150 => {
-                try {
-                    fetch_150_do(mut rt, a)?
-                    let result = rt.ret
-                    rt.ret = rt.promise_of(result)?
-                } catch {
-                    js.Throw { v } => {
-                        rt.ret = web.rejected_call(mut rt, a, v)
-                    }
-                }
             }
             151 => {
                 try {
@@ -520,66 +504,9 @@ pub fn call_fetch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                     }
                 }
             }
-            // Response.textStream
             155 => {
-                let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
-                let r = web.Body_text_stream(mut rt, this)?
-                rt.ret = web.wrap_readable_stream(mut rt, r)
-            }
-            156 => fetch_156(mut rt, a)?
-            157 => fetch_157(mut rt, a)?
-            // TextDecoder.encoding
-            158 => {
-                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER, web.CLS_TEXT_DECODER)?
-                let r = web.TextDecoder_encoding(rt, this)
-                rt.ret = web.bind.text(mut rt, r)
-            }
-            // TextDecoder.fatal
-            160 => {
-                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER, web.CLS_TEXT_DECODER)?
-                rt.ret = web.bind.boolean(web.TextDecoder_fatal(rt, this))
-            }
-            // TextDecoder.ignoreBOM
-            162 => {
-                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER, web.CLS_TEXT_DECODER)?
-                rt.ret = web.bind.boolean(web.TextDecoder_ignore_bom(rt, this))
-            }
-            164 => fetch_164(mut rt, a)?
-            // TextDecoderStream.encoding
-            165 => {
-                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER_STREAM, web.CLS_TEXT_DECODER_STREAM)?
-                let r = web.TextDecoderStream_encoding(rt, this)
-                rt.ret = web.bind.text(mut rt, r)
-            }
-            // TextDecoderStream.fatal
-            167 => {
-                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER_STREAM, web.CLS_TEXT_DECODER_STREAM)?
-                rt.ret = web.bind.boolean(web.TextDecoderStream_fatal(rt, this))
-            }
-            // TextDecoderStream.ignoreBOM
-            169 => {
-                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER_STREAM, web.CLS_TEXT_DECODER_STREAM)?
-                rt.ret = web.bind.boolean(web.TextDecoderStream_ignore_bom(rt, this))
-            }
-            171 => fetch_171(mut rt, a)?
-            172 => fetch_172(mut rt, a)?
-            173 => fetch_173(mut rt, a)?
-            // TextEncoder.encoding
-            174 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_TEXT_ENCODER, web.CLS_TEXT_ENCODER)?
-                let r = web.TextEncoder_encoding()
-                rt.ret = web.bind.text(mut rt, r)
-            }
-            176 => fetch_176(mut rt, a)?
-            // TextEncoderStream.encoding
-            177 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_TEXT_ENCODER_STREAM, web.CLS_TEXT_ENCODER_STREAM)?
-                let r = web.TextEncoderStream_encoding()
-                rt.ret = web.bind.text(mut rt, r)
-            }
-            180 => {
                 try {
-                    fetch_180_do(mut rt, a)?
+                    fetch_155_do(mut rt, a)?
                     let result = rt.ret
                     rt.ret = rt.promise_of(result)?
                 } catch {
@@ -588,9 +515,88 @@ pub fn call_fetch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                     }
                 }
             }
-            181 => {
+            156 => {
                 try {
-                    fetch_181_do(mut rt, a)?
+                    fetch_156_do(mut rt, a)?
+                    let result = rt.ret
+                    rt.ret = rt.promise_of(result)?
+                } catch {
+                    js.Throw { v } => {
+                        rt.ret = web.rejected_call(mut rt, a, v)
+                    }
+                }
+            }
+            // Response.textStream
+            157 => {
+                let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
+                let r = web.Body_text_stream(mut rt, this)?
+                rt.ret = web.wrap_readable_stream(mut rt, r)
+            }
+            158 => fetch_158(mut rt, a)?
+            159 => fetch_159(mut rt, a)?
+            // TextDecoder.encoding
+            160 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER, web.CLS_TEXT_DECODER)?
+                let r = web.TextDecoder_encoding(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // TextDecoder.fatal
+            162 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER, web.CLS_TEXT_DECODER)?
+                rt.ret = web.bind.boolean(web.TextDecoder_fatal(rt, this))
+            }
+            // TextDecoder.ignoreBOM
+            164 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER, web.CLS_TEXT_DECODER)?
+                rt.ret = web.bind.boolean(web.TextDecoder_ignore_bom(rt, this))
+            }
+            166 => fetch_166(mut rt, a)?
+            // TextDecoderStream.encoding
+            167 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER_STREAM, web.CLS_TEXT_DECODER_STREAM)?
+                let r = web.TextDecoderStream_encoding(rt, this)
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            // TextDecoderStream.fatal
+            169 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER_STREAM, web.CLS_TEXT_DECODER_STREAM)?
+                rt.ret = web.bind.boolean(web.TextDecoderStream_fatal(rt, this))
+            }
+            // TextDecoderStream.ignoreBOM
+            171 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER_STREAM, web.CLS_TEXT_DECODER_STREAM)?
+                rt.ret = web.bind.boolean(web.TextDecoderStream_ignore_bom(rt, this))
+            }
+            173 => fetch_173(mut rt, a)?
+            174 => fetch_174(mut rt, a)?
+            175 => fetch_175(mut rt, a)?
+            // TextEncoder.encoding
+            176 => {
+                let _ = web.bind.this_ref(mut rt, a, web.CLS_TEXT_ENCODER, web.CLS_TEXT_ENCODER)?
+                let r = web.TextEncoder_encoding()
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            178 => fetch_178(mut rt, a)?
+            // TextEncoderStream.encoding
+            179 => {
+                let _ = web.bind.this_ref(mut rt, a, web.CLS_TEXT_ENCODER_STREAM, web.CLS_TEXT_ENCODER_STREAM)?
+                let r = web.TextEncoderStream_encoding()
+                rt.ret = web.bind.text(mut rt, r)
+            }
+            182 => {
+                try {
+                    fetch_182_do(mut rt, a)?
+                    let result = rt.ret
+                    rt.ret = rt.promise_of(result)?
+                } catch {
+                    js.Throw { v } => {
+                        rt.ret = web.rejected_call(mut rt, a, v)
+                    }
+                }
+            }
+            183 => {
+                try {
+                    fetch_183_do(mut rt, a)?
                     let result = rt.ret
                     rt.ret = rt.promise_of(result)?
                 } catch {
@@ -861,49 +867,49 @@ priv fn fetch_86(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// Request.arrayBuffer
 @inline(never)
-priv fn fetch_119_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_121_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
     rt.ret = web.Body_array_buffer(mut rt, this)?
 }
 
 /// Request.blob
 @inline(never)
-priv fn fetch_120_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_122_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
     rt.ret = web.Body_blob(mut rt, this)?
 }
 
 /// Request.bytes
 @inline(never)
-priv fn fetch_121_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_123_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
     rt.ret = web.Body_bytes(mut rt, this)?
 }
 
 /// Request.formData
 @inline(never)
-priv fn fetch_122_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_124_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
     rt.ret = web.Body_form_data(mut rt, this)?
 }
 
 /// Request.json
 @inline(never)
-priv fn fetch_123_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_125_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
     rt.ret = web.Body_json(mut rt, this)?
 }
 
 /// Request.text
 @inline(never)
-priv fn fetch_124_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_126_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_REQUEST, web.CLS_REQUEST)?
     rt.ret = web.Body_text(mut rt, this)?
 }
 
 /// new Response
 @inline(never)
-priv fn fetch_126(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_128(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "Response")?
     let target = rt.new_target
     let v0 = web.bind.arg(rt, a, 0)
@@ -916,7 +922,7 @@ priv fn fetch_126(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// Response.redirect
 @inline(never)
-priv fn fetch_128(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_130(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "Response.redirect")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = web.bind.to_text(mut rt, v0)?
@@ -928,7 +934,7 @@ priv fn fetch_128(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// Response.json
 @inline(never)
-priv fn fetch_129(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_131(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "Response.json")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: js.Value = v0
@@ -940,58 +946,58 @@ priv fn fetch_129(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// Response.headers
 @inline(never)
-priv fn fetch_142(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_144(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
-    if web.bind.cached(mut rt, a, web.MOD_FETCH | 142) { return }
+    if web.bind.cached(mut rt, a, web.MOD_FETCH | 144) { return }
     rt.ret = web.Response_headers(rt, this)
-    web.bind.cache(mut rt, a, web.MOD_FETCH | 142)
+    web.bind.cache(mut rt, a, web.MOD_FETCH | 144)
 }
 
 /// Response.arrayBuffer
 @inline(never)
-priv fn fetch_149_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_151_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
     rt.ret = web.Body_array_buffer(mut rt, this)?
 }
 
 /// Response.blob
 @inline(never)
-priv fn fetch_150_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_152_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
     rt.ret = web.Body_blob(mut rt, this)?
 }
 
 /// Response.bytes
 @inline(never)
-priv fn fetch_151_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_153_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
     rt.ret = web.Body_bytes(mut rt, this)?
 }
 
 /// Response.formData
 @inline(never)
-priv fn fetch_152_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_154_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
     rt.ret = web.Body_form_data(mut rt, this)?
 }
 
 /// Response.json
 @inline(never)
-priv fn fetch_153_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_155_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
     rt.ret = web.Body_json(mut rt, this)?
 }
 
 /// Response.text
 @inline(never)
-priv fn fetch_154_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_156_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_ref(mut rt, a, web.CLS_RESPONSE, web.CLS_RESPONSE)?
     rt.ret = web.Body_text(mut rt, this)?
 }
 
 /// new TextDecoder
 @inline(never)
-priv fn fetch_156(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_158(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "TextDecoder")?
     let target = rt.new_target
     let v0 = web.bind.arg(rt, a, 0)
@@ -1004,7 +1010,7 @@ priv fn fetch_156(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TextDecoder.decode
 @inline(never)
-priv fn fetch_157(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_159(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_TEXT_DECODER, web.CLS_TEXT_DECODER)?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: js.Value = if v0 == js.UNDEFINED { js.UNDEFINED } else { web.bind.to_buffer(mut rt, v0, "BufferSource")? }
@@ -1016,7 +1022,7 @@ priv fn fetch_157(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new TextDecoderStream
 @inline(never)
-priv fn fetch_164(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_166(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "TextDecoderStream")?
     let target = rt.new_target
     let v0 = web.bind.arg(rt, a, 0)
@@ -1029,7 +1035,7 @@ priv fn fetch_164(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new TextEncoder
 @inline(never)
-priv fn fetch_171(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_173(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "TextEncoder")?
     let target = rt.new_target
     let r = web.TextEncoder_new(mut rt)
@@ -1038,7 +1044,7 @@ priv fn fetch_171(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TextEncoder.encode
 @inline(never)
-priv fn fetch_172(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_174(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TEXT_ENCODER, web.CLS_TEXT_ENCODER)?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = if v0 == js.UNDEFINED { "" } else { web.bind.to_text(mut rt, v0)? }
@@ -1047,7 +1053,7 @@ priv fn fetch_172(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TextEncoder.encodeInto
 @inline(never)
-priv fn fetch_173(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_175(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TEXT_ENCODER, web.CLS_TEXT_ENCODER)?
     web.bind.need(mut rt, a, 2, "TextEncoder.encodeInto")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -1060,7 +1066,7 @@ priv fn fetch_173(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new TextEncoderStream
 @inline(never)
-priv fn fetch_176(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_178(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "TextEncoderStream")?
     let target = rt.new_target
     let r = web.TextEncoderStream_new(mut rt)?
@@ -1069,7 +1075,7 @@ priv fn fetch_176(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// Window.fetch
 @inline(never)
-priv fn fetch_180_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_182_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.check_global(mut rt, a)?
     web.bind.need(mut rt, a, 1, "Window.fetch")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -1081,7 +1087,7 @@ priv fn fetch_180_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// WorkerGlobalScope.fetch
 @inline(never)
-priv fn fetch_181_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_183_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.check_global(mut rt, a)?
     web.bind.need(mut rt, a, 1, "WorkerGlobalScope.fetch")?
     let v0 = web.bind.arg(rt, a, 0)

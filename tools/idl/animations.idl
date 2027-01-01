@@ -40,6 +40,8 @@ interface Animation : EventTarget {
            attribute double?                  startTime;
            attribute double?                  currentTime;
            attribute double                   playbackRate;
+           attribute DOMString                rangeStart;
+           attribute DOMString                rangeEnd;
   readonly attribute AnimationPlayState       playState;
   readonly attribute AnimationReplaceState    replaceState;
   readonly attribute boolean                  pending;
@@ -57,6 +59,7 @@ interface Animation : EventTarget {
   undefined persist();
   [CEReactions]
   undefined commitStyles();
+  readonly attribute double? overallProgress;
 };
 
 enum AnimationPlayState { "idle", "running", "paused", "finished" };

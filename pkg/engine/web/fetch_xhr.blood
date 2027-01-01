@@ -503,3 +503,7 @@ priv fn xhr_utf8_type(original: str) -> str {
     }
     base.own(original)
 }
+
+pub fn XMLHttpRequest_set_private_token(mut rt: js.Runtime, this: Handle, value: js.Value) { let _ = this
+    let _ = value
+}

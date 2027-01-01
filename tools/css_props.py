@@ -458,6 +458,23 @@ y || 0px | <lpn>
 -webkit-user-modify |i| read-only | read-only | read-write | read-write-plaintext-only
 -webkit-text-decorations-in-effect |i| none | none | underline || overline || line-through
 -webkit-writing-mode |i| horizontal-tb | horizontal-tb | vertical-rl | vertical-lr
+frame-sizing || auto | auto | content
+margin-trim || none | none | [ block | inline ]
+scroll-axis-lock || auto | auto | none | x | y
+text-decoration-inset || 0px | <lp>
+window-drag || none | none | auto
+page-margin-safety ||  | <any>
+rule-inset || 0px | <lp>
+rule-inset-cap || 0px | <lp>
+rule-inset-end || 0px | <lp>
+rule-inset-junction || 0px | <lp>
+rule-inset-start || 0px | <lp>
+timeline-trigger || none | <any>+
+-webkit-perspective-origin-x ||  | <any>
+-webkit-perspective-origin-y ||  | <any>
+-webkit-transform-origin-x ||  | <any>
+-webkit-transform-origin-y ||  | <any>
+-webkit-transform-origin-z ||  | <any>
 """
 
 # Logical longhand -> (kind, axis/side). Kinds: side families map start/end to a physical side.

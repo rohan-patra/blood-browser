@@ -327,20 +327,30 @@ pub fn call_navigation(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> boo
             133 => navigation_133(mut rt, a)?
             134 => navigation_134(mut rt, a)?
             135 => navigation_135(mut rt, a)?
-            136 => navigation_136(mut rt, a)?
+            // TrustedTypePolicy.createParserOptions
+            136 => {
+                let this = web.bind.this_slot(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY, web.CLS_TRUSTED_TYPE_POLICY)?
+                rt.ret = web.TrustedTypePolicy_create_parser_options(mut rt, this)
+            }
             137 => navigation_137(mut rt, a)?
             138 => navigation_138(mut rt, a)?
             139 => navigation_139(mut rt, a)?
             140 => navigation_140(mut rt, a)?
-            142 => navigation_142(mut rt, a)?
-            144 => navigation_144(mut rt, a)?
+            141 => navigation_141(mut rt, a)?
+            143 => navigation_143(mut rt, a)?
             145 => navigation_145(mut rt, a)?
+            146 => navigation_146(mut rt, a)?
+            // TrustedTypePolicyFactory.getTypeMapping
+            147 => {
+                let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
+                rt.ret = web.TrustedTypePolicyFactory_get_type_mapping(mut rt)
+            }
             // TrustedTypePolicyFactory.defaultPolicy
-            146 => {
+            148 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
                 rt.ret = web.TrustedTypePolicyFactory_default_policy(rt)
             }
-            148 => navigation_148(mut rt, a)?
+            150 => navigation_150(mut rt, a)?
             _ => web.bind.missing(mut rt)?
         }
         true
@@ -630,7 +640,7 @@ priv fn navigation_135(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TrustedTypePolicyFactory.createPolicy
 @inline(never)
-priv fn navigation_136(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_137(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
     web.bind.need(mut rt, a, 1, "TrustedTypePolicyFactory.createPolicy")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -643,7 +653,7 @@ priv fn navigation_136(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TrustedTypePolicyFactory.isHTML
 @inline(never)
-priv fn navigation_137(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_138(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
     web.bind.need(mut rt, a, 1, "TrustedTypePolicyFactory.isHTML")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -653,7 +663,7 @@ priv fn navigation_137(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TrustedTypePolicyFactory.isScript
 @inline(never)
-priv fn navigation_138(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_139(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
     web.bind.need(mut rt, a, 1, "TrustedTypePolicyFactory.isScript")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -663,7 +673,7 @@ priv fn navigation_138(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TrustedTypePolicyFactory.isScriptURL
 @inline(never)
-priv fn navigation_139(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_140(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
     web.bind.need(mut rt, a, 1, "TrustedTypePolicyFactory.isScriptURL")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -673,27 +683,27 @@ priv fn navigation_139(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TrustedTypePolicyFactory.emptyHTML
 @inline(never)
-priv fn navigation_140(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_141(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
-    if web.bind.cached(mut rt, a, web.MOD_NAVIGATION | 140) { return }
+    if web.bind.cached(mut rt, a, web.MOD_NAVIGATION | 141) { return }
     let r = web.TrustedTypePolicyFactory_empty_html(mut rt)
     rt.ret = web.wrap_trusted_html(mut rt, r)
-    web.bind.cache(mut rt, a, web.MOD_NAVIGATION | 140)
+    web.bind.cache(mut rt, a, web.MOD_NAVIGATION | 141)
 }
 
 /// TrustedTypePolicyFactory.emptyScript
 @inline(never)
-priv fn navigation_142(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_143(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
-    if web.bind.cached(mut rt, a, web.MOD_NAVIGATION | 142) { return }
+    if web.bind.cached(mut rt, a, web.MOD_NAVIGATION | 143) { return }
     let r = web.TrustedTypePolicyFactory_empty_script(mut rt)
     rt.ret = web.wrap_trusted_script(mut rt, r)
-    web.bind.cache(mut rt, a, web.MOD_NAVIGATION | 142)
+    web.bind.cache(mut rt, a, web.MOD_NAVIGATION | 143)
 }
 
 /// TrustedTypePolicyFactory.getAttributeType
 @inline(never)
-priv fn navigation_144(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_145(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
     web.bind.need(mut rt, a, 2, "TrustedTypePolicyFactory.getAttributeType")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -710,7 +720,7 @@ priv fn navigation_144(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// TrustedTypePolicyFactory.getPropertyType
 @inline(never)
-priv fn navigation_145(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_146(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_TRUSTED_TYPE_POLICY_FACTORY, web.CLS_TRUSTED_TYPE_POLICY_FACTORY)?
     web.bind.need(mut rt, a, 2, "TrustedTypePolicyFactory.getPropertyType")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -725,9 +735,9 @@ priv fn navigation_145(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// WorkerGlobalScope.trustedTypes
 @inline(never)
-priv fn navigation_148(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn navigation_150(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.check_global(mut rt, a)?
-    if web.bind.cached(mut rt, a, web.MOD_NAVIGATION | 148) { return }
+    if web.bind.cached(mut rt, a, web.MOD_NAVIGATION | 150) { return }
     rt.ret = web.WindowOrWorkerGlobalScope_trusted_types(mut rt)
-    web.bind.cache(mut rt, a, web.MOD_NAVIGATION | 148)
+    web.bind.cache(mut rt, a, web.MOD_NAVIGATION | 150)
 }

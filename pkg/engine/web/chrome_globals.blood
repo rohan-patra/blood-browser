@@ -196,12 +196,22 @@ webkitSpeechRecognitionEvent webkitRequestFileSystem webkitResolveLocalFileSyste
 """
 
 /// The missing names Chrome makes enumerable; its other constructors are not.
-priv const GLOBAL_ENUM: [str; 13] = ["oncontentvisibilityautostatechange", "onbeforexrselect", "requestResize", "crashReport", "viewport", "credentialless", "fence", "launchQueue", "oninstallresult", "onscrollsnapchange", "onscrollsnapchanging", "webkitRequestFileSystem", "webkitResolveLocalFileSystemURL"]
+priv const GLOBAL_ENUM: [str; 20] = ["oncontentvisibilityautostatechange", "onbeforexrselect", "requestResize", "crashReport", "viewport", "credentialless", "fence", "launchQueue", "oninstallresult", "onscrollsnapchange", "onscrollsnapchanging", "webkitRequestFileSystem", "webkitResolveLocalFileSystemURL", "documentPictureInPicture", "fetchLater", "getScreenDetails", "queryLocalFonts", "showDirectoryPicker", "showOpenFilePicker", "showSaveFilePicker"]
 
 /// Put the globals in Chrome's order and offer the interfaces Chrome has. A page that reads the
 /// window's names sees the same surface as retail Chrome.
+priv const OBJECT_PROTO_ORDER: str = "constructor __defineGetter__ __defineSetter__ hasOwnProperty __lookupGetter__ __lookupSetter__ isPrototypeOf propertyIsEnumerable toString valueOf __proto__ toLocaleString"
+priv const PERFORMANCE_PROTO_ORDER: str = "timeOrigin onresourcetimingbufferfull clearMarks clearMeasures clearResourceTimings getEntries getEntriesByName getEntriesByType mark measure setResourceTimingBufferSize toJSON now constructor timing navigation memory eventCounts interactionCount"
+priv const CRYPTO_PROTO_ORDER: str = "getRandomValues constructor subtle randomUUID seedRandomValue generate256BitKey regenerate256BitKey getRandomBytes"
+
 pub fn chrome_global_order(mut rt: js.Runtime) {
     if !rt.host.tools.browser { return }
+    chrome_object_proto_order(mut rt)
+    chrome_feature_policy(mut rt)
+    chrome_interface_proto_order(mut rt, "Performance", PERFORMANCE_PROTO_ORDER)
+    chrome_interface_proto_order(mut rt, "Crypto", CRYPTO_PROTO_ORDER)
+    chrome_page_gpu(mut rt)
+    chrome_missing_surface(mut rt)
     let g = rt.global()
     let m = rt.add_mod(js.NativeMod { f: chrome_placeholder_call })
     for name in GLOBAL_ORDER.split_whitespace() {
@@ -214,11 +224,252 @@ pub fn chrome_global_order(mut rt: js.Runtime) {
                 let _ = rt.ordinary_define(g.ix(), key, d)
             }
         } else {
-            let f = rt.new_native(m, 0, name, 0)
             let flags = if global_is_enum(name) { js.ENUMERABLE | js.WRITABLE | js.CONFIGURABLE } else { js.WRITABLE | js.CONFIGURABLE }
-            let _ = rt.ordinary_define(g.ix(), key, js.Desc.data(f, flags))
+            if name == "credentialless" {
+                let _ = rt.ordinary_define(g.ix(), key, js.Desc.data(js.FALSE, flags))
+            } else {
+                let f = rt.new_native(m, 0, name, 0)
+                let _ = rt.ordinary_define(g.ix(), key, js.Desc.data(f, flags))
+            }
         }
     }
+    // Chrome keeps offscreenBuffering non-enumerable.
+    let ob = rt.key("offscreenBuffering")
+    let got = try rt.get_own(g.ix(), ob)
+    if got is .Ok(.Some(d)) {
+        let dd = d
+        dd.flags = dd.flags & 0xfffffffd
+        let _ = rt.ordinary_define(g.ix(), ob, dd)
+    }
+}
+
+priv fn chrome_object_proto_order(mut rt: js.Runtime) {
+    let op = rt.proto(js.P_OBJECT).ix()
+    for name in OBJECT_PROTO_ORDER.split_whitespace() {
+        let key = rt.key(name)
+        let got = try rt.get_own(op, key)
+        if got is .Ok(.Some(d)) {
+            let pos = rt.find_prop(rt.shape_of(op), key)
+            if pos != 0xffffffff {
+                rt.remove_prop(op, pos)
+                let _ = rt.ordinary_define(op, key, d)
+            }
+        }
+    }
+}
+
+
+priv const FP_ALLOWED: str = """
+geolocation ch-ua-full-version-list cross-origin-isolated screen-wake-lock on-device-speech-recognition translator publickey-credentials-get ch-ua-arch compute-pressure focus-without-user-activation
+ch-prefers-reduced-transparency deferred-fetch web-app-installation usb ch-save-data publickey-credentials-create deferred-fetch-minimal ch-downlink ch-ua-form-factors otp-credentials
+payment ch-ua ch-ua-model ch-ect autoplay camera language-detector private-state-token-issuance digital-credentials-get accelerometer
+ch-ua-platform-version idle-detection language-model speaker-selection ch-viewport-height captured-surface-control local-fonts ch-ua-platform midi ch-ua-full-version
+xr-spatial-tracking clipboard-read gamepad display-capture keyboard-map aria-notify local-network ch-ua-high-entropy-values ch-width ch-prefers-reduced-motion
+encrypted-media local-network-access gyroscope serial ch-rtt ch-ua-mobile window-management ch-dpr ch-prefers-color-scheme ch-ua-wow64
+fullscreen identity-credentials-get private-state-token-redemption hid summarizer ch-ua-bitness digital-credentials-create storage-access sync-xhr ch-device-memory
+ch-viewport-width picture-in-picture loopback-network magnetometer clipboard-write media-playback-while-not-visible microphone
+"""
+
+priv const FP_FEATURES: str = """
+geolocation ch-ua-full-version-list cross-origin-isolated screen-wake-lock on-device-speech-recognition translator publickey-credentials-get ch-ua-arch compute-pressure focus-without-user-activation
+ch-prefers-reduced-transparency deferred-fetch web-app-installation usb ch-save-data publickey-credentials-create deferred-fetch-minimal ch-downlink ch-ua-form-factors otp-credentials
+payment ch-ua ch-ua-model ch-ect autoplay camera language-detector private-state-token-issuance digital-credentials-get accelerometer
+ch-ua-platform-version idle-detection language-model speaker-selection ch-viewport-height captured-surface-control local-fonts ch-ua-platform midi ch-ua-full-version
+xr-spatial-tracking clipboard-read gamepad display-capture keyboard-map aria-notify local-network ch-ua-high-entropy-values ch-width ch-prefers-reduced-motion
+encrypted-media local-network-access gyroscope serial ch-rtt ch-ua-mobile window-management unload ch-dpr ch-prefers-color-scheme
+ch-ua-wow64 fullscreen identity-credentials-get private-state-token-redemption hid summarizer ch-ua-bitness digital-credentials-create storage-access sync-xhr
+ch-device-memory ch-viewport-width picture-in-picture loopback-network magnetometer clipboard-write media-playback-while-not-visible microphone
+"""
+
+priv fn fp_listed(list: str, name: str) -> bool {
+    for x in list.split_whitespace() { if x == name { return true } }
+    false
+}
+
+priv fn fp_list(mut rt: js.Runtime, allowed: bool) -> js.Value {
+    let out = rt.new_array([])
+    for name in (if allowed { FP_ALLOWED } else { FP_FEATURES }).split_whitespace() {
+        let v = rt.str(name)
+        rt.array_push(out, v)
+    }
+    out
+}
+
+priv fn missing_surface_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
+    let _ = (base, argc)
+    if id < 3 { rt.ret = rt.new_object() } else { rt.ret = js.UNDEFINED }
+    true
+}
+
+priv fn missing_surface_getter(mut rt: js.Runtime, obj: u32, name: str, m: u32, id: u32) {
+    let get = rt.new_native(m, id, "get $name", 0)
+    let _ = rt.ordinary_define(obj, rt.key(name), js.Desc.accessor(get, js.UNDEFINED, js.ENUMERABLE | js.CONFIGURABLE))
+}
+
+priv fn missing_surface_method(mut rt: js.Runtime, obj: u32, name: str, m: u32, id: u32, len: u32) {
+    let f = rt.new_native(m, id, name, len)
+    let _ = rt.ordinary_define(obj, rt.key(name), js.Desc.data(f, js.ENUMERABLE | js.WRITABLE | js.CONFIGURABLE))
+}
+
+priv fn chrome_missing_surface(mut rt: js.Runtime) {
+    let g = rt.global()
+    let m = rt.add_mod(js.NativeMod { f: missing_surface_call })
+    let css = rt.get_str(g, "CSS") catch { _ => g }
+    if css.is_object() {
+        missing_surface_getter(mut rt, css.ix(), "highlights", m, 0)
+        missing_surface_getter(mut rt, css.ix(), "paintWorklet", m, 1)
+        missing_surface_method(mut rt, css.ix(), "x", m, 2, 1)
+    }
+    for ctor_name in ["WebGLRenderingContext", "WebGL2RenderingContext"] {
+        let c = rt.get_str(g, ctor_name) catch { _ => continue }
+        if !c.is_object() { continue }
+        let p = rt.get_str(c, "prototype") catch { _ => continue }
+        if !p.is_object() { continue }
+        missing_surface_method(mut rt, p.ix(), "drawingBufferStorage", m, 3, 3)
+        missing_surface_method(mut rt, p.ix(), "makeXRCompatible", m, 4, 0)
+        missing_surface_method(mut rt, p.ix(), "texElementSubImage2D", m, 5, 5)
+    }
+}
+
+priv fn chrome_feature_policy(mut rt: js.Runtime) {
+    let g = rt.global()
+    let doc = rt.get_str(g, "document") catch { _ => return }
+    if !doc.is_object() { return }
+    let m = rt.add_mod(js.NativeMod { f: fp_call })
+    let fp = rt.new_object()
+    win_put(mut rt, fp, "features", rt.new_native(m, 0, "features", 0))
+    win_put(mut rt, fp, "allowedFeatures", rt.new_native(m, 1, "allowedFeatures", 0))
+    win_put(mut rt, fp, "allowsFeature", rt.new_native(m, 2, "allowsFeature", 1))
+    win_put(mut rt, fp, "getAllowlistForFeature", rt.new_native(m, 3, "getAllowlistForFeature", 1))
+    let proto = rt.plain_proto(doc)
+    if proto.is_object() {
+        let key = rt.key("featurePolicy")
+        let _ = rt.ordinary_define(proto.ix(), key, js.Desc.data(fp, js.CONFIGURABLE))
+    }
+}
+
+priv fn fp_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
+    if id == 0 { rt.ret = fp_list(mut rt, false); return true }
+    if id == 1 { rt.ret = fp_list(mut rt, true); return true }
+    let a = js.Args { base, argc }
+    let name = rt.to_text(rt.arg(a, 0)) catch { js.Throw { v } => return rt.threw(v) }
+    if id == 2 { rt.ret = if fp_listed(FP_ALLOWED, name) { js.TRUE } else { js.FALSE }; return true }
+    let out = rt.new_array([])
+    if fp_listed(FP_ALLOWED, name) { let v = rt.str("*"); rt.array_push(out, v) }
+    rt.ret = out
+    true
+}
+
+priv fn chrome_interface_proto_order(mut rt: js.Runtime, ctor_name: str, order: str) {
+    let g = rt.global()
+    let c = rt.get_str(g, ctor_name) catch { _ => return }
+    if !c.is_object() { return }
+    let proto = rt.get_str(c, "prototype") catch { _ => return }
+    if !proto.is_object() { return }
+    for name in order.split_whitespace() {
+        let key = rt.key(name)
+        let got = try rt.get_own(proto.ix(), key)
+        if got is .Ok(.Some(d)) {
+            let pos = rt.find_prop(rt.shape_of(proto.ix()), key)
+            if pos != 0xffffffff {
+                rt.remove_prop(proto.ix(), pos)
+                let _ = rt.ordinary_define(proto.ix(), key, d)
+            }
+        }
+    }
+}
+
+priv const GPU_WGSL: str = "packed_4x8_integer_dot_product subgroup_uniformity immediate_address_space linear_indexing subgroup_id readonly_and_readwrite_storage_textures swizzle_assignment unrestricted_pointer_parameters buffer_view texture_formats_tier1 pointer_composite_access texture_and_sampler_let uniform_buffer_standard_layout"
+priv const GPU_ADAPTER_FEATURES: str = "bgra8unorm-storage clip-distances core-features-and-limits depth-clip-control depth32float-stencil8 dual-source-blending float32-blendable float32-filterable indirect-first-instance primitive-index rg11b10ufloat-renderable shader-f16 subgroup-size-control subgroups texture-component-swizzle texture-compression-astc texture-compression-astc-sliced-3d texture-compression-bc texture-compression-bc-sliced-3d texture-compression-etc2 texture-formats-tier1 texture-formats-tier2 timestamp-query"
+
+pub fn chrome_worker_gpu(mut rt: js.Runtime) {
+    if !rt.host.tools.browser { return }
+    let g = rt.global()
+    let nav = rt.get_str(g, "navigator") catch { _ => return }
+    if !nav.is_object() { return }
+    let proto = rt.plain_proto(nav)
+    if !proto.is_object() { return }
+    let m = rt.add_mod(js.NativeMod { f: gpu_worker_call })
+    let gpu = rt.new_object()
+    win_put(mut rt, gpu, "getPreferredCanvasFormat", rt.new_native(m, 0, "getPreferredCanvasFormat", 0))
+    chrome_gpu_surface(mut rt, gpu, g)
+    let key = rt.key("gpu")
+    let _ = rt.ordinary_define(proto.ix(), key, js.Desc.data(gpu, js.CONFIGURABLE))
+}
+
+priv fn gpu_worker_call(mut rt: js.Runtime, _id: u32, _base: u32, _argc: u32) -> bool { rt.ret = rt.str("rgba8unorm"); true }
+
+priv fn chrome_page_gpu(mut rt: js.Runtime) {
+    let g = rt.global()
+    let ctor = rt.get_str(g, "GPU") catch { _ => return }
+    if !ctor.is_object() { return }
+    let proto = rt.get_str(ctor, "prototype") catch { _ => return }
+    if !proto.is_object() { return }
+    chrome_gpu_surface(mut rt, proto, g)
+    chrome_interface_proto_order(mut rt, "GPU", "wgslLanguageFeatures getPreferredCanvasFormat requestAdapter constructor")
+}
+
+priv fn gpu_set(mut rt: js.Runtime, g: js.Value, list: str) -> js.Value {
+    let vals: Vec<js.Value> = []
+    for name in list.split_whitespace() { vals.push(rt.str(name)) }
+    let arr = rt.new_array(vals)
+    let ctor = rt.get_str(g, "Set") catch { _ => return arr }
+    if !ctor.is_object() { return arr }
+    rt.construct(ctor, [arr]) catch { _ => return arr }
+}
+
+priv fn chrome_gpu_surface(mut rt: js.Runtime, gpu: js.Value, g: js.Value) {
+    let m = rt.add_mod(js.NativeMod { f: gpu_call })
+    let features = gpu_set(mut rt, g, GPU_WGSL)
+    let key = rt.key("wgslLanguageFeatures")
+    let _ = rt.ordinary_define(gpu.ix(), key, js.Desc.data(features, js.WRITABLE | js.CONFIGURABLE))
+    let key = rt.key("requestAdapter")
+    let _ = rt.ordinary_define(gpu.ix(), key, js.Desc.data(rt.new_native(m, 0, "requestAdapter", 0), js.WRITABLE | js.CONFIGURABLE))
+}
+
+priv fn gpu_limits(mut rt: js.Runtime) -> js.Value {
+    let o = rt.new_object()
+    let entries: [(str, f64); 12] = [("maxTextureDimension1D", 16384.0), ("maxTextureDimension2D", 16384.0), ("maxTextureDimension3D", 2048.0),
+        ("maxTextureArrayLayers", 2048.0), ("maxBindGroups", 4.0), ("maxBindingsPerBindGroup", 1000.0),
+        ("maxUniformBufferBindingSize", 65536.0), ("maxStorageBufferBindingSize", 134217728.0), ("maxBufferSize", 268435456.0),
+        ("maxVertexBuffers", 8.0), ("maxColorAttachments", 8.0), ("maxComputeWorkgroupsPerDimension", 65535.0)]
+    for pair in entries {
+        win_put(mut rt, o, pair.0, js.Value.num(pair.1))
+    }
+    o
+}
+
+priv fn gpu_adapter(mut rt: js.Runtime, g: js.Value) -> js.Value {
+    let o = rt.new_object()
+    win_put(mut rt, o, "features", gpu_set(mut rt, g, GPU_ADAPTER_FEATURES))
+    win_put(mut rt, o, "limits", gpu_limits(mut rt))
+    let info = rt.new_object()
+    win_text(mut rt, info, "vendor", "google")
+    win_text(mut rt, info, "architecture", "swiftshader")
+    win_text(mut rt, info, "device", "")
+    win_text(mut rt, info, "description", "")
+    win_put(mut rt, o, "info", info)
+    let m = rt.add_mod(js.NativeMod { f: gpu_call })
+    win_put(mut rt, o, "requestDevice", rt.new_native(m, 1, "requestDevice", 0))
+    o
+}
+
+priv fn gpu_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
+    let a = js.Args { base, argc }
+    if id == 0 {
+        let p = rt.new_promise()
+        rt.resolve(p, js.NULL)
+        rt.ret = p
+        return true
+    }
+    let p = rt.new_promise()
+    let dev = rt.new_object()
+    let g = rt.global()
+    win_put(mut rt, dev, "features", gpu_set(mut rt, g, GPU_ADAPTER_FEATURES))
+    win_put(mut rt, dev, "limits", gpu_limits(mut rt))
+    rt.resolve(p, dev)
+    rt.ret = p
+    true
 }
 
 priv fn global_is_enum(name: str) -> bool {

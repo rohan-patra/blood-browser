@@ -67,6 +67,7 @@ interface EventTarget {
   undefined addEventListener(DOMString type, EventListener? callback, optional (AddEventListenerOptions or boolean) options = {});
   undefined removeEventListener(DOMString type, EventListener? callback, optional (EventListenerOptions or boolean) options = {});
   boolean dispatchEvent(Event event);
+  any when(DOMString type, optional EventListenerOptions options = {});
 };
 
 callback interface EventListener {
@@ -459,6 +460,7 @@ interface UIEvent : Event {
 dictionary UIEventInit : EventInit {
   Window? view = null;
   long detail = 0;
+  any sourceCapabilities = null;
 };
 
 [Exposed=Window]
@@ -580,10 +582,6 @@ partial interface CompositionEvent {
 partial interface UIEvent {
   // The following support legacy user agents
   readonly attribute unsigned long which;
-};
-
-partial dictionary UIEventInit {
-  unsigned long which = 0;
 };
 
 partial interface KeyboardEvent {

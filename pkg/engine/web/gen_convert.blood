@@ -9339,6 +9339,24 @@ pub fn ReferrerPolicy.from_js(mut rt: js.Runtime, v: js.Value) -> ReferrerPolicy
     fail web.bind.bad_enum(mut rt, s, "ReferrerPolicy")
 }
 
+pub struct ReportBody {
+}
+
+pub fn ReportBody.from_js(mut rt: js.Runtime, v: js.Value) -> ReportBody fails { js.Throw } {
+    web.bind.check_dict(mut rt, v)?
+    let _ = v
+    ReportBody {  }
+}
+
+pub fn ReportBody.to_js(mut rt: js.Runtime, d: ReportBody) -> js.Value {
+    let o = web.bind.object(mut rt)
+    d.fill(mut rt, o)
+    o
+}
+
+pub fn ReportBody.fill(d: ReportBody, mut rt: js.Runtime, o: js.Value) {
+}
+
 pub struct ReportingObserverOptions {
     pub types: Option<Vec<str>> = .None
     pub buffered: bool = false
@@ -9503,7 +9521,8 @@ pub struct RequestInit {
     pub signal: Option<web.Handle> = .None
     pub duplex: Option<web.RequestDuplex> = .None
     pub priority: Option<web.RequestPriority> = .None
-    pub window: js.Value = js.UNDEFINED
+    pub private_token: js.Value = js.UNDEFINED
+    pub target_address_space: js.Value = js.UNDEFINED
 }
 
 pub fn RequestInit.from_js(mut rt: js.Runtime, v: js.Value) -> RequestInit fails { js.Throw } {
@@ -9548,27 +9567,31 @@ pub fn RequestInit.from_js(mut rt: js.Runtime, v: js.Value) -> RequestInit fails
         let x = web.bind.member(mut rt, v, 33)?
         if x == js.UNDEFINED { .None } else { .Some(web.RequestPriority.from_js(mut rt, x) catch { js.Throw { v: e } => fail web.bind.in_member(mut rt, e, "RequestInit", "priority") }) }
     }
-    let f_redirect: Option<web.RequestRedirect> = {
+    let f_private_token: js.Value = {
         let x = web.bind.member(mut rt, v, 268)?
+        if x == js.UNDEFINED { js.UNDEFINED } else { x }
+    }
+    let f_redirect: Option<web.RequestRedirect> = {
+        let x = web.bind.member(mut rt, v, 269)?
         if x == js.UNDEFINED { .None } else { .Some(web.RequestRedirect.from_js(mut rt, x) catch { js.Throw { v: e } => fail web.bind.in_member(mut rt, e, "RequestInit", "redirect") }) }
     }
     let f_referrer: Option<str> = {
-        let x = web.bind.member(mut rt, v, 269)?
+        let x = web.bind.member(mut rt, v, 270)?
         if x == js.UNDEFINED { .None } else { .Some(web.bind.to_text(mut rt, x)?) }
     }
     let f_referrer_policy: Option<web.ReferrerPolicy> = {
-        let x = web.bind.member(mut rt, v, 270)?
+        let x = web.bind.member(mut rt, v, 271)?
         if x == js.UNDEFINED { .None } else { .Some(web.ReferrerPolicy.from_js(mut rt, x) catch { js.Throw { v: e } => fail web.bind.in_member(mut rt, e, "RequestInit", "referrerPolicy") }) }
     }
     let f_signal: Option<web.Handle> = {
         let x = web.bind.member(mut rt, v, 34)?
         if x == js.UNDEFINED { .None } else { .Some(web.bind.to_slot_or_null(mut rt, x, web.CLS_ABORT_SIGNAL, web.CLS_ABORT_SIGNAL_END)?) }
     }
-    let f_window: js.Value = {
-        let x = web.bind.member(mut rt, v, 271)?
+    let f_target_address_space: js.Value = {
+        let x = web.bind.member(mut rt, v, 42)?
         if x == js.UNDEFINED { js.UNDEFINED } else { x }
     }
-    RequestInit { method: move f_method, headers: move f_headers, body: move f_body, referrer: move f_referrer, referrer_policy: move f_referrer_policy, mode: move f_mode, credentials: move f_credentials, cache: move f_cache, redirect: move f_redirect, integrity: move f_integrity, keepalive: move f_keepalive, signal: move f_signal, duplex: move f_duplex, priority: move f_priority, window: move f_window }
+    RequestInit { method: move f_method, headers: move f_headers, body: move f_body, referrer: move f_referrer, referrer_policy: move f_referrer_policy, mode: move f_mode, credentials: move f_credentials, cache: move f_cache, redirect: move f_redirect, integrity: move f_integrity, keepalive: move f_keepalive, signal: move f_signal, duplex: move f_duplex, priority: move f_priority, private_token: move f_private_token, target_address_space: move f_target_address_space }
 }
 
 pub fn RequestInit.to_js(mut rt: js.Runtime, d: RequestInit) -> js.Value {
@@ -9592,11 +9615,11 @@ pub fn RequestInit.fill(d: RequestInit, mut rt: js.Runtime, o: js.Value) {
     }
     if d.referrer is .Some(x) {
         let v = web.bind.text(mut rt, x)
-        web.bind.set_member(mut rt, o, 269, v)
+        web.bind.set_member(mut rt, o, 270, v)
     }
     if d.referrer_policy is .Some(x) {
         let v = web.bind.text(mut rt, x.text())
-        web.bind.set_member(mut rt, o, 270, v)
+        web.bind.set_member(mut rt, o, 271, v)
     }
     if d.mode is .Some(x) {
         let v = web.bind.text(mut rt, x.text())
@@ -9612,7 +9635,7 @@ pub fn RequestInit.fill(d: RequestInit, mut rt: js.Runtime, o: js.Value) {
     }
     if d.redirect is .Some(x) {
         let v = web.bind.text(mut rt, x.text())
-        web.bind.set_member(mut rt, o, 268, v)
+        web.bind.set_member(mut rt, o, 269, v)
     }
     if d.integrity is .Some(x) {
         let v = web.bind.text(mut rt, x)
@@ -9635,8 +9658,12 @@ pub fn RequestInit.fill(d: RequestInit, mut rt: js.Runtime, o: js.Value) {
         web.bind.set_member(mut rt, o, 33, v)
     }
     {
-        let v = d.window
-        web.bind.set_member(mut rt, o, 271, v)
+        let v = d.private_token
+        web.bind.set_member(mut rt, o, 268, v)
+    }
+    {
+        let v = d.target_address_space
+        web.bind.set_member(mut rt, o, 42, v)
     }
 }
 
@@ -10283,7 +10310,7 @@ pub fn SecurityPolicyViolationEventInit.from_js(mut rt: js.Runtime, v: js.Value)
         if x == js.UNDEFINED { "" } else { web.bind.to_text(mut rt, x)? }
     }
     let f_referrer: str = {
-        let x = web.bind.member(mut rt, v, 269)?
+        let x = web.bind.member(mut rt, v, 270)?
         if x == js.UNDEFINED { "" } else { web.bind.to_text(mut rt, x)? }
     }
     let f_sample: str = {
@@ -10319,7 +10346,7 @@ pub fn SecurityPolicyViolationEventInit.fill(d: SecurityPolicyViolationEventInit
     }
     {
         let v = web.bind.text(mut rt, d.referrer)
-        web.bind.set_member(mut rt, o, 269, v)
+        web.bind.set_member(mut rt, o, 270, v)
     }
     {
         let v = web.bind.text(mut rt, d.blocked_uri)
@@ -11779,7 +11806,7 @@ pub struct UIEventInit {
     pub base: web.EventInit = web.EventInit {}
     pub r#view: web.Ref = web.NO_REF
     pub detail: i32 = 0
-    pub which: u32 = 0
+    pub source_capabilities: js.Value = js.NULL
 }
 
 pub fn UIEventInit.from_js(mut rt: js.Runtime, v: js.Value) -> UIEventInit fails { js.Throw } {
@@ -11788,15 +11815,15 @@ pub fn UIEventInit.from_js(mut rt: js.Runtime, v: js.Value) -> UIEventInit fails
         let x = web.bind.member(mut rt, v, 159)?
         if x == js.UNDEFINED { 0 } else { web.bind.to_i32(mut rt, x)? }
     }
-    let f_view: web.Ref = {
+    let f_source_capabilities: js.Value = {
         let x = web.bind.member(mut rt, v, 335)?
+        if x == js.UNDEFINED { js.NULL } else { x }
+    }
+    let f_view: web.Ref = {
+        let x = web.bind.member(mut rt, v, 336)?
         if x == js.UNDEFINED { web.NO_REF } else { web.bind.to_ref_or_null(mut rt, x, web.CLS_WINDOW, web.CLS_WINDOW)? }
     }
-    let f_which: u32 = {
-        let x = web.bind.member(mut rt, v, 336)?
-        if x == js.UNDEFINED { 0 } else { web.bind.to_u32(mut rt, x)? }
-    }
-    UIEventInit { base: move inherited, r#view: move f_view, detail: move f_detail, which: move f_which }
+    UIEventInit { base: move inherited, r#view: move f_view, detail: move f_detail, source_capabilities: move f_source_capabilities }
 }
 
 pub fn UIEventInit.to_js(mut rt: js.Runtime, d: UIEventInit) -> js.Value {
@@ -11809,15 +11836,15 @@ pub fn UIEventInit.fill(d: UIEventInit, mut rt: js.Runtime, o: js.Value) {
     d.base.fill(mut rt, o)
     {
         let v = web.wrap(mut rt, d.r#view)
-        web.bind.set_member(mut rt, o, 335, v)
+        web.bind.set_member(mut rt, o, 336, v)
     }
     {
         let v = web.bind.int(d.detail)
         web.bind.set_member(mut rt, o, 159, v)
     }
     {
-        let v = web.bind.uint(d.which)
-        web.bind.set_member(mut rt, o, 336, v)
+        let v = d.source_capabilities
+        web.bind.set_member(mut rt, o, 335, v)
     }
 }
 

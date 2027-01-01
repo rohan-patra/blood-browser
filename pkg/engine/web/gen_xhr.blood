@@ -74,30 +74,30 @@ pub fn call_xhr(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 rt.ret = web.bind.text(mut rt, r)
             }
             44 => xhr_44(mut rt, a)?
+            45 => xhr_45(mut rt, a)?
             // XMLHttpRequest.responseType
-            45 => {
+            46 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_XML_HTTP_REQUEST, web.CLS_XML_HTTP_REQUEST)?
                 let r = web.XMLHttpRequest_response_type(rt, this)
                 rt.ret = web.bind.text(mut rt, r.text())
             }
-            46 => xhr_46(mut rt, a)?
+            47 => xhr_47(mut rt, a)?
             // XMLHttpRequest.response
-            47 => {
+            48 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_XML_HTTP_REQUEST, web.CLS_XML_HTTP_REQUEST)?
                 rt.ret = web.XMLHttpRequest_response(mut rt, this)?
             }
             // XMLHttpRequest.responseText
-            49 => {
+            50 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_XML_HTTP_REQUEST, web.CLS_XML_HTTP_REQUEST)?
                 let r = web.XMLHttpRequest_response_text(mut rt, this)?
                 rt.ret = web.bind.text(mut rt, r)
             }
             // XMLHttpRequest.responseXML
-            51 => {
+            52 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_XML_HTTP_REQUEST, web.CLS_XML_HTTP_REQUEST)?
                 rt.ret = web.XMLHttpRequest_response_xml(mut rt, this)?
             }
-            53 => xhr_53(mut rt, a)?
             54 => xhr_54(mut rt, a)?
             55 => xhr_55(mut rt, a)?
             56 => xhr_56(mut rt, a)?
@@ -105,6 +105,7 @@ pub fn call_xhr(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             58 => xhr_58(mut rt, a)?
             59 => xhr_59(mut rt, a)?
             60 => xhr_60(mut rt, a)?
+            61 => xhr_61(mut rt, a)?
             _ => web.bind.missing(mut rt)?
         }
         true
@@ -241,9 +242,20 @@ priv fn xhr_44(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     rt.ret = js.UNDEFINED
 }
 
+/// XMLHttpRequest.setPrivateToken
+@inline(never)
+priv fn xhr_45(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+    let this = web.bind.this_slot(mut rt, a, web.CLS_XML_HTTP_REQUEST, web.CLS_XML_HTTP_REQUEST)?
+    web.bind.need(mut rt, a, 1, "XMLHttpRequest.setPrivateToken")?
+    let v0 = web.bind.arg(rt, a, 0)
+    let x0: js.Value = v0
+    web.XMLHttpRequest_set_private_token(mut rt, this, x0)
+    rt.ret = js.UNDEFINED
+}
+
 /// set XMLHttpRequest.responseType
 @inline(never)
-priv fn xhr_46(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_47(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     rt.ret = js.UNDEFINED
     let this = web.bind.this_slot(mut rt, a, web.CLS_XML_HTTP_REQUEST, web.CLS_XML_HTTP_REQUEST)?
     let v = web.bind.arg(rt, a, 0)
@@ -255,7 +267,7 @@ priv fn xhr_46(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new FormData
 @inline(never)
-priv fn xhr_53(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_54(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need_new(mut rt, a, "FormData")?
     let target = rt.new_target
     let v0 = web.bind.arg(rt, a, 0)
@@ -268,7 +280,7 @@ priv fn xhr_53(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// FormData.append
 @inline(never)
-priv fn xhr_54(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_55(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_FORM_DATA, web.CLS_FORM_DATA)?
     web.bind.need(mut rt, a, 2, "FormData.append")?
     let k: u32 = if a.argc <= 2 { { let d = web.bind.arg(rt, a, 1); if web.bind.branded(rt, d, web.CLS_BLOB, web.CLS_BLOB_END) { 1 } else { 0 } } } else { 1 }
@@ -295,7 +307,7 @@ priv fn xhr_54(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// FormData.delete
 @inline(never)
-priv fn xhr_55(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_56(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_FORM_DATA, web.CLS_FORM_DATA)?
     web.bind.need(mut rt, a, 1, "FormData.delete")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -306,7 +318,7 @@ priv fn xhr_55(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// FormData.get
 @inline(never)
-priv fn xhr_56(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_57(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_FORM_DATA, web.CLS_FORM_DATA)?
     web.bind.need(mut rt, a, 1, "FormData.get")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -316,7 +328,7 @@ priv fn xhr_56(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// FormData.getAll
 @inline(never)
-priv fn xhr_57(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_58(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_FORM_DATA, web.CLS_FORM_DATA)?
     web.bind.need(mut rt, a, 1, "FormData.getAll")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -327,7 +339,7 @@ priv fn xhr_57(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// FormData.has
 @inline(never)
-priv fn xhr_58(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_59(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_FORM_DATA, web.CLS_FORM_DATA)?
     web.bind.need(mut rt, a, 1, "FormData.has")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -337,7 +349,7 @@ priv fn xhr_58(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// FormData.set
 @inline(never)
-priv fn xhr_59(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_60(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let _ = web.bind.this_ref(mut rt, a, web.CLS_FORM_DATA, web.CLS_FORM_DATA)?
     web.bind.need(mut rt, a, 2, "FormData.set")?
     let k: u32 = if a.argc <= 2 { { let d = web.bind.arg(rt, a, 1); if web.bind.branded(rt, d, web.CLS_BLOB, web.CLS_BLOB_END) { 1 } else { 0 } } } else { 1 }
@@ -364,7 +376,7 @@ priv fn xhr_59(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// the i-th pair of FormData
 @inline(never)
-priv fn xhr_60(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_61(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.iter_slot(rt, a)
     let i = web.bind.iter_index(rt, a)
     let r = web.FormData_pair_at(rt, this, i)

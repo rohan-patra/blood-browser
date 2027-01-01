@@ -420,175 +420,192 @@ pub const css.prop.WEBKIT_USER_DRAG: u16 = 416
 pub const css.prop.WEBKIT_USER_MODIFY: u16 = 417
 pub const css.prop.WEBKIT_TEXT_DECORATIONS_IN_EFFECT: u16 = 418
 pub const css.prop.WEBKIT_WRITING_MODE: u16 = 419
-pub const css.prop.MARGIN_BLOCK_START: u16 = 420
-pub const css.prop.MARGIN_INLINE_END: u16 = 421
-pub const css.prop.MARGIN_BLOCK_END: u16 = 422
-pub const css.prop.MARGIN_INLINE_START: u16 = 423
-pub const css.prop.PADDING_BLOCK_START: u16 = 424
-pub const css.prop.PADDING_INLINE_END: u16 = 425
-pub const css.prop.PADDING_BLOCK_END: u16 = 426
-pub const css.prop.PADDING_INLINE_START: u16 = 427
-pub const css.prop.INSET_BLOCK_START: u16 = 428
-pub const css.prop.INSET_INLINE_END: u16 = 429
-pub const css.prop.INSET_BLOCK_END: u16 = 430
-pub const css.prop.INSET_INLINE_START: u16 = 431
-pub const css.prop.BORDER_BLOCK_START_WIDTH: u16 = 432
-pub const css.prop.BORDER_INLINE_END_WIDTH: u16 = 433
-pub const css.prop.BORDER_BLOCK_END_WIDTH: u16 = 434
-pub const css.prop.BORDER_INLINE_START_WIDTH: u16 = 435
-pub const css.prop.BORDER_BLOCK_START_STYLE: u16 = 436
-pub const css.prop.BORDER_INLINE_END_STYLE: u16 = 437
-pub const css.prop.BORDER_BLOCK_END_STYLE: u16 = 438
-pub const css.prop.BORDER_INLINE_START_STYLE: u16 = 439
-pub const css.prop.BORDER_BLOCK_START_COLOR: u16 = 440
-pub const css.prop.BORDER_INLINE_END_COLOR: u16 = 441
-pub const css.prop.BORDER_BLOCK_END_COLOR: u16 = 442
-pub const css.prop.BORDER_INLINE_START_COLOR: u16 = 443
-pub const css.prop.SCROLL_MARGIN_BLOCK_START: u16 = 444
-pub const css.prop.SCROLL_MARGIN_INLINE_END: u16 = 445
-pub const css.prop.SCROLL_MARGIN_BLOCK_END: u16 = 446
-pub const css.prop.SCROLL_MARGIN_INLINE_START: u16 = 447
-pub const css.prop.SCROLL_PADDING_BLOCK_START: u16 = 448
-pub const css.prop.SCROLL_PADDING_INLINE_END: u16 = 449
-pub const css.prop.SCROLL_PADDING_BLOCK_END: u16 = 450
-pub const css.prop.SCROLL_PADDING_INLINE_START: u16 = 451
-pub const css.prop.BORDER_START_START_RADIUS: u16 = 452
-pub const css.prop.CORNER_START_START_SHAPE: u16 = 453
-pub const css.prop.BORDER_START_END_RADIUS: u16 = 454
-pub const css.prop.CORNER_START_END_SHAPE: u16 = 455
-pub const css.prop.BORDER_END_END_RADIUS: u16 = 456
-pub const css.prop.CORNER_END_END_SHAPE: u16 = 457
-pub const css.prop.BORDER_END_START_RADIUS: u16 = 458
-pub const css.prop.CORNER_END_START_SHAPE: u16 = 459
-pub const css.prop.INLINE_SIZE: u16 = 460
-pub const css.prop.MIN_INLINE_SIZE: u16 = 461
-pub const css.prop.MAX_INLINE_SIZE: u16 = 462
-pub const css.prop.CONTAIN_INTRINSIC_INLINE_SIZE: u16 = 463
-pub const css.prop.OVERFLOW_INLINE: u16 = 464
-pub const css.prop.OVERSCROLL_BEHAVIOR_INLINE: u16 = 465
-pub const css.prop.BLOCK_SIZE: u16 = 466
-pub const css.prop.MIN_BLOCK_SIZE: u16 = 467
-pub const css.prop.MAX_BLOCK_SIZE: u16 = 468
-pub const css.prop.CONTAIN_INTRINSIC_BLOCK_SIZE: u16 = 469
-pub const css.prop.OVERFLOW_BLOCK: u16 = 470
-pub const css.prop.OVERSCROLL_BEHAVIOR_BLOCK: u16 = 471
-pub const css.prop.MARGIN: u16 = 472
-pub const css.prop.PADDING: u16 = 473
-pub const css.prop.INSET: u16 = 474
-pub const css.prop.BORDER_WIDTH: u16 = 475
-pub const css.prop.BORDER_STYLE: u16 = 476
-pub const css.prop.BORDER_COLOR: u16 = 477
-pub const css.prop.SCROLL_MARGIN: u16 = 478
-pub const css.prop.SCROLL_PADDING: u16 = 479
-pub const css.prop.CORNER_SHAPE: u16 = 480
-pub const css.prop.BORDER_RADIUS: u16 = 481
-pub const css.prop.BORDER_TOP: u16 = 482
-pub const css.prop.BORDER_RIGHT: u16 = 483
-pub const css.prop.BORDER_BOTTOM: u16 = 484
-pub const css.prop.BORDER_LEFT: u16 = 485
-pub const css.prop.BORDER_BLOCK_START: u16 = 486
-pub const css.prop.BORDER_BLOCK_END: u16 = 487
-pub const css.prop.BORDER_INLINE_START: u16 = 488
-pub const css.prop.BORDER_INLINE_END: u16 = 489
-pub const css.prop.OUTLINE: u16 = 490
-pub const css.prop.COLUMN_RULE: u16 = 491
-pub const css.prop.ROW_RULE: u16 = 492
-pub const css.prop.WEBKIT_TEXT_STROKE: u16 = 493
-pub const css.prop.FLEX_FLOW: u16 = 494
-pub const css.prop.TEXT_EMPHASIS: u16 = 495
-pub const css.prop.TEXT_DECORATION: u16 = 496
-pub const css.prop.BORDER: u16 = 497
-pub const css.prop.BORDER_BLOCK: u16 = 498
-pub const css.prop.BORDER_INLINE: u16 = 499
-pub const css.prop.RULE: u16 = 500
-pub const css.prop.BORDER_IMAGE: u16 = 501
-pub const css.prop.WEBKIT_BORDER_IMAGE: u16 = 502
-pub const css.prop.WEBKIT_MASK_BOX_IMAGE: u16 = 503
-pub const css.prop.BACKGROUND: u16 = 504
-pub const css.prop.BACKGROUND_POSITION: u16 = 505
-pub const css.prop.MASK: u16 = 506
-pub const css.prop.MASK_POSITION: u16 = 507
-pub const css.prop.FONT: u16 = 508
-pub const css.prop.FONT_VARIANT: u16 = 509
-pub const css.prop.FONT_SYNTHESIS: u16 = 510
-pub const css.prop.FLEX: u16 = 511
-pub const css.prop.GAP: u16 = 512
-pub const css.prop.PLACE_CONTENT: u16 = 513
-pub const css.prop.PLACE_ITEMS: u16 = 514
-pub const css.prop.PLACE_SELF: u16 = 515
-pub const css.prop.OVERFLOW: u16 = 516
-pub const css.prop.OVERSCROLL_BEHAVIOR: u16 = 517
-pub const css.prop.CONTAIN_INTRINSIC_SIZE: u16 = 518
-pub const css.prop.BORDER_SPACING: u16 = 519
-pub const css.prop.INTEREST_DELAY: u16 = 520
-pub const css.prop.GRID_ROW: u16 = 521
-pub const css.prop.GRID_COLUMN: u16 = 522
-pub const css.prop.GRID_AREA: u16 = 523
-pub const css.prop.GRID_TEMPLATE: u16 = 524
-pub const css.prop.GRID: u16 = 525
-pub const css.prop.COLUMNS: u16 = 526
-pub const css.prop.LIST_STYLE: u16 = 527
-pub const css.prop.ANIMATION: u16 = 528
-pub const css.prop.ANIMATION_RANGE: u16 = 529
-pub const css.prop.TIMELINE_TRIGGER_ACTIVATION_RANGE: u16 = 530
-pub const css.prop.TIMELINE_TRIGGER_ACTIVE_RANGE: u16 = 531
-pub const css.prop.TRANSITION: u16 = 532
-pub const css.prop.ALL: u16 = 533
-pub const css.prop.WHITE_SPACE: u16 = 534
-pub const css.prop.TEXT_WRAP: u16 = 535
-pub const css.prop.TEXT_BOX: u16 = 536
-pub const css.prop.CONTAINER: u16 = 537
-pub const css.prop.MARKER: u16 = 538
-pub const css.prop.OFFSET: u16 = 539
-pub const css.prop.POSITION_TRY: u16 = 540
-pub const css.prop.SCROLL_TIMELINE: u16 = 541
-pub const css.prop.VIEW_TIMELINE: u16 = 542
-pub const css.prop.RULE_BREAK: u16 = 543
-pub const css.prop.MARGIN_BLOCK: u16 = 544
-pub const css.prop.PADDING_BLOCK: u16 = 545
-pub const css.prop.INSET_BLOCK: u16 = 546
-pub const css.prop.SCROLL_MARGIN_BLOCK: u16 = 547
-pub const css.prop.SCROLL_PADDING_BLOCK: u16 = 548
-pub const css.prop.BORDER_BLOCK_WIDTH: u16 = 549
-pub const css.prop.BORDER_BLOCK_STYLE: u16 = 550
-pub const css.prop.BORDER_BLOCK_COLOR: u16 = 551
-pub const css.prop.MARGIN_INLINE: u16 = 552
-pub const css.prop.PADDING_INLINE: u16 = 553
-pub const css.prop.INSET_INLINE: u16 = 554
-pub const css.prop.SCROLL_MARGIN_INLINE: u16 = 555
-pub const css.prop.SCROLL_PADDING_INLINE: u16 = 556
-pub const css.prop.BORDER_INLINE_WIDTH: u16 = 557
-pub const css.prop.BORDER_INLINE_STYLE: u16 = 558
-pub const css.prop.BORDER_INLINE_COLOR: u16 = 559
-pub const css.prop.RULE_WIDTH: u16 = 560
-pub const css.prop.RULE_STYLE: u16 = 561
-pub const css.prop.RULE_COLOR: u16 = 562
-pub const css.prop.RULE_VISIBILITY_ITEMS: u16 = 563
-pub const css.prop.COLUMN_RULE_INSET: u16 = 564
-pub const css.prop.COLUMN_RULE_INSET_CAP: u16 = 565
-pub const css.prop.COLUMN_RULE_INSET_JUNCTION: u16 = 566
-pub const css.prop.COLUMN_RULE_INSET_START: u16 = 567
-pub const css.prop.COLUMN_RULE_INSET_END: u16 = 568
-pub const css.prop.ROW_RULE_INSET: u16 = 569
-pub const css.prop.ROW_RULE_INSET_CAP: u16 = 570
-pub const css.prop.ROW_RULE_INSET_JUNCTION: u16 = 571
-pub const css.prop.ROW_RULE_INSET_START: u16 = 572
-pub const css.prop.ROW_RULE_INSET_END: u16 = 573
-pub const css.prop.CORNER_TOP_SHAPE: u16 = 574
-pub const css.prop.CORNER_RIGHT_SHAPE: u16 = 575
-pub const css.prop.CORNER_BOTTOM_SHAPE: u16 = 576
-pub const css.prop.CORNER_LEFT_SHAPE: u16 = 577
-pub const css.prop.CORNER_BLOCK_START_SHAPE: u16 = 578
-pub const css.prop.CORNER_BLOCK_END_SHAPE: u16 = 579
-pub const css.prop.CORNER_INLINE_START_SHAPE: u16 = 580
-pub const css.prop.CORNER_INLINE_END_SHAPE: u16 = 581
+pub const css.prop.FRAME_SIZING: u16 = 420
+pub const css.prop.MARGIN_TRIM: u16 = 421
+pub const css.prop.SCROLL_AXIS_LOCK: u16 = 422
+pub const css.prop.TEXT_DECORATION_INSET: u16 = 423
+pub const css.prop.WINDOW_DRAG: u16 = 424
+pub const css.prop.PAGE_MARGIN_SAFETY: u16 = 425
+pub const css.prop.RULE_INSET: u16 = 426
+pub const css.prop.RULE_INSET_CAP: u16 = 427
+pub const css.prop.RULE_INSET_END: u16 = 428
+pub const css.prop.RULE_INSET_JUNCTION: u16 = 429
+pub const css.prop.RULE_INSET_START: u16 = 430
+pub const css.prop.TIMELINE_TRIGGER: u16 = 431
+pub const css.prop.WEBKIT_PERSPECTIVE_ORIGIN_X: u16 = 432
+pub const css.prop.WEBKIT_PERSPECTIVE_ORIGIN_Y: u16 = 433
+pub const css.prop.WEBKIT_TRANSFORM_ORIGIN_X: u16 = 434
+pub const css.prop.WEBKIT_TRANSFORM_ORIGIN_Y: u16 = 435
+pub const css.prop.WEBKIT_TRANSFORM_ORIGIN_Z: u16 = 436
+pub const css.prop.MARGIN_BLOCK_START: u16 = 437
+pub const css.prop.MARGIN_INLINE_END: u16 = 438
+pub const css.prop.MARGIN_BLOCK_END: u16 = 439
+pub const css.prop.MARGIN_INLINE_START: u16 = 440
+pub const css.prop.PADDING_BLOCK_START: u16 = 441
+pub const css.prop.PADDING_INLINE_END: u16 = 442
+pub const css.prop.PADDING_BLOCK_END: u16 = 443
+pub const css.prop.PADDING_INLINE_START: u16 = 444
+pub const css.prop.INSET_BLOCK_START: u16 = 445
+pub const css.prop.INSET_INLINE_END: u16 = 446
+pub const css.prop.INSET_BLOCK_END: u16 = 447
+pub const css.prop.INSET_INLINE_START: u16 = 448
+pub const css.prop.BORDER_BLOCK_START_WIDTH: u16 = 449
+pub const css.prop.BORDER_INLINE_END_WIDTH: u16 = 450
+pub const css.prop.BORDER_BLOCK_END_WIDTH: u16 = 451
+pub const css.prop.BORDER_INLINE_START_WIDTH: u16 = 452
+pub const css.prop.BORDER_BLOCK_START_STYLE: u16 = 453
+pub const css.prop.BORDER_INLINE_END_STYLE: u16 = 454
+pub const css.prop.BORDER_BLOCK_END_STYLE: u16 = 455
+pub const css.prop.BORDER_INLINE_START_STYLE: u16 = 456
+pub const css.prop.BORDER_BLOCK_START_COLOR: u16 = 457
+pub const css.prop.BORDER_INLINE_END_COLOR: u16 = 458
+pub const css.prop.BORDER_BLOCK_END_COLOR: u16 = 459
+pub const css.prop.BORDER_INLINE_START_COLOR: u16 = 460
+pub const css.prop.SCROLL_MARGIN_BLOCK_START: u16 = 461
+pub const css.prop.SCROLL_MARGIN_INLINE_END: u16 = 462
+pub const css.prop.SCROLL_MARGIN_BLOCK_END: u16 = 463
+pub const css.prop.SCROLL_MARGIN_INLINE_START: u16 = 464
+pub const css.prop.SCROLL_PADDING_BLOCK_START: u16 = 465
+pub const css.prop.SCROLL_PADDING_INLINE_END: u16 = 466
+pub const css.prop.SCROLL_PADDING_BLOCK_END: u16 = 467
+pub const css.prop.SCROLL_PADDING_INLINE_START: u16 = 468
+pub const css.prop.BORDER_START_START_RADIUS: u16 = 469
+pub const css.prop.CORNER_START_START_SHAPE: u16 = 470
+pub const css.prop.BORDER_START_END_RADIUS: u16 = 471
+pub const css.prop.CORNER_START_END_SHAPE: u16 = 472
+pub const css.prop.BORDER_END_END_RADIUS: u16 = 473
+pub const css.prop.CORNER_END_END_SHAPE: u16 = 474
+pub const css.prop.BORDER_END_START_RADIUS: u16 = 475
+pub const css.prop.CORNER_END_START_SHAPE: u16 = 476
+pub const css.prop.INLINE_SIZE: u16 = 477
+pub const css.prop.MIN_INLINE_SIZE: u16 = 478
+pub const css.prop.MAX_INLINE_SIZE: u16 = 479
+pub const css.prop.CONTAIN_INTRINSIC_INLINE_SIZE: u16 = 480
+pub const css.prop.OVERFLOW_INLINE: u16 = 481
+pub const css.prop.OVERSCROLL_BEHAVIOR_INLINE: u16 = 482
+pub const css.prop.BLOCK_SIZE: u16 = 483
+pub const css.prop.MIN_BLOCK_SIZE: u16 = 484
+pub const css.prop.MAX_BLOCK_SIZE: u16 = 485
+pub const css.prop.CONTAIN_INTRINSIC_BLOCK_SIZE: u16 = 486
+pub const css.prop.OVERFLOW_BLOCK: u16 = 487
+pub const css.prop.OVERSCROLL_BEHAVIOR_BLOCK: u16 = 488
+pub const css.prop.MARGIN: u16 = 489
+pub const css.prop.PADDING: u16 = 490
+pub const css.prop.INSET: u16 = 491
+pub const css.prop.BORDER_WIDTH: u16 = 492
+pub const css.prop.BORDER_STYLE: u16 = 493
+pub const css.prop.BORDER_COLOR: u16 = 494
+pub const css.prop.SCROLL_MARGIN: u16 = 495
+pub const css.prop.SCROLL_PADDING: u16 = 496
+pub const css.prop.CORNER_SHAPE: u16 = 497
+pub const css.prop.BORDER_RADIUS: u16 = 498
+pub const css.prop.BORDER_TOP: u16 = 499
+pub const css.prop.BORDER_RIGHT: u16 = 500
+pub const css.prop.BORDER_BOTTOM: u16 = 501
+pub const css.prop.BORDER_LEFT: u16 = 502
+pub const css.prop.BORDER_BLOCK_START: u16 = 503
+pub const css.prop.BORDER_BLOCK_END: u16 = 504
+pub const css.prop.BORDER_INLINE_START: u16 = 505
+pub const css.prop.BORDER_INLINE_END: u16 = 506
+pub const css.prop.OUTLINE: u16 = 507
+pub const css.prop.COLUMN_RULE: u16 = 508
+pub const css.prop.ROW_RULE: u16 = 509
+pub const css.prop.WEBKIT_TEXT_STROKE: u16 = 510
+pub const css.prop.FLEX_FLOW: u16 = 511
+pub const css.prop.TEXT_EMPHASIS: u16 = 512
+pub const css.prop.TEXT_DECORATION: u16 = 513
+pub const css.prop.BORDER: u16 = 514
+pub const css.prop.BORDER_BLOCK: u16 = 515
+pub const css.prop.BORDER_INLINE: u16 = 516
+pub const css.prop.RULE: u16 = 517
+pub const css.prop.BORDER_IMAGE: u16 = 518
+pub const css.prop.WEBKIT_BORDER_IMAGE: u16 = 519
+pub const css.prop.WEBKIT_MASK_BOX_IMAGE: u16 = 520
+pub const css.prop.BACKGROUND: u16 = 521
+pub const css.prop.BACKGROUND_POSITION: u16 = 522
+pub const css.prop.MASK: u16 = 523
+pub const css.prop.MASK_POSITION: u16 = 524
+pub const css.prop.FONT: u16 = 525
+pub const css.prop.FONT_VARIANT: u16 = 526
+pub const css.prop.FONT_SYNTHESIS: u16 = 527
+pub const css.prop.FLEX: u16 = 528
+pub const css.prop.GAP: u16 = 529
+pub const css.prop.PLACE_CONTENT: u16 = 530
+pub const css.prop.PLACE_ITEMS: u16 = 531
+pub const css.prop.PLACE_SELF: u16 = 532
+pub const css.prop.OVERFLOW: u16 = 533
+pub const css.prop.OVERSCROLL_BEHAVIOR: u16 = 534
+pub const css.prop.CONTAIN_INTRINSIC_SIZE: u16 = 535
+pub const css.prop.BORDER_SPACING: u16 = 536
+pub const css.prop.INTEREST_DELAY: u16 = 537
+pub const css.prop.GRID_ROW: u16 = 538
+pub const css.prop.GRID_COLUMN: u16 = 539
+pub const css.prop.GRID_AREA: u16 = 540
+pub const css.prop.GRID_TEMPLATE: u16 = 541
+pub const css.prop.GRID: u16 = 542
+pub const css.prop.COLUMNS: u16 = 543
+pub const css.prop.LIST_STYLE: u16 = 544
+pub const css.prop.ANIMATION: u16 = 545
+pub const css.prop.ANIMATION_RANGE: u16 = 546
+pub const css.prop.TIMELINE_TRIGGER_ACTIVATION_RANGE: u16 = 547
+pub const css.prop.TIMELINE_TRIGGER_ACTIVE_RANGE: u16 = 548
+pub const css.prop.TRANSITION: u16 = 549
+pub const css.prop.ALL: u16 = 550
+pub const css.prop.WHITE_SPACE: u16 = 551
+pub const css.prop.TEXT_WRAP: u16 = 552
+pub const css.prop.TEXT_BOX: u16 = 553
+pub const css.prop.CONTAINER: u16 = 554
+pub const css.prop.MARKER: u16 = 555
+pub const css.prop.OFFSET: u16 = 556
+pub const css.prop.POSITION_TRY: u16 = 557
+pub const css.prop.SCROLL_TIMELINE: u16 = 558
+pub const css.prop.VIEW_TIMELINE: u16 = 559
+pub const css.prop.RULE_BREAK: u16 = 560
+pub const css.prop.MARGIN_BLOCK: u16 = 561
+pub const css.prop.PADDING_BLOCK: u16 = 562
+pub const css.prop.INSET_BLOCK: u16 = 563
+pub const css.prop.SCROLL_MARGIN_BLOCK: u16 = 564
+pub const css.prop.SCROLL_PADDING_BLOCK: u16 = 565
+pub const css.prop.BORDER_BLOCK_WIDTH: u16 = 566
+pub const css.prop.BORDER_BLOCK_STYLE: u16 = 567
+pub const css.prop.BORDER_BLOCK_COLOR: u16 = 568
+pub const css.prop.MARGIN_INLINE: u16 = 569
+pub const css.prop.PADDING_INLINE: u16 = 570
+pub const css.prop.INSET_INLINE: u16 = 571
+pub const css.prop.SCROLL_MARGIN_INLINE: u16 = 572
+pub const css.prop.SCROLL_PADDING_INLINE: u16 = 573
+pub const css.prop.BORDER_INLINE_WIDTH: u16 = 574
+pub const css.prop.BORDER_INLINE_STYLE: u16 = 575
+pub const css.prop.BORDER_INLINE_COLOR: u16 = 576
+pub const css.prop.RULE_WIDTH: u16 = 577
+pub const css.prop.RULE_STYLE: u16 = 578
+pub const css.prop.RULE_COLOR: u16 = 579
+pub const css.prop.RULE_VISIBILITY_ITEMS: u16 = 580
+pub const css.prop.COLUMN_RULE_INSET: u16 = 581
+pub const css.prop.COLUMN_RULE_INSET_CAP: u16 = 582
+pub const css.prop.COLUMN_RULE_INSET_JUNCTION: u16 = 583
+pub const css.prop.COLUMN_RULE_INSET_START: u16 = 584
+pub const css.prop.COLUMN_RULE_INSET_END: u16 = 585
+pub const css.prop.ROW_RULE_INSET: u16 = 586
+pub const css.prop.ROW_RULE_INSET_CAP: u16 = 587
+pub const css.prop.ROW_RULE_INSET_JUNCTION: u16 = 588
+pub const css.prop.ROW_RULE_INSET_START: u16 = 589
+pub const css.prop.ROW_RULE_INSET_END: u16 = 590
+pub const css.prop.CORNER_TOP_SHAPE: u16 = 591
+pub const css.prop.CORNER_RIGHT_SHAPE: u16 = 592
+pub const css.prop.CORNER_BOTTOM_SHAPE: u16 = 593
+pub const css.prop.CORNER_LEFT_SHAPE: u16 = 594
+pub const css.prop.CORNER_BLOCK_START_SHAPE: u16 = 595
+pub const css.prop.CORNER_BLOCK_END_SHAPE: u16 = 596
+pub const css.prop.CORNER_INLINE_START_SHAPE: u16 = 597
+pub const css.prop.CORNER_INLINE_END_SHAPE: u16 = 598
 
 /// Property ids: longhands below `N_LONG`, then logical longhands, then shorthands.
-pub const N_LONG: u16 = 420
-pub const N_LOGICAL_END: u16 = 472
-pub const N_PROPS: u16 = 582
+pub const N_LONG: u16 = 437
+pub const N_LOGICAL_END: u16 = 489
+pub const N_PROPS: u16 = 599
 
-pub const PROP_NAMES: [str; 582] = [
+pub const PROP_NAMES: [str; 599] = [
     "", "direction", "writing-mode", "color-scheme", "font-family", "math-depth",
     "font-size", "font-weight", "font-stretch", "font-style", "font-size-adjust", "zoom",
     "line-height", "color", "display", "position", "float", "clear",
@@ -659,36 +676,39 @@ pub const PROP_NAMES: [str; 582] = [
     "-webkit-line-break", "-webkit-mask-box-image-outset", "-webkit-mask-box-image-repeat", "-webkit-mask-box-image-slice", "-webkit-mask-box-image-source", "-webkit-mask-box-image-width",
     "-webkit-rtl-ordering", "-webkit-ruby-position", "-webkit-tap-highlight-color", "-webkit-text-combine", "-webkit-text-orientation", "-webkit-text-security",
     "-webkit-text-stroke-color", "-webkit-text-stroke-width", "-webkit-user-drag", "-webkit-user-modify", "-webkit-text-decorations-in-effect", "-webkit-writing-mode",
-    "margin-block-start", "margin-inline-end", "margin-block-end", "margin-inline-start", "padding-block-start", "padding-inline-end",
-    "padding-block-end", "padding-inline-start", "inset-block-start", "inset-inline-end", "inset-block-end", "inset-inline-start",
-    "border-block-start-width", "border-inline-end-width", "border-block-end-width", "border-inline-start-width", "border-block-start-style", "border-inline-end-style",
-    "border-block-end-style", "border-inline-start-style", "border-block-start-color", "border-inline-end-color", "border-block-end-color", "border-inline-start-color",
-    "scroll-margin-block-start", "scroll-margin-inline-end", "scroll-margin-block-end", "scroll-margin-inline-start", "scroll-padding-block-start", "scroll-padding-inline-end",
-    "scroll-padding-block-end", "scroll-padding-inline-start", "border-start-start-radius", "corner-start-start-shape", "border-start-end-radius", "corner-start-end-shape",
-    "border-end-end-radius", "corner-end-end-shape", "border-end-start-radius", "corner-end-start-shape", "inline-size", "min-inline-size",
-    "max-inline-size", "contain-intrinsic-inline-size", "overflow-inline", "overscroll-behavior-inline", "block-size", "min-block-size",
-    "max-block-size", "contain-intrinsic-block-size", "overflow-block", "overscroll-behavior-block", "margin", "padding",
-    "inset", "border-width", "border-style", "border-color", "scroll-margin", "scroll-padding",
-    "corner-shape", "border-radius", "border-top", "border-right", "border-bottom", "border-left",
-    "border-block-start", "border-block-end", "border-inline-start", "border-inline-end", "outline", "column-rule",
-    "row-rule", "-webkit-text-stroke", "flex-flow", "text-emphasis", "text-decoration", "border",
-    "border-block", "border-inline", "rule", "border-image", "-webkit-border-image", "-webkit-mask-box-image",
-    "background", "background-position", "mask", "mask-position", "font", "font-variant",
-    "font-synthesis", "flex", "gap", "place-content", "place-items", "place-self",
-    "overflow", "overscroll-behavior", "contain-intrinsic-size", "border-spacing", "interest-delay", "grid-row",
-    "grid-column", "grid-area", "grid-template", "grid", "columns", "list-style",
-    "animation", "animation-range", "timeline-trigger-activation-range", "timeline-trigger-active-range", "transition", "all",
-    "white-space", "text-wrap", "text-box", "container", "marker", "offset",
-    "position-try", "scroll-timeline", "view-timeline", "rule-break", "margin-block", "padding-block",
-    "inset-block", "scroll-margin-block", "scroll-padding-block", "border-block-width", "border-block-style", "border-block-color",
-    "margin-inline", "padding-inline", "inset-inline", "scroll-margin-inline", "scroll-padding-inline", "border-inline-width",
-    "border-inline-style", "border-inline-color", "rule-width", "rule-style", "rule-color", "rule-visibility-items",
-    "column-rule-inset", "column-rule-inset-cap", "column-rule-inset-junction", "column-rule-inset-start", "column-rule-inset-end", "row-rule-inset",
-    "row-rule-inset-cap", "row-rule-inset-junction", "row-rule-inset-start", "row-rule-inset-end", "corner-top-shape", "corner-right-shape",
-    "corner-bottom-shape", "corner-left-shape", "corner-block-start-shape", "corner-block-end-shape", "corner-inline-start-shape", "corner-inline-end-shape",
+    "frame-sizing", "margin-trim", "scroll-axis-lock", "text-decoration-inset", "window-drag", "page-margin-safety",
+    "rule-inset", "rule-inset-cap", "rule-inset-end", "rule-inset-junction", "rule-inset-start", "timeline-trigger",
+    "-webkit-perspective-origin-x", "-webkit-perspective-origin-y", "-webkit-transform-origin-x", "-webkit-transform-origin-y", "-webkit-transform-origin-z", "margin-block-start",
+    "margin-inline-end", "margin-block-end", "margin-inline-start", "padding-block-start", "padding-inline-end", "padding-block-end",
+    "padding-inline-start", "inset-block-start", "inset-inline-end", "inset-block-end", "inset-inline-start", "border-block-start-width",
+    "border-inline-end-width", "border-block-end-width", "border-inline-start-width", "border-block-start-style", "border-inline-end-style", "border-block-end-style",
+    "border-inline-start-style", "border-block-start-color", "border-inline-end-color", "border-block-end-color", "border-inline-start-color", "scroll-margin-block-start",
+    "scroll-margin-inline-end", "scroll-margin-block-end", "scroll-margin-inline-start", "scroll-padding-block-start", "scroll-padding-inline-end", "scroll-padding-block-end",
+    "scroll-padding-inline-start", "border-start-start-radius", "corner-start-start-shape", "border-start-end-radius", "corner-start-end-shape", "border-end-end-radius",
+    "corner-end-end-shape", "border-end-start-radius", "corner-end-start-shape", "inline-size", "min-inline-size", "max-inline-size",
+    "contain-intrinsic-inline-size", "overflow-inline", "overscroll-behavior-inline", "block-size", "min-block-size", "max-block-size",
+    "contain-intrinsic-block-size", "overflow-block", "overscroll-behavior-block", "margin", "padding", "inset",
+    "border-width", "border-style", "border-color", "scroll-margin", "scroll-padding", "corner-shape",
+    "border-radius", "border-top", "border-right", "border-bottom", "border-left", "border-block-start",
+    "border-block-end", "border-inline-start", "border-inline-end", "outline", "column-rule", "row-rule",
+    "-webkit-text-stroke", "flex-flow", "text-emphasis", "text-decoration", "border", "border-block",
+    "border-inline", "rule", "border-image", "-webkit-border-image", "-webkit-mask-box-image", "background",
+    "background-position", "mask", "mask-position", "font", "font-variant", "font-synthesis",
+    "flex", "gap", "place-content", "place-items", "place-self", "overflow",
+    "overscroll-behavior", "contain-intrinsic-size", "border-spacing", "interest-delay", "grid-row", "grid-column",
+    "grid-area", "grid-template", "grid", "columns", "list-style", "animation",
+    "animation-range", "timeline-trigger-activation-range", "timeline-trigger-active-range", "transition", "all", "white-space",
+    "text-wrap", "text-box", "container", "marker", "offset", "position-try",
+    "scroll-timeline", "view-timeline", "rule-break", "margin-block", "padding-block", "inset-block",
+    "scroll-margin-block", "scroll-padding-block", "border-block-width", "border-block-style", "border-block-color", "margin-inline",
+    "padding-inline", "inset-inline", "scroll-margin-inline", "scroll-padding-inline", "border-inline-width", "border-inline-style",
+    "border-inline-color", "rule-width", "rule-style", "rule-color", "rule-visibility-items", "column-rule-inset",
+    "column-rule-inset-cap", "column-rule-inset-junction", "column-rule-inset-start", "column-rule-inset-end", "row-rule-inset", "row-rule-inset-cap",
+    "row-rule-inset-junction", "row-rule-inset-start", "row-rule-inset-end", "corner-top-shape", "corner-right-shape", "corner-bottom-shape",
+    "corner-left-shape", "corner-block-start-shape", "corner-block-end-shape", "corner-inline-start-shape", "corner-inline-end-shape",
 ]
 
-pub const PROP_LOOKUP: [(str, u16); 703] = [
+pub const PROP_LOOKUP: [(str, u16); 720] = [
     ("", 0), ("direction", 1), ("writing-mode", 2), ("color-scheme", 3), ("font-family", 4), ("math-depth", 5),
     ("font-size", 6), ("font-weight", 7), ("font-stretch", 8), ("font-style", 9), ("font-size-adjust", 10), ("zoom", 11),
     ("line-height", 12), ("color", 13), ("display", 14), ("position", 15), ("float", 16), ("clear", 17),
@@ -759,232 +779,234 @@ pub const PROP_LOOKUP: [(str, u16); 703] = [
     ("-webkit-line-break", 402), ("-webkit-mask-box-image-outset", 403), ("-webkit-mask-box-image-repeat", 404), ("-webkit-mask-box-image-slice", 405), ("-webkit-mask-box-image-source", 406), ("-webkit-mask-box-image-width", 407),
     ("-webkit-rtl-ordering", 408), ("-webkit-ruby-position", 409), ("-webkit-tap-highlight-color", 410), ("-webkit-text-combine", 411), ("-webkit-text-orientation", 412), ("-webkit-text-security", 413),
     ("-webkit-text-stroke-color", 414), ("-webkit-text-stroke-width", 415), ("-webkit-user-drag", 416), ("-webkit-user-modify", 417), ("-webkit-text-decorations-in-effect", 418), ("-webkit-writing-mode", 419),
-    ("margin-block-start", 420), ("margin-inline-end", 421), ("margin-block-end", 422), ("margin-inline-start", 423), ("padding-block-start", 424), ("padding-inline-end", 425),
-    ("padding-block-end", 426), ("padding-inline-start", 427), ("inset-block-start", 428), ("inset-inline-end", 429), ("inset-block-end", 430), ("inset-inline-start", 431),
-    ("border-block-start-width", 432), ("border-inline-end-width", 433), ("border-block-end-width", 434), ("border-inline-start-width", 435), ("border-block-start-style", 436), ("border-inline-end-style", 437),
-    ("border-block-end-style", 438), ("border-inline-start-style", 439), ("border-block-start-color", 440), ("border-inline-end-color", 441), ("border-block-end-color", 442), ("border-inline-start-color", 443),
-    ("scroll-margin-block-start", 444), ("scroll-margin-inline-end", 445), ("scroll-margin-block-end", 446), ("scroll-margin-inline-start", 447), ("scroll-padding-block-start", 448), ("scroll-padding-inline-end", 449),
-    ("scroll-padding-block-end", 450), ("scroll-padding-inline-start", 451), ("border-start-start-radius", 452), ("corner-start-start-shape", 453), ("border-start-end-radius", 454), ("corner-start-end-shape", 455),
-    ("border-end-end-radius", 456), ("corner-end-end-shape", 457), ("border-end-start-radius", 458), ("corner-end-start-shape", 459), ("inline-size", 460), ("min-inline-size", 461),
-    ("max-inline-size", 462), ("contain-intrinsic-inline-size", 463), ("overflow-inline", 464), ("overscroll-behavior-inline", 465), ("block-size", 466), ("min-block-size", 467),
-    ("max-block-size", 468), ("contain-intrinsic-block-size", 469), ("overflow-block", 470), ("overscroll-behavior-block", 471), ("margin", 472), ("padding", 473),
-    ("inset", 474), ("border-width", 475), ("border-style", 476), ("border-color", 477), ("scroll-margin", 478), ("scroll-padding", 479),
-    ("corner-shape", 480), ("border-radius", 481), ("border-top", 482), ("border-right", 483), ("border-bottom", 484), ("border-left", 485),
-    ("border-block-start", 486), ("border-block-end", 487), ("border-inline-start", 488), ("border-inline-end", 489), ("outline", 490), ("column-rule", 491),
-    ("row-rule", 492), ("-webkit-text-stroke", 493), ("flex-flow", 494), ("text-emphasis", 495), ("text-decoration", 496), ("border", 497),
-    ("border-block", 498), ("border-inline", 499), ("rule", 500), ("border-image", 501), ("-webkit-border-image", 502), ("-webkit-mask-box-image", 503),
-    ("background", 504), ("background-position", 505), ("mask", 506), ("mask-position", 507), ("font", 508), ("font-variant", 509),
-    ("font-synthesis", 510), ("flex", 511), ("gap", 512), ("place-content", 513), ("place-items", 514), ("place-self", 515),
-    ("overflow", 516), ("overscroll-behavior", 517), ("contain-intrinsic-size", 518), ("border-spacing", 519), ("interest-delay", 520), ("grid-row", 521),
-    ("grid-column", 522), ("grid-area", 523), ("grid-template", 524), ("grid", 525), ("columns", 526), ("list-style", 527),
-    ("animation", 528), ("animation-range", 529), ("timeline-trigger-activation-range", 530), ("timeline-trigger-active-range", 531), ("transition", 532), ("all", 533),
-    ("white-space", 534), ("text-wrap", 535), ("text-box", 536), ("container", 537), ("marker", 538), ("offset", 539),
-    ("position-try", 540), ("scroll-timeline", 541), ("view-timeline", 542), ("rule-break", 543), ("margin-block", 544), ("padding-block", 545),
-    ("inset-block", 546), ("scroll-margin-block", 547), ("scroll-padding-block", 548), ("border-block-width", 549), ("border-block-style", 550), ("border-block-color", 551),
-    ("margin-inline", 552), ("padding-inline", 553), ("inset-inline", 554), ("scroll-margin-inline", 555), ("scroll-padding-inline", 556), ("border-inline-width", 557),
-    ("border-inline-style", 558), ("border-inline-color", 559), ("rule-width", 560), ("rule-style", 561), ("rule-color", 562), ("rule-visibility-items", 563),
-    ("column-rule-inset", 564), ("column-rule-inset-cap", 565), ("column-rule-inset-junction", 566), ("column-rule-inset-start", 567), ("column-rule-inset-end", 568), ("row-rule-inset", 569),
-    ("row-rule-inset-cap", 570), ("row-rule-inset-junction", 571), ("row-rule-inset-start", 572), ("row-rule-inset-end", 573), ("corner-top-shape", 574), ("corner-right-shape", 575),
-    ("corner-bottom-shape", 576), ("corner-left-shape", 577), ("corner-block-start-shape", 578), ("corner-block-end-shape", 579), ("corner-inline-start-shape", 580), ("corner-inline-end-shape", 581),
-    ("word-wrap", 147), ("grid-gap", 512), ("grid-row-gap", 113), ("grid-column-gap", 114), ("page-break-after", 212), ("page-break-before", 213),
-    ("page-break-inside", 214), ("-webkit-box-shadow", 76), ("-webkit-logical-width", 460), ("-webkit-logical-height", 466), ("-webkit-min-logical-width", 461), ("-webkit-min-logical-height", 467),
-    ("-webkit-max-logical-width", 462), ("-webkit-max-logical-height", 468), ("-webkit-column-break-after", 212), ("-webkit-column-break-before", 213), ("-webkit-column-break-inside", 214), ("-webkit-app-region", 200),
-    ("font-width", 8), ("-epub-text-transform", 143), ("-epub-word-break", 146), ("-epub-writing-mode", 2), ("-epub-caption-side", 159), ("-webkit-margin-before", 420),
-    ("-webkit-padding-before", 424), ("-webkit-border-before", 486), ("-webkit-border-before-width", 432), ("-webkit-border-before-style", 436), ("-webkit-border-before-color", 440), ("-webkit-margin-after", 422),
-    ("-webkit-padding-after", 426), ("-webkit-border-after", 487), ("-webkit-border-after-width", 434), ("-webkit-border-after-style", 438), ("-webkit-border-after-color", 442), ("-webkit-margin-start", 423),
-    ("-webkit-padding-start", 427), ("-webkit-border-start", 488), ("-webkit-border-start-width", 435), ("-webkit-border-start-style", 439), ("-webkit-border-start-color", 443), ("-webkit-margin-end", 421),
-    ("-webkit-padding-end", 425), ("-webkit-border-end", 489), ("-webkit-border-end-width", 433), ("-webkit-border-end-style", 437), ("-webkit-border-end-color", 441), ("-webkit-align-content", 108),
-    ("-webkit-align-items", 109), ("-webkit-align-self", 110), ("-webkit-animation", 528), ("-webkit-animation-delay", 188), ("-webkit-animation-direction", 189), ("-webkit-animation-duration", 190),
-    ("-webkit-animation-fill-mode", 191), ("-webkit-animation-iteration-count", 192), ("-webkit-animation-name", 193), ("-webkit-animation-play-state", 194), ("-webkit-animation-timing-function", 198), ("-webkit-appearance", 135),
-    ("-webkit-backface-visibility", 201), ("-webkit-background-clip", 68), ("-webkit-background-origin", 67), ("-webkit-background-size", 64), ("-webkit-border-bottom-left-radius", 55), ("-webkit-border-bottom-right-radius", 54),
-    ("-webkit-border-radius", 481), ("-webkit-border-top-left-radius", 52), ("-webkit-border-top-right-radius", 53), ("-webkit-box-sizing", 20), ("-webkit-clip-path", 97), ("-webkit-column-count", 125),
-    ("-webkit-column-gap", 114), ("-webkit-column-rule", 491), ("-webkit-column-rule-color", 129), ("-webkit-column-rule-style", 127), ("-webkit-column-rule-width", 128), ("-webkit-column-span", 130),
-    ("-webkit-column-width", 126), ("-webkit-columns", 526), ("-webkit-filter", 92), ("-webkit-flex", 511), ("-webkit-flex-basis", 105), ("-webkit-flex-direction", 101),
-    ("-webkit-flex-flow", 494), ("-webkit-flex-grow", 103), ("-webkit-flex-shrink", 104), ("-webkit-flex-wrap", 102), ("-webkit-font-feature-settings", 164), ("-webkit-hyphenate-character", 261),
-    ("-webkit-justify-content", 107), ("-webkit-mask", 506), ("-webkit-mask-clip", 75), ("-webkit-mask-composite", 275), ("-webkit-mask-image", 69), ("-webkit-mask-origin", 74),
-    ("-webkit-mask-position", 507), ("-webkit-mask-repeat", 73), ("-webkit-mask-size", 72), ("-webkit-opacity", 77), ("-webkit-order", 106), ("-webkit-perspective", 294),
-    ("-webkit-perspective-origin", 295), ("-webkit-print-color-adjust", 301), ("-webkit-shape-image-threshold", 342), ("-webkit-shape-margin", 343), ("-webkit-shape-outside", 344), ("-webkit-text-emphasis", 495),
-    ("-webkit-text-emphasis-color", 353), ("-webkit-text-emphasis-position", 354), ("-webkit-text-emphasis-style", 355), ("-webkit-text-size-adjust", 360), ("-webkit-transform", 87), ("-webkit-transform-origin", 91),
-    ("-webkit-transform-style", 374), ("-webkit-transition", 532), ("-webkit-transition-delay", 376), ("-webkit-transition-duration", 377), ("-webkit-transition-property", 378), ("-webkit-transition-timing-function", 379),
-    ("-webkit-user-select", 381),
+    ("frame-sizing", 420), ("margin-trim", 421), ("scroll-axis-lock", 422), ("text-decoration-inset", 423), ("window-drag", 424), ("page-margin-safety", 425),
+    ("rule-inset", 426), ("rule-inset-cap", 427), ("rule-inset-end", 428), ("rule-inset-junction", 429), ("rule-inset-start", 430), ("timeline-trigger", 431),
+    ("-webkit-perspective-origin-x", 432), ("-webkit-perspective-origin-y", 433), ("-webkit-transform-origin-x", 434), ("-webkit-transform-origin-y", 435), ("-webkit-transform-origin-z", 436), ("margin-block-start", 437),
+    ("margin-inline-end", 438), ("margin-block-end", 439), ("margin-inline-start", 440), ("padding-block-start", 441), ("padding-inline-end", 442), ("padding-block-end", 443),
+    ("padding-inline-start", 444), ("inset-block-start", 445), ("inset-inline-end", 446), ("inset-block-end", 447), ("inset-inline-start", 448), ("border-block-start-width", 449),
+    ("border-inline-end-width", 450), ("border-block-end-width", 451), ("border-inline-start-width", 452), ("border-block-start-style", 453), ("border-inline-end-style", 454), ("border-block-end-style", 455),
+    ("border-inline-start-style", 456), ("border-block-start-color", 457), ("border-inline-end-color", 458), ("border-block-end-color", 459), ("border-inline-start-color", 460), ("scroll-margin-block-start", 461),
+    ("scroll-margin-inline-end", 462), ("scroll-margin-block-end", 463), ("scroll-margin-inline-start", 464), ("scroll-padding-block-start", 465), ("scroll-padding-inline-end", 466), ("scroll-padding-block-end", 467),
+    ("scroll-padding-inline-start", 468), ("border-start-start-radius", 469), ("corner-start-start-shape", 470), ("border-start-end-radius", 471), ("corner-start-end-shape", 472), ("border-end-end-radius", 473),
+    ("corner-end-end-shape", 474), ("border-end-start-radius", 475), ("corner-end-start-shape", 476), ("inline-size", 477), ("min-inline-size", 478), ("max-inline-size", 479),
+    ("contain-intrinsic-inline-size", 480), ("overflow-inline", 481), ("overscroll-behavior-inline", 482), ("block-size", 483), ("min-block-size", 484), ("max-block-size", 485),
+    ("contain-intrinsic-block-size", 486), ("overflow-block", 487), ("overscroll-behavior-block", 488), ("margin", 489), ("padding", 490), ("inset", 491),
+    ("border-width", 492), ("border-style", 493), ("border-color", 494), ("scroll-margin", 495), ("scroll-padding", 496), ("corner-shape", 497),
+    ("border-radius", 498), ("border-top", 499), ("border-right", 500), ("border-bottom", 501), ("border-left", 502), ("border-block-start", 503),
+    ("border-block-end", 504), ("border-inline-start", 505), ("border-inline-end", 506), ("outline", 507), ("column-rule", 508), ("row-rule", 509),
+    ("-webkit-text-stroke", 510), ("flex-flow", 511), ("text-emphasis", 512), ("text-decoration", 513), ("border", 514), ("border-block", 515),
+    ("border-inline", 516), ("rule", 517), ("border-image", 518), ("-webkit-border-image", 519), ("-webkit-mask-box-image", 520), ("background", 521),
+    ("background-position", 522), ("mask", 523), ("mask-position", 524), ("font", 525), ("font-variant", 526), ("font-synthesis", 527),
+    ("flex", 528), ("gap", 529), ("place-content", 530), ("place-items", 531), ("place-self", 532), ("overflow", 533),
+    ("overscroll-behavior", 534), ("contain-intrinsic-size", 535), ("border-spacing", 536), ("interest-delay", 537), ("grid-row", 538), ("grid-column", 539),
+    ("grid-area", 540), ("grid-template", 541), ("grid", 542), ("columns", 543), ("list-style", 544), ("animation", 545),
+    ("animation-range", 546), ("timeline-trigger-activation-range", 547), ("timeline-trigger-active-range", 548), ("transition", 549), ("all", 550), ("white-space", 551),
+    ("text-wrap", 552), ("text-box", 553), ("container", 554), ("marker", 555), ("offset", 556), ("position-try", 557),
+    ("scroll-timeline", 558), ("view-timeline", 559), ("rule-break", 560), ("margin-block", 561), ("padding-block", 562), ("inset-block", 563),
+    ("scroll-margin-block", 564), ("scroll-padding-block", 565), ("border-block-width", 566), ("border-block-style", 567), ("border-block-color", 568), ("margin-inline", 569),
+    ("padding-inline", 570), ("inset-inline", 571), ("scroll-margin-inline", 572), ("scroll-padding-inline", 573), ("border-inline-width", 574), ("border-inline-style", 575),
+    ("border-inline-color", 576), ("rule-width", 577), ("rule-style", 578), ("rule-color", 579), ("rule-visibility-items", 580), ("column-rule-inset", 581),
+    ("column-rule-inset-cap", 582), ("column-rule-inset-junction", 583), ("column-rule-inset-start", 584), ("column-rule-inset-end", 585), ("row-rule-inset", 586), ("row-rule-inset-cap", 587),
+    ("row-rule-inset-junction", 588), ("row-rule-inset-start", 589), ("row-rule-inset-end", 590), ("corner-top-shape", 591), ("corner-right-shape", 592), ("corner-bottom-shape", 593),
+    ("corner-left-shape", 594), ("corner-block-start-shape", 595), ("corner-block-end-shape", 596), ("corner-inline-start-shape", 597), ("corner-inline-end-shape", 598), ("word-wrap", 147),
+    ("grid-gap", 529), ("grid-row-gap", 113), ("grid-column-gap", 114), ("page-break-after", 212), ("page-break-before", 213), ("page-break-inside", 214),
+    ("-webkit-box-shadow", 76), ("-webkit-logical-width", 477), ("-webkit-logical-height", 483), ("-webkit-min-logical-width", 478), ("-webkit-min-logical-height", 484), ("-webkit-max-logical-width", 479),
+    ("-webkit-max-logical-height", 485), ("-webkit-column-break-after", 212), ("-webkit-column-break-before", 213), ("-webkit-column-break-inside", 214), ("-webkit-app-region", 200), ("font-width", 8),
+    ("-epub-text-transform", 143), ("-epub-word-break", 146), ("-epub-writing-mode", 2), ("-epub-caption-side", 159), ("-webkit-margin-before", 437), ("-webkit-padding-before", 441),
+    ("-webkit-border-before", 503), ("-webkit-border-before-width", 449), ("-webkit-border-before-style", 453), ("-webkit-border-before-color", 457), ("-webkit-margin-after", 439), ("-webkit-padding-after", 443),
+    ("-webkit-border-after", 504), ("-webkit-border-after-width", 451), ("-webkit-border-after-style", 455), ("-webkit-border-after-color", 459), ("-webkit-margin-start", 440), ("-webkit-padding-start", 444),
+    ("-webkit-border-start", 505), ("-webkit-border-start-width", 452), ("-webkit-border-start-style", 456), ("-webkit-border-start-color", 460), ("-webkit-margin-end", 438), ("-webkit-padding-end", 442),
+    ("-webkit-border-end", 506), ("-webkit-border-end-width", 450), ("-webkit-border-end-style", 454), ("-webkit-border-end-color", 458), ("-webkit-align-content", 108), ("-webkit-align-items", 109),
+    ("-webkit-align-self", 110), ("-webkit-animation", 545), ("-webkit-animation-delay", 188), ("-webkit-animation-direction", 189), ("-webkit-animation-duration", 190), ("-webkit-animation-fill-mode", 191),
+    ("-webkit-animation-iteration-count", 192), ("-webkit-animation-name", 193), ("-webkit-animation-play-state", 194), ("-webkit-animation-timing-function", 198), ("-webkit-appearance", 135), ("-webkit-backface-visibility", 201),
+    ("-webkit-background-clip", 68), ("-webkit-background-origin", 67), ("-webkit-background-size", 64), ("-webkit-border-bottom-left-radius", 55), ("-webkit-border-bottom-right-radius", 54), ("-webkit-border-radius", 498),
+    ("-webkit-border-top-left-radius", 52), ("-webkit-border-top-right-radius", 53), ("-webkit-box-sizing", 20), ("-webkit-clip-path", 97), ("-webkit-column-count", 125), ("-webkit-column-gap", 114),
+    ("-webkit-column-rule", 508), ("-webkit-column-rule-color", 129), ("-webkit-column-rule-style", 127), ("-webkit-column-rule-width", 128), ("-webkit-column-span", 130), ("-webkit-column-width", 126),
+    ("-webkit-columns", 543), ("-webkit-filter", 92), ("-webkit-flex", 528), ("-webkit-flex-basis", 105), ("-webkit-flex-direction", 101), ("-webkit-flex-flow", 511),
+    ("-webkit-flex-grow", 103), ("-webkit-flex-shrink", 104), ("-webkit-flex-wrap", 102), ("-webkit-font-feature-settings", 164), ("-webkit-hyphenate-character", 261), ("-webkit-justify-content", 107),
+    ("-webkit-mask", 523), ("-webkit-mask-clip", 75), ("-webkit-mask-composite", 275), ("-webkit-mask-image", 69), ("-webkit-mask-origin", 74), ("-webkit-mask-position", 524),
+    ("-webkit-mask-repeat", 73), ("-webkit-mask-size", 72), ("-webkit-opacity", 77), ("-webkit-order", 106), ("-webkit-perspective", 294), ("-webkit-perspective-origin", 295),
+    ("-webkit-print-color-adjust", 301), ("-webkit-shape-image-threshold", 342), ("-webkit-shape-margin", 343), ("-webkit-shape-outside", 344), ("-webkit-text-emphasis", 512), ("-webkit-text-emphasis-color", 353),
+    ("-webkit-text-emphasis-position", 354), ("-webkit-text-emphasis-style", 355), ("-webkit-text-size-adjust", 360), ("-webkit-transform", 87), ("-webkit-transform-origin", 91), ("-webkit-transform-style", 374),
+    ("-webkit-transition", 549), ("-webkit-transition-delay", 376), ("-webkit-transition-duration", 377), ("-webkit-transition-property", 378), ("-webkit-transition-timing-function", 379), ("-webkit-user-select", 381),
 ]
 
 pub const PROP_HASH: [u16; 4096] = [
-    0, 0, 0, 0, 0, 0, 0, 593, 0, 0, 0, 0, 626, 16, 591, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 342, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 423, 0, 0, 0, 670, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 440, 0, 0, 22, 0, 0, 0, 0, 476, 583, 87, 0, 0, 0, 0, 0, 274, 0,
-    0, 0, 0, 0, 0, 0, 0, 84, 550, 0, 0, 0, 0, 0, 0, 0, 185, 0, 0, 0, 0, 0, 33, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 438, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 180, 465, 133, 434, 0, 0, 46, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 610, 0, 0, 0, 0, 643, 16, 608, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 342, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 440, 0, 0, 0, 687, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 457, 0, 0, 22, 0, 0, 0, 0, 493, 600, 87, 0, 0, 0, 0, 0, 274, 0,
+    0, 0, 0, 0, 0, 0, 0, 84, 567, 0, 0, 0, 0, 0, 0, 0, 185, 0, 0, 0, 0, 0, 33, 0,
+    433, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 455, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 180, 482, 133, 451, 0, 0, 46, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 427, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 566, 0, 0, 0, 0, 0, 0, 0, 0, 0, 719, 0, 0, 0,
+    0, 505, 0, 0, 0, 0, 0, 0, 0, 0, 0, 77, 0, 0, 0, 0, 0, 0, 0, 0, 0, 695, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 549, 0, 0, 0, 0, 0, 0, 0, 0, 0, 702, 0, 0, 0,
-    0, 488, 0, 0, 0, 0, 0, 0, 0, 0, 0, 77, 0, 0, 0, 0, 0, 0, 0, 0, 0, 678, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 294, 0, 0, 0, 0, 0, 0, 0, 0, 646, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 663, 0, 0, 0, 0, 491, 0, 627, 0, 0, 0, 0, 0, 0,
-    0, 0, 588, 0, 0, 0, 505, 0, 0, 113, 0, 0, 0, 0, 0, 64, 311, 598, 350, 0, 378, 452, 0, 0,
-    0, 456, 0, 0, 0, 0, 0, 0, 0, 0, 0, 560, 0, 0, 0, 417, 0, 0, 48, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 294, 0, 0, 0, 0, 0, 0, 0, 0, 663, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 680, 0, 0, 0, 0, 508, 0, 644, 0, 0, 0, 0, 0, 0,
+    0, 0, 605, 0, 0, 0, 522, 0, 0, 113, 0, 0, 0, 0, 0, 64, 311, 615, 350, 0, 378, 469, 0, 0,
+    0, 473, 0, 0, 0, 0, 0, 0, 0, 0, 0, 577, 0, 0, 0, 417, 0, 0, 48, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 211, 0, 0, 0, 0, 0, 0, 0, 0, 218, 0, 0, 287, 0, 250, 0, 0, 0, 0, 0,
-    0, 0, 255, 0, 536, 0, 0, 0, 644, 0, 0, 0, 45, 0, 0, 0, 589, 0, 0, 0, 0, 67, 0, 0,
-    0, 0, 390, 0, 170, 353, 569, 0, 0, 0, 0, 0, 0, 0, 103, 0, 0, 675, 0, 0, 0, 108, 0, 0,
-    0, 0, 0, 694, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 468, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 613, 0, 0,
-    0, 512, 0, 0, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 361, 298, 565, 0, 164, 0,
+    0, 0, 255, 0, 553, 0, 0, 0, 661, 420, 0, 0, 45, 0, 0, 0, 606, 0, 0, 0, 0, 67, 0, 0,
+    0, 0, 390, 0, 170, 353, 586, 0, 0, 0, 0, 0, 0, 0, 103, 0, 0, 692, 0, 0, 0, 108, 0, 0,
+    0, 0, 0, 711, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 485, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 630, 0, 0,
+    0, 529, 0, 0, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 361, 298, 582, 0, 164, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 309, 0, 0, 340, 0, 264, 315, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 282, 0, 0, 0, 0, 0, 0, 0, 215, 636, 0, 0, 0, 0,
-    436, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 420, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    552, 0, 0, 0, 0, 0, 0, 0, 0, 0, 597, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 224, 0, 0,
-    0, 431, 0, 0, 0, 0, 0, 622, 462, 0, 0, 0, 0, 0, 0, 0, 59, 0, 0, 0, 0, 603, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 302, 290, 472, 0, 0, 0, 596,
-    352, 0, 0, 0, 0, 0, 0, 0, 0, 286, 697, 0, 0, 0, 305, 0, 0, 0, 0, 0, 0, 0, 138, 0,
-    0, 494, 0, 427, 0, 0, 0, 131, 0, 0, 0, 0, 0, 248, 0, 0, 0, 295, 400, 8, 0, 0, 326, 0,
-    0, 0, 0, 0, 441, 0, 684, 0, 0, 0, 0, 0, 0, 0, 617, 0, 0, 0, 60, 0, 0, 0, 0, 0,
-    0, 0, 319, 514, 0, 0, 0, 561, 574, 0, 0, 0, 0, 0, 0, 0, 254, 0, 0, 272, 296, 444, 0, 0,
+    0, 0, 0, 0, 0, 309, 0, 0, 340, 0, 264, 315, 436, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 282, 0, 0, 0, 0, 0, 0, 0, 215, 653, 0, 0, 0, 0,
+    453, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 437, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    569, 0, 0, 0, 0, 0, 0, 0, 0, 0, 614, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 224, 0, 0,
+    0, 448, 0, 0, 0, 0, 0, 639, 479, 0, 0, 0, 0, 0, 0, 0, 59, 0, 0, 0, 0, 620, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 302, 290, 489, 0, 0, 0, 613,
+    352, 0, 0, 0, 0, 0, 0, 0, 0, 286, 714, 0, 0, 0, 305, 0, 0, 0, 0, 0, 0, 0, 138, 0,
+    0, 511, 0, 444, 0, 0, 0, 131, 0, 0, 0, 0, 0, 248, 0, 0, 0, 295, 400, 8, 0, 0, 326, 0,
+    0, 0, 0, 0, 458, 0, 701, 0, 0, 0, 0, 0, 0, 0, 634, 0, 0, 0, 60, 0, 0, 0, 0, 0,
+    0, 0, 319, 531, 0, 0, 0, 578, 591, 0, 0, 0, 0, 0, 0, 0, 254, 0, 0, 272, 296, 461, 0, 0,
     0, 0, 0, 178, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 111, 0, 0, 300, 179, 0, 0,
-    54, 0, 411, 0, 0, 0, 0, 0, 0, 0, 446, 0, 0, 0, 0, 79, 435, 0, 0, 0, 469, 0, 0, 308,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 674, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 146, 0,
-    0, 0, 0, 0, 96, 0, 0, 0, 0, 0, 0, 0, 304, 0, 0, 0, 0, 0, 0, 677, 0, 0, 0, 0,
+    54, 0, 411, 0, 0, 0, 0, 0, 0, 0, 463, 0, 0, 0, 0, 79, 452, 0, 0, 0, 486, 0, 0, 308,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 691, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 146, 0,
+    0, 0, 0, 0, 96, 0, 0, 0, 0, 0, 0, 0, 304, 0, 0, 0, 0, 0, 0, 694, 0, 0, 0, 0,
     414, 0, 0, 0, 0, 0, 232, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 63, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 454, 0, 0, 0, 623, 0, 354, 0, 590, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 633, 0, 0, 0, 263, 541, 0, 0, 0, 0, 459, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 471, 0, 0, 0, 640, 0, 354, 0, 607, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 650, 0, 0, 0, 263, 558, 0, 0, 0, 0, 476, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 366, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 174, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 385, 0, 0, 156, 0, 0, 0, 413, 0, 0, 0, 0, 0, 0, 0, 0, 0, 551, 0,
-    0, 0, 0, 0, 464, 0, 0, 0, 266, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 666, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 364, 268, 53, 0, 0, 0, 0, 0, 0, 0, 689, 649, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31, 429, 0, 0, 0, 0, 0, 701, 0, 0, 0,
-    151, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 559,
-    0, 534, 387, 0, 245, 0, 0, 0, 0, 692, 0, 0, 0, 0, 0, 0, 0, 0, 0, 169, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 642, 214, 0, 0, 0, 0, 0, 377, 409, 0, 0, 0, 0, 0, 0, 0, 449, 0, 0,
-    0, 0, 0, 0, 0, 238, 0, 540, 490, 0, 0, 0, 171, 0, 388, 0, 695, 641, 0, 0, 0, 0, 0, 0,
-    120, 70, 0, 0, 0, 0, 0, 0, 0, 471, 0, 0, 0, 0, 186, 0, 0, 127, 0, 0, 0, 415, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 237, 0, 157, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 386, 672, 0,
-    0, 0, 0, 0, 0, 165, 0, 0, 0, 355, 576, 0, 249, 0, 0, 0, 0, 0, 26, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 585, 0, 683, 0, 0, 0, 380, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 94, 586, 0, 0,
+    0, 0, 0, 0, 0, 385, 0, 0, 156, 434, 0, 0, 413, 0, 0, 0, 0, 0, 0, 0, 0, 0, 568, 0,
+    0, 0, 0, 0, 481, 0, 0, 0, 266, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 683, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 364, 268, 53, 0, 0, 0, 0, 0, 0, 0, 706, 666, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31, 446, 0, 0, 0, 0, 0, 718, 0, 0, 0,
+    151, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 576,
+    0, 551, 387, 0, 245, 0, 0, 0, 0, 709, 0, 0, 0, 0, 0, 0, 0, 0, 0, 169, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 659, 214, 0, 0, 0, 0, 0, 377, 409, 0, 0, 0, 0, 0, 0, 0, 466, 0, 0,
+    0, 0, 0, 0, 0, 238, 0, 557, 507, 0, 0, 0, 171, 0, 388, 0, 712, 658, 0, 0, 0, 0, 0, 0,
+    120, 70, 0, 0, 0, 0, 0, 0, 0, 488, 0, 0, 0, 0, 186, 0, 0, 127, 0, 0, 0, 415, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 237, 0, 157, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 386, 689, 0,
+    0, 0, 0, 0, 0, 165, 0, 0, 0, 355, 593, 0, 249, 0, 0, 0, 0, 0, 26, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 602, 0, 700, 0, 0, 0, 380, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 94, 603, 0, 0,
     0, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 328, 0, 0, 0, 196, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 258, 187, 0, 0, 25, 0, 0, 148, 0, 0, 0, 0, 189, 0, 0, 184, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 669, 72, 0, 0, 0, 0, 0, 0, 401, 566, 338, 0, 0, 220, 0, 0, 0,
-    0, 0, 0, 482, 0, 0, 0, 0, 0, 0, 261, 0, 0, 0, 130, 0, 109, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 199, 661, 0, 0, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    121, 334, 0, 584, 0, 643, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 351, 0, 525,
-    122, 0, 125, 0, 485, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 510, 0, 371, 0, 640, 0, 0, 0, 0, 0, 0, 0, 0, 0, 88, 289, 0, 231, 629, 0, 0, 0,
-    0, 0, 516, 0, 244, 0, 0, 0, 0, 0, 257, 0, 0, 0, 0, 0, 81, 0, 575, 0, 0, 0, 0, 0,
-    0, 0, 0, 408, 100, 0, 0, 0, 0, 145, 0, 0, 0, 0, 547, 0, 0, 0, 0, 0, 0, 0, 0, 137,
-    0, 95, 0, 0, 0, 0, 693, 0, 0, 0, 0, 0, 0, 0, 0, 93, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 362, 0, 0, 0, 0, 0, 0, 0, 0, 0, 681, 0, 587, 0, 0, 0, 0, 0, 0, 230, 0, 0,
-    312, 687, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 251, 0, 0, 531, 27, 0, 0, 0,
-    0, 0, 277, 0, 0, 0, 0, 0, 0, 201, 0, 498, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 163, 38, 0, 0, 0, 0, 480, 0, 241, 325, 0, 0, 0, 0, 0, 153, 0, 265, 0, 0, 0,
-    0, 280, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 686, 72, 0, 0, 0, 0, 0, 0, 401, 583, 338, 0, 0, 220, 0, 0, 0,
+    0, 0, 0, 499, 0, 0, 0, 0, 0, 0, 261, 0, 0, 0, 130, 0, 109, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 199, 678, 0, 0, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    121, 334, 0, 601, 0, 660, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 351, 0, 542,
+    122, 0, 125, 0, 502, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 527, 0, 371, 0, 657, 0, 0, 0, 0, 0, 0, 0, 0, 0, 88, 289, 0, 231, 646, 0, 0, 0,
+    0, 0, 533, 0, 244, 0, 0, 0, 0, 0, 257, 0, 0, 0, 0, 0, 81, 0, 592, 0, 0, 0, 0, 0,
+    0, 0, 0, 408, 100, 0, 0, 0, 0, 145, 0, 0, 0, 0, 564, 0, 0, 423, 0, 0, 0, 0, 0, 137,
+    0, 95, 0, 0, 0, 0, 710, 0, 0, 0, 0, 0, 0, 0, 0, 93, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 362, 0, 0, 0, 0, 0, 0, 0, 0, 0, 698, 0, 604, 0, 0, 0, 0, 0, 0, 230, 0, 0,
+    312, 704, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 251, 0, 0, 548, 27, 0, 0, 0,
+    0, 0, 277, 0, 0, 0, 0, 0, 0, 201, 0, 515, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 163, 38, 0, 0, 0, 0, 497, 0, 241, 325, 0, 0, 0, 0, 0, 153, 0, 265, 0, 0, 0,
+    0, 280, 0, 0, 0, 0, 0, 424, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     207, 209, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 143, 0, 0, 0, 0, 0, 200, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 648, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 553, 0, 136, 205,
-    0, 0, 0, 0, 363, 0, 0, 0, 0, 0, 275, 0, 0, 0, 0, 106, 0, 609, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 97, 0, 89, 158, 0, 0, 0, 73, 142, 288, 259, 392, 662, 0, 0,
-    0, 0, 0, 0, 267, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 658, 0, 523, 0, 0, 0, 0, 0, 216,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 656, 0, 0, 0, 0, 0, 252, 0, 0, 0, 399,
-    0, 0, 0, 0, 0, 78, 0, 0, 513, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 638, 0, 0, 102, 478,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 139, 0, 582, 0, 160, 0, 0, 0, 0,
-    0, 0, 0, 501, 0, 0, 0, 0, 61, 0, 0, 281, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 520, 0, 0, 0, 323, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 450,
+    0, 0, 0, 0, 0, 0, 0, 665, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 570, 0, 136, 205,
+    0, 0, 0, 0, 363, 0, 0, 0, 0, 0, 275, 0, 0, 0, 0, 106, 0, 626, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 97, 0, 89, 158, 0, 0, 0, 73, 142, 288, 259, 392, 679, 0, 0,
+    0, 0, 0, 0, 267, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 675, 0, 540, 0, 0, 0, 0, 0, 216,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 673, 0, 0, 0, 0, 0, 252, 0, 0, 0, 399,
+    0, 0, 0, 0, 0, 78, 0, 0, 530, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 655, 0, 0, 102, 495,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 139, 0, 599, 0, 160, 0, 0, 0, 0,
+    0, 0, 0, 518, 0, 0, 0, 0, 61, 0, 0, 281, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 537, 0, 0, 0, 323, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 467,
     0, 0, 256, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    492, 0, 0, 0, 0, 0, 507, 0, 600, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 321, 0, 0, 0,
-    0, 0, 608, 0, 0, 92, 0, 0, 107, 341, 535, 0, 0, 0, 0, 0, 0, 0, 0, 155, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 172, 0, 0, 578, 0, 0, 318, 0, 0, 0, 0, 0,
-    637, 0, 240, 0, 0, 0, 0, 166, 0, 0, 0, 316, 618, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 580, 433, 0, 0, 0, 0, 0, 0, 0, 0,
+    509, 0, 0, 0, 0, 0, 524, 0, 617, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 321, 0, 0, 0,
+    0, 0, 625, 0, 0, 92, 0, 0, 107, 341, 552, 0, 0, 0, 0, 0, 0, 0, 0, 155, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 172, 0, 0, 595, 0, 0, 318, 0, 0, 0, 0, 0,
+    654, 0, 240, 0, 0, 0, 0, 166, 0, 0, 0, 316, 635, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 597, 450, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 168, 0, 0, 0, 0, 0, 412, 0, 0, 0, 0, 0, 0, 0, 82, 197, 0, 0, 0, 0, 0, 0, 203,
-    437, 0, 0, 395, 555, 0, 0, 0, 0, 447, 0, 225, 0, 0, 0, 0, 382, 0, 0, 0, 0, 356, 0, 0,
-    233, 0, 0, 5, 0, 65, 0, 0, 0, 0, 0, 0, 0, 239, 0, 0, 0, 0, 0, 260, 432, 396, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 310, 0, 0, 0, 0, 0,
+    454, 0, 0, 395, 572, 0, 0, 0, 0, 464, 0, 225, 0, 0, 0, 0, 382, 0, 0, 0, 0, 356, 0, 0,
+    233, 0, 0, 5, 0, 65, 0, 0, 0, 0, 0, 0, 0, 239, 0, 0, 0, 0, 0, 260, 449, 396, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 425, 310, 0, 0, 0, 0, 0,
     0, 177, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 118, 0,
-    193, 0, 91, 0, 0, 29, 615, 500, 0, 0, 0, 0, 15, 0, 359, 0, 0, 0, 0, 0, 0, 56, 0, 0,
-    0, 0, 0, 0, 13, 616, 23, 405, 0, 0, 0, 0, 0, 0, 0, 0, 0, 57, 0, 0, 0, 0, 50, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 495, 389, 292, 0, 0,
-    0, 0, 273, 0, 0, 570, 0, 0, 219, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 543, 39, 0, 0,
-    0, 645, 0, 0, 227, 0, 0, 0, 182, 594, 0, 0, 0, 0, 632, 0, 0, 0, 0, 129, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 369, 0, 639, 0, 0, 0, 271, 303, 0, 0, 0, 0, 0, 0, 0, 467, 0,
-    0, 0, 0, 0, 0, 0, 301, 0, 0, 0, 0, 0, 0, 0, 0, 358, 0, 0, 0, 664, 0, 0, 332, 0,
-    0, 0, 0, 55, 0, 188, 568, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 86, 682, 0, 0, 0,
-    0, 0, 0, 621, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 90,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 147, 0,
-    52, 0, 0, 0, 604, 634, 0, 0, 0, 0, 0, 0, 518, 0, 0, 0, 0, 253, 41, 285, 0, 0, 0, 0,
-    0, 0, 0, 0, 317, 0, 0, 0, 0, 0, 473, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    299, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 509, 0, 0, 0, 0, 481, 0, 474, 270, 0, 0, 0,
-    0, 573, 0, 0, 0, 0, 0, 0, 0, 0, 119, 0, 0, 0, 0, 455, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 208, 0, 213, 0, 607, 0, 0, 0, 0, 0, 0, 243, 0, 0, 0, 0, 0, 0, 0, 47,
-    0, 0, 499, 0, 0, 0, 0, 0, 0, 0, 223, 0, 126, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 183, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 85, 115, 654, 0, 0, 0, 0, 327, 0, 192,
-    0, 0, 0, 562, 0, 0, 0, 537, 150, 0, 116, 0, 453, 0, 0, 0, 0, 0, 511, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 320, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 487, 0, 0, 0, 0, 0,
-    0, 554, 0, 0, 0, 0, 0, 0, 0, 0, 0, 539, 0, 0, 0, 0, 0, 0, 0, 0, 0, 659, 0, 0,
-    0, 0, 0, 0, 101, 30, 339, 0, 0, 524, 0, 0, 0, 0, 0, 605, 0, 0, 0, 0, 34, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 422, 217, 0, 0, 0, 0, 69, 0, 425, 0, 0, 0, 0, 314, 0, 0, 0,
+    193, 0, 91, 0, 0, 29, 632, 517, 0, 0, 0, 0, 15, 0, 359, 0, 0, 0, 0, 0, 0, 56, 0, 0,
+    0, 0, 0, 0, 13, 633, 23, 405, 0, 0, 0, 0, 0, 0, 0, 0, 0, 57, 0, 0, 0, 0, 50, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 512, 389, 292, 0, 0,
+    0, 0, 273, 0, 0, 587, 0, 0, 219, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 560, 39, 0, 0,
+    0, 662, 0, 0, 227, 0, 0, 0, 182, 611, 0, 0, 0, 0, 649, 0, 0, 0, 0, 129, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 369, 0, 656, 0, 0, 0, 271, 303, 0, 0, 0, 0, 0, 0, 0, 484, 0,
+    0, 0, 0, 0, 0, 0, 301, 0, 0, 0, 0, 0, 0, 0, 0, 358, 0, 0, 0, 681, 0, 0, 332, 0,
+    0, 0, 0, 55, 0, 188, 585, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 86, 699, 0, 0, 0,
+    0, 0, 0, 638, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 90,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 147, 429,
+    52, 0, 0, 0, 621, 651, 0, 0, 0, 0, 0, 0, 535, 0, 0, 0, 0, 253, 41, 285, 0, 0, 0, 0,
+    0, 0, 0, 0, 317, 0, 0, 0, 0, 0, 490, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    299, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 526, 0, 0, 0, 0, 498, 0, 491, 270, 0, 0, 0,
+    0, 590, 0, 0, 0, 0, 0, 0, 0, 0, 119, 0, 0, 0, 0, 472, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 208, 0, 213, 0, 624, 0, 0, 0, 0, 0, 0, 243, 0, 0, 0, 0, 0, 0, 0, 47,
+    0, 0, 422, 516, 0, 0, 0, 0, 0, 0, 223, 0, 126, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 183, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 85, 115, 671, 0, 0, 0, 0, 327, 0, 192,
+    0, 0, 0, 579, 0, 0, 0, 554, 150, 0, 116, 0, 470, 0, 0, 0, 0, 0, 528, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 320, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 504, 0, 0, 0, 0, 0,
+    0, 571, 0, 0, 0, 0, 0, 0, 0, 0, 0, 556, 0, 0, 0, 0, 0, 0, 0, 0, 0, 676, 0, 0,
+    0, 0, 0, 0, 101, 30, 339, 0, 0, 541, 0, 0, 0, 0, 0, 622, 0, 0, 0, 0, 34, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 439, 217, 0, 0, 0, 0, 69, 0, 442, 0, 0, 0, 0, 314, 0, 0, 0,
     0, 134, 0, 0, 0, 0, 0, 391, 0, 0, 0, 0, 0, 0, 0, 0, 307, 0, 0, 0, 112, 329, 0, 0,
-    0, 548, 0, 0, 461, 602, 0, 0, 144, 0, 293, 0, 0, 0, 0, 0, 0, 0, 0, 360, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 700, 0, 0, 0, 419, 0, 66, 0, 0, 606, 222, 442, 517, 660,
-    242, 0, 42, 0, 0, 384, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 546, 0, 557, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 502, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 175, 599, 181, 0, 0, 0, 0, 0, 0, 0, 235, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 581, 228, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 367, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 403, 665, 0, 0,
-    306, 262, 330, 0, 0, 0, 614, 0, 336, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 652, 0, 0, 0, 506,
-    0, 0, 152, 0, 0, 651, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 19, 162, 0, 0, 0, 0, 0,
-    0, 0, 416, 0, 0, 0, 0, 0, 3, 635, 0, 0, 0, 12, 0, 0, 0, 0, 0, 234, 0, 0, 0, 0,
-    612, 579, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 457, 0, 0, 0, 0, 297, 0, 0, 0, 0, 0, 0, 0, 154, 379, 0, 0, 0, 0, 0, 544,
-    673, 0, 0, 0, 0, 0, 0, 475, 0, 0, 0, 75, 0, 0, 0, 0, 0, 370, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 383, 0, 0, 0, 0, 0, 0, 508, 698, 0, 0, 0, 0, 0, 0, 424, 0, 269, 0,
-    0, 0, 530, 0, 542, 0, 0, 0, 0, 24, 0, 37, 0, 0, 0, 0, 0, 0, 0, 421, 0, 0, 0, 0,
-    344, 376, 0, 0, 0, 0, 0, 0, 0, 0, 0, 345, 0, 105, 0, 0, 0, 0, 0, 0, 0, 0, 556, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 44, 685, 0, 0, 0, 0, 0, 0, 0, 0, 0, 246, 176, 124, 404, 451,
+    0, 565, 0, 0, 478, 619, 0, 0, 144, 0, 293, 0, 0, 0, 0, 0, 0, 0, 0, 360, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 717, 0, 0, 0, 419, 0, 66, 0, 0, 623, 222, 459, 534, 677,
+    242, 0, 42, 0, 0, 384, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 563, 0, 574, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 519, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 175, 616, 181, 0, 0, 0, 0, 0, 0, 0, 235, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 598, 228, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 367, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 403, 682, 0, 0,
+    306, 262, 330, 0, 0, 0, 631, 0, 336, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 669, 0, 0, 0, 523,
+    0, 0, 152, 0, 0, 668, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 19, 162, 0, 0, 0, 0, 0,
+    0, 0, 416, 0, 0, 0, 0, 0, 3, 652, 0, 0, 0, 12, 0, 0, 0, 0, 0, 234, 0, 0, 0, 0,
+    629, 596, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 474, 0, 0, 0, 0, 297, 0, 0, 0, 0, 0, 0, 0, 154, 379, 0, 0, 0, 0, 0, 561,
+    690, 0, 0, 0, 0, 0, 0, 492, 0, 0, 0, 75, 0, 0, 0, 0, 0, 370, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 383, 0, 0, 0, 0, 0, 0, 525, 715, 0, 426, 0, 0, 0, 0, 441, 0, 269, 0,
+    0, 0, 547, 0, 559, 0, 0, 0, 0, 24, 0, 37, 0, 0, 0, 0, 0, 0, 0, 438, 0, 0, 0, 0,
+    344, 376, 0, 0, 0, 0, 0, 0, 0, 0, 0, 345, 0, 105, 0, 0, 0, 0, 0, 0, 0, 0, 573, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 44, 702, 0, 0, 0, 0, 0, 0, 0, 0, 0, 246, 176, 124, 404, 468,
     0, 0, 0, 0, 0, 0, 128, 349, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 519, 443, 0, 647, 0, 374, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 463, 0, 0,
-    0, 0, 0, 497, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 696, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 595, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 631, 98, 0, 458, 0, 0, 0, 0, 0, 368,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 337, 0, 0, 0, 0, 221, 0, 0, 0, 198, 0, 528, 0,
+    0, 0, 0, 536, 460, 0, 664, 0, 374, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 480, 0, 0,
+    0, 0, 0, 514, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 713, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 612, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 648, 98, 430, 475, 0, 0, 0, 0, 0, 368,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 337, 0, 0, 0, 0, 221, 0, 0, 0, 198, 0, 545, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 71, 0,
-    0, 0, 0, 0, 284, 0, 0, 0, 0, 0, 493, 0, 0, 0, 0, 0, 657, 0, 0, 470, 529, 0, 0, 0,
+    0, 0, 431, 0, 284, 0, 0, 0, 0, 0, 510, 0, 0, 0, 0, 0, 674, 0, 0, 487, 546, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 313, 0, 0, 0, 0, 0, 11, 406, 0, 0, 0, 0, 0, 0, 0,
-    0, 161, 527, 0, 0, 439, 650, 0, 0, 0, 0, 0, 347, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 161, 421, 544, 0, 456, 667, 0, 0, 0, 0, 0, 347, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 375, 0, 0, 0, 398, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 466, 0, 0, 676, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 690, 0, 0, 0, 0, 0, 0, 0, 0, 99, 173, 0, 35, 0, 0, 0,
-    0, 0, 0, 132, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 533, 563, 0, 0, 0, 430, 204, 283, 655, 0,
-    0, 0, 58, 0, 0, 0, 0, 486, 0, 210, 0, 74, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 348, 0,
-    0, 0, 699, 0, 0, 140, 0, 0, 0, 0, 0, 0, 0, 212, 229, 0, 0, 9, 276, 0, 0, 10, 14, 0,
-    667, 0, 0, 0, 0, 0, 0, 577, 0, 0, 0, 0, 0, 0, 0, 0, 0, 159, 0, 0, 0, 0, 0, 0,
-    0, 0, 630, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 410, 496, 0, 0,
-    0, 0, 671, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 291, 372, 0, 686, 0, 628, 0, 0, 0, 0, 0,
-    80, 558, 0, 624, 679, 503, 0, 0, 0, 167, 0, 0, 0, 278, 0, 0, 0, 0, 0, 521, 0, 365, 0, 0,
-    0, 0, 0, 460, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 489, 0, 0, 343, 592, 611, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 483, 0, 0, 693, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 707, 0, 0, 0, 0, 0, 0, 0, 0, 99, 173, 0, 35, 0, 0, 0,
+    0, 0, 0, 132, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 550, 580, 0, 0, 0, 447, 204, 283, 672, 0,
+    0, 0, 58, 0, 0, 0, 0, 503, 0, 210, 0, 74, 0, 428, 0, 0, 0, 0, 0, 0, 0, 0, 348, 0,
+    0, 0, 716, 0, 0, 140, 0, 0, 0, 0, 0, 0, 0, 212, 229, 0, 0, 9, 276, 0, 0, 10, 14, 0,
+    684, 0, 0, 0, 0, 0, 0, 594, 0, 0, 0, 0, 0, 0, 0, 0, 0, 159, 0, 0, 0, 0, 0, 0,
+    0, 0, 647, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 410, 513, 0, 0,
+    0, 0, 688, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 291, 372, 0, 703, 0, 645, 0, 0, 0, 0, 0,
+    80, 575, 0, 641, 696, 520, 0, 0, 0, 167, 0, 0, 0, 278, 0, 0, 0, 0, 0, 538, 0, 365, 0, 0,
+    0, 0, 0, 477, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 506, 0, 0, 343, 609, 628, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 335, 0, 0, 0, 407,
-    0, 0, 397, 0, 0, 206, 0, 0, 571, 0, 0, 0, 0, 0, 0, 538, 0, 0, 0, 0, 0, 0, 0, 0,
-    40, 0, 0, 0, 0, 0, 0, 0, 331, 346, 0, 0, 0, 0, 0, 483, 0, 0, 0, 0, 114, 0, 0, 0,
+    0, 0, 397, 0, 0, 206, 0, 0, 588, 0, 0, 0, 0, 0, 0, 555, 0, 0, 0, 0, 0, 0, 0, 0,
+    40, 0, 0, 0, 0, 0, 0, 0, 331, 346, 0, 0, 0, 0, 0, 500, 0, 0, 0, 0, 114, 0, 0, 0,
     0, 68, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    104, 0, 0, 0, 0, 0, 0, 0, 141, 0, 0, 0, 0, 532, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    522, 0, 0, 0, 0, 202, 0, 0, 0, 0, 0, 0, 572, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 448,
+    104, 0, 0, 0, 0, 0, 0, 0, 141, 0, 0, 0, 0, 549, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    539, 0, 0, 0, 0, 202, 0, 0, 0, 0, 0, 0, 589, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 465,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     394, 0, 0, 0, 62, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 51,
-    0, 0, 0, 0, 0, 0, 0, 0, 247, 0, 0, 0, 0, 564, 0, 0, 0, 515, 0, 0, 0, 279, 0, 0,
-    0, 0, 0, 477, 0, 0, 0, 0, 0, 0, 0, 6, 83, 0, 668, 0, 0, 0, 0, 0, 0, 381, 0, 567,
+    0, 0, 0, 0, 0, 0, 0, 0, 247, 0, 0, 0, 0, 581, 0, 0, 0, 532, 0, 0, 0, 279, 0, 0,
+    0, 0, 0, 494, 0, 0, 0, 0, 0, 0, 0, 6, 83, 0, 685, 0, 0, 0, 0, 0, 0, 381, 0, 584,
     0, 0, 0, 0, 0, 0, 0, 357, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 484, 601, 0, 0, 0, 0, 0, 0, 426, 194, 117, 195, 373, 135, 20, 526, 545,
-    688, 0, 0, 0, 0, 0, 0, 0, 0, 418, 0, 0, 0, 190, 0, 0, 236, 653, 333, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 691, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 322, 324, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 428, 76, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 149, 0, 123, 0, 0, 0, 0, 0, 0, 0, 0, 619, 0, 4, 610, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 393, 0, 49, 226, 0, 0, 0, 0, 504, 620, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 191, 0, 0, 0, 0, 0, 0, 0, 0, 680, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 625, 0, 402, 0, 18, 479, 445, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 501, 618, 0, 0, 0, 0, 0, 0, 443, 194, 117, 195, 373, 135, 20, 543, 562,
+    705, 0, 0, 0, 0, 0, 0, 0, 0, 418, 0, 0, 0, 190, 0, 0, 236, 670, 333, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 708, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 322, 324, 435, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 445, 76, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 149, 0, 123, 0, 0, 0, 0, 0, 0, 0, 0, 636, 0, 4, 627, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 393, 0, 49, 226, 0, 0, 0, 0, 521, 637, 0, 0, 0, 0, 0, 0, 0, 432, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 191, 0, 0, 0, 0, 0, 0, 0, 0, 697, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 642, 0, 402, 0, 18, 496, 462, 0, 0, 0, 0, 0, 0, 0,
 ]
 
 /// Bits: 1 inherited, 2 comma-separated layers, 4 has a field in `ComputedStyle` or `TextStyle`.
-pub const PROP_FLAGS: [u8; 420] = [
+pub const PROP_FLAGS: [u8; 437] = [
     0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 6, 6, 6,
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
@@ -998,10 +1020,10 @@ pub const PROP_FLAGS: [u8; 420] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1,
     1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
     0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
-    0, 1, 1, 1,
+    0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]
 
-pub const PROP_INITIAL: [str; 420] = [
+pub const PROP_INITIAL: [str; 437] = [
     "", "ltr", "horizontal-tb", "normal", "\"Times New Roman\"", "0",
     "16px", "400", "100%", "normal", "none", "1",
     "normal", "rgb(0, 0, 0)", "inline", "static", "none", "none",
@@ -1072,9 +1094,12 @@ pub const PROP_INITIAL: [str; 420] = [
     "auto", "0", "stretch", "0 fill", "none", "auto",
     "logical", "before", "rgba(0, 0, 0, 0.18)", "none", "vertical-right", "none",
     "rgb(0, 0, 0)", "0px", "auto", "read-only", "none", "horizontal-tb",
+    "auto", "none", "auto", "0px", "none", "",
+    "0px", "0px", "0px", "0px", "0px", "none",
+    "", "", "", "", "",
 ]
 
-pub const PROP_GRAMMAR: [u16; 420] = [
+pub const PROP_GRAMMAR: [u16; 437] = [
     0, 1, 2, 8, 9, 13, 16, 19, 22, 28, 36, 38, 39, 40, 46, 47, 48, 49, 50, 50,
     51, 54, 54, 54, 54, 55, 55, 57, 59, 59, 59, 59, 14, 14, 14, 14, 59, 59, 59, 59,
     60, 60, 60, 60, 63, 63, 63, 63, 40, 40, 40, 40, 64, 64, 64, 64, 65, 63, 66, 67,
@@ -1096,6 +1121,7 @@ pub const PROP_GRAMMAR: [u16; 420] = [
     633, 634, 59, 637, 638, 393, 416, 416, 641, 641, 392, 421, 647, 648, 649, 651, 397, 652, 656, 433,
     393, 657, 658, 598, 660, 600, 322, 662, 664, 277, 135, 388, 388, 665, 453, 666, 138, 135, 667, 668,
     671, 672, 673, 443, 445, 450, 69, 452, 674, 585, 40, 675, 676, 677, 40, 63, 678, 679, 681, 682,
+    683, 684, 685, 58, 549, 210, 58, 58, 58, 58, 58, 211, 210, 210, 210, 210, 210,
 ]
 
 pub const LOGICAL: [(u8, u8); 52] = [
@@ -1180,10 +1206,10 @@ pub const SHORTS: [Short; 110] = [
 pub const SHORT_LONGS: [u16; 356] = [
     28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 44, 45, 46, 47, 40, 41, 42, 43,
     48, 49, 50, 51, 327, 326, 324, 325, 332, 331, 329, 330, 237, 238, 236, 235, 52, 53, 54, 55,
-    44, 40, 48, 45, 41, 49, 46, 42, 50, 47, 43, 51, 432, 436, 440, 434, 438, 442, 435, 439,
-    443, 433, 437, 441, 58, 56, 57, 128, 127, 129, 315, 313, 308, 415, 414, 101, 102, 355, 353, 80,
+    44, 40, 48, 45, 41, 49, 46, 42, 50, 47, 43, 51, 449, 453, 457, 451, 455, 459, 452, 456,
+    460, 450, 454, 458, 58, 56, 57, 128, 127, 129, 315, 313, 308, 415, 414, 101, 102, 355, 353, 80,
     83, 81, 82, 44, 40, 48, 45, 41, 49, 46, 42, 50, 47, 43, 51, 208, 207, 209, 205, 206,
-    432, 436, 440, 434, 438, 442, 435, 439, 443, 433, 437, 441, 128, 127, 129, 315, 313, 308, 208, 207,
+    449, 453, 457, 451, 455, 459, 452, 456, 460, 450, 454, 458, 128, 127, 129, 315, 313, 308, 208, 207,
     209, 205, 206, 208, 207, 209, 205, 206, 406, 405, 407, 403, 404, 61, 62, 63, 64, 65, 66, 67,
     68, 60, 62, 63, 69, 70, 71, 72, 73, 74, 75, 275, 276, 70, 71, 9, 161, 7, 8, 6,
     12, 4, 163, 257, 255, 254, 258, 256, 249, 10, 162, 164, 259, 248, 163, 161, 254, 257, 255, 258,
@@ -1191,11 +1217,11 @@ pub const SHORT_LONGS: [u16; 356] = [
     233, 157, 158, 268, 267, 121, 122, 123, 124, 121, 123, 122, 124, 116, 115, 117, 116, 115, 117, 120,
     119, 118, 126, 125, 225, 232, 155, 154, 153, 190, 198, 188, 192, 189, 191, 194, 193, 197, 196, 195,
     196, 195, 367, 366, 369, 368, 378, 377, 379, 376, 375, 144, 145, 145, 364, 350, 349, 139, 138, 274,
-    273, 272, 284, 283, 282, 285, 281, 299, 298, 338, 337, 385, 383, 384, 307, 226, 420, 422, 424, 426,
-    428, 430, 444, 446, 448, 450, 432, 434, 436, 438, 440, 442, 423, 421, 427, 425, 431, 429, 447, 445,
-    451, 449, 435, 433, 439, 437, 443, 441, 128, 315, 127, 313, 129, 308, 231, 314, 228, 227, 230, 229,
+    273, 272, 284, 283, 282, 285, 281, 299, 298, 338, 337, 385, 383, 384, 307, 226, 437, 439, 441, 443,
+    445, 447, 461, 463, 465, 467, 449, 451, 453, 455, 457, 459, 440, 438, 444, 442, 448, 446, 464, 462,
+    468, 466, 452, 450, 456, 454, 460, 458, 128, 315, 127, 313, 129, 308, 231, 314, 228, 227, 230, 229,
     228, 227, 230, 229, 228, 230, 227, 229, 310, 309, 312, 311, 310, 309, 312, 311, 310, 312, 309, 311,
-    237, 238, 238, 236, 235, 236, 237, 235, 453, 455, 459, 457, 453, 459, 455, 457,
+    237, 238, 238, 236, 235, 236, 237, 235, 470, 472, 476, 474, 470, 476, 472, 474,
 ]
 
 /// A value grammar node. Children and keyword sets are runs in `GRAMMAR_KIDS`.
@@ -1216,7 +1242,7 @@ pub enum G {
     Comma, Slash
 }
 
-pub const GRAMMAR: [G; 683] = [
+pub const GRAMMAR: [G; 686] = [
     .Fail, .Kws { from: 0, n: 2 }, .Kws { from: 2, n: 11 }, .T(21),
     .Kws { from: 13, n: 3 }, .Alt { from: 16, n: 2 }, .Rep { g: 5, min: 1, max: 65535 }, .Kws { from: 18, n: 1 },
     .Alt { from: 19, n: 2 }, .T(25), .T(6), .Fn { name: 555, g: 10 },
@@ -1387,10 +1413,11 @@ pub const GRAMMAR: [G; 683] = [
     .Kws { from: 1525, n: 4 }, .Kws { from: 1529, n: 4 }, .Seq { from: 1533, n: 3 }, .Alt { from: 1536, n: 2 },
     .Kws { from: 1538, n: 4 }, .Kws { from: 1542, n: 5 }, .Kws { from: 1547, n: 2 }, .Kws { from: 1549, n: 2 },
     .Kws { from: 1551, n: 5 }, .Kws { from: 1556, n: 4 }, .Kws { from: 1560, n: 3 }, .Kws { from: 1563, n: 3 },
-    .Any { from: 1566, n: 3 }, .Alt { from: 1569, n: 2 }, .Kws { from: 1571, n: 3 },
+    .Any { from: 1566, n: 3 }, .Alt { from: 1569, n: 2 }, .Kws { from: 1571, n: 3 }, .Kws { from: 1574, n: 2 },
+    .Alt { from: 1576, n: 2 }, .Kws { from: 1578, n: 4 },
 ]
 
-pub const GRAMMAR_KIDS: [u16; 1574] = [
+pub const GRAMMAR_KIDS: [u16; 1582] = [
     546, 547, 578, 579, 580, 581, 582, 583, 584, 585, 586, 587, 588, 590, 591, 347, 4, 3, 589, 7,
     6, 592, 12, 11, 10, 593, 594, 595, 596, 597, 598, 599, 600, 601, 602, 603, 327, 14, 15, 589,
     604, 605, 606, 18, 17, 589, 607, 608, 609, 610, 611, 612, 613, 614, 21, 20, 616, 25, 24, 589,
@@ -1469,7 +1496,8 @@ pub const GRAMMAR_KIDS: [u16; 1574] = [
     253, 348, 253, 1134, 589, 224, 686, 661, 3, 253, 658, 1135, 663, 3, 665, 571, 678, 572, 698, 589,
     938, 1078, 1079, 1136, 1137, 571, 678, 572, 834, 1138, 1139, 653, 652, 669, 413, 215, 35, 670, 658, 253,
     1140, 1141, 658, 1027, 589, 831, 1028, 1142, 1143, 253, 1078, 1115, 1116, 1144, 1114, 1113, 253, 787, 307, 556,
-    658, 253, 302, 489, 490, 1145, 121, 122, 123, 35, 680, 578, 579, 580,
+    658, 253, 302, 489, 490, 1145, 121, 122, 123, 35, 680, 578, 579, 580, 658, 772, 35, 41, 658, 253,
+    281, 282,
 ]
 
 pub const css.ty.LEN: u8 = 0

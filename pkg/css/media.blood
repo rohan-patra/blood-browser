@@ -158,18 +158,17 @@ priv fn discrete(name:str, m:Media) -> Option<(str,str)> {
         "pointer" | "any-pointer" => .Some(("none fine coarse",if m.pointer_none { "none" } else if m.hover { "fine" } else { "coarse" }))
         "prefers-color-scheme" => .Some(("dark light", if m.dark { "dark" } else { "light" }))
         "prefers-contrast" => .Some(("no-preference more less custom",if m.contrast { "more" } else { "no-preference" }))
-        "prefers-reduced-data" | "prefers-reduced-motion" | "prefers-reduced-transparency" => {
-            let on = if name == "prefers-reduced-data" { m.reduced_data } else if name == "prefers-reduced-motion" { m.reduced_motion } else { m.reduced_transparency }
+        "prefers-reduced-motion" | "prefers-reduced-transparency" => {
+            let on = if name == "prefers-reduced-motion" { m.reduced_motion } else { m.reduced_transparency }
             .Some(("no-preference reduce",if on { "reduce" } else { "no-preference" }))
         }
         "prefers-bold-text" => .Some(("no-preference bold","no-preference"))
         "color-gamut" | "video-color-gamut" => .Some(("srgb p3 rec2020",if m.gamut == 2 { "rec2020" } else if m.gamut == 1 { "p3" } else { "srgb" }))
         "forced-colors" => .Some(("active none",if m.forced_colors { "active" } else { "none" }))
-        "inverted-colors" => .Some(("none inverted","none"))
         "display-mode" => .Some(("fullscreen standalone minimal-ui browser picture-in-picture application window-controls-overlay",if m.standalone { "standalone" } else { "browser" }))
         "scripting" => .Some(("enabled initial-only none",if m.scripting { "enabled" } else { "none" }))
         "device-posture" => if m.posture { .Some(("continuous folded","continuous")) } else { .None }
-        "dynamic-range" | "video-dynamic-range" => .Some(("standard high","standard"))
+        "dynamic-range" => .Some(("standard high","standard"))
         "update" => .Some(("none slow fast",if m.print { "none" } else { "fast" }))
         "overflow-block" => .Some(("none scroll paged",if m.print { "paged" } else { "scroll" }))
         "overflow-inline" => .Some(("none scroll",if m.print { "none" } else { "scroll" }))
@@ -272,7 +271,14 @@ priv fn metric_atom(s: Src, mut i: u32, z: u32, m: Media, units: Units, scale: S
             if scale is .Whole && t.num != t.num.round() { return .None }
         }
         if scale is .Ratio && t.num < 0.0 { return .None }
-        pair = convert_unit(t.num,t.unit,units)
+        if scale is .Resolution {
+            pair = match t.unit {
+                .Dpcm => (t.num / 37.9842, Unit.Dppx)
+                .Dpi => (t.num / 96.0, Unit.Dppx)
+                .Dppx | .X => (t.num, Unit.Dppx)
+                _ => convert_unit(t.num, t.unit, units)
+            }
+        } else { pair = convert_unit(t.num,t.unit,units) }
     }
     let fits = match scale { .Length => pair.1 is .Px, .Resolution => pair.1 is .Dppx, _ => pair.1 is .None }
     if fits { .Some(pair.0) } else { .None }

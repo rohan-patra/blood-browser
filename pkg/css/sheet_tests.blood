@@ -282,3 +282,13 @@ test "font support conditions accept the formats and color tables the engine loa
     assert supports("font-format(opentype)") && !supports("font-format(invalid)")
     assert !supports("font-format(woff extra)") && !supports("font-format(woff")
 }
+
+test "Chrome media resolution boundaries and unsupported features" {
+    assert !media_matches(Media {}, "(min-resolution: 1.000000238418579dppx)")
+    assert media_matches(Media {}, "(min-resolution: 0.9999999dppx)")
+    assert media_matches(Media {}, "(min-resolution: 37.98dpcm)")
+    assert !media_matches(Media {}, "(min-resolution: 37.985dpcm)")
+    assert !media_matches(Media {}, "(video-dynamic-range: standard)")
+    assert !media_matches(Media {}, "(inverted-colors: none)")
+    assert !media_matches(Media {}, "(prefers-reduced-data: no-preference)")
+}

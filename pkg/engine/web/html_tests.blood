@@ -656,3 +656,37 @@ test "HTML: POST navigation preserves the submitted legacy charset and formdata 
     assert std.text.from_utf8(r.body)? == "_charset_=windows-1251\r\nedit=1\r\n"
     check_html(mut rt, "new FormData(f).get('_charset_') === 'UTF-8'")?
 }
+
+test "HTML: input type switches sanitize the value as Chrome does" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<input id=x>")
+    check_html(mut rt, """
+        (() => {
+            let e = x;
+            e.type = 'color';
+            let a = [e.value, e.defaultValue];
+            e.type = 'checkbox';
+            let b = [e.value, e.defaultValue, e.hasAttribute('value')];
+            e.type = 'range';
+            let c = [e.value, e.defaultValue];
+            e.type = 'submit';
+            let d = [e.value, e.defaultValue, e.getAttribute('value')];
+            e.type = 'search';
+            let f = e.value;
+            e.type = 'text'; e.value = '#000000'; e.type = 'color'; e.type = 'checkbox';
+            let g = [e.value, e.hasAttribute('value')];
+            return JSON.stringify([a, b, c, d, f, g]);
+        })()
+        """)?
+    assert rt.eval_script("x.type='text'; x.selectionDirection", "html.test")? == rt.str("forward")
+    assert rt.eval_script("x.setSelectionRange(0,0,'none'); x.selectionDirection", "html.test")? == rt.str("forward")
+    assert rt.eval_script("x.setSelectionRange(0,0,'backward'); x.selectionDirection", "html.test")? == rt.str("backward")
+}
+
+test "HTML: connection rtt defaults to Chrome's 100 ms" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<div id=x></div>")
+    assert rt.eval_script("navigator.connection.rtt", "html.test")? == js.Value.num(100.0)
+}

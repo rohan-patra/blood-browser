@@ -85,3 +85,10 @@ pub fn TrustedTypePolicy_create_script_url(mut rt: js.Runtime, this: Handle, inp
     let text = policy_text(mut rt, this, f, "createScriptURL", input, more)?
     add_trusted_script_url(mut rt, TrustedScriptURL { text })
 }
+
+pub fn TrustedTypePolicyFactory_get_type_mapping(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
+
+pub fn TrustedTypePolicy_create_parser_options(mut rt: js.Runtime, this: Handle) -> js.Value {
+    let _ = this
+    rt.new_object()
+}

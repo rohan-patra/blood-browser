@@ -102,6 +102,8 @@ pub fn WindowOrWorkerGlobalScope_origin(rt: js.Runtime) -> str {
     frame_origin(rt.host, rt.host.at)
 }
 pub fn WindowOrWorkerGlobalScope_is_secure_context(d: dom.Document) -> bool {
+    if d.url == "about:blank" || d.url == "about:srcdoc" { return true }
+    if d.url.starts_with("blob:https:") || d.url.starts_with("blob:file:") { return true }
     let u = std.url.parse(d.url) catch { std.Malformed {} => return false }
     u.scheme == "https" || u.scheme == "file" || (u.scheme == "http" && (u.host == "localhost" || u.host == "127.0.0.1" || u.host == "[::1]" || u.host.ends_with(".localhost")))
 }

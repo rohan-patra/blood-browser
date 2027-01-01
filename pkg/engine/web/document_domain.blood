@@ -38,7 +38,7 @@ pub fn Document_set_domain(mut rt: js.Runtime, this: base.NodeId, value: str) fa
     rt.host.view.domain = to
 }
 
-pub fn Window_origin_agent_cluster(rt: js.Runtime) -> bool { rt.host.view.origin_keyed || frame_origin(rt.host, rt.host.at) == "null" }
+pub fn Window_origin_agent_cluster(rt: js.Runtime) -> bool { rt.host.tools.browser || rt.host.view.origin_keyed || frame_origin(rt.host, rt.host.at) == "null" }
 
 /// Decide how the document's agent cluster is keyed, from its `Origin-Agent-Cluster` header.
 priv fn key_cluster(mut h: Host, head: net.Head) {

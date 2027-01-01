@@ -7,7 +7,7 @@ pub fn HTMLMediaElement_can_play_type(t: str) -> str {
     let kind = t[..semi].trim().lower()
     let bare = match kind {
         "video/mp4" | "video/x-m4v" | "video/3gpp" | "audio/mp4" | "audio/x-m4a" | "video/webm" | "audio/webm" | "video/x-matroska" |
-        "video/ogg" | "audio/ogg" | "application/ogg" | "audio/wav" | "audio/x-wav" | "application/x-mpegurl" | "application/vnd.apple.mpegurl" => "maybe"
+        "video/ogg" | "audio/ogg" | "application/ogg" | "audio/wav" | "audio/x-wav" | "audio/x-mpegurl" | "application/x-mpegurl" | "application/vnd.apple.mpegurl" => "maybe"
         "audio/mpeg" | "audio/mp3" | "audio/aac" | "audio/flac" => "probably"
         _ => return ""
     }
@@ -27,7 +27,7 @@ pub fn HTMLMediaElement_can_play_type(t: str) -> str {
         }
         if !good { return "" }
         // A family without its profile leaves the question open.
-        if c == family && family is "avc1" | "avc3" | "mp4a" | "av01" | "vp09" { answer = "maybe" }
+        if c == family && family is "avc1" | "avc3" | "av01" | "vp09" { answer = "maybe" }
     }
     answer
 }
