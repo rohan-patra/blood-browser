@@ -338,7 +338,7 @@ priv fn measure_control(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Style
                 // to layout units first, then snap the total advance once.
                 // The time part includes a narrow space before AM/PM.
                 let cell = if t.size > 0.0 { t.zero * ((t.size*64.0).floor()/64.0) / t.size } else { 0.0 }
-                let picker = ((if k == "time" { t.size*1.05 } else { t.size })*64.0).floor()/64.0
+                let picker = if k == "time" { (t.size*1.05*64.0).round()/64.0 } else { (t.size*64.0).floor()/64.0 }
                 let (cells, inset) = match k {
                     "month" => (16.0f32, 8.0f32)
                     "week" => (15.0f32, 8.0f32)

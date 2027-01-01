@@ -16,6 +16,7 @@ priv fn install_window_core(mut rt: js.Runtime) {
     install_loop(mut rt, doc)
     opfs_polyfill(mut rt)
     chrome_global_order(mut rt)
+    compat_polyfill(mut rt)
 }
 
 priv fn initialize_realm(mut rt: js.Runtime) {

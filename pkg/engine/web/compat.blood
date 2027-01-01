@@ -1,0 +1,85 @@
+/// Small web-platform compatibility shims for Chrome APIs pages feature-test.
+namespace web
+
+priv const COMPAT_JS: str = """
+(function(){
+  try {
+    var g = globalThis;
+    function def(o, k, v) { try { Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true }); } catch (e) { try { o[k] = v; } catch (x) {} } }
+    function accessor(o, k, get) { try { Object.defineProperty(o, k, { get: get, enumerable: true, configurable: true }); } catch (e) {} }
+
+    // Keyboard layout API: Chrome exposes a Keyboard with the US layout map.
+    if (typeof g.Keyboard !== 'function' || !g.Keyboard.prototype || typeof g.Keyboard.prototype.getLayoutMap !== 'function') {
+      var K = function Keyboard() {};
+      try { Object.defineProperty(K, 'name', { value: 'Keyboard', configurable: true }); } catch (e) {}
+      var entries = [["IntlYen","¥"],["KeyK","k"],["KeyG","g"],["Digit2","2"],["Digit0","0"],["KeyV","v"],["KeyA","a"],["Backquote","`"],["KeyL","l"],["IntlBackslash","<"],["Quote","'"],["KeyW","w"],["Digit8","8"],["KeyM","m"],["KeyH","h"],["Period","."],["Digit7","7"],["Digit1","1"],["KeyP","p"],["KeyD","d"],["KeyF","f"],["KeyO","o"],["KeyQ","q"],["KeyC","c"],["KeyN","n"],["BracketLeft","["],["KeyZ","z"],["KeyY","y"],["Digit3","3"],["Digit6","6"],["Digit5","5"],["KeyX","x"],["Slash","/"],["Backslash",String.fromCharCode(92)],["Comma",","],["Minus","-"],["Digit4","4"],["KeyB","b"],["KeyT","t"],["Digit9","9"],["KeyS","s"],["KeyI","i"],["KeyU","u"],["Equal","="],["KeyJ","j"],["Semicolon",";"],["KeyR","r"],["BracketRight","]"],["KeyE","e"]];
+      K.prototype.getLayoutMap = function getLayoutMap() {
+        var m = new Map();
+        for (var i = 0; i < entries.length; i++) m.set(entries[i][0], entries[i][1]);
+        return Promise.resolve(m);
+      };
+      K.prototype.lock = function lock() { return Promise.resolve(); };
+      K.prototype.unlock = function unlock() {};
+      try { Object.defineProperty(K.prototype, Symbol.toStringTag, { value: 'Keyboard', configurable: true }); } catch (e) {}
+      def(g, 'Keyboard', K);
+      def(g, 'KeyboardLayoutMap', Map);
+      var kb = new K();
+      var np = g.Navigator && g.Navigator.prototype;
+      if (np && !('keyboard' in np)) accessor(np, 'keyboard', function () { return kb; });
+    }
+
+    // chrome.app methods reject any argument with Chrome's invocation error.
+    var ca = g.chrome && g.chrome.app;
+    if (ca) {
+      function appMethod(name, msg, result) {
+        var f = function () {
+          if (arguments.length) throw new TypeError(msg);
+          return result;
+        };
+        try { Object.defineProperty(f, 'name', { value: name, configurable: true }); } catch (e) {}
+        def(ca, name, f);
+      }
+      appMethod('getDetails', 'Error in invocation of app.getDetails(): ', null);
+      appMethod('getIsInstalled', 'Error in invocation of app.getIsInstalled(): ', false);
+      appMethod('installState', 'Error in invocation of app.installState(optional function callback): ', undefined);
+      appMethod('runningState', 'Error in invocation of app.runningState(): ', 'cannot_run');
+    }
+
+    // Static MIME checks on media constructors.
+    function supportedType(t) {
+      t = String(t).toLowerCase();
+      return new RegExp("^(video|audio)[/](webm|mp4|ogg|mpeg|wav|x-matroska)(;|$)").test(t);
+    }
+    ['MediaRecorder', 'MediaSource'].forEach(function (name) {
+      var C = g[name];
+      if (C && typeof C.isTypeSupported !== 'function') def(C, 'isTypeSupported', supportedType);
+    });
+
+    // ImageData carries data as an own data property.
+    var O = g.ImageData;
+    if (typeof O === 'function') {
+      var check = new O(1, 1);
+      if (!Object.prototype.hasOwnProperty.call(check, 'data')) {
+        var W = function ImageData() {
+          var r = Reflect.construct(O, Array.prototype.slice.call(arguments), O);
+          var d = r.data;
+          try { Object.defineProperty(r, 'data', { value: d, writable: false, enumerable: true, configurable: true }); } catch (e) {}
+          return r;
+        };
+        W.prototype = O.prototype;
+        try { Object.defineProperty(W, 'name', { value: 'ImageData', configurable: true }); } catch (e) {}
+        try { Object.defineProperty(O.prototype, 'constructor', { value: W, writable: true, enumerable: false, configurable: true }); } catch (e) {}
+        def(g, 'ImageData', W);
+      }
+    }
+
+    // Element.focusGroupStart is a boolean getter in Chrome.
+    var ep = g.Element && g.Element.prototype;
+    if (ep && !('focusGroupStart' in ep)) accessor(ep, 'focusGroupStart', function () { return false; });
+  } catch (e) {}
+})();
+"""
+
+pub fn compat_polyfill(mut rt: js.Runtime) {
+    let _ = rt.eval_script(COMPAT_JS, "compat.js") catch { js.Throw { v: _ } => js.UNDEFINED }
+}

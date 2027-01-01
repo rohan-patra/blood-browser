@@ -338,6 +338,7 @@ priv fn install_worker(mut rt: js.Runtime) {
     let key = rt.key("responseXML")
     let _ = try rt.delete(xhr,key)
     opfs_polyfill(mut rt)
+    compat_polyfill(mut rt)
     install_loop(mut rt, js.NULL)
     rt.set_heap_limit(WORKER_HEAP_LIMIT)
     if rt.host.tools.zone is .Some(z) { rt.date_zone = z.clone() }

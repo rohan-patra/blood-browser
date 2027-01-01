@@ -208,7 +208,20 @@ priv fn media_feature(s:Src,a:u32,z:u32,m:Media,units:Units) -> Option<bool> {
             let max = plain.starts_with("max-")
             let base_name = if old { "-webkit-${plain[4..]}" } else if min || max { base.own(plain[4..]) } else { plain.clone() }
             let actual = feature_num(base_name,m)?
-            let v = metric(s,i+1,z,m,units,scale_of_feature(base_name))?
+            let scale = scale_of_feature(base_name)
+            let v = metric(s,i+1,z,m,units,scale)?
+            // Blink keeps media query lengths and ratios on its 1/64px LayoutUnit grid. A query just
+            // above the real width still matches min-width, and one just below still matches
+            // max-width, which lets scripts recover exact viewport ratios. Match that tolerance.
+            if (scale is .Length | .Ratio) && (min || max) {
+                let (au, vq) = if scale is .Ratio {
+                    let (w,h) = if base_name == "device-aspect-ratio" && m.device_width > 0.0 && m.device_height > 0.0 {
+                        (m.device_width.to_f64(), m.device_height.to_f64())
+                    } else { (m.width.to_f64(), m.height.to_f64()) }
+                    (v * std.f64.round(h * 64.0), std.f64.round(w * 64.0))
+                } else { (v * 64.0, std.f64.round(actual * 64.0)) }
+                return .Some(if min { std.f64.floor(au) <= vq } else { std.f64.ceil(au) >= vq })
+            }
             return .Some(if min { actual >= v } else if max { actual <= v } else { actual == v })
         }
     }

@@ -1,0 +1,19 @@
+namespace web
+
+test "compat polyfill exposes Chrome keyboard layout and own ImageData data" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    compat_polyfill(mut rt)
+    assert rt.eval_script("""
+        var im = new ImageData(1, 1);
+        var d = Object.getOwnPropertyDescriptor(im, 'data');
+        var m = navigator.keyboard.getLayoutMap();
+        typeof Keyboard === 'function' && KeyboardLayoutMap === Map &&
+            typeof Keyboard.prototype.getLayoutMap === 'function' &&
+            typeof Keyboard.prototype.lock === 'function' && typeof Keyboard.prototype.unlock === 'function' &&
+            m && typeof m.then === 'function' &&
+            d && d.enumerable && d.configurable && !d.writable && d.value === im.data &&
+            document.createElement('div').focusGroupStart === false
+        """, "compat")? == js.TRUE
+}
