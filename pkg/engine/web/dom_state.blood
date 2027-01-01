@@ -214,7 +214,7 @@ pub fn extract_name(mut rt: js.Runtime, ns: Option<str>, qualified: str, element
 }
 
 /// Say what a callback threw, when nobody can catch it.
-pub fn dom_report(mut rt: js.Runtime, v: js.Value) { report_event_error(mut rt, v) }
+pub fn dom_report(mut rt: js.Runtime, v: js.Value) { report_at(mut rt, v, NO_SLOT, .None, .Checkpoint) }
 
 /// Run `f` as a callback: what it throws is reported, not passed on.
 pub fn call_reporting(mut rt: js.Runtime, f: js.Value, this: js.Value, args: [js.Value]) -> js.Value {

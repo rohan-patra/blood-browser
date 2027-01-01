@@ -220,7 +220,7 @@ priv fn search_nodes(mut p: web.Page, query: str) -> Vec<base.NodeId> {
         return matches
     }
     if (try css.parse_selector(query)) is .Ok(selector) {
-        let found = css.query(p.host.doc, root, selector, false)
+        let found = p.host.query(root, selector, false)
         if !found.is_empty() { return found }
     }
     let out: Vec<base.NodeId> = []
@@ -470,7 +470,7 @@ priv fn dom_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: s
             let list = css.parse_selector(j_str(v, "selector")) catch { css.BadSelector { .. } => fail cdp_fail("DOM Error while querying") }
             p.host.enter(a.doc)
             let one = method == "DOM.querySelector"
-            let found = css.query(p.host.doc, a.node, list, one)
+            let found = p.host.query(a.node, list, one)
             reveal(mut c, p.host, session, found)
             let ids: Vec<str> = []
             for n in found { ids.push("${node_number(a.doc, n)}") }
@@ -507,8 +507,11 @@ priv fn dom_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: s
             if p.open_heap(a.doc) is .Some(h) { web.user_focus(mut p.runtimes[h.ix], a.node); p.close_heap(h) }
         }
         "DOM.getNodeForLocation" => {
-            let x = j_num(v, "x", 0.0).to_f32()
-            let y = j_num(v, "y", 0.0).to_f32()
+            p.host.enter(p.top)
+            p.host.ensure_layout()
+            // CDP takes document coordinates; hit expects the page's viewport coordinates.
+            let x = j_num(v, "x", 0.0).to_f32() - p.host.view.scroll.x
+            let y = j_num(v, "y", 0.0).to_f32() - p.host.view.scroll.y
             let a = hit(mut p, x, y)
             if a.node.is_none() { fail cdp_fail("No node found at given location") }
             return .Some("{\"backendNodeId\":${node_number(a.doc, a.node)},\"frameId\":\"${c.frames[c.frame_of_doc(a.doc)].id}\",\"nodeId\":${node_number(a.doc, a.node)}}")

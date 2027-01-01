@@ -103,7 +103,7 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
 }
 
 priv fn database_frame(item: web.DatabaseImage) -> str {
-    "{\"op\":\"database\",\"profile\":${q(item.profile)},\"origin\":${q(item.origin)},\"name\":${q(item.name)},\"body\":${q(item.body)}}"
+    "{\"op\":\"database\",\"profile\":${q(item.profile)},\"origin\":${q(item.origin)},\"name\":${q(item.name)},\"parent\":${q(item.parent)},\"body\":${q(item.body)}}"
 }
 
 priv fn database_image(v: std.json.Value) -> web.DatabaseImage {
@@ -149,6 +149,25 @@ priv fn publish_storage(mut c: Cdp, mut p: web.Page) {
         if note.remove_first { c.tell_front(storage_change_frame(note.origin,note.key.clone(),.None,.None,note.url,true,note.profile)) }
         c.tell_front(storage_change_frame(note.origin,note.key.clone(),.None,note.value.clone(),note.url,true,note.profile))
     }
+    // After the storage: a page often writes there and then tells the others to look.
+    for note in p.host.take_broadcasts() { c.tell_front(broadcast_frame(note.origin,note.name,note.body)) }
+}
+
+priv fn broadcast_frame(origin: str, name: str, body: str) -> str {
+    "{\"op\":\"broadcast\",\"origin\":${q(origin)},\"name\":${q(name)},\"body\":${q(body)}}"
+}
+
+/// How much a page process may be sent before it has taken what came earlier. A tab
+/// whose script never ends would otherwise let its messages pile up.
+priv const BROADCAST_DUE: u64 = 16_777_216
+
+/// Whether a message of context `ctx` goes to the process of `t`, which then owes the whole frame.
+/// One that hasn't started has no channels yet.
+priv fn broadcast_room(mut t: Target, ctx: str, msg: str) -> bool {
+    let size = FRAME_HEAD + msg.len()
+    if t.fd < 0 || t.ctx != ctx || t.broadcast_due + size > BROADCAST_DUE { return false }
+    t.broadcast_due += size
+    true
 }
 
 priv fn storage_items_json(items: Map<str,str>) -> str {

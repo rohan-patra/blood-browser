@@ -7,6 +7,15 @@ test "computed visibility, block overrides and pre-line do not leak across sibli
     assert markdown(d, .Some(s), Options {}) == "Ayes\n\nB C  \nD\n\nE\n"
 }
 
+test "hidden text is counted only in the selected subtree" {
+    let d = page("<div><span>hidden</span></div><p> </p>")
+    let s = styled(mut d, "div, p {visibility:hidden}")
+    let (all, hidden) = text_with_visibility_at(d, .Some(s), Options {}, d.root)
+    assert all.is_empty() && hidden
+    let (part, blank) = text_with_visibility_at(d, .Some(s), Options {}, d.find(d.root, base.atom.P))
+    assert part.is_empty() && !blank
+}
+
 test "checkbox reflects a live change, not just its default" {
     let d = page("<ul><li><input type=checkbox checked>Go</ul>")
     let n = d.find(d.root, base.atom.INPUT)
@@ -217,6 +226,14 @@ test "capitalization respects the language of each link" {
     let s = styled(mut d, "a { text-transform:capitalize }")
     assert text(d, .Some(s), Options {}) == "İstanbul Istanbul"
     assert links(d, .Some(s), Options {})[0].text == "İstanbul"
+}
+
+test "uppercase and lowercase use full Unicode mappings and the language of each run" {
+    let d = page("<a href='/tr' lang=tr>istanbul</a> <span>istanbul</span> <span lang=de>straße</span> <b lang=tr>I</b> <b lang=el>ΟΣ</b>")
+    let s = styled(mut d, "a, span { text-transform:uppercase } b { text-transform:lowercase }")
+    assert text(d, .Some(s), Options {}) == "İSTANBUL ISTANBUL STRASSE ı ος"
+    assert links(d, .Some(s), Options {})[0].text == "İSTANBUL"
+    assert select_styled(d, .Some(s), r#"{"words":{"selector":"b","all":true}}"#) == r#"{"words":["ı","ος"]}"#
 }
 
 test "a named slot still exposes a selected descendant" {

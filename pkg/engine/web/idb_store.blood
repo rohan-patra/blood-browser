@@ -1,9 +1,12 @@
 namespace web
 
 pub fn IDBDatabase_create_object_store(mut rt: js.Runtime, this: Handle, name: str, opts: IDBObjectStoreParameters) -> Handle fails { js.Throw } {
-    let tx = rt.host.slots.idb_database.at[this.ix].upgrade
+    let db = idb_backing(rt, this.ix)
+    let tx = rt.host.slots.idb_database.at[db].upgrade
     if !tx.is_object() { fail win_error(mut rt, "InvalidStateError", "Upgrade required") }
-    if store_names(rt.host.slots.idb_database.at[this.ix]).contains(name) { fail win_error(mut rt, "ConstraintError", "Store already exists") }
+    let t = unwrap(rt, tx).ix
+    if unwrap(rt, rt.host.slots.idb_transaction.at[t].database).ix != this.ix { fail win_error(mut rt, "InvalidStateError", "Upgrade required") }
+    if store_names(rt.host.slots.idb_database.at[db]).contains(name) { fail win_error(mut rt, "ConstraintError", "Store already exists") }
     let path = opts.key_path.clone()
     if path is .Some(k) {
         idb_validate_path(mut rt, k)?
@@ -12,16 +15,17 @@ pub fn IDBDatabase_create_object_store(mut rt: js.Runtime, this: Handle, name: s
             if s.is_empty() { fail win_error(mut rt, "InvalidAccessError", "Cannot generate inline key") }
         }
     }
-    let t = unwrap(rt, tx).ix
-    rt.host.slots.idb_database.at[this.ix].stores.push(IdbStore { name: base.own(name), path: move path, auto: opts.auto_increment })
+    rt.host.slots.idb_database.at[db].stores.push(IdbStore { name: base.own(name), path: move path, auto: opts.auto_increment })
     rt.host.slots.idb_transaction.at[t].names.push(base.own(name))
     IDBTransaction_object_store(mut rt, Handle { ix: t }, name)?
 }
 pub fn IDBDatabase_delete_object_store(mut rt: js.Runtime, this: Handle, name: str) fails { js.Throw } {
-    let tx = rt.host.slots.idb_database.at[this.ix].upgrade
+    let db = idb_backing(rt, this.ix)
+    let tx = rt.host.slots.idb_database.at[db].upgrade
     if !tx.is_object() { fail win_error(mut rt, "InvalidStateError", "Upgrade required") }
     let t = unwrap(rt, tx).ix
-    for s in mut rt.host.slots.idb_database.at[this.ix].stores {
+    if unwrap(rt, rt.host.slots.idb_transaction.at[t].database).ix != this.ix { fail win_error(mut rt, "InvalidStateError", "Upgrade required") }
+    for s in mut rt.host.slots.idb_database.at[db].stores {
         if !s.deleted && s.name == name {
             s.deleted = true
             rt.host.slots.idb_transaction.at[t].names.retain { n => n != name }

@@ -81,6 +81,8 @@ pub struct Engine {
     /// Cascade layers in force, by rank, and whether the last change of sheets left their order as it was.
     priv layers:Map<str,u32> = Map.new()
     priv layers_kept:bool = false
+    /// A selector that doesn't match yet may start an animation after a DOM change.
+    pub has_keyframes: bool = false
     /// Parsed `@keyframes` by name, until the sheets change.
     priv frames:Map<str,Option<RawRule>> = Map.new()
     /// The author sheets of the last index, and what has come and gone since the last style pass.
@@ -100,6 +102,8 @@ pub struct Engine {
     /// `dirty` for no other reason than sheets.
     priv sheets_only:bool = false
     priv escapes: Escapes = Escapes {}
+    /// Some selector looks at `Document.form_state`: have them ready before styles are made.
+    pub reads_forms: bool = false
     priv selective:bool = true
     /// How far the animations of an element or pseudo-element are, lowest first: animate.blood.
     priv anims: Map<(u32, Pseudo), Vec<AnimSample>> = Map.new()
@@ -296,6 +300,7 @@ pub fn Engine.append_rules(mut e: Engine, cascade_index: u32, move new_rules: Ve
         k += 1
     }
     for at in move new_at_rules {
+        if at.name is "keyframes" | "-webkit-keyframes" { e.has_keyframes = true }
         e.sheets[sheet_idx].at_rules.push(move at)
     }
     e.dirty = true
@@ -385,6 +390,7 @@ priv fn rarest(m:Map<str,Vec<Ref>>, classes:Vec<str>, quirks:bool) -> str {
 
 /// How far a change of what `sel` looks at can be seen.
 priv fn reach_of(mut e:Engine, sel:Selector) {
+    e.reads_forms = e.reads_forms || reads_forms(sel)
     if !sel.contextual && sel.inline_deps & 2 == 0 { return }
     dependencies(mut e.escapes,sel,false)
     watch_structure(mut e.watches,sel,0,subjects_of(sel),true)
@@ -392,6 +398,7 @@ priv fn reach_of(mut e:Engine, sel:Selector) {
 
 /// The same for a selector that decides for all of a rule's.
 priv fn scope_reach(mut e:Engine, sel:Selector, rules:SelectorList) {
+    e.reads_forms = e.reads_forms || reads_forms(sel)
     if !sel.contextual && sel.inline_deps & 2 == 0 { return }
     dependencies(mut e.escapes,sel,false)
     for s in rules.items { watch_structure(mut e.watches,sel,0,subjects_of(s),false) }
@@ -472,9 +479,11 @@ priv fn reindex(mut e: Engine) {
     e.asks_containers = false
     e.pseudo_rules.clear()
     e.frames.clear()
+    e.has_keyframes = false
     e.registrations.clear()
     e.cyclic.clear()
     e.escapes = Escapes {}
+    e.reads_forms = false
     let layers = layer_ranks(e.sheets,e.author_start,e.media,mut queries,mut features)
     let reg_ranks: Map<str,u32> = Map.new()
     let vars = !e.reader || reader_vars(e)
@@ -484,6 +493,7 @@ priv fn reindex(mut e: Engine) {
         let sh = e.sheets[i]
         let held = e.sheets[holder(e.sheets,i.to_u32(),e.author_start)]
         for at in held.at_rules {
+            if at.name is "keyframes" | "-webkit-keyframes" { e.has_keyframes = true }
             if at.name != "property" && at.name != "counter-style" { continue }
             if !conditions_active(at.conditions,e.media,mut queries,mut features) { continue }
             let rank = layers.get(layer_key(sh,i,e.author_start,at.layer_name)) ?? std.u32.MAX

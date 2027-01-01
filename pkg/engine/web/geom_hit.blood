@@ -109,15 +109,18 @@ priv fn walk_layer(h: Host, b: u32, cx: f32, cy: f32, mut w: HitWalk, depth: u32
     // The point as this layer's own coordinates see it.
     let m = box_matrix(h, b, NO_BOX)
     let det = m.a * m.d - m.b * m.c
-    let seen = det != 0.0 && det.is_finite() && layer_shown(h, b, cx, cy)
+    let invertible = det != 0.0 && det.is_finite()
     let lx: f32 = 0.0
     let ly: f32 = 0.0
-    if seen {
+    if invertible {
         let px = cx - m.e
         let py = cy - m.f
         lx = (m.d * px - m.c * py) / det + w.at[b].x
         ly = (m.a * py - m.b * px) / det + w.at[b].y
+        // A fixed descendant can escape ancestor overflow, but this layer's clip-path still applies.
+        if context && !paint.in_clip_path(h.view.tree, h.doc, h.view.styles, h.pictures, b, lx - w.at[b].x, ly - w.at[b].y) { return }
     }
+    let seen = invertible && layer_shown(h, b, cx, cy)
     let kids = if context { layers_in(h, b) } else { [] }
     if seen { w.x = lx; w.y = ly; hit_box(h, b, mut w) }
     for k in kids { if k.0 < 0 { walk_layer(h, k.1, cx, cy, mut w, depth + 1) } }

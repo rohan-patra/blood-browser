@@ -19,7 +19,13 @@ test "passive tooling does not suppress meta refresh; a connected client owns it
 test "a Refresh header sends the page on like the meta element, which it comes before" {
     // Each: the header, the markup, and the address and delay that count.
     for v in [("0; url=/next", "<p>old", "0|https://events.test/next"), ("5", "<p>old", "5|https://events.test/start"), ("soon", "<p>old", "none"),
-              ("3; url=/header", "<meta http-equiv=refresh content='1; url=/meta'>", "3|https://events.test/header")] {
+              ("3; url=/header", "<meta http-equiv=refresh content='1; url=/meta'>", "3|https://events.test/header"),
+              ("0; url=JaVaScRiPt:void(0)", "<p>old", "none"),
+              ("0; url=javascript:void(0)", "<meta http-equiv=refresh content='1; url=/safe'>", "1|https://events.test/safe"),
+              ("", "<meta http-equiv=refresh content='0; url=javascript:void(0)'><p>old", "none"),
+              ("", "<base href='https://other.test/path/'><meta http-equiv=refresh content='5'><p>old", "5|https://events.test/start"),
+              ("", "<base href='https://other.test/path/'><meta http-equiv=refresh content='5; url='>", "5|https://events.test/start"),
+              ("", "<base href='https://other.test/path/'><meta http-equiv=refresh content='5; url=next'>", "5|https://other.test/path/next")] {
         let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
         defer p.close()
         // A connected client takes the refresh itself, so it stays where the test can see it.

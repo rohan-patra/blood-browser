@@ -164,6 +164,21 @@ test "array callbacks, mutation and stable sort" {
     verify_script("/abc/.test('abc')", "true")?
 }
 
+test "a break without a label leaves the loop or switch around a labelled block" {
+    verify_script("let n=0;for(let i=0;i<5;i++){a:{n++;if(i==1)break;}n+=10}n", "12")?
+    verify_script("let n=0;while(n<9){n++;c:{break}}n", "1")?
+    verify_script("let n=0;do{n++;c:{break}}while(n<9);n", "1")?
+    verify_script("let n=0;for(const x of [1,2,3]){n++;c:{break}}n", "1")?
+    verify_script("let n=0;for(const x in {a:1,b:2}){n++;c:{break}}n", "1")?
+    verify_script("let n=0;switch(1){case 1:c:{break}n=1}n", "0")?
+    verify_script("let n=0;for(;n<9;){n++;a:b:{c:{break}}}n", "1")?
+    verify_script("let n=0;for(;n<9;){n++;c:{let q=()=>n;try{break}finally{n+=20}}}n", "21")?
+    verify_script("let n=0;for(;n<3;){n++;c:{switch(n){default:break}n+=5;break c}n+=100}n", "106")?
+    verify_script("let n=0;for(;n<3;){n++;c:{if(n==1)continue;break}}n", "2")?
+    verify_script("let n=0;for(;n<3;){n++;c:if(n==2)break}n", "2")?
+    verify_script("let n=0;a:for(;;){for(;;){b:{n++;if(n<3)break;break a}}n+=10}n", "12")?
+}
+
 test "switch tests stop after the match and finally runs on nonlocal exits" {
     verify_script("let i=0; switch(2){case ++i: 0; break; default: 42; break; case ++i: 4;case ++i: i}", "2")?
     verify_script("let s=0; outer:for(let i=0;i<5;i++){try{if(i>2) break outer;continue}finally{s++}} s", "4")?

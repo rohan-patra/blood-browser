@@ -1,12 +1,38 @@
 namespace web
 
 test "input: autofocus prefers insertion order and waits for the frame" {
-    let p = input_page("<input id=a autofocus><input id=b autofocus>")?
+    let p = input_page("<main></main>")?
     defer p.close()
+    let _ = p.evaluate("document.querySelector('main').innerHTML='<input id=a autofocus><input id=b autofocus>'")?
     assert p.evaluate("document.activeElement===document.body")? == "true"
     let _ = p.evaluate("var a=document.querySelector('#a');a.remove();document.body.prepend(a)")?
     p.wait_for_function("document.activeElement.id==='b'", 500)?
     assert p.evaluate("document.hasFocus() && document.activeElement!==a")? == "true"
+}
+
+test "input: an autofocus field takes text typed right after the load" {
+    // Without a script on the page too.
+    for script in ["", "<script>var log='';for(const t of ['load','pageshow'])addEventListener(t,()=>log+=t+' ');document.addEventListener('focusin',()=>log+='focus ')</script>"] {
+        let p = input_page("$script<input id=f autofocus><input id=other autofocus>")?
+        defer p.close()
+        p.press("a")?
+        p.press("b")?
+        assert p.evaluate("document.activeElement.id+' '+f.value")? == "\"f ab\""
+        if script != "" { assert p.evaluate("log")? == "\"load pageshow focus \"" }
+    }
+}
+
+test "input: autofocus at the load leaves other focus, fragments and dialogs alone" {
+    let p = input_page("<input id=f autofocus><input id=other><script>addEventListener('load',()=>other.focus())</script>")?
+    defer p.close()
+    p.press("a")?
+    assert p.evaluate("f.value+' '+other.value")? == "\" a\""
+    let _ = p.set_content("<p id=here>text</p><input id=f autofocus>", "https://events.test/#here")
+    p.press("a")?
+    assert p.evaluate("(document.activeElement===document.body)+f.value")? == "\"true\""
+    let _ = p.set_content("<dialog open><input id=inside autofocus></dialog><input id=f autofocus>", "https://events.test/")
+    p.press("a")?
+    assert p.evaluate("inside.value+' '+f.value")? == "\" a\""
 }
 
 test "input: focus rejects hidden and inert descendants; delegates through a closed root" {
@@ -19,6 +45,20 @@ test "input: focus rejects hidden and inert descendants; delegates through a clo
     document.activeElement===host&&root.activeElement===el
     """)?
     assert actual == "true"
+}
+
+test "input: the default focus ring follows Tab, not a click, and yields to the page" {
+    let p = input_page("<button id=x>one</button><a id=y href='#'>two</a><select id=z><option>three</select>")?
+    defer p.close()
+    let _ = p.evaluate("var ring=q=>{let s=getComputedStyle(document.querySelector(q));return [s.outlineStyle,s.outlineWidth,s.outlineColor,s.outlineOffset].join(' ')}")?
+    p.click("#x")?
+    assert p.evaluate("document.activeElement.id+' '+getComputedStyle(document.activeElement).outlineStyle")? == "\"x none\""
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id+' '+ring('#y')")? == "\"y auto 1px rgb(16, 16, 16) 1px\""
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id+' '+ring('#z')")? == "\"z auto 1px rgb(16, 16, 16) 0px\""
+    assert p.evaluate("getComputedStyle(document.querySelector('#y')).outlineStyle")? == "\"none\""
+    assert p.evaluate("document.querySelector('#z').style.outline='none';getComputedStyle(document.querySelector('#z')).outlineStyle")? == "\"none\""
 }
 
 test "input: preventScroll and focusVisible apply only on focus changes" {

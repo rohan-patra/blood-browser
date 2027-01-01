@@ -2,10 +2,7 @@
 namespace paint
 
 pub fn png_encode(move b: raster.Bitmap) -> Vec<u8> fails { image.Error } {
-    unpremultiply(mut b.px)
-    let n = b.w.to_u64()*b.h.to_u64()
-    if n == 0 || n > MAX_PIXELS || n*4 != b.px.len() { fail .Malformed }
-    screenshot_png(move b,false,false)
+    png_balanced(move b)?
 }
 
 /// PNG for delivery: skip alpha only when every pixel is opaque and
@@ -15,13 +12,18 @@ pub fn png_balanced(move b:raster.Bitmap) -> Vec<u8> fails { image.Error } {
     if n == 0 || n > MAX_PIXELS || n*4 != b.px.len() { fail .Malformed }
     let opaque = all_opaque(b.px)
     if !opaque { unpremultiply(mut b.px) }
-    screenshot_png(move b,true,opaque)
+    screenshot_png(move b,opaque)
 }
 
 /// JPEG has no alpha: composite transparent areas over white, as for a printed page.
 pub fn jpeg_encode(move b: raster.Bitmap, quality: u32) -> Vec<u8> fails { image.Error } {
     let i: u64 = 0
-    while i + 4 <= b.px.len() {
+    let n = b.px.len()
+    while i + 4 <= n {
+        if i + 32 <= n && (std.simd.u8x32.load(b.px, i) == 255u8).bitmask() & 0x88888888 == 0x88888888 {
+            i += 32
+            continue
+        }
         let a = 255 - b.px[i+3].to_u32()
         if a != 0 {
             for j in 0u64..3 { b.px[i+j] = min_u32(b.px[i+j].to_u32() + a, 255).to_u8() }
@@ -37,17 +39,17 @@ pub fn jpeg_encode(move b: raster.Bitmap, quality: u32) -> Vec<u8> fails { image
 @overflow(wrap)
 priv fn up_rows(b: raster.Bitmap) -> Vec<u8> {
     let stride = b.w.to_u64()*4
-    let out: Vec<u8> = Vec.filled((stride+1)*b.h.to_u64(),0)
+    let out = Vec.zeroed_u8((stride+1)*b.h.to_u64())
     let src = b.px.view_of()
     let dst = out.view_of_mut()
-    for y in 0..b.h.to_u64() {
+    if b.h > 0 {
+        let _ = std.slice.copy_from(mut dst[1..1+stride], src[0..stride])
+    }
+    for y in 1..b.h.to_u64() {
         let start = y*stride
         let at = start+y+1
-        if y == 0 {
-            for i in 0..stride { dst[at+i] = src[i] }
-            continue
-        }
         dst[at-1] = 2
+        if std.bytes.eq(src[start..start+stride], src[start-stride..start]) { continue }
         let i: u64 = 0
         while i+32 <= stride {
             let row = std.simd.u8x32.load(src,start+i)
@@ -147,6 +149,13 @@ priv fn quick_zlib(src: [u8], synced: bool) -> Vec<u8> {
     b.out.into_vec()
 }
 
+priv fn push_u32_be_vec(mut out: Vec<u8>, v: u32) {
+    out.push((v >> 24).to_u8())
+    out.push((v >> 16).to_u8())
+    out.push((v >> 8).to_u8())
+    out.push(v.to_u8())
+}
+
 priv fn png_chunk(mut out: std.bytes.Bytes, tag: str, data: [u8]) {
     out.push_u32_be(data.len().to_u32())
     let i = out.len()
@@ -191,6 +200,13 @@ priv fn rgb_rows(b:raster.Bitmap, rows:u64) -> Vec<u8> {
                 i += 16
                 at += 12
             }
+        } else {
+            while i+24 <= stride {
+                let v = std.simd.u8x16.load(src,start+i)
+                std.simd.u8x16.store(std.simd.u8x16.swizzle(v,rgb),mut dst,at)
+                i += 16
+                at += 12
+            }
         }
         while i < stride {
             for j in 0u64..3 {
@@ -227,6 +243,14 @@ priv fn pack_rgb(move b:raster.Bitmap) -> Vec<u8> {
         data[at] = 2
         at += 1
         let i:u64 = 0
+        while i+40 <= stride {
+            let v0 = std.simd.u8x16.wrapping_sub(std.simd.u8x16.load(data,start+i),std.simd.u8x16.load(data,start-stride+i))
+            let v1 = std.simd.u8x16.wrapping_sub(std.simd.u8x16.load(data,start+i+16),std.simd.u8x16.load(data,start-stride+i+16))
+            std.simd.u8x16.store(std.simd.u8x16.swizzle(v0,rgb),mut data,at)
+            std.simd.u8x16.store(std.simd.u8x16.swizzle(v1,rgb),mut data,at+12)
+            i += 32
+            at += 24
+        }
         while i+24 <= stride {
             let v = std.simd.u8x16.wrapping_sub(std.simd.u8x16.load(data,start+i),std.simd.u8x16.load(data,start-stride+i))
             std.simd.u8x16.store(std.simd.u8x16.swizzle(v,rgb),mut data,at)
@@ -245,19 +269,37 @@ priv fn pack_rgb(move b:raster.Bitmap) -> Vec<u8> {
     out
 }
 
-priv fn screenshot_png(move b:raster.Bitmap,balanced:bool,opaque:bool) -> Vec<u8> {
-    let ihdr = std.bytes.Bytes.new()
-    ihdr.push_u32_be(b.w)
-    ihdr.push_u32_be(b.h)
-    ihdr.push_byte(8)
-    ihdr.push_byte(if opaque { 2 } else { 6 })
-    ihdr.push_bytes(b"\x00\x00\x00")
+priv const IEND_CHUNK: [u8; 12] = [0, 0, 0, 0, 73, 69, 78, 68, 0xae, 0x42, 0x60, 0x82]
+
+priv fn screenshot_png(move b:raster.Bitmap,opaque:bool) -> Vec<u8> {
+    let w = b.w
+    let h = b.h
     let raw = if opaque { pack_rgb(move b) } else { up_rows(b) }
-    let data = if balanced { std.compress.deflate.deflate_zlib_level(raw,1) } else { quick_zlib(raw,false) }
-    let out = std.bytes.Bytes.with_capacity(data.len()+57)
-    out.push_bytes(b"\x89PNG\r\n\x1a\n")
-    png_chunk(mut out,"IHDR",ihdr)
-    png_chunk(mut out,"IDAT",data)
-    png_chunk(mut out,"IEND",b"")
-    out.into_vec()
+    let out: Vec<u8> = Vec.with_capacity(raw.len() / 8 + 128)
+    // PNG signature (8 bytes) + IHDR length=13 (4 bytes) + "IHDR" (4 bytes)
+    let head: [u8; 16] = [0x89, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]
+    for byte in head { out.push(byte) }
+    push_u32_be_vec(mut out, w)
+    push_u32_be_vec(mut out, h)
+    out.push(8)
+    out.push(if opaque { 2 } else { 6 })
+    out.push(0); out.push(0); out.push(0)
+    let ihdr_crc = std.hash.crc32(out.view_of()[12..29])
+    push_u32_be_vec(mut out, ihdr_crc)
+    // IDAT placeholder length (at offset 33) + "IDAT" (at offset 37)
+    let idat_len_at = out.len()
+    push_u32_be_vec(mut out, 0)
+    let idat_tag_at = out.len()
+    out.push(73); out.push(68); out.push(65); out.push(84)
+    let idat_data_at = out.len()
+    let _ = std.compress.deflate.deflate_zlib_level_into(raw, 1, mut out)
+    let idat_len = (out.len() - idat_data_at).to_u32()
+    out[idat_len_at] = (idat_len >> 24).to_u8()
+    out[idat_len_at + 1] = (idat_len >> 16).to_u8()
+    out[idat_len_at + 2] = (idat_len >> 8).to_u8()
+    out[idat_len_at + 3] = idat_len.to_u8()
+    let idat_crc = std.hash.crc32(out.view_of()[idat_tag_at..])
+    push_u32_be_vec(mut out, idat_crc)
+    for byte in IEND_CHUNK { out.push(byte) }
+    out
 }

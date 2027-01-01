@@ -167,3 +167,25 @@ test "an animation that is replaced says so before the one in its place starts" 
     run_frame(mut rt, [], 750.0)
     assert run(mut rt, "log.join()") == "btransitionstart,atransitionstart,btransitionend"
 }
+
+test "timeline rate freezes animation deadlines and scales the finish event clock" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=a></div>")
+    let _ = run(mut rt, """
+        var anim=a.animate([{opacity:0},{opacity:1}],10000), ended=false;
+        anim.onfinish=e=>ended=Math.abs(e.timelineTime-document.timeline.currentTime)<0.01;
+        1
+        """)
+    run_frame(mut rt, [], 100.0)
+    set_timeline_rate(mut rt.host, 0.0)
+    run_frame(mut rt, [], 200.0)
+    assert motion_due(rt) is .None
+    assert run(mut rt,"anim.playState") == "running"
+    set_timeline_rate(mut rt.host, 1000.0)
+    let .Some(wait) = motion_due(rt) else { assert false; return }
+    assert wait <= 10.0
+    run_frame(mut rt, [], 300.0)
+    run_frame(mut rt, [], 400.0)
+    assert run(mut rt,"anim.playState+','+ended") == "finished,true"
+}

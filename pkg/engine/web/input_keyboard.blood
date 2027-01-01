@@ -34,6 +34,7 @@ priv fn input_type_text(mut p: Page, node: base.NodeId, text: str) fails { LoadE
 }
 
 priv struct KeyStroke {
+    insert_text: str = ""
     key: str
     code: str
     vk: u32
@@ -328,7 +329,7 @@ priv fn rich_key(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
     if rich_move(mut rt, top, k) { return }
     let kind = edit_kind(k, true)
     if kind == "" { return }
-    let data: Option<str> = if kind == "insertText" { .Some(k.key.clone()) } else { .None }
+    let data: Option<str> = if kind == "insertText" { .Some(if k.insert_text.is_empty() { k.key.clone() } else { k.insert_text.clone() }) } else { .None }
     if !edit_notify(mut rt, n, kind, data, true) || !connected(rt.host.doc, n) { return }
     if data is .Some(piece) { if !text_input(mut rt, n, piece) { return } }
     let _ = edit_apply(mut rt, n, kind, data)
@@ -375,7 +376,10 @@ priv fn step_input(mut rt: js.Runtime, n: base.NodeId, up: bool) {
 
 priv fn edit_value(rt: js.Runtime, n: base.NodeId) -> str {
     if rt.host.doc.is_element(n, base.atom.TEXTAREA) { return HTMLTextAreaElement_value(rt, n) }
-    if rt.host.doc.is_element(n, base.atom.INPUT) { return HTMLInputElement_value(rt, n) }
+    if rt.host.doc.is_element(n, base.atom.INPUT) {
+        let typed = number_typed(rt.host, n)
+        return if typed == "" { HTMLInputElement_value(rt, n) } else { typed }
+    }
     rt.host.doc.text_content(n)
 }
 
@@ -421,7 +425,7 @@ priv fn edit_key(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
     if rt.host.doc.has_attr(n, base.atom.READONLY) { return }
     let kind = edit_kind(k, false)
     if kind == "" { return }
-    let data: Option<str> = if kind == "insertText" { .Some(k.key.clone()) } else { .None }
+    let data: Option<str> = if kind == "insertText" { .Some(if k.insert_text.is_empty() { k.key.clone() } else { k.insert_text.clone() }) } else { .None }
     if !edit_notify(mut rt, n, kind, data, true) || !connected(rt.host.doc, n) { return }
     if data is .Some(piece) { if !text_input(mut rt, n, piece) { return } }
     let _ = edit_apply(mut rt, n, kind, data)
@@ -451,6 +455,7 @@ priv fn edit_apply(mut rt: js.Runtime, n: base.NodeId, kind: str, data: Option<s
     rt.no_gc += 1
     defer { rt.no_gc -= 1 }
     let before = snap(mut rt, top)
+    let taken = number_data(mut rt, n, data)
     // Several lines go into an editable element as if typed, one at a time.
     let lines: Vec<str> = if !field && kind == "insertText" { (data.clone() ?? "").replace("\r\n", "\n").split("\n") } else { [] }
     if lines.len() > 1 {
@@ -461,7 +466,7 @@ priv fn edit_apply(mut rt: js.Runtime, n: base.NodeId, kind: str, data: Option<s
         remember(mut rt, top, kind, move before)
         return true
     }
-    let shown: Option<str> = if !field && kind is "insertFromPaste" | "insertHTML" { .None } else { data.clone() }
+    let shown: Option<str> = if !field && kind is "insertFromPaste" | "insertHTML" { .None } else { taken.clone() }
     let done = if field { field_edit(mut rt, n, kind, mut shown) } else { rich_edit(mut rt, top, kind, data ?? "") catch { js.Throw { .. } => false } }
     if !done { return false }
     remember(mut rt, top, kind, move before)
@@ -487,36 +492,48 @@ priv fn field_edit(mut rt: js.Runtime, n: base.NodeId, kind: str, mut data: Opti
         b = std.num.max(b, to)
     }
     let insert = if kind is "insertLineBreak" | "insertParagraph" { "\n" } else { data.clone() ?? "" }
-    // One line stays one: line breaks in what is pasted become spaces.
-    if tag == "input" { if insert == "\n" { return false }; insert = insert.replace("\r\n", " ").replace("\n", " ") }
-    let added = html_units(insert)
+    // Each line break is one unit, as it is in the value.
+    insert = html_lf(insert)
+    if tag == "input" {
+        if data is .None && insert != "" { return false }
+        // One line stays one: the line breaks at the end go, the others become spaces.
+        let end = insert.len()
+        while end > 0 && insert.byte(end - 1) == '\n' { end -= 1 }
+        insert = insert[..end].clone()
+        insert = insert.replace("\n", " ")
+    }
     let max = web.bind.integer(ha(rt.host.doc, n, "maxlength")) ?? -1
-    if added > 0 && max >= 0 && !(tag == "input" && input_type(rt.host.doc, n) == "number") {
+    if insert != "" && max >= 0 && !(tag == "input" && input_type(rt.host.doc, n) == "number") {
         // The selection is replaced. Count only the UTF-16 units that survive it.
         let kept = units.to_u64() - (b-a).to_u64()
-        if kept >= max.to_u64() { return false }
-        let room = max.to_u64() - kept
-        if added.to_u64() > room {
+        let room = if max.to_u64() > kept { max.to_u64() - kept } else { 0 }
+        if html_units(insert).to_u64() > room {
+            // A line break does nothing without room, unless it is pasted. Other text still replaces the
+            // selection, by nothing if need be.
+            if room == 0 && kind != "insertFromPaste" && insert.replace("\n", "") == "" { return false }
             insert = first_units(insert, room)
-            if insert.is_empty() { return false }
-            added = html_units(insert)
-            data = .Some(insert.clone())
         }
     }
+    let added = html_units(insert)
+    // Listeners hear what went in.
+    if data.is_some() { data = if insert == "" && kind == "insertFromPaste" { .None } else { .Some(insert.clone()) } }
     let l = rt.substring(text, 0, a)
     let r = rt.substring(text, b, units)
     let next = rt.to_utf8(l)
     next.push(insert)
     next.push(rt.to_utf8(r))
-    // The same text over itself is an edit all the same: the caret goes behind it.
-    if next == current && added == 0 { return false }
+    // The same text over itself is an edit all the same: the caret goes behind it. So is a paste of which
+    // nothing went in: listeners hear of it, but the value has not changed.
+    if next == current && added == 0 && kind != "insertFromPaste" { return false }
+    let changed = next != current
     if tag == "textarea" { HTMLTextAreaElement_set_value(mut rt, n, next) }
-    else { HTMLInputElement_set_value(mut rt, n, next) catch { js.Throw { .. } => return false } }
+    else { set_typed(mut rt, n, next) catch { js.Throw { .. } => return false } }
     let caret = std.num.min(a.to_u64() + added.to_u64(), html_units(edit_value(rt, n)).to_u64()).to_u32()
     edit_set(mut rt.host, n, caret, caret)
-    rt.host.events.input.edited = n
+    if changed { rt.host.events.input.edited = n }
     rt.host.html_api.data[i].user_edited = true
-    rt.host.html_api.data[i].bad_input = tag == "input" && input_type(rt.host.doc, n) == "number" && next != "" && !input_num(next).is_finite()
+    // Whether it is valid can hang on this with the value as it was.
+    rt.host.doc.note_state(n)
     true
 }
 

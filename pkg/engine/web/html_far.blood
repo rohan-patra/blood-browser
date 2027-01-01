@@ -38,6 +38,16 @@ pub fn is_far_window(rt: js.Runtime, v: js.Value) -> bool {
     rt.host.html_api.bridge.refs[i].ix == 0
 }
 
+/// When `v` is another frame's WindowProxy, preserve its document index in
+/// `Ref.ix` (offset by 1 so `ix == 0` still means this window).
+pub fn far_window_ref(rt: js.Runtime, v: js.Value) -> Option<Ref> {
+    if rt.class_of(v) != js.CLASS_PROXY { return .None }
+    let .Some(i) = rt.host.html_api.bridge.wrappers.lookup(peer_key(rt.host.at, v.ix())) else { return .None }
+    let r = rt.host.html_api.bridge.refs[i]
+    if r.ix != 0 || r.doc >= rt.host.documents() || r.doc == rt.host.at { return .None }
+    .Some(Ref { cls: CLS_WINDOW, ix: r.doc + 1 })
+}
+
 /// Remember that a conversion refused an object of another frame, for `far_call`.
 @inline(never)
 pub fn far_missed(mut rt: js.Runtime, v: js.Value, e: js.Throw) -> js.Throw {

@@ -325,7 +325,8 @@ priv fn mark_rules(mut c: Cdp, mut p: web.Page) {
             for w in r.within { if starts_word(text, w.0, "@media") && !web.media_ok(p.host, text[w.0 + 6..w.1].trim()) { off = true } }
             if off { continue }
             let list = css.parse_selector(text[r.from..r.head]) catch { css.BadSelector { .. } => continue }
-            if !css.query(p.host.doc, p.host.doc.root, list, true).is_empty() { let _ = c.cover.used.insert(key) }
+            let root = p.host.doc.root
+            if !p.host.query(root, list, true).is_empty() { let _ = c.cover.used.insert(key) }
         }
     }
     p.host.enter(p.top)

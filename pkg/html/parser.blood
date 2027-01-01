@@ -134,8 +134,7 @@ pub fn Parser.feed(mut p: Parser, mut doc: dom.Document, bytes: [u8]) {
         let tags = std.bytes.count_byte(bytes[..std.num.min(bytes.len(), 2097152)], '<')
         doc.nodes.reserve(std.num.min(tags + tags / 8, 262144))
     }
-    p.source.push(bytes)
-    take_source(mut p, mut doc)
+    if p.source.feed_and_take(bytes, mut p.segments[0].text, p.ended) { doc.encoding = p.source.name(); doc.encoding_named = p.source.named }
 }
 
 /// Text that needs no decoding, such as `srcdoc` or what `DOMParser` gets.

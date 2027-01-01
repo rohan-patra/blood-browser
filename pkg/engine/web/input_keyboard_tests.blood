@@ -170,6 +170,19 @@ test "input: inserted text fires textInput before the value changes" {
     assert p.evaluate("seen.join(' ')")? == "\"beforeinput:InputEvent:cd: textInput:TextEvent:cd: input:InputEvent:cd:cd\""
 }
 
+test "input: select() focuses the field, and what is typed replaces its text" {
+    let p = input_page("<textarea id=t>text</textarea><input id=n type=number value=5><input id=c type=checkbox><input id=d disabled value=a><textarea id=h hidden>b</textarea>")?
+    defer p.close()
+    assert p.evaluate("t.select();[document.activeElement.id,t.selectionStart,t.selectionEnd]")? == r#"["t",0,4]"#
+    insert_text(mut p, "new")
+    assert p.evaluate("t.value")? == r#""new""#
+    let _ = p.evaluate("n.select()")?
+    insert_text(mut p, "7")
+    assert p.evaluate("[document.activeElement.id,n.value]")? == r#"["n","7"]"#
+    assert p.evaluate("[c,d,h].map(x=>{document.activeElement.blur();x.select();return document.activeElement.id})")? == r#"["c","",""]"#
+    assert p.evaluate("var o=document.createElement('textarea');o.select();document.activeElement.tagName")? == r#""BODY""#
+}
+
 test "input: canceling textInput stops inserted text" {
     let p = input_page("<input id=x>")?
     defer p.close()
@@ -425,6 +438,73 @@ test "insertText fits the remaining UTF-16 budget after replacing a selection" {
     let _ = p.evaluate("z.focus()")?
     insert_text(mut p, "123")
     assert p.evaluate("z.value")? == r#""123""#
-    assert p.evaluate("!z.validity.tooLong && z.checkValidity()")? == "true"
-    assert p.evaluate("z.removeAttribute('maxlength');z.setAttribute('minlength','5');!z.validity.tooShort && z.checkValidity()")? == "true"
+    assert p.evaluate("!z.validity.tooLong && z.checkValidity() && z.matches(':valid')")? == "true"
+    assert p.evaluate("z.removeAttribute('maxlength');z.setAttribute('minlength','5');!z.validity.tooShort && z.checkValidity() && z.matches(':valid') && !z.matches(':invalid')")? == "true"
+}
+
+/// Puts `text` over what is selected from `a` to `b` of `value`, then types a mark where the caret is.
+priv fn put_and_mark(field: str, value: str, a: u32, b: u32, text: str) -> str fails { std.sys.IoError, ScriptError } {
+    let p = input_page(field)?
+    defer p.close()
+    let _ = p.evaluate("var x=document.querySelector('#x'),seen=[];x.value='$value';x.focus();x.setSelectionRange($a,$b);x.oninput=e=>seen.push(e.data)")?
+    insert_text(mut p, text)
+    let _ = p.evaluate("var had=[x.value,x.selectionStart,...seen];x.removeAttribute('maxlength')")?
+    insert_text(mut p, "!")
+    p.evaluate("[...had,x.value]")?
+}
+
+// The values and carets here are what Chrome 153 leaves after a paste.
+test "input: a Windows line break is one unit, for the caret and for maxlength" {
+    assert put_and_mark("<textarea id=x></textarea>", "XY", 1, 1, "a\r\nb")? == r#"["Xa\nbY",4,"a\nb","Xa\nb!Y"]"#
+    assert put_and_mark("<textarea id=x></textarea>", "XY", 1, 1, "a\r\nb\r\nc")? == r#"["Xa\nb\ncY",6,"a\nb\nc","Xa\nb\nc!Y"]"#
+    // A lone carriage return is a line break too, also right before a Windows one.
+    assert put_and_mark("<textarea id=x></textarea>", "XY", 1, 1, "a\rb")? == r#"["Xa\nbY",4,"a\nb","Xa\nb!Y"]"#
+    assert put_and_mark("<textarea id=x></textarea>", "XY", 1, 1, "a\r\r\nb")? == r#"["Xa\n\nbY",5,"a\n\nb","Xa\n\nb!Y"]"#
+    assert put_and_mark("<textarea id=x maxlength=3></textarea>", "", 0, 0, "a\r\r\nb")? == r#"["a\n\n",3,"a\n\n","a\n\n!"]"#
+    assert put_and_mark("<textarea id=x maxlength=3></textarea>", "", 0, 0, "a\r\nb")? == r#"["a\nb",3,"a\nb","a\nb!"]"#
+    assert put_and_mark("<textarea id=x maxlength=4></textarea>", "", 0, 0, "a\r\nbcde")? == r#"["a\nbc",4,"a\nbc","a\nbc!"]"#
+}
+
+test "input: one line loses the line breaks at its end, and the others become spaces" {
+    assert put_and_mark("<input id=x>", "XY", 1, 1, "a\r\nb\r\n")? == r#"["Xa bY",4,"a b","Xa b!Y"]"#
+    assert put_and_mark("<input id=x>", "XY", 1, 1, "a\r\r\nb")? == r#"["Xa  bY",5,"a  b","Xa  b!Y"]"#
+    assert put_and_mark("<input id=x>", "XY", 0, 1, "\r\n\r\n")? == r#"["Y",0,"","!Y"]"#
+    assert put_and_mark("<input id=x maxlength=3>", "", 0, 0, "abc\n")? == r#"["abc",3,"abc","abc!"]"#
+}
+
+test "input: text without room still replaces the selection" {
+    assert put_and_mark("<input id=x maxlength=5>", "abcdefgh", 1, 2, "XYZ")? == r#"["acdefgh",1,"","a!cdefgh"]"#
+    assert put_and_mark("<textarea id=x maxlength=5></textarea>", "abcdefgh", 1, 3, "XYZ")? == r#"["adefgh",1,"","a!defgh"]"#
+    assert put_and_mark("<input id=x maxlength=2>", "ab", 1, 2, "🍎")? == r#"["a",1,"","a!"]"#
+    // A line break does not: only a paste of one would.
+    assert put_and_mark("<textarea id=x maxlength=5></textarea>", "abcdefgh", 1, 2, "\r\n")? == r#"["abcdefgh",1,"a!cdefgh"]"#
+    // With nothing selected there is nothing to replace, and no event.
+    assert put_and_mark("<input id=x maxlength=2>", "ab", 2, 2, "c")? == r#"["ab",2,"ab!"]"#
+}
+
+test "input: Enter leaves a full textarea alone, selection and all" {
+    let p = input_page("<textarea id=x maxlength=5>abc</textarea>")?
+    defer p.close()
+    let _ = p.evaluate("var x=document.querySelector('#x');x.focus();x.setSelectionRange(3,3)")?
+    for _ in 0..3 { p.press("Enter")? }
+    assert p.evaluate("x.value")? == r#""abc\n\n""#
+    let _ = p.evaluate("x.value='abcdefgh';x.setSelectionRange(1,2)")?
+    p.press("Enter")?
+    assert p.evaluate("x.value")? == r#""abcdefgh""#
+}
+
+test "input: a paste is reported even if nothing went in, but is no change then" {
+    let p = input_page("<input id=x maxlength=3 value=abc><button id=o></button>")?
+    defer p.close()
+    let _ = p.evaluate("var x=document.querySelector('#x'),o=document.querySelector('#o'),seen=[];x.oninput=e=>seen.push(e.data);x.onchange=()=>seen.push('change')")?
+    let _ = p.evaluate("document.addEventListener('copy',e=>{e.clipboardData.setData('text/plain','X');e.preventDefault()})")?
+    let _ = p.evaluate("x.focus();x.setSelectionRange(3,3)")?
+    p.press("Control+c")?
+    p.press("Control+v")?
+    let _ = p.evaluate("o.focus()")?
+    assert p.evaluate("[x.value,...seen]")? == r#"["abc",null]"#
+    let _ = p.evaluate("seen=[];x.value='abcde';x.focus();x.setSelectionRange(1,2)")?
+    p.press("Control+v")?
+    let _ = p.evaluate("o.focus()")?
+    assert p.evaluate("[x.value,...seen]")? == r#"["acde",null,"change"]"#
 }

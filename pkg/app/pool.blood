@@ -36,6 +36,8 @@ pub struct Worker {
     /// The caller's name for the job it has.
     pub ticket: u64 = 0
     pub deadline: u64 = 0
+    /// Nanoseconds after `deadline` in which a late answer can still tell what its page's console said.
+    pub grace: u64 = 0
     sample:Activity = Activity {}
     pub idle_since: u64 = 0
     pub started: u64 = 0
@@ -324,8 +326,9 @@ pub fn Pool.on_event(mut p: Pool, mut poller: std.sys.Poller, ev: std.sys.PollEv
     if received < 4 + size { return }
     if received > 4 + size { p.finish(mut poller, slot, .Crashed("it broke the protocol")); return }
     // Re-check at completion: a whole short job may fit between two samples.
-    if std.perf.now_ns() >= p.workers[slot].deadline {
-        p.stats.timed_out += 1
+    let late = std.perf.now_ns() >= p.workers[slot].deadline
+    if late { p.stats.timed_out += 1 }
+    if late && p.workers[slot].grace == 0 {
         p.finish(mut poller, slot, .TimedOut)
         return
     }
@@ -336,7 +339,11 @@ pub fn Pool.on_event(mut p: Pool, mut poller: std.sys.Poller, ev: std.sys.PollEv
         return
     }
     let meta_end = p.workers[slot].rx.len()
-    let end: End = try { .Answer(Output.decode(p.workers[slot].rx.view_range(4,meta_end))?) } catch { BadFrame {} => .Crashed("its answer didn't decode") }
+    let end: End = try {
+        let o = Output.decode(p.workers[slot].rx.view_range(4,meta_end))?
+        if late { o.refuse(.Timeout, "page deadline exceeded") }
+        .Answer(move o)
+    } catch { BadFrame {} => .Crashed("its answer didn't decode") }
     if end is .Crashed(_) { p.finish(mut poller, slot, move end); return }
     let relay = std.mem.replace(mut p.workers[slot].relay,Relay {})
     release_pipe(mut relay)
@@ -345,6 +352,7 @@ pub fn Pool.on_event(mut p: Pool, mut poller: std.sys.Poller, ev: std.sys.PollEv
     p.finished.push(Finished { relay:move relay,ticket: p.workers[slot].ticket, end: move end, pid: p.workers[slot].pid })
     p.workers[slot].rx = std.bytes.Bytes.new()
     p.workers[slot].state = .Idle
+    p.workers[slot].grace = 0
     p.workers[slot].idle_since = std.perf.now_ns()
     p.workers[slot].pages += 1
     // Pages leave garbage behind however careful we are: start over before it adds up.
@@ -429,7 +437,7 @@ pub fn Pool.tick(mut p: Pool, mut poller: std.sys.Poller) needs { std.sys.Host, 
             p.end_worker(mut poller, i)
         }
         if !(p.workers[i].state is .Busy) { continue }
-        if now >= p.workers[i].deadline {
+        if now >= p.workers[i].deadline + p.workers[i].grace {
             p.stats.timed_out += 1
             p.finish(mut poller, i, .TimedOut)
             continue
@@ -454,7 +462,7 @@ pub fn Pool.pause(p: Pool) -> Option<u64> {
         let w:view Worker = p.workers[i]
         let t: u64 = match w.state {
             .Dying => 1_000_000
-            .Busy => std.num.min(50_000_000, if w.deadline > now { w.deadline - now } else { 0 })
+            .Busy => std.num.min(50_000_000, (w.deadline + w.grace).saturating_sub(now))
             .Starting => 1_000_000_000
             .Empty => if p.retry_at > now { p.retry_at - now } else { 0 }
             .Idle => continue

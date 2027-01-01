@@ -140,7 +140,7 @@ priv fn source_event(mut rt: js.Runtime, h: Handle, move ev: net.Event) {
             source_bytes_in(mut rt,h,bytes)
             if done && EventSource_ready_state(rt,h) == 1 { source_end(mut rt,h,true) }
         }
-        .Failed { kind,.. } => source_end(mut rt,h,kind is .Timeout | .Connect | .Dns)
+        .Failed { kind,.. } => source_end(mut rt,h,kind is .Timeout | .Connect | .Dns | .Protocol)
         _ => {}
     }
 }

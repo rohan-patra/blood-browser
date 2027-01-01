@@ -399,3 +399,82 @@ test "faster frames are still whole frames: one stamp each, growing, and never t
     // At 60 frames a second these are 650 ms.
     assert p.evaluate("took < 400")? == "true"
 }
+
+test "a timer starts the first CSS animation without a style read" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true })
+    defer p.close()
+    let _ = p.set_content("""
+        <!doctype html><style>
+        .b { position:absolute; left:0; width:40px; height:40px; background:red }
+        @keyframes k { to { left:100px } }
+        .on .b { animation:1s linear forwards k }
+        </style><div class=b></div>
+        """, "https://example.test/")
+    p.wait(.Load, 2000)?
+    let _ = p.pause_time()
+    p.execute("setTimeout(() => { document.body.className = 'on' }, 300)")?
+    assert p.step_time(3_000_000_000)
+    assert p.evaluate("document.querySelector('.b').getBoundingClientRect().x")? == "100"
+    assert p.host.scheduler.alarms.is_empty()
+}
+
+test "frames: a job that throws doesn't keep the ones behind it from their turn" {
+    let p = input_page("<button id=x>x</button>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var log=[]; onerror=()=>{log.push('error');queueMicrotask(()=>log.push('late'));return true};
+        var jobs=()=>{queueMicrotask(()=>{throw 1});queueMicrotask(()=>log.push('job'))};
+        requestAnimationFrame(jobs); requestAnimationFrame(()=>log.push('next')); 0
+        """)?
+    p.wait(.Function("log.includes('next')"), 1000)?
+    assert p.evaluate("log.join(' ')")? == "\"error job late next\""
+    let _ = p.evaluate("log=[]; x.addEventListener('click',jobs); x.addEventListener('click',()=>log.push('next')); 0")?
+    p.click("#x")?
+    assert p.evaluate("log.join(' ')")? == "\"error job late next\""
+    // Nor does one get lost behind what the listener itself throws, or come between that error and its listeners.
+    let _ = p.evaluate("""
+        onerror=(m,s,l,c,e)=>{log.push(e);return true}; addEventListener('error',e=>log.push(e.error*10)); log=[];
+        x.onclick=()=>{for(let n of [2,3]) queueMicrotask(()=>{throw n}); throw 1}; x.removeEventListener('click',jobs); 0
+        """)?
+    p.click("#x")?
+    assert p.evaluate("log.join(' ')")? == "\"next 1 10 2 20 3 30\""
+    // A handler that doesn't parse has run nothing: they go on as soon as a listener has heard of it.
+    let _ = p.evaluate("""
+        onerror=()=>{log.push('error');queueMicrotask(()=>log.push('job'));return true}; log=[];
+        x.setAttribute('onclick','if ('); x.addEventListener('click',()=>log.push('last')); 0
+        """)?
+    p.click("#x")?
+    assert p.evaluate("log.join(' ')")? == "\"next error job NaN last\""
+}
+
+test "frames: microtask errors between error listeners do not fire a nested error event" {
+    let p = input_page("<button id=x onclick='if ('>x</button>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var log=[];
+        addEventListener('error', e=>{
+            e.preventDefault();
+            log.push('first:'+e.error.name);
+            if (e.error.name==='SyntaxError') queueMicrotask(()=>{log.push('job'); throw new TypeError()});
+        });
+        addEventListener('error', e=>{
+            log.push('second:'+e.error.name);
+            if (e.error.name==='SyntaxError') throw new RangeError();
+        }); 0
+        """)?
+    p.click("#x")?
+    assert p.evaluate("log.join(' ')")? == "\"first:SyntaxError job second:SyntaxError\""
+}
+
+test "frames: throwing SyntaxError text still holds jobs until all error listeners have run" {
+    let p = input_page("<button id=x>x</button>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var log=[];
+        addEventListener('error', e=>{e.preventDefault(); log.push(e.error)});
+        addEventListener('error', ()=>log.push('second'));
+        x.onclick=()=>{queueMicrotask(()=>log.push('job')); throw 'SyntaxError: boom'}; 0
+        """)?
+    p.click("#x")?
+    assert p.evaluate("log.join(' ')")? == "\"SyntaxError: boom second job\""
+}

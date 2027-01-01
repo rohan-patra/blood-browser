@@ -61,7 +61,13 @@ pub fn lazy_global(mut rt: js.Runtime, o: u32, key: js.Key, d: js.Desc) -> Optio
     if o != rt.global().ix() || rt.host.bindings.modules.is_empty() || rt.class_of(d.get) != js.CLASS_NATIVE { return .None }
     let raw = rt.hidden(d.get, 0).bits
     let id = (raw >> 12) & 65535
-    if (raw & 4095 != rt.host.bindings.modules[0].to_u64() || id < 0x4000) && !gl_lazy(rt, raw & 4095, id) { return .None }
+    let gl = rt.host.bindings.singletons.lookup(64999) ?? js.UNDEFINED
+    let named = if raw & 4095 == rt.host.bindings.modules[0].to_u64() { id >= 0x4000 } else { gl.is_int() && raw & 4095 == gl.ix().to_u64() && id / 100 == 11 }
+    // A replacement setter must still run even if the lazy getter remains.
+    if !named || rt.class_of(d.set) != js.CLASS_NATIVE { return .None }
+    let setter = rt.hidden(d.set, 0).bits
+    let expected = if id >= 0xc000 { id + 0x2000 } else if id >= 0x4000 { id + 0x4000 } else { id + 100 }
+    if setter & 4095 != raw & 4095 || (setter >> 12) & 65535 != expected { return .None }
     let _ = rt.call(d.get, js.UNDEFINED, [])?
     rt.get_own(o, key)?
 }
@@ -160,7 +166,11 @@ pub fn wrap_node(mut rt: js.Runtime, n: base.NodeId) -> js.Value {
 pub fn wrap(mut rt: js.Runtime, r: Ref) -> js.Value {
     if r.cls == 0 || r.cls >= IFACES.len() { return js.NULL }
     if IFACES[r.cls].flags & NODE != 0 { return wrap_node(mut rt, r.as_node()) }
-    if r.cls == CLS_WINDOW || r.cls == CLS_SERVICE_WORKER_GLOBAL_SCOPE || r.cls == CLS_DEDICATED_WORKER_GLOBAL_SCOPE || r.cls == CLS_SHARED_WORKER_GLOBAL_SCOPE { return rt.global() }
+    if r.cls == CLS_WINDOW {
+        if r.ix > 0 { return peer_window(mut rt, r.ix - 1) catch { js.Throw { .. } => js.NULL } }
+        return rt.global()
+    }
+    if r.cls == CLS_SERVICE_WORKER_GLOBAL_SCOPE || r.cls == CLS_DEDICATED_WORKER_GLOBAL_SCOPE || r.cls == CLS_SHARED_WORKER_GLOBAL_SCOPE { return rt.global() }
     if IFACES[r.cls].store == 0 {
         sync_world(mut rt)
         return rt.host.bindings.singletons.lookup(r.cls) ?? js.NULL

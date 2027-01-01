@@ -336,3 +336,40 @@ test "input: the context menu and clicks of other buttons are pointer events" {
     p.close_heap(h)
     assert p.evaluate("seen.join(' ')")? == "\"click:true:1:mouse:false:0:0:true auxclick:true:1:mouse:false:0:1:true contextmenu:true:1:mouse:false:0:2:true auxclick:true:1:mouse:false:0:2:true\""
 }
+
+priv const DRAG_LOG: str = "var log=[];addEventListener('dragover',e=>e.preventDefault());for(const k of ['dragstart','drop','dragend'])addEventListener(k,e=>log.push(k+' '+e.target.id))"
+
+test "a handler of the press or first move can make its target draggable" {
+    let p = input_page("<div id=x>one</div><div id=y style='position:absolute;left:200px;top:10px;width:90px;height:40px'>two</div>")?
+    defer p.close()
+    let _ = p.evaluate(DRAG_LOG)?
+    let x = p.find("#x")?
+    let y = p.find("#y")?
+    let end = Pointer { at:base.Point { x:240.0,y:30.0 },count:1 }
+    for kind in ["pointerdown", "mousedown", "mousemove"] {
+        let _ = p.evaluate("log=[];x.removeAttribute('draggable');x.addEventListener('$kind',()=>{x.draggable=true},{once:true})")?
+        let .Some(heap) = p.open_heap(0) else { assert false; return }
+        user_down(mut p.runtimes[heap.ix],x,Pointer { at:base.Point { x:20.0,y:30.0 },buttons:1,count:1 })
+        user_move(mut p.runtimes[heap.ix],x,Pointer { at:base.Point { x:60.0,y:30.0 },buttons:1,count:1 })
+        user_move(mut p.runtimes[heap.ix],y,Pointer { buttons:1,..end })
+        user_up(mut p.runtimes[heap.ix],y,end)
+        p.close_heap(heap)
+        assert p.evaluate("log.join()")? == "\"dragstart x,drop y,dragend x\""
+    }
+}
+
+test "a press whose target is not draggable by the first move selects text" {
+    let p = input_page("<div id=x draggable=true>Text</div>")?
+    defer p.close()
+    let _ = p.evaluate(DRAG_LOG)?
+    let _ = p.evaluate("x.addEventListener('mousedown',()=>{x.draggable=false});x.addEventListener('mousemove',e=>{if(e.clientX>85)x.draggable=true})")?
+    let n = p.find("#x")?
+    let .Some(heap) = p.open_heap(0) else { assert false; return }
+    let end = Pointer { at:base.Point { x:90.0,y:20.0 },count:1 }
+    user_down(mut p.runtimes[heap.ix],n,Pointer { at:base.Point { x:10.0,y:20.0 },buttons:1,count:1 })
+    user_move(mut p.runtimes[heap.ix],n,Pointer { at:base.Point { x:80.0,y:20.0 },buttons:1,count:1 })
+    user_move(mut p.runtimes[heap.ix],n,Pointer { buttons:1,..end })
+    user_up(mut p.runtimes[heap.ix],n,end)
+    p.close_heap(heap)
+    assert p.evaluate("log.join()+getSelection().toString()")? == "\"Text\""
+}

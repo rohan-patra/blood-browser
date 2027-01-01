@@ -117,6 +117,22 @@ pub fn insert_node(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, b
     insert_one(mut rt, parent, node, before, true)
 }
 
+// The last explicitly selected option inserted wins, even on prepend.
+priv fn inserted_choice(d: dom.Document, n: base.NodeId, previous: base.NodeId) -> base.NodeId {
+    if d.is_element(n, base.atom.OPTION) { return if option_marked(d, n) { n } else { previous } }
+    // Only search inserted subtrees under a select, respecting option-list boundaries.
+    if d.at(n).first.is_none() || html_tag(d, n) is "select" | "datalist" | "hr" | "selectedcontent" { return previous }
+    let owner = option_select(d, n, !d.is_element(n, base.atom.OPTGROUP))
+    if owner.is_none() { return previous }
+    let choice = previous
+    let item = option_from(d, n, d.at(n).first)
+    while item.is_some() {
+        if option_marked(d, item) && option_select(d, item) == owner { choice = item }
+        item = option_from(d, n, d.next_skipping(item, n))
+    }
+    choice
+}
+
 /// Single-node fast path for `insert_all`, avoiding a heap-allocated `[node]` Vec on every append/insert.
 priv fn insert_one(mut rt: js.Runtime, parent: base.NodeId, n: base.NodeId, before: base.NodeId, record: bool) {
     if rt.host.dom.live_ranges > 0 && before.is_some() { ranges_inserted(mut rt, parent, before, 1) }
@@ -125,6 +141,7 @@ priv fn insert_one(mut rt: js.Runtime, parent: base.NodeId, n: base.NodeId, befo
     let connected = rt.host.doc.is_connected(parent)
     if rt.host.doc.nodes[n.ix].owner != owner { adopt_tree(mut rt, n, owner) }
     rt.host.doc.insert_new(parent, n, before)
+    let preferred = inserted_choice(rt.host.doc, n, base.NO_NODE)
     if rt.host.doc.shadows > 0 { slots_inserted(mut rt, parent, n) }
     if rt.host.dom.custom.active() { custom_inserted(mut rt, n, connected) }
     if !rt.host.dom.form_customs.is_empty() { check_forms(mut rt) }
@@ -133,7 +150,7 @@ priv fn insert_one(mut rt: js.Runtime, parent: base.NodeId, n: base.NodeId, befo
     else if rt.host.doc.is_element(parent, base.atom.PICTURE) { picture_filled(mut rt, parent, [n]) }
     else { rt.host.media_found(parent) }
     rt.host.source_added(parent, n)
-    if connected || rt.host.doc.nodes[parent.ix].flags & dom.F_SCRIPT_STARTED == 0 { children_changed(mut rt, parent) }
+    if connected || rt.host.doc.nodes[parent.ix].flags & dom.F_SCRIPT_STARTED == 0 { children_changed(mut rt, parent, preferred) }
 }
 
 /// The children of fragment `f`, on their way into another tree.
@@ -150,9 +167,11 @@ priv fn insert_all(mut rt: js.Runtime, parent: base.NodeId, list: [base.NodeId],
     let prev = if before.is_some() { rt.host.doc.at(before).prev } else { rt.host.doc.at(parent).last }
     let owner = doc_of(rt.host.doc, parent)
     let connected = rt.host.doc.is_connected(parent)
+    let preferred = base.NO_NODE
     for n in list {
         if rt.host.doc.nodes[n.ix].owner != owner { adopt_tree(mut rt, n, owner) }
         rt.host.doc.insert_new(parent, n, before)
+        preferred = inserted_choice(rt.host.doc, n, preferred)
     }
     if rt.host.doc.shadows > 0 { for n in list { slots_inserted(mut rt, parent, n) } }
     if rt.host.dom.custom.active() { for n in list { custom_inserted(mut rt, n, connected) } }
@@ -162,7 +181,7 @@ priv fn insert_all(mut rt: js.Runtime, parent: base.NodeId, list: [base.NodeId],
     else if rt.host.doc.is_element(parent, base.atom.PICTURE) { picture_filled(mut rt, parent, list) }
     else { rt.host.media_found(parent) }
     for n in list { rt.host.source_added(parent, n) }
-    if connected || rt.host.doc.nodes[parent.ix].flags & dom.F_SCRIPT_STARTED == 0 { children_changed(mut rt, parent) }
+    if connected || rt.host.doc.nodes[parent.ix].flags & dom.F_SCRIPT_STARTED == 0 { children_changed(mut rt, parent, preferred) }
 }
 
 /// "Post-connection steps": loads and scripts. A script may have moved the node since.
@@ -215,11 +234,11 @@ priv fn run_inserted(mut rt: js.Runtime, from: u64) {
 }
 
 /// Elements that act on their children: a script that had no text yet, a style sheet.
-priv fn children_changed(mut rt: js.Runtime, parent: base.NodeId) {
+priv fn children_changed(mut rt: js.Runtime, parent: base.NodeId, preferred: base.NodeId = base.NO_NODE) {
     if !(rt.host.doc.nodes[parent.ix].kind is .Element) { return }
     let tag = rt.host.doc.nodes[parent.ix].name
     if tag == base.atom.SELECT { html_flag(mut rt.host.doc, parent, dom.F_CHECKED_DIRTY, false) }
-    select_tree_changed(mut rt.host.doc, parent)
+    select_tree_changed(mut rt.host.doc, parent, preferred)
     if tag != base.atom.STYLE && tag != base.atom.SCRIPT { return }
     let from = rt.host.view.scripts.items.len()
     rt.host.children_changed(parent)
@@ -246,11 +265,11 @@ priv fn clear_detached_modals(mut h: Host) {
 }
 
 /// `alone`: not one of many that go in the same step, whose caller looks at the document and the parent once.
-priv fn take_out(mut rt: js.Runtime, n: base.NodeId, record: bool, alone: bool = true) {
+priv fn take_out(mut rt: js.Runtime, n: base.NodeId, record: bool, known: u32 = NO_SLOT, alone: bool = true) {
     if registry_of(rt.host, n) == NO_SLOT && template_content(rt.host, rt.host.doc.root_of(n)) { left_template(mut rt.host, n) }
     let parent = rt.host.doc.at(n).parent
     if parent.is_none() { return }
-    if rt.host.dom.live_ranges > 0 { ranges_removing(mut rt, n) }
+    if rt.host.dom.live_ranges > 0 { ranges_removing(mut rt, n, known) }
     if rt.host.dom.live_iterators > 0 { iterators_removing(mut rt, n) }
     let prev = rt.host.doc.at(n).prev
     let next = rt.host.doc.at(n).next
@@ -319,7 +338,7 @@ priv fn remove_children(mut rt: js.Runtime, parent: base.NodeId) -> Vec<base.Nod
     while rt.host.doc.at(parent).first.is_some() {
         let c = rt.host.doc.at(parent).first
         out.push(c)
-        take_out(mut rt, c, false, false)
+        take_out(mut rt, c, false, NO_SLOT, false)
     }
     rt.host.after_removal()
     out

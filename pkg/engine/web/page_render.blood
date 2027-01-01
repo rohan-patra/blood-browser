@@ -29,6 +29,7 @@ priv fn detached_changes(d: dom.Document) -> bool {
 /// Bring `h.view.styles` up to date.
 pub fn Host.ensure_style(mut h: Host) {
     hold_place(mut h)
+    if h.view.css.reads_forms && h.view.styles.version != h.doc.version { h.refresh_forms() }
     if h.view.styles.version != h.doc.version { sync_owners(mut h) }
     if h.o.reader { h.view.css.reader = true }
     if h.view.css.reader && !h.view.css.inline_vars && h.view.styles.version != h.doc.version && css.inline_vars(h.doc) {
@@ -67,6 +68,7 @@ pub fn Host.ensure_style(mut h: Host) {
         let incremental = false
         if whole {
             incremental = rebuild_sheets(mut h)
+            if h.view.css.reads_forms { h.refresh_forms() }
             if h.o.timings {
                 h.clock.add("sheet index",(now()-at)/1000)
                 at = now()
@@ -251,9 +253,11 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
                 let style: view css.ComputedStyle = h.view.styles.pool[id]
                 let vertical = !(h.view.styles.texts[style.text].writing_mode is .HorizontalTb)
                 let both = style.container_type == 2
+                // Shares of a width, such as `fr` columns, add up to a trace less than the
+                // whole: count in 64ths of a px, as scripts see it.
                 measured.insert(node.ix, base.Size {
-                    w: if both || !vertical { std.num.max(w, 0.0) } else { 0.0 }
-                    h: if both || vertical { std.num.max(height, 0.0) } else { 0.0 }
+                    w: if both || !vertical { snapped(std.num.max(w, 0.0)).to_f32() } else { 0.0 }
+                    h: if both || vertical { snapped(std.num.max(height, 0.0)).to_f32() } else { 0.0 }
                 })
             }
             if !h.view.css.feedback(move measured) { break }
@@ -386,6 +390,8 @@ priv fn has_face_rules(v: View) -> bool {
     false
 }
 
+/// Load the images that styles name. What has no box, by its own `display: none` or an ancestor's, asks for
+/// none, as in Chrome: the style pass that gives it a box comes back here.
 priv fn style_images(mut h: Host) -> bool {
     h.ensure_style()
     if h.view.style_images_at == h.view.style_pass { return false }
@@ -394,7 +400,7 @@ priv fn style_images(mut h: Host) -> bool {
     let seen: Set<u32> = Set.new()
     for i in 0..h.view.styles.of_node.len() {
         let s = h.view.styles.of_node[i]
-        if s != css.NO_STYLE && seen.insert(s) {
+        if s != css.NO_STYLE && css.rendered_style(h.view.styles, s) && seen.insert(s) {
             let style: view css.ComputedStyle = h.view.styles.pool[s]
             image_urls(style,mut urls)
             if s < h.view.styles.resolved.len() && h.view.styles.resolved[s].value_view(css.prop.BORDER_IMAGE_SOURCE) is .Some(.Url(url)) {
@@ -405,7 +411,9 @@ priv fn style_images(mut h: Host) -> bool {
             }
         }
     }
-    h.view.styles.pseudos.for_each { _, s => image_urls(h.view.styles.pool[s], mut urls) }
+    h.view.styles.pseudos.for_each { _, s =>
+        if css.rendered_style(h.view.styles, s) { image_urls(h.view.styles.pool[s], mut urls) }
+    }
     let before = h.images.len()
     h.css_pictures = true
     for i in 0..urls.len() { let _ = h.want_image(urls[i]) }
@@ -627,7 +635,8 @@ pub fn Host.prepare_pictures(mut h: Host, clip: base.Rect) {
         } else if h.doc.is_element(n,base.atom.INPUT) {
             let kind = input_type(h.doc,n)
             if input_default_mode(kind) || kind == "file" { continue }
-            let value = input_clean(h.doc,n,kind,h.html_api.data[ix].value)
+            let value = if kind == "number" && h.html_api.data[ix].typed != "" { h.html_api.data[ix].typed.clone() }
+                else { input_clean(h.doc,n,kind,h.html_api.data[ix].value) }
             if kind == "password" {
                 let masked = ""
                 for _ in value.chars() { masked.push("•") }

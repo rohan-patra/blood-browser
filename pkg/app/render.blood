@@ -120,6 +120,10 @@ priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.Wor
     let pending = web.pending_script_requests(page.host)
     out.pending_requests = pending
     if pending > 0 { out.notes.push(pending_request_note(pending)) }
+    if job.console {
+        out.console = .Some(std.mem.take(mut page.host.platform.output))
+        out.console_left = page.host.platform.console_left
+    }
     if job.timings {
         // Match the existing timing convention: #n denotes counts,
         // everything else is microseconds. Never include code or inputs.
@@ -241,7 +245,7 @@ priv fn page_options(job: Job) -> web.PageOptions {
         width: size.w, height: size.h, scale: if job.what is .Pdf { 1.0 } else { job.scale.to_f32() }
         dark: job.dark, lcd_text: job.lcd_text, reduced_motion: job.reduced_motion, print: job.print_media || job.what is .Pdf, scripts: job.scripts
         observe_wait: !job.actions.is_empty() || job.advance_ms != 0 || job.delay_ms != 0 || !job.wait_function.is_empty() || !job.wait_selector.is_empty()
-        settle_ms: job.settle_ms, timings: job.timings, visuals: shot || probing, load_lazy: job.full_page || job.clip.is_some() || !job.selector.is_empty() || !job.actions.is_empty() || job.what is .Pdf, styles: job.scripts || !(job.what is .Html | .Metadata)
+        settle_ms: job.settle_ms, console: job.console, timings: job.timings, visuals: shot || probing, load_lazy: job.full_page || job.clip.is_some() || !job.selector.is_empty() || !job.actions.is_empty() || job.what is .Pdf, styles: job.scripts || !(job.what is .Html | .Metadata)
     }
 }
 
@@ -339,6 +343,7 @@ priv fn one_output(mut page: web.Page, job: Job, what: What, until: u64) -> Outp
             let o = extract.Options { base_url: base_of(page), main_only: job.main_only, links: job.links, images: job.images }
             let root = if job.selector.is_empty() { page.host.doc.root } else { page.find(job.selector)? }
             if what is .Extract {
+                page.host.refresh_forms()
                 let data = extract.select_styled_at(page.host.doc, .Some(page.host.view.styles), job.spec, root)
                 if data == "null" { fail web.LoadError { kind: .BadSelector, message: "spec must be a JSON object" } }
                 page.host.clock.mark("extract")
@@ -352,8 +357,9 @@ priv fn one_output(mut page: web.Page, job: Job, what: What, until: u64) -> Outp
                 page.host.clock.mark("links")
                 text_output("application/json", std.json.encode<Vec<extract.Link>>(links))
             } else if what is .Text {
-                let text = extract.text_at(page.host.doc, .Some(page.host.view.styles), o, root)
+                let (text, hidden) = extract.text_with_visibility_at(page.host.doc, .Some(page.host.view.styles), o, root)
                 page.host.clock.mark("text")
+                if text.is_empty() && hidden { page.host.note("no visible text found (text hidden by CSS visibility)") }
                 text_output("text/plain; charset=utf-8", text)
             } else {
                 let text = extract.markdown_at(page.host.doc, .Some(page.host.view.styles), o, root)
@@ -363,7 +369,9 @@ priv fn one_output(mut page: web.Page, job: Job, what: What, until: u64) -> Outp
         }
         .Html => {
             page.host.clock.start()
-            let text = if job.selector.is_empty() { page.html() } else { page.outer_html(page.find(job.selector)?) }
+            let whole = job.selector.is_empty()
+            let root = if whole { page.host.doc.root } else { page.find(job.selector)? }
+            let text = webhtml.serialize_utf8(page.host.doc, root, !whole)
             page.host.clock.mark("serialize")
             text_output("text/html; charset=utf-8", text)
         }

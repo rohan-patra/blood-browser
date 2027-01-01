@@ -690,3 +690,45 @@ test "HTML: connection rtt defaults to Chrome's 100 ms" {
     html_fixture(mut rt, "<div id=x></div>")
     assert rt.eval_script("navigator.connection.rtt", "html.test")? == js.Value.num(100.0)
 }
+
+test "HTML: a label leaves a control of a disabled fieldset alone, but not one in its first legend" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<fieldset disabled><legend><label id=l><input id=x type=checkbox></label></legend><label id=m><input id=y type=checkbox></label></fieldset>")
+    check_html(mut rt, "var n=0; x.onchange=y.onchange=()=>n++; m.click(); !y.checked && n === 0")?
+    check_html(mut rt, "l.click(); x.checked && n === 1")?
+}
+
+test "HTML: a label in a disabled fieldset still reaches what can't be disabled" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<fieldset disabled><label id=a for=o>a</label><output id=o>x</output><label id=b for=g>b</label><meter id=g></meter><label id=c for=r>c</label><progress id=r></progress></fieldset>")
+    check_html(mut rt, "var hits=''; o.onclick=()=>hits+='o'; g.onclick=()=>hits+='g'; r.onclick=()=>hits+='r'; a.click(); b.click(); c.click(); hits === 'ogr'")?
+}
+
+test "HTML: selecting takes no option in a disabled fieldset, but does in its first legend" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<fieldset disabled><legend><select id=a><option>A<option>B</select></legend><select id=b><option>A<option>B</select></fieldset>")
+    check_html(mut rt, "var n=0; a.onchange=b.onchange=()=>n++; true")?
+    let first = html_by_id(rt.host.doc, rt.host.doc.root, "a")
+    let second = html_by_id(rt.host.doc, rt.host.doc.root, "b")
+    assert !input_select(mut rt, second, "B")
+    check_html(mut rt, "b.value === 'A' && n === 0")?
+    assert input_select(mut rt, first, "B")
+    check_html(mut rt, "a.value === 'B' && n === 1")?
+}
+
+test "HTML: an indeterminate checkbox matches :indeterminate and not :checked" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<input id=x type=checkbox>")
+    check_html(mut rt, "x.checked=x.indeterminate=true; x.matches(':indeterminate') && !x.matches(':checked') && x.checked")?
+    check_html(mut rt, "x.cloneNode().matches(':indeterminate')")?
+    check_html(mut rt, "x.type='text'; x.checked && x.indeterminate && !x.matches(':checked,:indeterminate')")?
+    check_html(mut rt, "x.setAttribute('type','CHECKBOX'); x.matches(':indeterminate') && !x.matches(':checked')")?
+    check_html(mut rt, "x.indeterminate=false; x.matches(':checked')")?
+    check_html(mut rt, "x.indeterminate=true; true")?
+    check_html(mut rt, "x.click(); !x.indeterminate && !x.matches(':indeterminate') && !x.checked")?
+    check_html(mut rt, "x.checked=true; x.matches(':checked')")?
+}

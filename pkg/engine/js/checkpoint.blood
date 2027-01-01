@@ -142,6 +142,7 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.made = source.made
     rt.thrown = source.thrown
     rt.thrown_at = source.thrown_at.clone()
+    rt.unparsed = source.unparsed
     rt.made_at = source.made_at
     rt.raised = source.raised
     rt.raised_in = source.raised_in

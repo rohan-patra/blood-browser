@@ -104,7 +104,7 @@ priv fn post_activate(mut rt: js.Runtime, a: Activation, allowed: bool, trusted:
     if svg_link(rt.host.doc, n) {
         let link = SVGURIReference_link(rt.host.doc, n)
         if rt.host.resolve(link) is .Some(url) {
-            if trusted && opens_tab(rt) && url.starts_with("http") { let policy = navigation_referrer_policy(rt.host.doc, n, rt.host.view.referer_policy.clone()); open_apart(mut rt.host, url, false, "", true, policy); return }
+            if trusted && opens_tab(rt) && url.starts_with("http") { if rt.host.view.no_popups { return }; let policy = navigation_referrer_policy(rt.host.doc, n, rt.host.view.referer_policy.clone()); open_apart(mut rt.host, url, false, "", true, policy); return }
             if !follow_elsewhere(mut rt, n, url) { input_follow(mut rt, url, n, trusted) }
         }
         return
@@ -119,7 +119,9 @@ priv fn post_activate(mut rt: js.Runtime, a: Activation, allowed: bool, trusted:
         }
         "label" => {
             let control = HTMLLabelElement_control(rt.host.doc, n)
-            if control.is_some() && !rt.host.doc.has_attr(control, base.atom.DISABLED) {
+            // An `<output>`, `<meter>` or `<progress>` can't be disabled, so a fieldset doesn't matter to it.
+            let off = click_disabled(rt.host.doc, control) || html_custom_control(rt.host.doc, control) && control_disabled(rt.host.doc, control)
+            if control.is_some() && !off {
                 HTMLOrSVGOrMathMLElement_focus(mut rt, control, FocusOptions {})
                 synthetic_click(mut rt, control, trusted)
             }
@@ -154,7 +156,7 @@ priv fn post_activate(mut rt: js.Runtime, a: Activation, allowed: bool, trusted:
                     rt.host.tools.downloads.push((url.clone(), base.own(ha(rt.host.doc, n, "download")), move snapshot))
                     return
                 }
-                if trusted && opens_tab(rt) && url.starts_with("http") { let policy = navigation_referrer_policy(rt.host.doc, n, rt.host.view.referer_policy.clone()); open_apart(mut rt.host, url, false, "", true, policy); return }
+                if trusted && opens_tab(rt) && url.starts_with("http") { if rt.host.view.no_popups { return }; let policy = navigation_referrer_policy(rt.host.doc, n, rt.host.view.referer_policy.clone()); open_apart(mut rt.host, url, false, "", true, policy); return }
                 if follow_elsewhere(mut rt, n, url) { return }
                 input_follow(mut rt, url, n, trusted)
             }
@@ -171,7 +173,7 @@ priv fn opens_tab(rt: js.Runtime) -> bool { rt.host.tools.on && rt.host.events.i
 priv fn middle_click(mut rt: js.Runtime, on: base.NodeId) {
     let n = on
     while n.is_some() && !(html_tag(rt.host.doc, n) is "a" | "area" && rt.host.doc.has_attr(n, base.atom.HREF)) { n = rt.host.doc.at(n).parent }
-    if n.is_none() || !rt.host.tools.on { return }
+    if n.is_none() || !rt.host.tools.on || rt.host.view.no_popups { return }
     if rt.host.resolve(ha(rt.host.doc, n, "href")) is .Some(url) {
         if url.starts_with("http") {
             let policy = navigation_referrer_policy(rt.host.doc, n, rt.host.view.referer_policy.clone())

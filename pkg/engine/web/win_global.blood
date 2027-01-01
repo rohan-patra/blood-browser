@@ -27,8 +27,9 @@ pub fn Window_blur() {}
 /// documents without `allow-modals` abort the printing steps before either
 /// lifecycle event.
 pub fn Window_print(mut rt: js.Runtime) {
+    if rt.host.view.no_modals { rt.host.note("window.print blocked: sandboxed"); return }
     rt.host.note("window.print ignored")
-    if rt.host.view.no_modals || rt.host.view.printing { return }
+    if rt.host.view.printing { return }
     if !rt.host.view.load_over {
         rt.host.view.print_pending = true
         return
@@ -85,13 +86,21 @@ pub fn print_events(mut rt: js.Runtime) {
     }
 }
 
-pub fn Window_alert(mut rt: js.Runtime) { rt.host.note("alert") }
-pub fn Window_alert_2(mut rt: js.Runtime, message: str) { rt.host.note("alert: $message") }
+pub fn Window_alert(mut rt: js.Runtime) {
+    if rt.host.view.no_modals { rt.host.note("alert blocked: sandboxed"); return }
+    rt.host.note("alert")
+}
+pub fn Window_alert_2(mut rt: js.Runtime, message: str) {
+    if rt.host.view.no_modals { rt.host.note("alert blocked: sandboxed"); return }
+    rt.host.note("alert: $message")
+}
 pub fn Window_confirm(mut rt: js.Runtime, message: str) -> bool {
+    if rt.host.view.no_modals { rt.host.note("confirm blocked: sandboxed"); return false }
     rt.host.note("confirm: $message")
     rt.host.platform.confirm_answer
 }
 pub fn Window_prompt(mut rt: js.Runtime, message: str, fallback: str) -> Option<str> {
+    if rt.host.view.no_modals { rt.host.note("prompt blocked: sandboxed"); return .None }
     rt.host.note("prompt: $message")
     rt.host.platform.prompt_answer.clone()
 }
@@ -141,14 +150,8 @@ pub fn NavigatorID_product_sub() -> str { "20030107" }
 pub fn NavigatorID_vendor(rt: js.Runtime) -> str { rt.host.tools.vendor.clone() }
 pub fn NavigatorID_vendor_sub() -> str { "" }
 pub fn NavigatorID_taint_enabled() -> bool { false }
-pub fn NavigatorLanguage_language(rt: js.Runtime) -> str { NavigatorLanguage_languages(rt)[0].clone() }
-/// What was set may be a list written as `Accept-Language` is.
-pub fn NavigatorLanguage_languages(rt: js.Runtime) -> Vec<str> {
-    if rt.host.tools.language.is_empty() { return ["en-US", "en"] }
-    let out: Vec<str> = []
-    for tag in rt.host.tools.language.split(",") { out.push(base.own(tag[..tag.find(";") ?? tag.len()].trim())) }
-    out
-}
+pub fn NavigatorLanguage_language(rt: js.Runtime) -> str { if rt.host.tools.language.is_empty() { "en-US" } else { rt.host.tools.language.clone() } }
+pub fn NavigatorLanguage_languages(rt: js.Runtime) -> Vec<str> { if rt.host.tools.language.is_empty() { ["en-US", "en"] } else { rt.host.tools.languages.clone() } }
 pub fn NavigatorOnLine_on_line(rt: js.Runtime) -> bool { !rt.host.tools.offline }
 pub fn NavigatorConcurrentHardware_hardware_concurrency(rt: js.Runtime) -> u64 { rt.host.tools.cores }
 /// Whether a program controls this page: https://w3c.github.io/webdriver/#interface.

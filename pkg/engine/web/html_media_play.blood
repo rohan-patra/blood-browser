@@ -148,7 +148,7 @@ priv fn media_playing(mut rt: js.Runtime, i: u32, n: base.NodeId) {
     let _ = html_event(mut rt,n,"playing",false,false)
     for root in pending { media_reply(mut rt,root,"") }
 }
-priv fn media_allowed(h: Host, i: u32) -> bool { h.html_api.media[i].muted || h.html_api.ever_active }
+priv fn media_allowed(h: Host, i: u32) -> bool { h.html_api.media[i].muted || h.view.ever_active }
 priv fn media_begin(mut h: Host, i: u32, n: base.NodeId) {
     if h.html_api.media[i].play.paused {
         if h.html_api.media[i].play.ended { media_seek(mut h,i,0.0) }

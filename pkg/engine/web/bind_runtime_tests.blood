@@ -90,6 +90,28 @@ test "IDL: strict assignment can shadow a Window named property, deletion reveal
         """, "true,false,true,true,true")?
 }
 
+test "IDL: a write to an object that inherits from window leaves a global not made yet alone" {
+    verify_page("", """
+        'use strict';
+        const o = Object.create(window), f = () => {}
+        // A class, a named constructor and a WebGL name are three kinds of globals made at the first use.
+        o.Response = o.Image = o.WebGLRenderingContext = f
+        const d = Object.getOwnPropertyDescriptor(o, 'Response')
+        const own = Object.keys(o).sort().join('+') + (o.Response === f && d.value === f && d.writable && d.enumerable && d.configurable)
+        const kept = [Response, Image, WebGLRenderingContext].every(g => typeof g === 'function' && g !== f)
+        J(own, kept, new Response('x') instanceof Response)
+        """, "Image+Response+WebGLRenderingContexttrue,true,true")?
+    verify_page("", """
+        const f = () => {}, closed = Object.preventExtensions(Object.create(window)), other = {}
+        const refused = Reflect.set(closed, 'Request', f)
+        const third = Reflect.set(window, 'Headers', f, other) && other.Headers === f && Headers !== f
+        // On window itself the write still replaces the global.
+        window.FormData = f
+        Blob = f
+        J(refused, Object.hasOwn(closed, 'Request'), Request !== f, third, FormData === f, Blob === f, Object.keys(window).includes('Blob'))
+        """, "false,false,true,true,true,true,false")?
+}
+
 test "cached wrapper shapes never share JS state and retain node identity across GC" {
     let rt = js.Runtime.new()?
     defer rt.close()
@@ -131,4 +153,14 @@ test "node getter cache retains branding, identity and live mutations" {
         ""","test.js")?
     assert v == js.TRUE
     assert (try rt.eval_script("let fake=Object.create(Node.prototype);first(fake)", "brand.js")).is_err()
+}
+
+test "IDL: a replacement setter on a lazy global sees the receiver" {
+    verify_page("", """
+        let calls = 0, child = Object.create(window)
+        function set(v) { if (this === child) calls += v }
+        Object.defineProperty(window, 'Response', {set})
+        child.Response = 1
+        J(calls, Object.hasOwn(child, 'Response'), Object.getOwnPropertyDescriptor(window, 'Response').set === set)
+        """, "1,false,true")?
 }

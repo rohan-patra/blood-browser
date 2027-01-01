@@ -3,6 +3,30 @@ namespace css
 @derive(Copy, Show)
 pub struct BadSelector {}
 pub struct SelectorList { priv items: Vec<Selector> = [] }
+/// Whether it asks for something in `Document.form_state`, which then has to be up to date.
+pub fn SelectorList.reads_forms(l: SelectorList) -> bool {
+    for s in l.items { if reads_forms(s) { return true } }
+    false
+}
+/// Whether it asks that only of the element that it is matched with.
+pub fn SelectorList.reads_own_form(l: SelectorList) -> bool {
+    for s in l.items {
+        let last = s.parts.len() - 1
+        for i in 0..s.parts.len() {
+            for t in s.parts[i].tests { if t.sub.reads_forms() || i != last && reads_form(t.k) { return false } }
+        }
+    }
+    true
+}
+priv fn reads_form(k: u16) -> bool { k is kw.VALID | kw.INVALID | kw.IN_RANGE | kw.OUT_OF_RANGE | kw.PLACEHOLDER_SHOWN }
+priv fn reads_forms(s: Selector) -> bool {
+    for c in s.parts {
+        for t in c.tests {
+            if reads_form(t.k) || t.sub.reads_forms() { return true }
+        }
+    }
+    false
+}
 /// A list that matches nothing.
 pub fn SelectorList.empty() -> SelectorList { SelectorList {} }
 
@@ -93,6 +117,8 @@ priv fn selectors(s: Src, start: u32, end: u32, depth: u32, forgiving: bool, rel
 
 priv fn attr_sel(s: Src, start: u32, end: u32) -> Option<Attribute> {
     let i = start
+    let any_ns = false
+    let prefixed = false
     skip_ws(s, mut i, end)
     let ns = ""
     if i < end && is_delim(s,i,'|') { i += 1 }
@@ -153,8 +179,8 @@ priv fn an_plus_b(s: Src, start: u32, end: u32) -> Option<(i64,i64,u32)> {
     } else {
         let term = ""
         if !plus && t.kind is .Dim && t.int {
-            a = coefficient(s.text[t.from..t.ufrom])?
-            term = to_lower(unescape(s.text,t.ufrom.to_u64(),t.to.to_u64()))
+            a = coefficient(s.text[t.from..t.ufrom_start()])?
+            term = to_lower(unescape(s.text,t.ufrom_start().to_u64(),t.to.to_u64()))
         } else if t.kind is .Ident {
             term = to_lower(tok_text(s,i))
             if !plus && term.starts_with("-") { a = -1; term = base.own(term[1..]) }

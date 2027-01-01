@@ -235,6 +235,8 @@ priv fn retire_frame(mut h: Host, n: base.NodeId) {
     if held && h.view.pending > 0 { h.view.pending -= 1 }
     h.parked[child].view.retired = true
     cv_document_gone(mut h, child)
+    h.parked[child].view.refresh = .None
+    h.parked[child].view.script_urls.clear()
     stop_workers_of(mut h, child)
     h.scheduler.alarms.retain { a => a.doc != child }
     let _ = h.scheduler.ticks.remove(child)

@@ -43,6 +43,8 @@ priv struct Walk {
     images: bool = true
     want_links: bool = true
     prune: bool = false
+    /// The `main_path`, for pruning.
+    keep: Set<u32> = Set.new()
     /// Texts that carry the link of an empty `<a>` with the same name, and those links: `hang_links`.
     hung: Map<u32, u32> = Map.new()
     carried: Set<u32> = Set.new()
@@ -70,6 +72,7 @@ pub fn markdown_at(doc: dom.Document, styles: Option<view css.Styles>, o: Option
     if root != doc.root && excluded(doc, styles, root, k.tags, k.known) { return "" }
     let top = if o.main_only { main_node(doc, styles, root, k.tags, k.known) } else { root }
     k.prune = o.main_only && top != root
+    if k.prune { k.keep = main_path(doc, styles, k.tags, k.known) }
     if o.links { hang_links(mut k, doc, styles) }
     walk(mut k, doc, styles, top)
     let out = std.mem.take(mut k.w.out)
@@ -128,7 +131,7 @@ priv fn walk(mut k: Walk, doc: dom.Document, styles: Option<view css.Styles>, to
 priv fn enter(mut k: Walk, doc: dom.Document, styles: Option<view css.Styles>, mut f: Frame) -> bool {
     let n = f.node
     let tag = tag_of(k.tags, doc.nodes[n.ix])
-    if k.prune && noise(doc, n) { return false }
+    if k.prune && noise(doc, n, k.keep) { return false }
     if tag is .Skip { return false }
     if tag is .Script {
         script_math(mut k, doc, n)
@@ -332,6 +335,7 @@ priv fn leave(mut k: Walk, doc: dom.Document, styles: Option<view css.Styles>, f
         .Heading => {
             // An empty heading leaves nothing behind, not even its marks.
             close_all(mut k.w)
+            if k.w.head == 0 { keep_last_hashes(mut k.w) }
             k.w.flat = .No
             k.w.head = 0
             if k.w.pending == BR_NONE { k.w.mid = true }
@@ -368,7 +372,7 @@ priv fn leave(mut k: Walk, doc: dom.Document, styles: Option<view css.Styles>, f
         .Cell => {
             // A cell without a word can still say yes or no.
             if k.table.cells.len() > 0 && k.table.cells[k.table.cells.len() - 1].from == k.w.out.len() {
-                let mark = cell_mark(doc, styles, k.tags, f.node)
+                let mark = cell_mark(doc, styles, k.tags, k.known, f.node)
                 if !mark.is_empty() { write_text(mut k.w, mark, false) }
             }
             leave_cell(mut k)

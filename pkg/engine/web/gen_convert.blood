@@ -6806,6 +6806,7 @@ pub fn MessageEventInit.fill(d: MessageEventInit, mut rt: js.Runtime, o: js.Valu
 pub enum MessageEventSource { Window(web.Ref), MessagePort(web.Handle) }
 
 pub fn MessageEventSource.from_js(mut rt: js.Runtime, v: js.Value) -> MessageEventSource fails { js.Throw } {
+    if web.far_window_ref(rt, v) is .Some(r) { return .Window(r) }
     if web.bind.branded(rt, v, web.CLS_WINDOW, web.CLS_WINDOW) { return .Window(web.bind.to_ref(mut rt, v, web.CLS_WINDOW, web.CLS_WINDOW)?) }
     if web.bind.branded(rt, v, web.CLS_MESSAGE_PORT, web.CLS_MESSAGE_PORT) { return .MessagePort(web.bind.to_slot(mut rt, v, web.CLS_MESSAGE_PORT, web.CLS_MESSAGE_PORT)?) }
     fail web.bind.no_match(mut rt, v, "MessageEventSource")

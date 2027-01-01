@@ -16,8 +16,10 @@ priv fn queue_autofocus(mut h: Host, n: base.NodeId) {
     if h.o.scripts { h.request_frame(0.0) }
 }
 
+priv fn autofocus_waits(h: Host) -> bool { !h.view.autofocus.done && !h.view.autofocus.nodes.is_empty() }
+
 priv fn flush_autofocus(mut rt: js.Runtime) {
-    if rt.host.view.autofocus.done || rt.host.view.autofocus.nodes.is_empty() { return }
+    if !autofocus_waits(rt.host) { return }
     if blocked(rt.host) { rt.host.request_frame(0.0); return }
     let candidates = std.mem.take(mut rt.host.view.autofocus.nodes)
     if input_focused(rt.host).is_some() { rt.host.view.autofocus.done = true; return }

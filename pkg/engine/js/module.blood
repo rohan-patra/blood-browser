@@ -10,7 +10,7 @@ pub enum ModuleKind { JavaScript, Json, Text }
 @derive(Copy)
 pub struct ModuleLoader {
     pub load: fn(mut web.Host, str, ModuleKind) -> Option<str>
-    pub resolve: Option<fn(web.Host, str, str, ModuleKind) -> Option<str>> = .None
+    pub resolve: Option<fn(mut web.Host, str, str, ModuleKind) -> Option<str>> = .None
     /// Optional nonblocking import() fetch. Return a token (NIL for refusal)
     /// and call finish_imports(token, final_url, ok) when its graph is ready.
     pub request: Option<fn(mut web.Host, str, ModuleKind) -> u32> = .None
@@ -94,14 +94,14 @@ pub fn Runtime.run_module_program(mut rt: Runtime, move tree: js.ast.Program, ur
     evaluate_graph(mut rt, id)?
 }
 
-priv fn resolve_import(rt:Runtime, unit:u32, name:str, kind:ModuleKind = .JavaScript) -> Option<str> {
-    if rt.units[unit].referrer is .Some(from) { return resolve_url(rt,from,name,kind) }
-    resolve_url(rt,rt.units[unit].name,name,kind)
+priv fn resolve_import(mut rt:Runtime, unit:u32, name:str, kind:ModuleKind = .JavaScript) -> Option<str> {
+    if rt.units[unit].referrer is .Some(from) { return resolve_url(mut rt,from,name,kind) }
+    resolve_url(mut rt,rt.units[unit].name.clone(),name,kind)
 }
 
-priv fn resolve_url(rt: Runtime, from: str, name: str, kind:ModuleKind) -> Option<str> {
+priv fn resolve_url(mut rt: Runtime, from: str, name: str, kind:ModuleKind) -> Option<str> {
     if rt.module_loader is .Some(hook) && hook.resolve is .Some(f) {
-        let .Some(s) = f(rt.host, from, name, kind) else { return .None }
+        let .Some(s) = f(mut rt.host, from, name, kind) else { return .None }
         return .Some(base.own(s))
     }
     if !name.starts_with("/") && !name.starts_with("./") && !name.starts_with("../") {
@@ -244,7 +244,7 @@ priv fn fetch_graph(mut rt: Runtime, url: str, json: bool, entry: Option<view st
             let value = rt.units[unit].tree.str(attrs[1])
             if value.eq("json") { .Json } else if value.eq("text") { .Text } else { .JavaScript }
         } else { .JavaScript }
-        let .Some(child) = resolve_import(rt, unit, name, kind) else { fail rt.type_error("Cannot resolve $name") }
+        let .Some(child) = resolve_import(mut rt, unit, name, kind) else { fail rt.type_error("Cannot resolve $name") }
         if attrs.len() == 2 && rt.units[unit].tree.str(attrs[0]).eq("type") {
             let kind = rt.units[unit].tree.str(attrs[1])
             if kind.eq("text") || kind.eq("bytes") {
@@ -527,7 +527,7 @@ priv fn module_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool 
     } else if id == 5 {
         let arg = rt.arg(a, 0)
         let name = rt.to_text(arg) catch { Throw { v } => { return rt.threw(v) } }
-        let .Some(url) = resolve_import(rt, obj.ix(), name) else {
+        let .Some(url) = resolve_import(mut rt, obj.ix(), name) else {
             let error = rt.type_error("Cannot resolve $name")
             return rt.threw(error.v)
         }
@@ -680,7 +680,7 @@ priv fn schedule_import(mut rt: Runtime, unit: u32, x: Value, options: Value, ph
         return
     }
     let referrer = rt.script_unit(unit)
-    let .Some(url) = resolve_import(rt, referrer, name, import_kind(json, data)) else { fail rt.type_error("Failed to resolve module specifier '$name'") }
+    let .Some(url) = resolve_import(mut rt, referrer, name, import_kind(json, data)) else { fail rt.type_error("Failed to resolve module specifier '$name'") }
     if rt.modules.dispatcher == NIL {
         let m = rt.add_mod(NativeMod { f: module_dispatch })
         rt.modules.dispatcher = m

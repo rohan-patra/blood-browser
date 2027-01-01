@@ -91,7 +91,7 @@ priv fn tell_leaving(mut p: Page) {
 priv fn end_document(mut h: Host, doc: u32) {
     cancel_initial_frame(mut h, doc)
     if frame_view(h, doc).icon is .Some(id) { h.io.cancel(id) }
-    h.view_at(doc) { v => { v.retired = true; v.refresh = .None; v.declared = .None } }
+    h.view_at(doc) { v => { v.retired = true; v.script_urls.clear(); v.refresh = .None; v.declared = .None } }
     h.scheduler.alarms.retain { a => a.doc != doc }
     cv_document_gone(mut h, doc)
     let _ = h.scheduler.ticks.remove(doc)
@@ -125,6 +125,7 @@ priv fn unload_here(mut rt: js.Runtime, ask: bool) {
         }
         let _ = fire_event(mut rt, WINDOW, "unload", false, false, false)
         rt.host.view.refresh = .None
+        rt.host.view.script_urls.clear()
         rt.host.events.navigation = .None
         rt.host.unloading = outer
     }

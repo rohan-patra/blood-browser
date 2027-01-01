@@ -51,6 +51,8 @@ priv const Q_SET_SIZE: u8 = 43
 priv const Q_PARSE_INT: u8 = 44
 priv const Q_ARRAY_SLICE: u8 = 45
 priv const Q_ARRAY_SORT: u8 = 46
+/// `match`, `matchAll`, `search` and `replaceAll`, which `quick_replace` answers too.
+priv const Q_RX_STRING: u8 = 47
 
 /// `rt.quick` has a place for the first 128 functions of the first 32 modules.
 priv const QUICK_SIZE: u64 = 4096
@@ -100,6 +102,7 @@ priv fn find_quick(mut rt: Runtime) {
     note_quick(mut rt, rt.proto(F_RX_EXEC), Q_RX_EXEC)
     note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("join")) ?? UNDEFINED, Q_JOIN)
     note_quick(mut rt, rt.get(text, rt.key("replace")) ?? UNDEFINED, Q_REPLACE)
+    for name in ["match", "matchAll", "search", "replaceAll"] { note_quick(mut rt, rt.get(text, rt.key(name)) ?? UNDEFINED, Q_RX_STRING) }
     note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("reduce")) ?? UNDEFINED, Q_REDUCE)
     note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("forEach")) ?? UNDEFINED, Q_FOR_EACH)
     let json_obj = rt.get(rt.global(), rt.key("JSON")) ?? UNDEFINED

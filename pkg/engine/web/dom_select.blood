@@ -160,7 +160,7 @@ pub fn Selection_contains_node(rt: js.Runtime, this: Handle, n: base.NodeId, par
     let r = range_at(rt, h)
     compare_bounds(rt.host.doc, r.start, Bound { node: p, at: i }) <= 0 && compare_bounds(rt.host.doc, r.end, Bound { node: p, at: i + 1 }) >= 0
 }
-pub fn Selection_to_string(rt: js.Runtime, this: Handle) -> str {
+pub fn Selection_to_string(mut rt: js.Runtime, this: Handle) -> str {
     // In a text control that has the focus, it's what is selected there.
     let n = input_focused(rt.host)
     if n.is_some() && html_tag(rt.host.doc, n) is "input" | "textarea" {
@@ -176,5 +176,110 @@ pub fn Selection_to_string(rt: js.Runtime, this: Handle) -> str {
         }
     }
     let h = selected(rt)
-    if h.is_none() { "" } else { range_text(rt.host.doc, range_at(rt, h)) }
+    if h.is_none() { return "" }
+    let r = range_at(rt, h)
+    if r.start == r.end { return "" }
+    rt.host.ensure_style()
+    selection_text(rt.host, r)
+}
+
+priv fn selection_block(h: Host, n: base.NodeId) -> base.NodeId {
+    let at = h.doc.at(n).parent
+    while at.is_some() {
+        let k = style_ix(h.view.styles, at)
+        if k != css.NO_STYLE {
+            let st: view css.ComputedStyle = h.view.styles.pool[k]
+            if starts_block(st.display) && st.float is .None && !(st.position is .Absolute | .Fixed) { return at }
+        }
+        at = h.doc.at(at).parent
+    }
+    base.NO_NODE
+}
+
+/// A paragraph may contain several blocks. Only leaving it adds a second break.
+priv fn selection_gap(h: Host, block: base.NodeId, next: base.NodeId) -> u32 {
+    let at = block
+    while at.is_some() {
+        if h.doc.is_element(at, base.atom.P) && !h.doc.is_inclusive_ancestor(at,next) {
+            let k = style_ix(h.view.styles,at)
+            if k != css.NO_STYLE {
+                let st: view css.ComputedStyle = h.view.styles.pool[k]
+                if starts_block(st.display) && st.float is .None && !(st.position is .Absolute | .Fixed) { return 2 }
+            }
+        }
+        at = h.doc.at(at).parent
+    }
+    1
+}
+
+/// A final BR holds the block open. It adds no character when the selection
+/// ends inside that block. Look past the range end: a selected BR before
+/// unselected text (or another BR) still separates two lines.
+priv fn terminal_selection_break(h: Host, br: base.NodeId, block: base.NodeId, end: base.NodeId) -> bool {
+    let d: view dom.Document = h.doc
+    if block.is_none() || !d.is_inclusive_ancestor(block, end) { return false }
+    let at = d.next_skipping(br, block)
+    while at.is_some() {
+        let n = at
+        let node: view dom.Node = d.at(n)
+        let k = style_ix(h.view.styles, if node.kind is .Element { n } else { node.parent })
+        if k == css.NO_STYLE || h.view.styles.pool[k].display is .None {
+            at = d.next_skipping(n, block)
+            continue
+        }
+        at = d.next_in(n, block)
+        let st: view css.TextStyle = h.view.styles.texts[h.view.styles.pool[k].text]
+        if !(st.visibility is .Visible) { continue }
+        if node.kind is .Element {
+            if d.is_element(n, base.atom.BR) || is_replaced(node.name) { return false }
+        } else if node.kind is .Text | .CData && !node.text.is_empty() {
+            if st.white_space is .Pre | .PreWrap | .BreakSpaces || skip_space(node.text, 0) < node.text.len() { return false }
+            if st.white_space is .PreLine && node.text.contains("\n") { return false }
+        }
+    }
+    true
+}
+
+priv fn selection_text(h: Host, r: AbstractRange) -> str {
+    let d: view dom.Document = h.doc
+    let top = d.root_of(r.start.node)
+    let at = if d.at(r.start.node).kind is .Text | .CData { r.start.node } else { after_bound(d, r.start, top) }
+    let stop = after_bound(d, r.end, top)
+    let block = base.NO_NODE
+    let explicit: u32 = 0
+    let edge = false
+    let text = ""
+    while at.is_some() && at != stop {
+        let n = at
+        at = d.next_in(n, top)
+        let node: view dom.Node = d.at(n)
+        let k = style_ix(h.view.styles, if node.kind is .Element { n } else { node.parent })
+        if k == css.NO_STYLE || h.view.styles.pool[k].display is .None { continue }
+        let st: view css.TextStyle = h.view.styles.texts[h.view.styles.pool[k].text]
+        if !(st.visibility is .Visible) { continue }
+        if hidden(h, if node.kind is .Element { n } else { node.parent }) { continue }
+        if node.kind is .Element && !d.is_element(n,base.atom.BR) {
+            let box: view css.ComputedStyle = h.view.styles.pool[k]
+            if starts_block(box.display) && box.float is .None && !(box.position is .Absolute | .Fixed) { edge = true }
+            continue
+        }
+        let br = d.is_element(n,base.atom.BR)
+        if !br && !(node.kind is .Text | .CData) { continue }
+        let start = if n == r.start.node { r.start.at } else { 0 }
+        let end = if n == r.end.node { r.end.at } else { std.u32.MAX }
+        let part = if br { "\n" } else { units_slice(node.text, start, end) }
+        if part.is_empty() { continue }
+        let here = selection_block(h, n)
+        if br && terminal_selection_break(h, n, here, r.end.node) { break }
+        if block.is_some() && (edge || here != block) {
+            if !br && part.trim_view().is_empty() && !(st.white_space is .Pre | .PreWrap | .BreakSpaces) { continue }
+            let gap = selection_gap(h,block,n)
+            while explicit < gap { text.push("\n"); explicit += 1 }
+        }
+        if br { explicit += 1 } else { explicit = 0 }
+        edge = false
+        text.push(part)
+        block = here
+    }
+    text
 }

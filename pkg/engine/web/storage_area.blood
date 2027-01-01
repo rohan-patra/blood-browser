@@ -2,7 +2,7 @@ namespace web
 
 priv const STORAGE_BYTES: u64 = 5 * 1024 * 1024
 
-/// One area per origin and kind. Never persist data in a process-wide cache.
+/// One area per origin and kind, and per window for session storage.
 pub struct Storage { pub area: u32 = 0 }
 priv struct StorageData {
     /// Upper bound on the prefix containing front-confirmed insertions.
@@ -10,7 +10,21 @@ priv struct StorageData {
     priv items: Map<str, str> = Map.new()
     priv bytes: u64 = 0
 }
-priv struct StorageArea { origin: str, session: bool, data: StorageData, file: str = "", dirty: bool = false, profile: str = "" }
+priv struct StorageArea { origin: str, session: bool, window: u32 = 0, data: StorageData, file: str = "", dirty: bool = false, profile: str = "" }
+
+priv fn storage_matches(h: Host, area: StorageArea, origin: str, session: bool) -> bool {
+    area.session == session && area.origin == origin && (!session || area.window == h.window_of(h.at))
+}
+
+/// Copy every origin at creation, before either window can change its store.
+priv fn copy_session_storage(mut h: Host, from: u32, to: u32) {
+    for i in 0..h.platform.areas.len() {
+        if !h.platform.areas[i].session || h.platform.areas[i].window != from { continue }
+        let area = h.platform.areas[i].clone()
+        area.window = to
+        h.platform.areas.push(move area)
+    }
+}
 
 priv fn storage_area(mut rt: js.Runtime, session: bool) -> Handle fails { js.Throw } {
     let origin = WindowOrWorkerGlobalScope_origin(rt)
@@ -19,13 +33,14 @@ priv fn storage_area(mut rt: js.Runtime, session: bool) -> Handle fails { js.Thr
     let index = rt.host.platform.areas.len().to_u32()
     for i in 0u32..index {
         let area: view StorageArea = rt.host.platform.areas[i]
-        if area.session == session && area.origin == origin && area.profile == profile { index = i; break }
+        if storage_matches(rt.host, area, origin, session) && area.profile == profile { index = i; break }
     }
     if rt.host.platform.realm.stores.lookup(index) is .Some(h) { return h }
     if index == rt.host.platform.areas.len() {
         let file = if session { "" } else { storage_file(rt.host.platform.session_name, origin, profile) }
         let data = storage_load(mut rt.host, file)
-        rt.host.platform.areas.push(StorageArea { origin: move origin, session, file: move file, data: move data, profile: move profile })
+        let window = rt.host.window_of(rt.host.at)
+        rt.host.platform.areas.push(StorageArea { origin: move origin, session, window, file: move file, data: move data, profile: move profile })
     }
     let slot = add_storage(mut rt, Storage { area: index })
     let v = wrap_storage(mut rt, slot)

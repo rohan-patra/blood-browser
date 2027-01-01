@@ -202,7 +202,7 @@ test "splicing out a preceding cell restores a colspan clipped at the track limi
     d.append(table,row)
     let first = add_label(mut d,row,"td","one")
     let last = add_label(mut d,row,"td","two")
-    d.set_attr(first,base.atom.COLSPAN,"${TRACK_LIMIT - 1}")
+    d.set_attr(first,base.atom.COLSPAN,"${COLUMN_LIMIT - 1}")
     d.set_attr(last,base.atom.COLSPAN,"2")
     let e = css.Engine.new(css.Media {})
     let db = fonts.FontDb.new()

@@ -12,7 +12,7 @@ pub fn Page.select_at(mut p: Page, x: f32, y: f32, value: str) fails { LoadError
 }
 
 priv fn input_select(mut rt: js.Runtime, node: base.NodeId, value: str) -> bool {
-    if !rt.host.doc.is_element(node, base.atom.SELECT) || rt.host.doc.has_attr(node, base.atom.DISABLED) { return false }
+    if !rt.host.doc.is_element(node, base.atom.SELECT) || control_disabled(rt.host.doc, node) { return false }
     for option in select_items(rt.host.doc, node) {
         if !option_disabled(rt.host.doc, option) && HTMLOptionElement_value(rt.host.doc, option) == value {
             select_only(mut rt.host.doc, node, option)

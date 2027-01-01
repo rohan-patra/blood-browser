@@ -62,7 +62,7 @@ run(1, 48000).then(v => out.push(v)).then(() => run(6, 768000)).then(v => out.pu
 test "a realtime graph too slow to keep up does not hold up the script that asks the time" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
-    p.host.html_api.ever_active = true
+    p.host.view.ever_active = true
     audio_load(mut p, "var out = '';
 const c = new AudioContext({sampleRate: 768000});
 c.suspend().then(() => {
@@ -198,7 +198,7 @@ test "contexts of one rate share an HRTF database, and only so many rates get on
 test "a promise settled inside the call comes before its statechange, in Chrome's order" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
-    p.host.html_api.ever_active = true
+    p.host.view.ever_active = true
     audio_load(mut p, "var done = 0, all = [];
 (async () => {
 const out = [];

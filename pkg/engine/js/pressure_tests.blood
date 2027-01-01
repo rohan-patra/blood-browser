@@ -139,3 +139,32 @@ test "linking a script is no reason to look for garbage, but much syntax is one 
     assert rt.gc_count == before + 1 && rt.metadata_bytes < much && !rt.units[0].tree.is_whole()
     assert rt.eval_script("f(2, 3)", "after")? == Value.int(5)
 }
+
+test "a list built by concat doesn't grow the heap with outgrown lists" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let v = rt.eval_script("let list = []; for (let i = 0; i < 1000; i++) list = list.concat(i, [i]); list.length + ' ' + list[1999]", "test")?
+    assert rt.to_text(v)? == "2000 999"
+    assert rt.heap.len() < 2_000_000
+}
+
+test "concat makes no room for a list it doesn't spread, or for holes" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let v = rt.eval_script("const own = new Array(20000).fill(42); own[Symbol.isConcatSpreadable] = false; const inherited = new Array(20000).fill(42); Object.setPrototypeOf(inherited, Object.create(Array.prototype, { [Symbol.isConcatSpreadable]: { get: () => false } })); const holes = new Array(20000).fill(42); for (let i = 0; i < 20000; i++) delete holes[i]; let r, s; for (let i = 0; i < 100; i++) { r = [].concat(own, inherited); s = [].concat(holes) } [r.length, r[0] === own, r[1] === inherited, s.length, 0 in s].join()", "test")?
+    assert rt.to_text(v)? == "2,true,true,20000,false"
+    assert rt.heap.len() < 1_000_000
+}
+
+test "concat looks at the deadline however long its lists or their prototype chains are" {
+    for list in ["new Array(500000).fill(1)", "Object.setPrototypeOf([1], chain)"] {
+        let rt = Runtime.new()?
+        defer rt.close()
+        rt.eval_script("let chain = Array.prototype; for (let i = 0; i < 10000; i++) chain = Object.create(chain); const lists = new Array(200000).fill($list)", "setup")?
+        let start = std.perf.now_ns()
+        rt.set_deadline(start + 100_000_000)
+        assert (try rt.eval_script("[].concat.apply([], lists)", "test")).is_err()
+        assert rt.terminated
+        assert std.perf.now_ns() - start < 5_000_000_000
+    }
+}

@@ -394,7 +394,10 @@ priv fn eval_mask_scan(mut rt: Runtime, frame: Frame, k: Kernel, array: Value, f
             if h & (HF_WIDE | HF_ROPE) != 0 { return (-1, 0) }
             let off = rt.heap[cell + 1].to_u32().to_u64()
             let slen = h.to_u32().to_u64()
-            if rt.regexp_cache.programs[slot].program.exec_linear_latin(rt.latin[off..off + slen], 0, false, mut caps) {
+            let end = rt.regexp_cache.programs[slot].program.first(rt.latin, off, off + slen, 0, false, mut caps)
+            // A search that stopped has found nothing out, so the calls have to be made.
+            if end == js.regexp.STOPPED { return (-1, 0) }
+            if end == js.regexp.MATCHED {
                 count += 1
                 sums[1] += at
                 last_str = Value { bits }

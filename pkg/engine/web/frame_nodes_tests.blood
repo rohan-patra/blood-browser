@@ -34,6 +34,22 @@ test "same-origin detached styles and elements keep live wrapper references in t
     """)? == "true"
 }
 
+test "a checkbox from another frame stays indeterminate, imported or moved" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+      var d=document.querySelector('iframe').contentDocument;
+      var row=document.createElement('p'), box=document.createElement('input');
+      box.type='checkbox';box.checked=box.indeterminate=true;row.appendChild(box);
+      var copy=d.importNode(row,true).firstChild, flat=d.importNode(box,false);
+      var mold=document.createElement('template'), held=document.createElement('input');
+      held.type='checkbox';held.indeterminate=true;mold.content.appendChild(held);
+      var kept=d.importNode(mold,true).content.firstChild;
+      d.body.appendChild(row);
+      kept.indeterminate && kept.matches(':indeterminate') && [copy,flat,d.querySelector('input')].every(x=>x.indeterminate && x.checked && x.matches(':indeterminate') && !x.matches(':checked'))
+    """)? == "true"
+}
+
 test "cross-frame insertion rejects inaccessible windows and preserves nodes on failure" {
     let p = input_page("<iframe sandbox></iframe><iframe></iframe>")?
     defer p.close()

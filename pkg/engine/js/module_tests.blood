@@ -1,6 +1,6 @@
 namespace js
 
-priv fn fixture_module(_h: web.Host, from: str, name: str, _kind: ModuleKind) -> Option<str> {
+priv fn fixture_module(mut _h: web.Host, from: str, name: str, _kind: ModuleKind) -> Option<str> {
     if name == "pkg" { return .Some("https://example.org/a.js") }
     let .Ok(url) = try std.url.resolve(from, name) else { return .None }
     .Some(url.text.clone())

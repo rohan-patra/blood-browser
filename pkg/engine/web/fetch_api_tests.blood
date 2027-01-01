@@ -322,6 +322,53 @@ test "EventSource handles BOM, comments, CRLF and multiline messages" {
     assert p.evaluate("log")? == "\"5x\\ny\""
 }
 
+/// The answer that opens an event stream.
+priv fn stream_head(id: net.ReqId) -> net.Event {
+    .Head { id,head:net.Head { status:200,status_text:"OK",url:"https://example.test/events",redirected:false,
+        headers:[net.Header { name:"content-type",value:"text/event-stream" }],protocol:"http/1.1" } }
+}
+
+test "EventSource reconnects with its last event id when the connection drops" {
+    let p = Page.open(net.Handle.offline()?,PageOptions { scripts:true, visuals:false })
+    defer p.close()
+    let _ = p.set_content("<p>fixture","https://example.test/a")
+    let _ = p.evaluate("""
+        var log=[], src=new EventSource('/events');
+        src.onmessage=e=>log.push(e.data+e.lastEventId);
+        src.onerror=()=>log.push('error'+src.readyState);
+        """)?
+    let first = net.ReqId { raw:p.host.io.next_id }
+    p.host.backlog.push(stream_head(first))
+    p.host.backlog.push(.Data { id:first,bytes:std.bytes.of_str("retry: 1\nid: 7\ndata: a\n\n") })
+    p.host.backlog.push(.Failed { id:first,kind:.Protocol,message:"the server closed the connection" })
+    p.host.io.tap.mode = .Hold
+    p.wait(.Function("log.length===2"),1000)?
+    for _ in 0..50 { if !p.host.io.tap.held.is_empty() { break }; let _ = p.pump(deadline_in(20)) }
+    assert p.host.io.tap.held.len() == 1
+    // The server is told where to go on from.
+    assert p.host.io.tap.held[0].1.headers.any({ x => x.name == "last-event-id" && x.value == "7" })
+    // The second stream sends no id, so the one it reports was kept from the first.
+    let second = p.host.io.tap.held[0].0
+    p.host.backlog.push(stream_head(second))
+    p.host.backlog.push(.Data { id:second,bytes:std.bytes.of_str("data: b\n\n") })
+    p.wait(.Function("log.length===3"),1000)?
+    assert p.evaluate("log.join()+src.readyState")? == "\"a7,error0,b71\""
+}
+
+test "EventSource stays closed after a failure that a new connection cannot mend" {
+    let kinds: Vec<net.ErrorKind> = [.Cors,.Blocked,.Certificate,.Aborted]
+    for kind in kinds {
+        let p = Page.open(net.Handle.offline()?,PageOptions { scripts:true, visuals:false })
+        defer p.close()
+        let _ = p.set_content("<p>fixture","https://example.test/a")
+        let _ = p.evaluate("var log=[], src=new EventSource('/events'); src.onerror=()=>log.push(src.readyState)")?
+        let id = net.ReqId { raw:p.host.io.next_id }
+        p.host.backlog.push(.Failed { id,kind,message:"refused" })
+        p.wait(.Function("log.length===1"),1000)?
+        assert p.evaluate("log.join()")? == "\"2\""
+    }
+}
+
 test "WebSocket protocol validation and connecting state" {
     check_web("""
         let s='';

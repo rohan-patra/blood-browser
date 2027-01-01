@@ -69,6 +69,16 @@ pub struct Chain {
 @derive(Eq)
 pub struct Identity { pub profile: str = "", pub user_agent: str = "" }
 
+/// One Content Security Policy `form-action` source list. Every enforced policy
+/// must allow a submission, on its first URL and on every redirect.
+@derive(std.Json)
+pub struct FormActionPolicy {
+    pub sources: Vec<str> = []
+    pub report: bool = false
+    pub doc: u32 = 0
+    pub page: u64 = 0
+}
+
 pub struct Request {
     /// Who asks, settled when the request is made, so that a change of identity leaves what is under way
     /// as it was: its headers, its connection, and where its answer is kept. None: as the I/O thread is.
@@ -143,6 +153,9 @@ pub struct Request {
     pub yields: bool = false
     /// A worker or a service worker asks.
     pub from_worker: bool = false
+    /// Form submissions carry the document's `form-action` policies so redirects enforce them too.
+    pub form_action: str = ""
+    pub form_origin: str = ""
 }
 
 @derive(Copy, Eq, Show)
@@ -295,6 +308,8 @@ pub struct UploadFile {
 }
 
 pub enum Event {
+    /// A redirect that violated the submitting document's form-action policy.
+    FormViolation { id: ReqId, doc: u32, page: u64, policy: str, origin: str, report: bool }
     Uploads { id: ReqId, files: Vec<UploadFile> }
     UploadReady(ReqId)
     /// Consumed by the active traffic tap; never by script bindings.
@@ -558,4 +573,18 @@ pub fn Handle.close(move h: Handle) {
 
 pub fn Boot.disabled(ms: f64, seed: [u8; 32]) -> Boot {
     Boot { waker: .None, epoch_ms: ms, epoch_ns: std.perf.now_ns(), seed }
+}
+
+pub fn is_xml_type(t: str) -> bool { t == "text/xml" || t == "application/xml" || t.ends_with("+xml") }
+
+pub fn is_text_type(t: str) -> bool {
+    if t.starts_with("text/") || t.ends_with("+json") { return true }
+    t == "application/json" || t == "application/javascript" || t == "application/x-javascript" || t == "application/ecmascript"
+        || t == "application/x-sh" || t == "application/manifest+json" || t == "application/yaml" || t == "application/toml"
+}
+
+/// Keep interrupted document handling consistent with the navigation loader.
+pub fn download_type(headers: Vec<Header>) -> bool {
+    let (t, _) = document_type(headers)
+    !t.is_empty() && !t.starts_with("image/") && !is_xml_type(t) && !is_text_type(t)
 }

@@ -2,7 +2,7 @@
 namespace web
 
 /// The first match, or nothing: an element that is still to come.
-priv fn input_present(p: Page, selector: str) -> base.NodeId fails { LoadError } {
+priv fn input_present(mut p: Page, selector: str) -> base.NodeId fails { LoadError } {
     let n = p.find(selector) catch {
         LoadError { kind: .NoSuchElement, .. } => base.NO_NODE
         e => fail e
@@ -25,7 +25,7 @@ priv fn input_fillable(d: dom.Document, n: base.NodeId) fails { LoadError } {
 
 pub fn Page.fill(mut p: Page, selector: str, value: str) fails { LoadError } {
     // A wrong kind of element is said at once, not after waiting until it can be used.
-    let there = input_present(p, selector)?
+    let there = input_present(mut p, selector)?
     if there.is_some() { input_fillable(p.host.doc, there)? }
     let _ = input_target(mut p, selector)?
     let node = p.find(selector)?

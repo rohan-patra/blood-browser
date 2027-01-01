@@ -70,6 +70,27 @@ test "tool windows and grants do not leak the unmasked value" {
     assert tool_admit(mut rate,1_000_000_000)
 }
 
+test "the limit of calls per second holds for MCP, not for scripts and typed commands" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let cfg = tool_config(["mcp"])?
+        let f = Front { cfg:move cfg,poller:std.sys.Poll.open()?,port:0,browser_id:"",by_sid:Map.new(),env:[],scratch:std.bytes.Bytes.new() }
+        defer { std.sys.Poll.close(mut f.poller) ?? () }
+        f.contexts.push(Context { id:"test",storage:Map.new(),names:Map.new() })
+        let browser = ToolBrowser { context:"test" }
+        let args = std.json.Value.parse("{}")?
+        // Listing cookies needs no page, so it answers at once.
+        for i in 0..300 {
+            let r = tools_call(mut f,mut browser,i,"cookies",args) ?? tool_bad("No answer")
+            assert !r.failed
+        }
+        let first = mcp_tool(mut f,mut browser,1,"cookies",args) ?? tool_bad("No answer")
+        assert !first.failed
+        f.cfg.tool_policy.rate = ToolRate { start:std.perf.now_ns(),calls:256 }
+        let busy = mcp_tool(mut f,mut browser,2,"cookies",args) ?? tool_bad("No answer")
+        assert busy.failed && busy.text.starts_with("Busy")
+    }
+}
+
 test "controls are found by name on a page that was never laid out" {
     let html = "<!doctype html><label>Email <input></label><button>Go</button><a href=/z>Help</a>"
     let asks = [("textbox","Email"),("button","Go"),("link","Help")]
@@ -91,6 +112,125 @@ test "controls are found by name on a page that was never laid out" {
         let _ = q.set_content(html, "https://names.test/")
         assert tool_tree(mut c, mut q, "find", args)?.contains("${ask.0} \"${ask.1}\"")
     }
+}
+
+test "a late link ref follows its ancestor's visibility without a preceding listing" {
+    let c = runtime_test_cdp()
+    c.frames[0].id = "a".repeat(32)
+    c.frames[0].loader = "b".repeat(32)
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let prefix = "<i role=button></i>".repeat(10001)
+    let _ = p.set_content("<!doctype html>$prefix<section id=group><a href=/more id=more>More</a></section>", "https://rows.test/")
+    let by_id = std.json.Value.parse("{\"selector\":\"#more\"}")?
+    let by_ref = std.json.Value.parse("{\"ref\":\"e1\"}")?
+    let row = tool_tree(mut c, mut p, "find", by_id)?
+    assert row.contains("e1 link \"More\" id=\"more\"") && !row.contains("Cut after")
+    assert row == tool_tree(mut c, mut p, "find", by_ref)?
+    let _ = p.evaluate("document.querySelector('#group').setAttribute('aria-hidden','true');1")?
+    let hidden = tool_tree(mut c, mut p, "find", by_ref)?
+    assert hidden.starts_with("No matches.") && !hidden.contains("More")
+    let _ = p.evaluate("document.querySelector('#group').removeAttribute('aria-hidden');1")?
+    assert row == tool_tree(mut c, mut p, "find", by_ref)?
+}
+
+test "a list of elements says where it was cut" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    // A ref is only looked up with ids of the real length.
+    c.frames.push(FrameRec { doc: 0, id: "0123456789abcdef0123456789abcdef", loader: "0123456789abcdef0123456789abcdef" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let html = "<!doctype html><style>button{display:block}</style>"
+    for _i in 0..10000 { html.push("<button>x</button>") }
+    let _ = p.set_content(html, "https://rows.test/")
+    // An offset this large asks for all rows at once.
+    let all = std.json.Value.parse("{\"offset\":1000000}")?
+    let whole = tool_tree(mut c, mut p, "elements", all)?
+    assert whole.contains("e10000 button") && !whole.contains("Cut after")
+
+    let _ = p.evaluate("var last=document.createElement('button');last.id='last';last.textContent='Next';document.body.append(last);1")?
+    let note = "Cut after 10000 elements. Use find with a selector, name, role or text for the rest.\n"
+    let cut = tool_tree(mut c, mut p, "elements", all)?
+    // The rows, their refs and their byte offsets stay as they were.
+    assert cut == "$whole$note"
+    assert tool_tree(mut c, mut p, "tree", all)?.ends_with(note)
+    let first = std.json.Value.parse("{\"limit\":64000}")?
+    assert tool_slice(tool_tree(mut c, mut p, "elements", first)?, first) == "nextOffset=64000\n${cut[..64000]}"
+    let found = tool_tree(mut c, mut p, "find", std.json.Value.parse("{\"selector\":\"#last\"}")?)?
+    assert found.contains("button \"Next\" id=\"last\"") && !found.contains("Cut after")
+    // Its ref, the newest, finds it too.
+    let last = c.tools.refs.len()
+    assert tool_tree(mut c, mut p, "find", std.json.Value.parse("{\"ref\":\"e$last\"}")?)? == found
+
+    // Long rows reach the largest offset before the last element.
+    let _ = p.evaluate("var long='a'.repeat(180);for(const b of document.querySelectorAll('button'))for(const k of ['name','href','action'])b.setAttribute(k,long);1")?
+    let end = std.json.Value.parse("{\"offset\":4064000,\"limit\":64000}")?
+    let full = tool_tree(mut c, mut p, "elements", end)?
+    let stop = "Cut after 4 MB. Use find with a selector, name, role or text for the rest.\n"
+    let tail = tool_slice(full, end)
+    assert !tail.starts_with("nextOffset=") && tail.ends_with(stop)
+
+    // Without the buttons that were left out, the same rows are the whole list.
+    let rows: u64 = 0
+    for line in full.lines() { if line.contains(" button ") { rows += 1 } }
+    let _ = p.evaluate("for(const b of [...document.querySelectorAll('button')].slice($rows))b.remove();1")?
+    let kept = tool_tree(mut c, mut p, "elements", end)?
+    assert "$kept$stop" == full
+}
+
+test "a list goes on to the last reference of a tab" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let long = "a".repeat(180)
+    let html = "<!doctype html><style>button{display:block}</style>"
+    for _i in 0..129 { html.push("<button name=$long href=$long action=$long>x</button>") }
+    let _ = p.set_content("$html<button id=last>Next</button>", "https://rows.test/")
+    let frame: u32 = 0
+    for _i in 0..99880 { c.tools.refs.push((frame, base.own(""))) }
+    // The last button takes one of the 120 refs left, the first part most of the others.
+    let _ = tool_tree(mut c, mut p, "find", std.json.Value.parse("{\"selector\":\"#last\"}")?)?
+    let first = std.json.Value.parse("{\"limit\":64000}")?
+    let part = tool_slice(tool_tree(mut c, mut p, "elements", first)?, first)
+    let next = std.json.Value.parse("{\"offset\":64000,\"limit\":64000}")?
+    let whole = tool_tree(mut c, mut p, "elements", next)?
+    assert whole.len() > 64000 && part == "nextOffset=64000\n${whole[..64000]}"
+    assert whole.contains("e100000 button")
+    assert whole.ends_with("e99881 button \"Next\" id=\"last\"\nCut after 100000 refs. Open a new tab to list the rest.\n")
+    assert tool_tree(mut c, mut p, "elements", next)? == whole
+}
+
+test "a list tells that the end of a long page was not searched" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "a".repeat(32), loader: "b".repeat(32) })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let html = "<!doctype html><button>x</button>"
+    // Comments are the lightest nodes: they have no style and no box.
+    for _i in 0..200000 { html.push("<!---->") }
+    let _ = p.set_content(html, "https://rows.test/")
+    let text = tool_tree(mut c, mut p, "elements", std.json.Value.parse("{}")?)?
+    assert text == "Frame 0\n   e1 button \"x\"\nCut after 200000 nodes. The rest of this frame was not searched.\n"
+    // Check the scan itself, not just the output which can suppress a warning.
+    let args = std.json.Value.parse("{\"ref\":\"e1\"}")?
+    let target = tool_ref(c, mut p, args)?
+    let scan = tool_scan(p.host, args, "find", .Some(target))?
+    assert scan.nodes.len() == 1 && scan.nodes[0] == target.node && scan.cut == ""
+    let single = tool_tree(mut c, mut p, "find", args)?
+    assert single.contains("e1 button") && !single.contains("Cut after")
 }
 
 test "a text finds one control when only its own words or its label match too" {
@@ -217,6 +357,55 @@ test "check succeeds when a canceled click removes the checkbox's frame" {
     tool_action(mut c, mut p, "check", args, nodes[0])?
     p.host.enter(p.top)
     assert p.evaluate("document.querySelector('iframe') === null")? == "true"
+}
+
+test "select reports the value left by the page after the change event" {
+    for t in [
+        ("", "B", false),
+        ("onchange='this.selectedIndex=0'", "A", true),
+        ("onchange='this.options[1].remove()'", "A", true),
+        ("onchange='this.options[0].value=this.value;this.selectedIndex=0'", "B", false),
+        ("multiple", "AB", false),
+        ("multiple onchange='this.options[1].selected=false'", "A", true),
+        ("onchange='this.remove()'", "", false)
+    ] {
+        let c = runtime_test_cdp()
+        let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: true })
+        defer p.close()
+        p.host.tools.on = true
+        let _ = p.set_content("<select ${t.0}><option selected>A<option>B</select>", "about:blank")
+        let message = std.json.Value.parse(r#"{"seq":1,"name":"select","args":{"selector":"select","value":"B"}}"#)?
+        tool_enter(mut c, mut p, message)
+        provide { std.tasks.PoolTasks } { tool_turn(mut c, mut p) }
+        let replied = false
+        loop {
+            let frame = take_frame(mut c.tx) ?? break
+            if frame.kind != FRAME_CTL { continue }
+            let reply = std.json.decode_value_bytes(frame.body, 32)?
+            if j_str(reply, "op") != "tool" { continue }
+            assert j_bool(reply, "failed", !t.2) == t.2
+            if t.2 { assert j_str(reply, "text").contains("not selected") }
+            replied = true
+        }
+        assert replied
+        assert p.evaluate("Array.from(document.querySelectorAll('option')).filter(o=>o.selected).map(o=>o.value).join('')")? == q(t.1)
+    }
+}
+
+test "select skips verification after navigation replaces the document" {
+    let c = runtime_test_cdp()
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    let _ = p.set_content("<select onchange='this.selectedIndex=0'><option>A<option>B</select>", "about:blank")
+    let message = std.json.Value.parse(r#"{"seq":1,"name":"select","args":{"selector":"select","value":"B"}}"#)?
+    tool_enter(mut c, mut p, message)
+    provide { std.tasks.PoolTasks } {
+        assert tool_step(mut c, mut p)?.is_none()
+        // A new loader can reuse both the document slot and the node index.
+        c.frames[0].loader = "next"
+        let result = tool_step(mut c, mut p)? ?? fail invalid_arg("Expected a select reply")
+        assert !result.failed
+    }
 }
 
 test "MCP forms and select treat options inside a disabled optgroup as disabled" {

@@ -58,7 +58,7 @@ priv fn rendered_text(mut rt: js.Runtime, n: base.NodeId) -> str {
 priv fn locate(mut rt: js.Runtime, root: base.NodeId, using: str, value: str, single: bool) -> Vec<base.NodeId> fails { DriverError } {
     if using == "css selector" || using == "css" {
         let list = css.parse_selector(value) ?? fail bad_selector()
-        return css.query(rt.host.doc, root, list, single)
+        return rt.host.query(root, list, single)
     }
     let out: Vec<base.NodeId> = []
     if using == "xpath" {
@@ -238,7 +238,11 @@ priv fn element_in(mut c: Cdp, mut rt: js.Runtime, f: u32, n: base.NodeId, parts
             let list = css.parse_selector(":disabled") ?? fail bad_selector()
             "${!css.matches(rt.host.doc, n, list)}"
         }
-        "selected" => "${(tag == "option" && web.HTMLOptionElement_selected(rt.host.doc, n)) || (tag == "input" && web.HTMLInputElement_checked(rt.host.doc, n))}"
+        "selected" => {
+            // An input keeps its checkedness when its type becomes one that can't show it.
+            let box = tag == "input" && lower_ascii(attr_text(rt.host.doc, n, "type")) is "checkbox" | "radio"
+            "${(tag == "option" && web.HTMLOptionElement_selected(rt.host.doc, n)) || (box && web.HTMLInputElement_checked(rt.host.doc, n))}"
+        }
         "displayed" => "${!unseen(rt.host, n) && not_hidden(rt.host, n) && !web.node_boxes(mut rt.host, n).is_empty()}"
         _ => fail wd_error("unknown command", action)
     }

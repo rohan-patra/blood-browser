@@ -1,12 +1,49 @@
 namespace web
 
+/// Whether a page has written all that is kept of it, `spare` lines aside. With `PageOptions.console` the lines leave
+/// this process as JSON, where one byte can become six.
+priv fn console_full(mut rt: js.Runtime, spare: u64) -> bool {
+    let bytes: u64 = if rt.host.o.console { 1048576 } else { 4194304 }
+    if rt.host.platform.output.len() < 4096 + spare && rt.host.platform.console_bytes < bytes + spare * 1024 { return false }
+    rt.host.platform.console_left += 1
+    true
+}
+
+priv fn console_cut(text: str, limit: u64) -> str {
+    base.own(text[..text.floor_char_boundary(std.num.min(text.len(), limit))])
+}
+
+priv fn console_store(mut rt: js.Runtime, level: str, move text: str, move at: Option<(str, u32, u32)>) {
+    let entry = ConsoleLine { level: base.own(level), text: move text }
+    if at is .Some(place) {
+        entry.url = console_cut(place.0, 2048)
+        entry.line = place.1
+        entry.column = place.2
+    }
+    rt.host.platform.console_bytes += entry.text.len() + entry.url.len()
+    rt.host.platform.output.push(move entry)
+}
+
+/// An error that nobody caught, for `PageOptions.console`, in Chrome's words. Runs none of the page's code.
+/// A page that filled its console before it broke still has room for this.
+priv fn console_exception(mut rt: js.Runtime, v: js.Value, promise: bool, move at: Option<(str, u32, u32)>) {
+    if !rt.host.o.console || console_full(mut rt, 256) { return }
+    let what = if rt.terminated { rt.describe(v) }
+        else if rt.class_of(v) == js.CLASS_HOST && unwrap(rt, v).cls == CLS_DOM_EXCEPTION { rt.error_summary(v) }
+        else { preview(mut rt, v, 0) }
+    if at.is_none() { at = rt.thrown_place(v) }
+    let text = if promise { "Uncaught (in promise) $what" } else { "Uncaught $what" }
+    let kept = console_cut(text, 65536)
+    console_store(mut rt, "error", move kept, move at)
+}
+
 priv fn console_line(mut rt: js.Runtime, level: str, text: str) {
-    if rt.host.platform.output.len() >= 4096 || rt.host.platform.console_bytes >= 4194304 { return }
+    if console_full(mut rt, 0) { return }
     let s = ""
     for i in 0u32..rt.host.platform.indent { s.push("  ") }
     s.push(text[..text.floor_char_boundary(std.num.min(text.len(), 65536))])
-    rt.host.platform.console_bytes += s.len()
-    rt.host.platform.output.push(ConsoleLine { level: base.own(level), text: move s })
+    let at: Option<(str, u32, u32)> = if rt.host.o.console { rt.caller_location() } else { .None }
+    console_store(mut rt, level, move s, move at)
 }
 
 /// Formats an error for the console as Chrome does.
@@ -158,6 +195,9 @@ pub fn console_clear(mut rt: js.Runtime, a: js.Args) {
     if rt.host.tools.on { mark(mut rt, "clear", a); return }
     rt.host.platform.output.clear()
     rt.host.platform.indent = 0
+    // Whoever asked for the console hears all of it, like a DevTools client.
+    if rt.host.o.console { return }
+    rt.host.platform.output.clear()
     rt.host.platform.console_bytes = 0
 }
 pub fn console_count(mut rt: js.Runtime, label: str) {

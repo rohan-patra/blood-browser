@@ -449,6 +449,8 @@ class Gen:
             o += 'pub fn %s.from_js(mut rt: js.Runtime, v: js.Value) -> %s fails { js.Throw } {\n' % (name, name)
             # Methods that insert nodes take them from any document, also from another frame's.
             if name == 'NodeOrText': o += '    if web.bring_node(mut rt, v)? is .Some(n) { return .Node(n) }\n'
+            # MessageEventSource accepts another frame's WindowProxy and preserves its identity.
+            if name == 'MessageEventSource': o += '    if web.far_window_ref(rt, v) is .Some(r) { return .Window(r) }\n'
             last = None
             tests = self.union_tests([a for _, a in alts], 'v')
             for cond, a in tests:

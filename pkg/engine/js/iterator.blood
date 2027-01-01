@@ -27,6 +27,7 @@ priv fn plain_iterator(rt: Runtime, it: Iter) -> u32 {
         STATE_STRING_ITERATOR => F_STRING_ITERATOR_NEXT
         STATE_MAP_ITERATOR => F_MAP_ITERATOR_NEXT
         STATE_SET_ITERATOR => F_SET_ITERATOR_NEXT
+        STATE_REGEXP_ITERATOR => F_REGEXP_ITERATOR_NEXT
         _ => { return 0 }
     }
     if it.next == rt.proto(next) { kind } else { 0 }
@@ -39,6 +40,7 @@ pub fn Runtime.step(mut rt: Runtime, it: Iter) -> Option<Value> fails { Throw } 
         // A getter of an element may run a script, and the caller holds bare values.
         rt.no_gc += 1
         defer { rt.no_gc -= 1 }
+        if kind == STATE_REGEXP_ITERATOR { return rx_step(mut rt, it.object)? }
         return if kind <= STATE_STRING_ITERATOR { iterator_next(mut rt, it.object, kind)? } else { collection_next(mut rt, it.object, kind)? }
     }
     let o = rt.call(it.next, it.object, [])?

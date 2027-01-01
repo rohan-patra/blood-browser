@@ -365,6 +365,7 @@ priv fn upgrade(mut rt: js.Runtime, n: base.NodeId, d: u32) {
     became_custom(mut rt, n)
     if rt.host.dom.custom.defs[d].form {
         rt.host.doc.nodes[n.ix].flags |= dom.F_FORM_ASSOCIATED
+        rt.host.doc.add_form_part(n)
         rt.host.dom.form_customs.push(FormCustom { node: n })
         check_forms(mut rt)
     }
@@ -420,6 +421,7 @@ pub fn html_construct(mut rt: js.Runtime, new_target: js.Value, cls: u16) -> js.
         rt.host.doc.nodes[n.ix].flags |= dom.F_CUSTOM_DEFINED
         if rt.host.dom.custom.defs[d].form {
             rt.host.doc.nodes[n.ix].flags |= dom.F_FORM_ASSOCIATED
+            rt.host.doc.add_form_part(n)
             rt.host.dom.form_customs.push(FormCustom { node: n })
         }
         return wrap_node(mut rt, n)
@@ -619,6 +621,7 @@ pub fn ElementInternals_set_validity(mut rt: js.Runtime, this: Handle, f: Validi
     if bits != 0 && text.is_empty() { fail rt.type_error("A message is needed when a flag is set") }
     if anchor.is_some() && (anchor == n || !shadow_includes(rt.host.doc, n, anchor)) { fail dom_error(mut rt, "NotFoundError", "The anchor is not inside the element") }
     let i = field_ix(mut rt.host, n)
+    if rt.host.html_api.data[i].validity_bits != bits { rt.host.doc.note_state(n) }
     rt.host.html_api.data[i].attached = true
     rt.host.html_api.data[i].validity_bits = bits
     rt.host.html_api.data[i].error = if bits == 0 { "" } else { text.clone() }

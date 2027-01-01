@@ -297,6 +297,8 @@ pub struct Ctx {
     pub history:Vec<Remembered> = []
     /// Boxes laid out so far, again counted again. See `Ctx.spent`.
     pub work:u64 = 0
+    /// Grid tracks beyond the first 1,024 of an axis or an item. See `TRACK_EXTRA`.
+    pub long_tracks:u64 = 0
     /// The place of each box in `t.grids`.
     pub tracked:Map<u32,u32> = Map.new()
     pub ls: Vec<LStyle>
@@ -448,7 +450,7 @@ pub fn Ctx.style_of(mut c: Ctx, s: css.Styles, i: u32) -> u32 {
         column_count: p.column_count, column_width: p.column_width, column_rule: side_width(p.column_rule,c.scale), span_all: p.column_span_all
         // A size container is measured without its contents, or queries about its size would chase each other.
         contain: p.contain | (if p.container_type == 2 { 17 } else if p.container_type == 1 { 16 } else { 0 }), clone: p.decoration_clone
-        sleeps: p.content_visibility_auto, room: if p.contain & 1 != 0 || p.container_type == 2 || p.content_visibility_auto { css.contained_size(s,i) } else { base.Size { w: 0.0, h: 0.0 } }
+        sleeps: p.content_visibility_auto, room: if p.contain & 17 != 0 || p.container_type != 0 || p.content_visibility_auto { css.contained_size(s,i) } else { base.Size { w: 0.0, h: 0.0 } }
     }
     // A box floats or is positioned, not both.
     if l.position is .Absolute | .Fixed { l.float = .None }

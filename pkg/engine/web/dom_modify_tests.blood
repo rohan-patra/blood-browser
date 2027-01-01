@@ -13,3 +13,13 @@ test "Selection.modify: characters, words, paragraphs and the whole text" {
     assert p.evaluate("go('extend backward documentboundary').split('|').slice(1).join()")? == "\"One  two, ,0\""
     assert p.evaluate("s.collapse(t, 1); go('move left character', 'bad left character', 'move up character').split('|')[2]")? == "\"0\""
 }
+
+test "Selection.modify: the first backward step from a block end selects the last character" {
+    let p = input_page("<div id=a>abc</div><div id=b><span>123</span><br></div><p id=c>next</p>")?
+    defer p.close()
+    let _ = p.evaluate("var s=getSelection(), back=()=>s.modify('extend','backward','character'); s.selectAllChildren(a); s.collapseToEnd(); back()")?
+    assert p.evaluate("s.toString()")? == "\"c\""
+    assert p.evaluate("s.selectAllChildren(b); s.collapseToEnd(); back(); s.toString()")? == "\"3\""
+    assert p.evaluate("back(); s.toString()")? == "\"23\""
+    assert p.evaluate("s.collapse(b,0); back(); s.focusNode===a.firstChild && s.focusOffset===3")? == "true"
+}

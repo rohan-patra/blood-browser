@@ -141,7 +141,7 @@ pub fn event_handler_get(mut rt: js.Runtime, target: Ref, event: str) -> js.Valu
     if cb.is_undefined() { return js.NULL }
     if !cb.is_empty() { return cb }
     let f = compile_handler(mut rt, r, event) catch {
-        js.Throw { v } => { set_handler(mut rt, r, event, js.UNDEFINED); report_event_error(mut rt, v); return js.NULL }
+        js.Throw { v } => { set_handler(mut rt, r, event, js.UNDEFINED); report_at(mut rt, v, NO_SLOT, .None, .Checkpoint); return js.NULL }
     }
     set_handler(mut rt, r, event, f)
     f
@@ -175,11 +175,14 @@ pub fn report_event_error(mut rt: js.Runtime, v: js.Value) {
     report_script_error(mut rt, v, NO_SLOT)
 }
 
-priv fn report_script_error(mut rt: js.Runtime, v: js.Value, source: u32) {
-    report_at(mut rt, v, source, .None)
+priv fn report_script_error(mut rt: js.Runtime, v: js.Value, source: u32, unparsed: bool = false) {
+    report_at(mut rt, v, source, .None, if unparsed { .ParseFailure } else { .Hold })
 }
 
-priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Option<(str, u32, u32)>) {
+/// Only errors from running script hold jobs until all listeners have heard the error.
+priv enum ReportMode { Hold, Checkpoint, ParseFailure }
+
+priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Option<(str, u32, u32)>, mode: ReportMode = .Hold) {
     let reporting = rt.host.events.reporting
     if reporting > 1 || reporting != 0 && rt.host.platform.realm.worker_ix == NO_SLOT { rt.host.note("Exception while reporting an error"); return }
     rt.host.events.reporting = reporting + 1
@@ -201,6 +204,7 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
             forward_worker_error(mut rt, init)
             rt.host.note("Script error.")
             tools_raised(mut rt, v, false, .Some(move said))
+            console_exception(mut rt, v, false, .None)
         }
         return
     }
@@ -223,11 +227,16 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
     let init = ErrorEventInit { base: EventInit { cancelable: true }, message: "Uncaught $message", filename: filename.clone(), lineno: line, colno: col, error: v }
     let h = ErrorEvent_new(mut rt, "error", init)
     rt.host.slots.event.at[h.ix].only = world_number(rt)
-    if reporting != 0 || dispatch_event(mut rt, global, h, true) {
+    let held: u32 = if mode is .Hold { 1 } else { 0 }
+    rt.host.events.quiet += held
+    let shown = reporting != 0 || dispatch_event(mut rt, global, h, true)
+    rt.host.events.quiet -= held
+    if shown {
         forward_worker_error(mut rt, init)
         // Where a script doesn't parse isn't in the error itself.
-        rt.host.note(if rt.thrown == v && text.starts_with("SyntaxError") { "$text at $filename:$line:$col" } else { text })
+        rt.host.note(if mode is .ParseFailure { "$text at $filename:$line:$col" } else { text })
         tools_exception(mut rt, v, false)
+        if rt.host.o.console { console_exception(mut rt, v, false, .Some((filename.clone(), line, col))) }
     }
 }
 
@@ -271,6 +280,7 @@ priv fn notify_rejections(mut rt: js.Runtime, batch: u32) {
         if dispatch_event(mut rt, target, h, true) {
             note_rejection(mut rt, init.reason)
             tools_exception(mut rt, init.reason, true)
+            console_exception(mut rt, init.reason, true, .None)
         }
         // Keep no strong references to outstanding promises. The promise's
         // handled flag distinguishes notified (false) from new (undefined).

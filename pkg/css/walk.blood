@@ -355,7 +355,7 @@ priv fn possible_names(d:dom.Document, sel:Selector) -> bool {
     for c in sel.parts {
         if c.id != "" && d.atoms.find(c.id).is_none() { return false }
         for cl in c.classes { if d.atoms.find(cl).is_none() { return false } }
-        for a in c.attrs { if d.atoms.find(a.name).is_none() { return false } }
+        for a in c.attrs { if d.atoms.find(a.name).is_none() && (a.foreign_name == "" || d.atoms.find(a.foreign_name).is_none()) { return false } }
         for pred in c.tests {
             if !(pred.k is kw.IS | kw.WHERE | kw.MATCHES | kw.WEBKIT_ANY | kw.HAS) { continue }
             let possible = false
@@ -957,7 +957,7 @@ pub fn Engine.restyle(mut e: Engine, mut doc: dom.Document, mut styles: Styles) 
     if swept { reuse_slots(mut e,mut styles) }
     // The prints don't say in which order the sheets are, and one that comes back can have another place.
     // Rules kept for animations go by the number of their sheet, which may be another one now.
-    if from_sheets { styles.made.clear(); styles.base_prints.clear(); styles.hits_of.clear() }
+    if from_sheets { styles.made.clear(); styles.made_whole.clear(); styles.base_prints.clear(); styles.hits_of.clear() }
     let known = logged || (inline && !from_sheets)
     let plan = if !known {
         // Something changed and nobody wrote down what.

@@ -60,7 +60,7 @@ pub fn AudioContext_new(mut rt: js.Runtime, context_options: AudioContextOptions
     // There is no device by any name. Chrome says so afterwards, with error events.
     if unknown_sink {
         audio_queue_state(mut rt, h, AUDIO_STATE_BAD_SINK, js.UNDEFINED)
-    } else if rt.host.html_api.ever_active {
+    } else if rt.host.view.ever_active {
         audio_start_clock(mut rt, h.ix)
         audio_queue_state(mut rt, h, AUDIO_STATE_CHANGED, js.UNDEFINED)
     }

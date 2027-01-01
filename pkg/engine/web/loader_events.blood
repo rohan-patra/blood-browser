@@ -6,6 +6,7 @@ priv fn event_id(ev: net.Event) -> u64 {
         .UploadReady(id) => id.raw
         .Uploads { id, .. } => id.raw
         .Preflight(_) => 0
+        .FormViolation { id, .. } => id.raw
         .Head { id, .. } => id.raw
         .Data { id, .. } => id.raw
         .Done { id, .. } => id.raw
@@ -28,6 +29,16 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
     let id = event_id(ev)
     if id == net.WIRE.raw {
         if move ev is .WsMessage { bytes, .. } { h.tools.wire.push(move bytes) }
+        return
+    }
+    // DevTools owns its provisional navigation until commit. It does not
+    // yet have a loader entry. Match the source document's token instead.
+    if ev is .FormViolation { doc: source, page, origin, policy, report, .. } {
+        if source >= h.documents() || page == 0 || frame_view(h, source).form_page != page || frame_view(h, source).retired { return }
+        let back = h.at
+        h.enter(source)
+        csp_breach(mut h, "form-action", policy, origin, report, base.NO_NODE)
+        h.enter(back)
         return
     }
     if h.o.trace_turns {
@@ -129,37 +140,11 @@ pub fn is_download(head: net.Head) -> bool {
 /// field. Use the last valid MIME type; a quoted parameter can contain a
 /// comma. Consecutive declarations of the same type share their charset.
 priv fn document_mime(head: net.Head) -> (str, str) {
-    let kind = ""
+    let (kind, types) = net.document_type(head.headers, true)
+    if types.is_empty() { return (move kind, charset_of(header(head, "content-type"))) }
     let charset = ""
-    for h in head.headers {
-        if h.name != "content-type" { continue }
-        let raw: view str = h.value
-        let start: u64 = 0
-        let quoted = false
-        let escape = false
-        for i in 0..raw.len()+1 {
-            if i < raw.len() {
-                let b = raw.byte(i)
-                if escape { escape = false; continue }
-                if quoted && b == 92 { escape = true; continue }
-                if b == '"' { quoted = !quoted }
-                if b != ',' || quoted { continue }
-            }
-            let at = start
-            start = i+1
-            let .Some(mime) = net.normalized_mime(raw[at..i]) else { continue }
-            let next = essence(mime)
-            if next == "*/*" { continue }
-            if next != kind { charset = "" }
-            if mime_param(mime, "charset") is .Some(label) { charset = label.clone() }
-            kind = move next
-        }
-    }
-    // Preserve the loader's handling of unsupported or absent types;
-    // a binary response isn't an invitation to parse its bytes as HTML.
-    if kind.is_empty() {
-        let raw: view str = header(head, "content-type")
-        return (essence(raw), charset_of(raw))
+    for mime in types {
+        if mime_param(mime, "charset") is .Some(label) { charset = label.clone() }
     }
     (move kind, move charset)
 }
@@ -235,6 +220,7 @@ priv fn take_type(mut h: Host, kind: str, charset: str) {
         fail_document(mut h, .Unsupported, "$kind can't be shown as a page")
         return
     }
+    journal_accepted(mut h)
     h.view.shape = if is_feed(kind) { .Text } else { shape }
     h.view.phase = .Loading
     h.doc.content_type = if is_feed(kind) { "text/plain" } else { base.own(kind) }
@@ -477,7 +463,11 @@ priv fn document_parsed(mut h: Host) {
 
 /// The delay counts from the end of the load, as in Chrome: nothing of the page is cut off.
 priv fn declare_refresh(mut h: Host, r: Refresh) {
-    let .Some(u) = h.resolve(r.url) else { return }
+    // An omitted target reloads this document, even in the presence of a <base>.
+    let target: Option<str> = if r.url.is_empty() { .Some(h.doc.url.clone()) } else { h.resolve(r.url) }
+    let .Some(u) = target else { return }
+    // A declarative refresh must not navigate to a javascript: URL.
+    if u.starts_with("javascript:") { return }
     let queued = (r.seconds, u.clone(), navigation_source(h))
     if h.view.phase is .Complete { h.view.refresh = .Some(move queued) } else { h.view.declared = .Some(move queued) }
     h.view.arrival = .Replace

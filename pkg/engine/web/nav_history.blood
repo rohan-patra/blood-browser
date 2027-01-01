@@ -83,6 +83,8 @@ priv struct NavAsk {
     user: bool = false
     source: base.NodeId = base.NO_NODE
     form: js.Value = js.NULL
+    /// This navigation originated from a form submission, including GET forms.
+    submission: bool = false
     /// The name `<a download>` gives.
     download: Option<str> = .None
     committed: js.Value = js.UNDEFINED
@@ -494,6 +496,13 @@ priv fn navigate_turn(mut rt: js.Runtime, ask: NavAsk) -> bool fails { js.Throw 
         return false
     }
     let taken = field_or(mut rt, h, "taken", js.FALSE) == js.TRUE
+    // A blocked submission must end this turn and abort its signal. Intercepted
+    // navigations are checked in commit_navigation, after any precommit handlers.
+    if !taken && ask.submission && !csp_url(mut rt.host, "form-action", ask.url, base.NO_NODE, false, false) {
+        let e = win_error(mut rt, "AbortError", "Navigation was blocked by the Content Security Policy directive form-action")
+        end_navigation(mut rt, n, e.v)
+        return false
+    }
     // It stays under way until the document goes, or `stop()`.
     if !taken && !ask.same { return true }
     if taken {
@@ -591,6 +600,9 @@ priv fn commit_navigation(mut rt: js.Runtime, n: u32) fails { js.Throw } {
     let event = Handle { ix: unwrap(rt, rt.host.slots.navigation.at[n].event).ix }
     let transition = rt.host.slots.navigation.at[n].transition
     let ask = rt.host.slots.navigation.at[n].ask.clone()
+    if ask.submission && !csp_url(mut rt.host, "form-action", ask.url, base.NO_NODE, false, false) {
+        fail win_error(mut rt, "AbortError", "Navigation was blocked by the Content Security Policy directive form-action")
+    }
     rt.host.slots.navigation.at[n].waits = false
     // What waits for a promise hears after all of this, not between two events of it.
     rt.host.events.quiet += 1

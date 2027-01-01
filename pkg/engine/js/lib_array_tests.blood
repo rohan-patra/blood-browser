@@ -24,6 +24,16 @@ test "copyWithin moves overlapping blocks and holes after converting the indexes
     verify_script("try{Object.freeze([1,2]).copyWithin(1,0)}catch(e){e.name}", "TypeError")?
 }
 
+test "slice and splice copy elements made with defineProperty" {
+    verify_script("""
+        const make = d => Object.defineProperty([1, 2], 2, d);
+        const show = x => x.length + ':' + JSON.stringify(x) + ':' + (x.length - 1 in x);
+        const a = make({get() { return 9 }, enumerable: true, configurable: true});
+        const b = make({value: 9, enumerable: false, writable: true, configurable: true});
+        [a.slice(), b.slice(), b.slice(1), b.slice(0, 2), b.splice(1), b, a.splice(2, 1), a, [1,,3].slice(0, 2)].map(show).join(' ')
+        """, "3:[1,2,9]:true 3:[1,2,9]:true 2:[2,9]:true 2:[1,2]:true 2:[2,9]:true 1:[1]:true 1:[9]:true 2:[1,2]:true 2:[1,null]:false")?
+}
+
 test "array create rejects frozen species and reverse skips holes" {
     let rt = Runtime.new()?
     defer rt.close()

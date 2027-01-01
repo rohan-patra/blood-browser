@@ -9,6 +9,15 @@ pub struct Top {
     pub doc: u32
     /// The context of the window that opened it, or `NO_SLOT`.
     pub opener: u32 = NO_SLOT
+    /// Animation clock for this popup. The main window keeps its anchors in Cssom.
+    pub motion_rate: f64 = 1.0
+    pub motion_from: f64 = 0.0
+    pub motion_base: f64 = 0.0
+    /// The creating window reported to automation, even with noopener.
+    /// A modifier or middle click opens an independent tab instead.
+    pub client_opener: u32 = NO_SLOT
+    /// The exact document allowed by its sandbox to navigate this auxiliary window.
+    pub sandbox_opener: u32 = NO_SLOT
     pub name: str = ""
     /// Closed, or about to be: scripts already see `closed`.
     pub closed: bool = false
@@ -31,6 +40,7 @@ pub struct Top {
     pub landed: bool = false
     /// Opened at an address whose document is still to come.
     pub opening: bool = false
+    /// First request for a form target or a local noopener popup.
     pub submission: Option<net.Request> = .None
 }
 
@@ -107,26 +117,30 @@ priv fn know_main(mut h: Host) {
 }
 
 /// A new window that shows a blank document of whoever opens it. Gives its context.
-priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
+priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size, alone: bool = false) -> u32 {
     know_main(mut h)
     let from = h.at
     let v = View.new(h.o, size)
-    let by = if opener { h.window_of(from) } else { NO_SLOT }
+    let by = h.window_of(from)
     v.creator = if opener { from } else { NO_SLOT }
     if opener { v.referer_policy = h.view.referer_policy.clone() }
     if h.view.boxed && !h.view.free_popups {
-        v.boxed = true
-        v.sandbox_scripts = h.view.sandbox_scripts
-        v.opaque_origin = h.view.opaque_origin
-        v.no_popups = h.view.no_popups
-        v.no_modals = h.view.no_modals
+        popup_sandbox(mut v, PopupSandbox { boxed: true, scripts: h.view.sandbox_scripts,
+            no_top: h.view.no_top, no_top_active: h.view.no_top_active, opaque: h.view.opaque_origin,
+            no_popups: h.view.no_popups, no_forms: h.view.no_forms, no_modals: h.view.no_modals })
     }
     let base_url = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
     let ix = h.add_document(move v)
     h.parked[ix].view.context = ix
-    h.tops.push(Top { context: ix, doc: ix, opener: by, name: base.own(name) })
+    h.tops.push(Top {
+        context: ix, doc: ix, name: base.own(name)
+        opener: if opener { by } else { NO_SLOT }
+        client_opener: if alone { NO_SLOT } else { by }
+        sandbox_opener: if opener && h.view.boxed { from } else { NO_SLOT }
+    })
     if opener {
         h.keep_opened(ix, by)
+        copy_session_storage(mut h, by, ix)
         for i in 0..h.tools.preload.len() {
             let script = h.tools.preload[i].clone()
             if !script.inherit || script.window != by { continue }
@@ -159,9 +173,11 @@ priv fn decides_itself(h: Host, doc: u32) -> bool {
     let v: view View = frame_view(h, doc)
     h.o.scripts && v.scripts.realm != NO_SLOT && !v.sandbox_scripts && !v.retired && !v.blank
 }
-priv fn send_to(mut h: Host, doc: u32, url: str, referer_policy: str) {
+priv fn send_to(mut h: Host, doc: u32, url: str, referer_policy: str = "", sandbox_guard: bool = true, form: Option<SentForm> = .None) {
     if is_unloading(h, doc) { return }
-    let source = NavigationSource { doc: h.at, url: h.doc.url.clone(), policy: base.own(referer_policy) }
+    let target = frame_current(h, doc)
+    if sandbox_guard && !may_navigate_target(mut h, h.nav_source(), target) { return }
+    let source = NavigationSource { doc: h.nav_source(), url: h.doc.url.clone(), policy: base.own(referer_policy), form: form.clone() }
     let itself = decides_itself(h, doc) || fragment_only(frame_tree(h, doc).url, url)
     cancel_initial_frame(mut h, doc)
     note_sandbox(mut h, doc)
@@ -283,16 +299,39 @@ priv fn say_window(h: Host, url: str, name: str, f: Features) {
 priv fn open_apart(mut h: Host, url: str, quiet: bool, name: str, alone: bool = false, referer_policy: str = "", at: Option<base.Rect> = .None) {
     if is_script_url(url) { return }
     let policy = if quiet { "no-referrer" } else { referer_policy }
-    if h.tools.on {
+    if h.tools.on && !(h.view.boxed && !h.view.free_popups) {
         let referrer = document_referrer_policy(h.doc.url, url, policy)
         h.tools.popups.push(Detached { window: h.window_of(h.at), url: base.own(url), referrer, alone, at })
         return
     }
     if h.windows_full() { return }
     let size = if at is .Some(r) { popup_view(r) } else { h.view.size }
-    let c = open_top(mut h, false, name, size)
+    let c = open_top(mut h, false, name, size, alone)
     if top_index(h, c) is .Some(i) { h.tops[i].at = at }
-    if url != "about:blank" { send_to(mut h, c, url, policy) }
+    if url == "about:blank" { return }
+    // A refresh would use the new window's about:blank as its referrer.
+    // Queue the whole request, including an explicitly empty referrer.
+    h.parked[c].view.initiator = h.nav_source()
+    if top_index(h, c) is .Some(i) {
+        h.tops[i].submission = .Some(net.Request { url: base.own(url), dest: .Document, mode: .Navigate, stream: true, referrer: if quiet { "" } else { h.doc.url.clone() }, referer_policy: base.own(policy) })
+    }
+}
+
+priv fn take_opening(mut h: Host, doc: u32) -> Option<net.Request> {
+    for top in mut h.tops {
+        if top.doc == doc && top.submission.is_some() { return std.mem.take(mut top.submission) }
+    }
+    .None
+}
+
+/// A sandboxed document may reuse precisely the auxiliary context it opened.
+/// The identity is a document, not its containing top-level window, and remains
+/// valid after that auxiliary has replaced its initial document.
+pub fn Host.may_navigate_auxiliary(h: Host, source: u32, target: u32) -> bool {
+    if source >= h.documents() || frame_view(h, source).retired { return false }
+    let context = h.window_of(target)
+    let .Some(i) = top_index(h, context) else { return false }
+    !h.tops[i].closed && h.tops[i].doc == target && h.tops[i].sandbox_opener == source
 }
 
 /// The size of a tab this document opens. A popup takes none: with a profile it goes to the main window,
@@ -354,8 +393,8 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].popup = popup; rt.host.tops[i].at = at }
     if is_script_url(to) {
         if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].scripted = true }
-        send_script_url(mut rt.host, context, to)
-    } else if !to.is_empty() && to != "about:blank" { send_to(mut rt.host, context, to, policy); rt.host.opened_at(context) }
+        send_script_url(mut rt.host, context, to, false)
+    } else if !to.is_empty() && to != "about:blank" { send_to(mut rt.host, context, to, policy, false); rt.host.opened_at(context) }
     hold_window(mut rt.host, context)
     peer_window(mut rt, context)?
 }
@@ -383,7 +422,7 @@ priv fn follow_elsewhere(mut rt: js.Runtime, n: base.NodeId, url: str) -> bool {
     if rt.host.windows_full() || !rt.host.o.scripts { return true }
     let size = tab_size(mut rt.host)
     let context = open_top(mut rt.host, true, name, size)
-    if is_script_url(url) { send_script_url(mut rt.host, context, url) } else if url != "about:blank" { send_to(mut rt.host, context, url, policy); rt.host.opened_at(context) }
+    if is_script_url(url) { send_script_url(mut rt.host, context, url, false) } else if url != "about:blank" { send_to(mut rt.host, context, url, policy, false); rt.host.opened_at(context) }
     true
 }
 
@@ -512,6 +551,7 @@ pub fn Page.fresh_document(mut p: Page, url: str) {
     let blank = p.host.view.blank
     let old = p.host.at
     let v = View.new(p.host.o, p.host.view.size)
+    popup_sandbox(mut v, inherited_popup(p.host.view.popup_sandbox))
     v.context = context
     v.creator = p.host.view.initiator
     if v.creator == NO_SLOT || frame_view(p.host, v.creator).retired { v.creator = NO_SLOT }
@@ -533,9 +573,17 @@ priv fn restart_window(mut p: Page, url: str) {
     let how = p.host.view.arrival
     let from = p.host.doc.url.clone()
     let blank = p.host.view.blank
+    let inherited = inherited_popup(p.host.view.popup_sandbox)
     let sheet = take_sheet(mut p.host)
     p.host.forget_identities(window)
+    // Reset gives the surviving window context 0. Discard closed windows'
+    // session areas before their document numbers can be reused.
+    p.host.platform.areas.retain { a => !a.session || a.window == window }
+    for i in 0..p.host.platform.areas.len() {
+        if p.host.platform.areas[i].session { p.host.platform.areas[i].window = 0 }
+    }
     reset_page(mut p)
+    popup_sandbox(mut p.host.view, inherited)
     p.host.view.css.borrow_ua(mut sheet)
     journal_reset(mut p.host, window, 0)
     // Another site gets no name that the last one left.
@@ -657,6 +705,8 @@ priv fn hollow(mut p: Page, d: u32) {
     p.host.view_at(d) { v => {
         v.gone = true
         v.retired = true
+        v.refresh = .None
+        v.script_urls.clear()
         v.scripts = Scripts {}
         v.spec = Speculation {}
         v.labels = LabelIndex {}

@@ -11,3 +11,9 @@ pub fn mixed_http(page: str, target: std.url.Url) -> bool {
     if !page.starts_with("https:") || target.scheme != "http" { return false }
     !net.is_trustworthy(target)
 }
+
+/// Whether a WebSocket connection from `page` to `target` is mixed content.
+pub fn mixed_ws(page: str, target: std.url.Url) -> bool {
+    if !page.starts_with("https:") || target.scheme != "ws" { return false }
+    !net.is_trustworthy(target)
+}

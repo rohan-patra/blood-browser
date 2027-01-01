@@ -157,8 +157,36 @@ priv fn lib_array_from(mut rt: Runtime, ctor: Value, src: Value, map: Value, thi
     result
 }
 
+/// How many places the result of `concat` will fill. 0 if a getter or a trap could change that, if a list has
+/// holes, or if it takes more than 0x0010_0000 steps to tell: nothing here runs a script or looks at the deadline.
+priv fn concat_size(rt: Runtime, o: Value, a: Args) -> u64 {
+    let size: u64 = 0
+    let left: u64 = 0x0010_0000
+    for j in 0u32..=a.argc {
+        let src = if j == 0 { o } else { rt.arg(a, j - 1) }
+        if left == 0 { return 0 }
+        left -= 1
+        let at = if src.is_object() { src.ix() } else { 0 }
+        while at != 0 {
+            if left == 0 || rt.kind_of(at) == CLASS_PROXY || rt.find_prop(rt.shape_of(at), js.sym.AT_IS_CONCAT_SPREADABLE) != NIL { return 0 }
+            left -= 1
+            at = rt.shapes[rt.shape_of(at)].proto
+        }
+        if rt.class_of(src) != CLASS_ARRAY { size += 1; continue }
+        let n = rt.array_len(src.ix())
+        if !rt.is_dense(src) || n.to_u64() > left { return 0 }
+        left -= n.to_u64()
+        let list = rt.elems(src.ix())
+        for i in 0u32..n { if rt.list_get(list, i).is_empty() { return 0 } }
+        size += n.to_u64()
+    }
+    size
+}
+
 priv fn lib_array_concat(mut rt: Runtime, o: Value, a: Args) -> Value fails { Throw } {
-    let result = lib_species_array(mut rt, o, 0)?
+    let ctor = array_species_ctor(mut rt, o)?
+    // Make room for everything at once. Growing step by step leaves a trail of outgrown lists.
+    let result = array_alloc(mut rt, ctor, if ctor.is_undefined() { concat_size(rt, o, a) } else { 0 })?
     let index: u64 = 0
     for j in 0u32..=a.argc {
         let src = if j == 0 { o } else { rt.arg(a, j - 1) }

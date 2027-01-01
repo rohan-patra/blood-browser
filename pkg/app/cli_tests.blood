@@ -29,6 +29,35 @@ test "cookie files" {
     assert r.job.cookies.len() == 3 && r.job.cookies[1].value == "x=y; Domain=example.com; Path=/; Secure; HttpOnly"
 }
 
+test "cookie files accept a Windows UTF-8 BOM" {
+    let r = ApiRequest { job: Job {} }
+    cookies_from(mut r, "\u{feff}a=b\r\n")?
+    cookies_from(mut r, "\u{feff}# Netscape HTTP Cookie File\r\n#HttpOnly_example.com\tTRUE\t/\tTRUE\t0\tx\ty\r\n")?
+    cookies_from(mut r, "\u{feff}#HttpOnly_example.test\tFALSE\t/\tFALSE\t0\tk\tv\r\n")?
+    cookies_from(mut r, "\u{feff}{\"c\":\"d\"}\r\n")?
+    cookies_from(mut r, "\u{feff}[{\"name\":\"e\",\"value\":\"f\"}]\r\n")?
+    assert r.job.cookies.len() == 5
+    assert r.job.cookies[0].value == "a=b; Path=/"
+    assert r.job.cookies[1].value == "x=y; Domain=example.com; Path=/; Secure; HttpOnly"
+    assert r.job.cookies[2].name == "http://example.test/" && r.job.cookies[2].value == "k=v; Path=/; HttpOnly"
+    assert r.job.cookies[3].value == "c=d; Path=/"
+    assert r.job.cookies[4].value == "e=f; Path=/"
+}
+
+test "cookie jar accepts a Windows UTF-8 BOM" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-jar")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let jar = tmp.join("jar.json")?
+        std.sys.Fs.write(jar, b"\xef\xbb\xbf[]\r\n")?
+        let b = parse_batch(.Text, ["text", "example.test", "--cookie-jar", jar.clone()])?
+        assert b.job.session_jar is .Some(list) && list.is_empty()
+        std.sys.Fs.write(jar, b"\xef\xbb\xbf{bad}")?
+        let bad_jar: Option<Batch> = try parse_batch(.Text, ["text", "example.test", "--cookie-jar", jar])
+        assert bad_jar.is_none()
+    }
+}
+
 test "only results that come from the layout warn about a page that was cut short" {
     let cut = Output { notes: ["page did not settle", web.CUT_NOTE.clone()] }
     let whole = Output { notes: ["page did not settle"] }
@@ -93,7 +122,8 @@ test "CLI publishes whole files in both modes and propagates save errors" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let path = tmp.join("result-1")?
         let pattern = tmp.join("result-{n}")?
-        let b = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "-o", pattern.clone()])?)?
+        let b = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "localhost:3000", "-o", pattern.clone()])?)?
+        assert b.urls.len() == 2 && !b.json
         assert !b.synced && emit(b, 1, Output { body: b"first" })? == 0
         assert std.sys.Fs.read_text(path)? == "first"
         let synced = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "--sync", "-o", pattern.clone()])?)?
@@ -106,7 +136,107 @@ test "CLI publishes whole files in both modes and propagates save errors" {
         assert write_error == 3 && std.num.max(missing, write_error) == 6
         b.json = true
         assert emit_batch(b, 2, Output.failed(.NoSuchElement, "missing"))? == 6
+        b.fail_http = true
+        assert emit_batch(b, 2, Output { status: 503 })? == 4
         assert std.sys.Fs.list(tmp.path())?.len() == 1
+    }
+}
+
+test "CLI output goes through links and devices and leaves them in place" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-cli")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let target = tmp.join("target")?
+        let link = tmp.join("link")?
+        std.sys.Fs.write(target, b"something longer")?
+        // Relative to the link's own directory.
+        std.sys.Fs.symlink("target", link)?
+        for sync in ["--no-js", "--sync"] {
+            assert emit(batch(.Screenshot, cli.matches(page_spec(), ["localhost", sync.clone(), "-o", link.clone()])?)?, 1, Output { body: b"new" })? == 0
+            assert std.sys.Fs.lstat(link)?.kind is .Symlink && std.sys.Fs.read_text(target)? == "new"
+            std.sys.Fs.write(target, b"something longer")?
+        }
+        // A link may lead to nothing yet, and to a device.
+        let fresh = tmp.join("fresh")?
+        std.sys.Fs.symlink("made", fresh)?
+        let b = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "-o", fresh.clone()])?)?
+        assert emit(b, 1, Output { body: b"one" })? == 0
+        assert std.sys.Fs.lstat(fresh)?.kind is .Symlink && std.sys.Fs.read_text(tmp.join("made")?)? == "one"
+        let null = tmp.join("null")?
+        std.sys.Fs.symlink("/dev/null", null)?
+        b.output = null.clone()
+        assert emit(b, 1, Output { body: b"gone" })? == 0
+        assert std.sys.Fs.lstat(null)?.kind is .Symlink && std.sys.Fs.lstat("/dev/null")?.kind is .Other
+        let astray = tmp.join("astray")?
+        std.sys.Fs.symlink("no/such/file", astray)?
+        b.output = astray.clone()
+        assert (try emit(b, 1, Output { body: b"bad" })).is_err()
+        assert std.sys.Fs.lstat(astray)?.kind is .Symlink
+    }
+}
+
+test "synced link output reports a failed file type check" {
+    provide { std.sim.SimDisk() } {
+        provide { std.sys.SimFs } {
+            std.sys.Fs.symlink("file", "/link")?
+            // The third metadata operation is stat_fd after writing.
+            std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 100000, meta_eio_at: 3 })
+            assert (try write_through("/link", b"test", true)).is_err()
+        }
+    }
+}
+
+test "synced output through a link to nothing yet survives a power loss" {
+    for seed in 0..16 {
+        provide { std.sim.SimDisk() } {
+            provide { std.sys.SimFs } {
+                std.sys.Fs.make_dir_all("/links")?
+                std.sys.Fs.make_dir_all("/out")?
+                std.sys.Fs.symlink("../out/made", "/links/link")?
+                for dir in ["/", "/links", "/out"] { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
+                write_through("/links/link", b"kept", true)?
+                std.sim.Disk.crash(seed)
+                assert std.sys.Fs.read_text("/out/made")? == "kept"
+            }
+        }
+    }
+}
+
+test "--fail refuses an HTTP error page and leaves its file alone" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-fail")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("page-1")?
+        let pattern = tmp.join("page-{n}")?
+        let usual = batch(.Text, cli.matches(page_spec(), ["localhost", "-o", pattern.clone()])?)?
+        assert !usual.fail_http && emit(usual, 1, Output { status: 404, body: b"gone" })? == 0
+        assert std.sys.Fs.read_text(path)? == "gone"
+        let strict = batch(.Text, cli.matches(page_spec(), ["localhost", "--fail", "-o", pattern.clone()])?)?
+        assert strict.fail_http && emit(strict, 1, Output { status: 503, body: b"down" })? == 4
+        assert std.sys.Fs.read_text(path)? == "gone"
+        assert emit(strict, 1, Output { status: 399, body: b"fine" })? == 0
+        assert std.sys.Fs.read_text(path)? == "fine"
+        // Literal HTML has no status.
+        assert emit(strict, 1, Output { body: b"local" })? == 0
+        assert std.sys.Fs.read_text(path)? == "local"
+        let json = batch(.Text, cli.matches(page_spec(), ["localhost", "--fail", "--json", "-o", pattern.clone()])?)?
+        assert emit(json, 1, Output { status: 400, body: b"bad" })? == 4
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("\"code\":\"http_status\"") && text.contains("the site answered 400") && !text.contains("\"content\"")
+    }
+}
+
+test "--fail keeps the reason of a page that failed anyway" {
+    provide { std.sys.Host, std.os.Libc } {
+        let b = parse_batch(.Text, ["text", "--fail", "localhost"])?
+        let o = Output.failed(.NoSuchElement, "nothing matches main")
+        o.status = 404
+        assert !refused_page(b, o)
+        assert emit(b, 1, move o)? == 6
+        assert refused_page(b, Output { status: 400 }) && !refused_page(b, Output { status: 200 })
+        let usual = parse_batch(.Text, ["text", "localhost"])?
+        assert !refused_page(usual, Output { status: 500 })
     }
 }
 

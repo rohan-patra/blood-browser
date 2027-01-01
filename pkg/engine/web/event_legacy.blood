@@ -75,8 +75,7 @@ pub fn MessageEvent_init_message_event(mut rt: js.Runtime, this: Handle, name: s
     if rt.host.slots.event.at[this.ix].dispatching { return }
     Event_init_event(mut rt, this, name, bubbles, cancelable)
     let init = MessageEventInit { data, origin: base.own(origin), last_event_id: base.own(last), source: source.clone() }
-    let o = event_data(mut rt, this)
-    init.fill(mut rt, o)
+    fill_message(mut rt, this, init)
     if ports.is_object() { event_field(mut rt, this, "ports", ports) }
 }
 

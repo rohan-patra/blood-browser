@@ -228,3 +228,37 @@ test "decode() fails as soon as the source changes under it" {
     let _ = p.evaluate("var l=new Image;l.loading='lazy';l.src='c';l.decode();0")?
     assert !decode_expected(p.host)
 }
+
+/// The last parts of the addresses of all pictures asked for, sorted.
+priv fn pictures_named(h: Host) -> str {
+    let names: Vec<str> = []
+    for x in h.images { names.push(base.own(x.url[(x.url.rfind("/") ?? 0) + 1..])) }
+    names.sort()
+    std.text.join(names, " ")
+}
+
+test "pictures that styles name wait until the element has a box" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.o.visuals = true
+    lab(mut rt, """
+        <!doctype html><style>.p::before{content:'x';background:url(pseudo)} .c::before{content:url(content)}
+        .n::before{display:none;content:'x';background:url(never)}</style>
+        <div id=own style='display:none;background:url(own)'>x</div>
+        <div id=box style='display:none'><i style='background:url(child)'>x</i><b class=p>x</b><b class=c>x</b>
+        <u style='border:5px solid;border-image:url(border) 3'>x</u><u style='mask-image:url(mask)'>x</u>
+        <ul><li style='list-style-image:url(list)'>x</li></ul></div>
+        <p class=n style='background:url(shown)'>x</p><p style='visibility:hidden;background:url(unseen)'>x</p>
+        """)
+    let _ = rt.host.start_late_loads()
+    assert pictures_named(rt.host) == "shown unseen"
+    // Whoever draws the page now waits for the rest.
+    let pending = rt.host.view.pending
+    let _ = run(mut rt, "box.style.display='block'")
+    assert rt.host.start_late_loads()
+    assert pictures_named(rt.host) == "border child content list mask pseudo shown unseen"
+    assert rt.host.view.pending == pending + 6
+    let _ = run(mut rt, "own.style.display=''")
+    assert rt.host.start_late_loads()
+    assert pictures_named(rt.host) == "border child content list mask own pseudo shown unseen"
+}

@@ -152,21 +152,21 @@ priv fn input_clean(d: dom.Document, n: base.NodeId, t: str, s: str) -> str {
 priv fn input_default_mode(t: str) -> bool { t is "hidden" | "submit" | "button" | "reset" | "image" | "checkbox" | "radio" }
 
 pub fn HTMLInputElement_value(rt: js.Runtime, this: base.NodeId) -> str {
-    let t = input_type(rt.host.doc, this)
-    if (t == "radio" || t == "checkbox") && !has_html(rt.host.doc, this, "value") { return "on" }
+    let v = input_value(rt.host, this)
+    if v == FAKE_PATH && input_type(rt.host.doc, this) == "file" { v.push(File_name(rt, FileList_item(rt, input_files(rt, this), 0))) }
+    v
+}
+priv const FAKE_PATH: str = "C:\\fakepath\\"
+/// Of files it has only the path that all of them are given: their names are with the script engine.
+priv fn input_value(h: Host, n: base.NodeId) -> str {
+    let t = input_type(h.doc, n)
+    if (t == "radio" || t == "checkbox") && !has_html(h.doc, n, "value") { return "on" }
+    let field = h.html_api.fields.get(html_key(h, n)) ?? NO_SLOT
     if t == "file" {
-        let files = input_files(rt, this)
-        if files.is_some() {
-            let file = FileList_item(rt, files, 0)
-            if file.is_some() { return "C:\\fakepath\\${File_name(rt, file)}" }
-        }
-        return ""
+        return if field != NO_SLOT && h.html_api.data[field].has_files { FAKE_PATH } else { "" }
     }
-    if !input_default_mode(t) && rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(i) {
-        let f = rt.host.html_api.data[i.to_owned()]
-        if f.dirty { return input_clean(rt.host.doc, this, t, f.value) }
-    }
-    input_clean(rt.host.doc, this, t, base.own(ha(rt.host.doc, this, "value")))
+    if field != NO_SLOT && !input_default_mode(t) && h.html_api.data[field].dirty { return input_clean(h.doc, n, t, h.html_api.data[field].value) }
+    input_clean(h.doc, n, t, base.own(ha(h.doc, n, "value")))
 }
 
 priv fn html_units(s: str) -> u32 {
@@ -177,16 +177,18 @@ priv fn html_units(s: str) -> u32 {
 
 priv fn field_set(mut h: Host, n: base.NodeId, move v: str, changed: bool) {
     let i = field_ix(mut h, n)
-    if changed {
+    if changed || h.html_api.data[i].typed != "" {
         let end = html_units(v)
         h.html_api.data[i].start = end
         h.html_api.data[i].end = end
         h.html_api.data[i].direction = "forward"
         h.doc.note_state(n)
     }
+    if changed || h.html_api.data[i].user_edited || h.html_api.data[i].bad_input { h.doc.note_state(n) }
     h.html_api.data[i].dirty = true
     h.html_api.data[i].user_edited = false
     h.html_api.data[i].bad_input = false
+    h.html_api.data[i].typed = ""
     h.html_api.data[i].value = move v
 }
 
@@ -227,12 +229,13 @@ pub fn HTMLTextAreaElement_type() -> str { "textarea" }
 pub fn HTMLTextAreaElement_default_value(d: dom.Document, this: base.NodeId) -> str { child_text(d, this) }
 pub fn HTMLTextAreaElement_set_default_value(mut rt: js.Runtime, this: base.NodeId, value: str) { set_text_content(mut rt, this, value) }
 priv fn html_lf(s: str) -> str { s.replace("\r\n", "\n").replace("\r", "\n") }
-pub fn HTMLTextAreaElement_value(rt: js.Runtime, this: base.NodeId) -> str {
-    if rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(i) {
-        let f = rt.host.html_api.data[i.to_owned()]
+pub fn HTMLTextAreaElement_value(rt: js.Runtime, this: base.NodeId) -> str { textarea_value(rt.host, this) }
+priv fn textarea_value(h: Host, n: base.NodeId) -> str {
+    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) {
+        let f = h.html_api.data[i.to_owned()]
         if f.dirty { return f.value.clone() }
     }
-    html_lf(child_text(rt.host.doc, this))
+    html_lf(child_text(h.doc, n))
 }
 pub fn HTMLTextAreaElement_set_value(mut rt: js.Runtime, this: base.NodeId, value: str) {
     let v = html_lf(value)
@@ -281,12 +284,12 @@ pub fn HTMLInputElement_set_checked(mut d: dom.Document, this: base.NodeId, valu
     html_flag(mut d, this, dom.F_CHECKED, value)
 }
 pub fn HTMLInputElement_indeterminate(rt: js.Runtime, this: base.NodeId) -> bool {
-    if rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(i) { return rt.host.html_api.data[i.to_owned()].indeterminate }
-    false
+    rt.host.doc.mixed.contains(this.ix)
 }
 pub fn HTMLInputElement_set_indeterminate(mut rt: js.Runtime, this: base.NodeId, value: bool) {
-    let i = field_ix(mut rt.host, this)
-    rt.host.html_api.data[i].indeterminate = value
+    if rt.host.doc.mixed.contains(this.ix) == value { return }
+    if value { let _ = rt.host.doc.mixed.insert(this.ix) } else { let _ = rt.host.doc.mixed.remove(this.ix) }
+    rt.host.doc.note_state(this)
 }
 
 priv fn input_files(rt: js.Runtime, n: base.NodeId) -> Handle {
@@ -298,8 +301,10 @@ priv fn clear_files(mut rt: js.Runtime, n: base.NodeId) {
     let .Some(ix) = rt.host.html_api.fields.get_view(html_key(rt.host, n)) else { return }
     let i = ix.to_owned()
     if rt.host.html_api.data[i].files is .Some(r) {
+        if rt.host.html_api.data[i].has_files { rt.host.doc.note_state(n) }
         rt.unroot(r)
         rt.host.html_api.data[i].files = .None
+        rt.host.html_api.data[i].has_files = false
     }
 }
 pub fn HTMLInputElement_files(mut rt: js.Runtime, this: base.NodeId) -> Handle {
@@ -317,6 +322,9 @@ pub fn HTMLInputElement_set_files(mut rt: js.Runtime, this: base.NodeId, value: 
     let v = wrap_file_list(mut rt, value)
     let r = rt.root(v)
     rt.host.html_api.data[i].files = .Some(r)
+    let any = !rt.host.slots.file_list.at[value.ix].files.is_empty()
+    rt.host.html_api.data[i].has_files = any
+    if any { rt.host.doc.note_state(this) }
 }
 
 priv fn input_mail(v: str) -> str {
@@ -374,7 +382,7 @@ priv fn picker(mut rt: js.Runtime, this: base.NodeId) fails { js.Throw } {
 pub fn HTMLInputElement_show_picker(mut rt: js.Runtime, this: base.NodeId) fails { js.Throw } { picker(mut rt, this)? }
 pub fn HTMLSelectElement_show_picker(mut rt: js.Runtime, this: base.NodeId) fails { js.Throw } { picker(mut rt, this)? }
 
-/// Checked and selected bits are copied by Document.clone_one. Only copy the
+/// Checked, selected and indeterminate states are copied by Document.clone_one. Only copy the
 /// HTML dirty value, never event state, pending callbacks or selection ranges.
 priv fn html_clone_values(mut h: Host, from: base.NodeId, to: base.NodeId, deep: bool) {
     if h.html_api.fields.is_empty() { return }
@@ -384,10 +392,6 @@ priv fn html_clone_values(mut h: Host, from: base.NodeId, to: base.NodeId, deep:
         let t: view str = html_tag(h.doc, a)
         if (t is "input" | "textarea") && h.html_api.fields.get_view(html_key(h, a)) is .Some(ix) {
             let old = ix.to_owned()
-            if h.html_api.data[old].indeterminate {
-                let i = field_ix(mut h, b)
-                h.html_api.data[i].indeterminate = true
-            }
             if h.html_api.data[old].dirty {
                 let v = h.html_api.data[old].value.clone()
                 field_set(mut h, b, move v, false)

@@ -65,6 +65,18 @@ test "inline jobs use the live parsed tree for selector, title and base URL" {
     }
 }
 
+test "chosen files count for selectors and styles once the scripts are done" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let page = "<style>input:valid{color:red}</style><input id=a type=file required><input id=b type=file required><input id=c type=file required><script>const d=new DataTransfer(),e=new DataTransfer();d.items.add(new File(['1'],'a.txt'));a.files=d.files;b.files=e.files;c.files=d.files;c.value='';e.items.add(new File(['2'],'b.txt'))</script>"
+        let j = Job { what: .Html, html: .Some(page), selector: "#a:valid + #b:valid + #c:invalid", wait_selector: "#b:valid", timeout_ms: 5000, width: 80, height: 60 }
+        let o = render(j)
+        assert o.ok() && std.text.from_utf8(o.body)?.contains("id=\"c\"")
+        j.selector = ""
+        j.what = .Screenshot
+        assert render(j).ok()
+    }
+}
+
 test "data HTML through real I/O, parser and both document outputs" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let j = Job { what: .Html, url: "data:text/html,%3Ctitle%3EOne%3C/title%3E%3Ch1%3EHello%3C/h1%3E" }
@@ -74,6 +86,19 @@ test "data HTML through real I/O, parser and both document outputs" {
         j.what = .Markdown
         let md = render(j)
         assert md.ok() && std.text.from_utf8(md.body)?.contains("# Hello")
+    }
+}
+
+test "the html output names the encoding it is written in, and scripts still see the page's own" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let j = Job { what: .Html, source: "document.head.innerHTML", url: "data:text/html,%3Cmeta%20http-equiv=content-type%20content='text/html;%20charset=windows-1251'%3E%3Ch1%3E%CE%E1%3C/h1%3E" }
+        let text = std.text.from_utf8(render(j).body)?
+        assert text.contains("content=\"text/html; charset=utf-8\"") && text.contains("<h1>Об</h1>")
+        j.what = .Evaluate
+        assert std.text.from_utf8(render(j).body)?.contains("charset=windows-1251")
+        j.what = .Html
+        j.selector = "h1"
+        assert std.text.from_utf8(render(j).body)? == "<h1>Об</h1>"
     }
 }
 
@@ -257,6 +282,28 @@ test "render text and links from the styled document" {
     }
 }
 
+test "empty text reports hidden text only when CSS visibility suppressed words" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let j = Job { what: .Text, html: .Some("<p style=visibility:hidden>hello</p>") }
+        let hidden = render(j)
+        assert hidden.ok() && hidden.body.is_empty()
+        assert hidden.notes.len() == 1 && hidden.notes[0] == "no visible text found (text hidden by CSS visibility)"
+        let json = output_json(hidden, "1")
+        let output = std.json.decode_value_bytes(json, 8)?
+        assert output.get("content")?.as_str() == .Some("")
+        assert output.get("notes")?.at(0)?.as_str() == .Some(hidden.notes[0].clone())
+        assert !json.into_str_lossy().contains("hello")
+        let bundle = render(Job { what: .Render, outputs: [.Text], html: .Some("<p style=visibility:hidden>hello</p>") })
+        assert bundle.ok() && bundle.notes.len() == 1 && bundle.notes[0] == hidden.notes[0]
+        j.html = .Some("<p style=visibility:hidden>hello<span style=visibility:visible>world</span></p>")
+        let visible = render(j)
+        assert visible.ok() && std.text.from_utf8(visible.body)? == "world" && visible.notes.is_empty()
+        j.html = .Some("<p style=visibility:hidden>   </p>")
+        let blank = render(j)
+        assert blank.ok() && blank.body.is_empty() && blank.notes.is_empty()
+    }
+}
+
 test "screen media, import order, disabled sheets and selector pixels" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let j = Job {
@@ -297,6 +344,24 @@ test "a picture in strips is the picture, whatever is in it" {
         for y in 0u64..3 { t.rows(px[y * 97 * 400..(y + 1) * 97 * 400]) }
         let d = image.decode(t.finish(), image.Caps.default())?
         assert d.w == 97 && d.h == 300 && d.pixels == px
+    }
+}
+
+test "a shorter final PNG strip forgets the previous rows in RGB and RGBA" {
+    for rgba in [false, true] {
+        let px: Vec<u8> = []
+        for i in 0u64..97*7 {
+            px.push((i & 255).to_u8())
+            px.push(((i*3) & 255).to_u8())
+            px.push(((i*7) & 255).to_u8())
+            px.push(if rgba { ((i*11) & 255).to_u8() } else { 255 })
+        }
+        let t = TallPng.new(97, 7, rgba)
+        let split = 97u64 * 5 * 4
+        t.rows(px[0..split])
+        t.rows(px[split..])
+        let d = image.decode(t.finish(), image.Caps.default())?
+        assert d.w == 97 && d.h == 7 && d.pixels == px
     }
 }
 
@@ -342,6 +407,38 @@ test "PDF jobs apply page CSS, forced breaks and requested ranges" {
         assert part.ok() && std.text.from_utf8_lossy(part.body).contains("/Pages /Count 1 ")
         j.page_ranges = "3"
         assert render(j).fail is .BadJob
+    }
+}
+
+test "a PDF of a page wider than its sheet is scaled down to fit" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // The rectangle of the link says where the page puts it on the sheet.
+        let style = "@page{size:500px 600px;margin:50px} body{margin:0} a{position:absolute;top:0;width:100px;height:5vw} @media(min-width:450px){a{top:300px}}"
+        let j = Job { what:.Pdf, html:.Some("<!doctype html><style>$style</style><a href='https://e.test/' style='left:400px'>Last</a>") }
+        // 500px on 400px of paper. Viewport units grow with the layout, but the media query still sees the sheet.
+        let wide = render(j)
+        assert wide.ok()
+        let raw = std.text.from_utf8_lossy(wide.body)
+        assert raw.contains("/MediaBox [0 0 375 450]") && raw.contains("/Rect [277.5 397.5 337.5 412.5]")
+        assert css.media_matches(css.Media { width:400.0,height:500.0,area_width:500.0,area_height:625.0 }, "(min-width:100vw)")
+        let loaded = net.with_io(net.Config {}, { move io =>
+            let p = web.Page.open(move io,web.PageOptions { width:400.0,height:500.0,visuals:true })
+            p.host.deadline = web.deadline_in(30000)
+            let _ = p.set_content("<!doctype html><style>@page{size:500px 600px;margin:50px}body{margin:0}section{container-type:inline-size}div{height:50px}@container (min-width:450px){div{background:url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)}}</style><section><div></div></section><b style='display:block;width:500px'>wide</b>", "https://example.test/")
+            let before = p.host.images.len()
+            let out = print_page(mut p,Job { what:.Pdf,print_background:true },web.deadline_in(30000))
+            let ok = out.ok() && p.host.images.len() > before
+            p.close()
+            ok
+        })
+        assert loaded
+        // At half the scale it fits already.
+        j.scale = 0.5
+        let small = render(j)
+        assert small.ok() && std.text.from_utf8_lossy(small.body).contains("/Rect [187.5 285 225 300]")
+        // So does this one, which keeps its scale.
+        let fits = render(Job { what:.Pdf, html:.Some("<!doctype html><style>$style</style><a href='https://e.test/' style='left:300px'>Last</a>") })
+        assert fits.ok() && std.text.from_utf8_lossy(fits.body).contains("/Rect [262.5 397.5 337.5 412.5]")
     }
 }
 

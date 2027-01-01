@@ -68,7 +68,10 @@ priv fn frame_due(rt: js.Runtime) -> bool {
 /// A change of style could start or end a transition or animation, and no script has read styles since.
 priv fn motion_waits(rt: js.Runtime) -> bool {
     let h: view Host = rt.host
-    if h.view.styled { return (h.view.styles.motion != 0 || !h.cssom.anims.is_empty()) && (h.view.styles.version != h.doc.version || h.view.sheets_dirty) }
+    if h.view.styled {
+        let dirty = h.view.styles.version != h.doc.version || h.view.sheets_dirty
+        return dirty && (h.view.css.has_keyframes || h.view.styles.motion != 0 || !h.cssom.anims.is_empty())
+    }
     // Nobody asked for styles yet, but somebody waits for what they start.
     !(h.view.phase is .Loading) && (hears_motion(h.doc) || h.events.hears("animationstart") || h.events.hears("animationend") || h.events.hears("transitionend"))
 }

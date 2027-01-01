@@ -36,3 +36,14 @@ pub fn Runtime.rejection_summary(mut rt: Runtime, v: Value) -> str {
     }
     out
 }
+
+/// `error_place` for whatever a promise was rejected with: calls no getter of the page.
+pub fn Runtime.thrown_place(mut rt: Runtime, v: Value) -> Option<(str, u32, u32)> {
+    if !v.is_object() { return .None }
+    if rt.thrown_at is .Some(at) && rt.thrown == v { return .Some(at.clone()) }
+    let stack = stack_data(mut rt, v, js.sym.STACK)
+    if !stack.is_string() && rt.class_of(v) == CLASS_ERROR { stack = rt.hidden(v, 0) }
+    if !stack.is_string() { return .None }
+    let text = brief(mut rt, stack, 65536)
+    stack_place(text)
+}

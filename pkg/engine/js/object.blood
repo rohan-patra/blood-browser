@@ -352,10 +352,9 @@ pub fn Runtime.set_prop(mut rt: Runtime, o: u32, key: Key, v: Value, receiver: V
                 let p = rt.prop_at(shape, pos)
                 let slot = rt.slot_at(at, shape, p.slot)
                 if p.flags & ACCESSOR != 0 {
-                    let s = rt.val(rt.val(slot).ix() + 2)
-                    if s.is_undefined() { return false }
-                    let _ = rt.call(s, receiver, [v])?
-                    return true
+                    let pair = rt.val(slot).ix()
+                    let d = Desc.accessor(rt.val(pair + 1), rt.val(pair + 2), p.flags & 6)
+                    return call_setter(mut rt, d, key, v, receiver, at)?
                 }
                 if p.flags & WRITABLE == 0 { return false }
                 if receiver.is_object() && receiver.ix() == at {
@@ -372,16 +371,23 @@ pub fn Runtime.set_prop(mut rt: Runtime, o: u32, key: Key, v: Value, receiver: V
 }
 
 priv fn set_found(mut rt: Runtime, d: Desc, key: Key, v: Value, receiver: Value, at: u32) -> bool fails { Throw } {
-    if d.flags & ACCESSOR != 0 {
-        if d.set.is_undefined() { return false }
-        let _ = rt.call(d.set, receiver, [v])?
-        return true
-    }
+    if d.flags & ACCESSOR != 0 { return call_setter(mut rt, d, key, v, receiver, at)? }
     if d.flags & WRITABLE == 0 { return false }
     if receiver.is_object() && receiver.ix() == at && rt.kind_of(at) != CLASS_HOST_EXOTIC {
         return rt.define_own(at, key, Desc { value: v, get: UNDEFINED, set: UNDEFINED, flags: HAS_VALUE })?
     }
     put_on_receiver(mut rt, key, v, receiver)?
+}
+
+/// A global that hasn't been made yet has a setter only inside the engine. To a script it is a writable property, so a
+/// write to an object that inherits from the global object belongs to that object.
+priv fn call_setter(mut rt: Runtime, d: Desc, key: Key, v: Value, receiver: Value, at: u32) -> bool fails { Throw } {
+    if d.set.is_undefined() { return false }
+    if receiver != Value.object(at) && web.lazy_global(mut rt, at, key, d)?.is_some() {
+        return put_on_receiver(mut rt, key, v, receiver)?
+    }
+    let _ = rt.call(d.set, receiver, [v])?
+    true
 }
 
 /// The last step of an ordinary [[Set]]: change or make a data property of the receiver itself.

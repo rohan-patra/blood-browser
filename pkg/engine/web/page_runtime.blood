@@ -59,11 +59,25 @@ priv fn stop_guest(mut h: Host) {
     h.scheduler.micro.retain { m => m.0 != doc }
 }
 
+/// One that throws is reported and doesn't keep those behind it from their turn. Only being stopped ends them all.
+priv fn every_job(mut rt: js.Runtime) fails { js.Throw } {
+    loop {
+        rt.run_jobs() catch {
+            js.Throw { v } => {
+                if rt.terminated { fail js.Throw { v } }
+                report_event_error(mut rt, v)
+                continue
+            }
+        }
+        return
+    }
+}
+
 /// Drain a promise checkpoint and, only for opt-in timings, attribute its inclusive
 /// duration and job kinds. Callers keep their own error policy by catching this.
 pub fn timed_jobs(mut rt: js.Runtime) fails { js.Throw } {
     if !(rt.host.o.timings && !rt.count_jobs && rt.next_job < rt.jobs.len()) {
-        rt.run_jobs()?
+        every_job(mut rt)?
         return
     }
     rt.count_jobs = true
@@ -72,7 +86,7 @@ pub fn timed_jobs(mut rt: js.Runtime) fails { js.Throw } {
     let before_assimilate = rt.job_assimilate
     let before_call = rt.job_call
     let began = now()
-    rt.run_jobs()?
+    every_job(mut rt)?
     let spent = now().saturating_sub(began)
     if spent != 0 { rt.host.clock.add("promise jobs", spent / 1000) }
     let then_count = rt.job_then - before_then
@@ -146,8 +160,10 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
     }
     // What a script that took too long failed with.
     let late: Option<js.Value> = .None
+    rt.unparsed = false
     let ok = run_task(mut rt) catch {
         js.Throw { v } => {
+            let unparsed = rt.unparsed
             if rt.terminated { late = .Some(v) }
             // Making the text can run the page's code, which mustn't get hold of another origin's error.
             let far = rt.raised == v && rt.host.events.muted.contains(rt.raised_in)
@@ -156,7 +172,7 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
                 else if script && !rt.terminated && rt.class_of(v) != js.CLASS_ERROR { preview(mut rt, v, 0) }
                 else { rt.format_uncaught(v) }
             if !rt.terminated || (now() < cutoff && !capped) {
-                if script { report_script_error(mut rt, v, source_ix) } else { rt.host.note(why) }
+                if script { report_script_error(mut rt, v, source_ix, unparsed) } else { rt.host.note(why) }
             }
             rt.host.result = move why
             false
@@ -231,6 +247,7 @@ priv fn run_task(mut rt: js.Runtime) -> bool fails { js.Throw } {
         .MediaNotice { ix, node, kind } => media_notice(mut rt,ix,node,kind)
         .Drawings(list) => drawings_loaded(mut rt, list)
         .Slots => slots_parsed(mut rt)
+        .Autofocus => flush_autofocus(mut rt)
         .Print => print_events(mut rt)
         .ScriptUrl(url) => script_url(mut rt, url)?
         .Unload { ask } => unload_here(mut rt, ask)
@@ -311,6 +328,7 @@ priv fn run_callback(mut rt: js.Runtime, kind: Callback, handle: u32, stamp_ms: 
         }
         .Timed => timed_due(mut rt, handle)
         .ScriptFailure => script_failure(mut rt, handle)
+        .ImportAgain => { for i in std.mem.take(mut rt.host.view.scripts.again) { rt.host.view.scripts.items[i].importing = true } }
 
         .Service => service_run(mut rt,handle)?
         .WebData => {

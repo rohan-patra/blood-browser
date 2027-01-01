@@ -214,6 +214,7 @@ priv fn source_error(mut rt: Runtime, message: str, source: str, name: str, pos:
     let own = source_url(bytes)
     let e = rt.new_error(P_SYNTAX_ERROR, message)
     rt.thrown = e
+    rt.unparsed = true
     rt.thrown_at = .Some((if own != "" { own } else { base.own(name) }, row, std.num.min(col, 4294967295).to_u32()))
     Throw { v: e }
 }
@@ -230,6 +231,10 @@ pub fn Runtime.error_place(mut rt: Runtime, v: Value) -> Option<(str, u32, u32)>
     if rt.thrown_at is .Some(at) && rt.thrown == v { return .Some(at.clone()) }
     if rt.terminated || rt.class_of(v) != CLASS_ERROR { return .None }
     let stack = rt.format_uncaught(v)
+    stack_place(stack)
+}
+
+priv fn stack_place(stack: str) -> Option<(str, u32, u32)> {
     for line in stack.lines() {
         let t = line.trim()
         if !t.starts_with("at ") { continue }

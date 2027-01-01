@@ -59,6 +59,7 @@ priv fn reuse_slots(mut e:Engine, mut st:Styles) {
     st.asked_for.clear()
     // Its keys may tell of parents whose numbers now go to others.
     st.made.clear()
+    st.made_whole.clear()
     let unused = st.free.len()
     set_enough(mut st,live.len() - unused)
     e.epoch += 1

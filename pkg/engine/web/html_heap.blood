@@ -111,7 +111,7 @@ priv fn peer_switch(mut rt: js.Runtime, doc: u32, pos: u32) {
 
 @derive(Copy)
 /// `depth`: what the entered heap had counted. Meanwhile it goes on from the caller's count, as they share the stack.
-priv struct ReturnTo { doc: u32, pos: u32, depth: u32, nesting: u32 }
+priv struct ReturnTo { doc: u32, pos: u32, depth: u32, nesting: u32, nav_from: u32 }
 
 /// In calls through natives: see `js.Runtime.native_limit`. tests/smoke/depth.mjs measures whether it is enough.
 priv const CROSSING: u32 = 1
@@ -145,6 +145,8 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
         fail rt.type_error("Inactive frame")
     }
     let doc = rt.host.at
+    let nav_from = rt.host.nav_from
+    rt.host.nav_from = doc
     // A same-page crossing trades Runtime fields, including deadline_ns. Keep the
     // active caller limit: host.deadline is the outer request limit and can be
     // later (or zero/unlimited) while recovery is deliberately shorter.
@@ -168,7 +170,7 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
     let host_deadline = rt.host.deadline
     let deadline = if caller_deadline == 0 { host_deadline } else if host_deadline == 0 { caller_deadline } else { std.num.min(caller_deadline, host_deadline) }
     rt.set_deadline(deadline)
-    ReturnTo { doc, pos, depth: own, nesting: own_nesting }
+    ReturnTo { doc, pos, depth: own, nesting: own_nesting, nav_from }
 }
 priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {
     ask_frame(mut rt)
@@ -181,6 +183,7 @@ priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {
     rt.depth = back.depth
     rt.nesting = back.nesting
     peer_switch(mut rt, back.doc, back.pos)
+    rt.host.nav_from = back.nav_from
     rt.host.html_api.bridge.depth -= 1
 }
 

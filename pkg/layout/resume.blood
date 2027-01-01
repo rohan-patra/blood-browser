@@ -55,11 +55,14 @@ priv struct Redo {
     wide:Option<f32>
     baseline:f32
     last_baseline:f32
+    last_line:f32
     margin:base.Edges
 }
 
 priv fn keep_solved(mut c:Ctx) -> Solved {
-    let odd = c.start != 0 || !c.exprs.shapes.is_empty()
+    // Extra grid tracks are shared in solve order. Even below the limit, an edit
+    // to an earlier grid can change the allowance for an untouched later one.
+    let odd = c.start != 0 || !c.exprs.shapes.is_empty() || c.long_tracks != 0
     for i in 0..c.w.len() {
         if c.w[i].flags & W_GONE != 0 && c.t.boxes[i].kind is .TableCell { odd = true; break }
     }
@@ -187,6 +190,8 @@ pub fn Tree.try_restyle(mut t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.Font
         if c.t.spliced { c.unsure = true }
     }
     if ok { resume(mut c,s,mut db,dirty,now) }
+    // An edit can introduce the first long grid. Retry in full solve order.
+    if c.long_tracks != 0 { c.unsure = true; c.why = "long grid tracks" }
     // Only a new solve can use the boxes now, and it only takes the text.
     if c.unsure { ok = false }
     let unsure = c.unsure
@@ -560,7 +565,7 @@ priv fn seek(mut c:Ctx,mut todo:Vec<Redo>,from:u32) {
             }
             let x = c.t.boxes[at]
             todo.push(Redo { b:at,last:c.measures[slot],earlier:move earlier,min_w:c.w[at].min_w,max_w:c.w[at].max_w,wide:c.wide_tables.lookup(at),
-                baseline:x.baseline,last_baseline:x.last_baseline,margin:x.margin })
+                baseline:x.baseline,last_baseline:x.last_baseline,last_line:x.last_line,margin:x.margin })
             forget(mut c,at)
             return
         }
@@ -590,7 +595,7 @@ priv fn redo(mut c:Ctx,x:Redo) -> bool {
     let r = c.measures[c.w[x.b].measure]
     c.t.boxes[x.b].margin = x.margin
     let b = c.t.boxes[x.b]
-    same_out && r.out == k.out && r.content == k.content && same(b.baseline,x.baseline) && same(b.last_baseline,x.last_baseline)
+    same_out && r.out == k.out && r.content == k.content && same(b.baseline,x.baseline) && same(b.last_baseline,x.last_baseline) && same(b.last_line,x.last_line)
 }
 
 /// Only an out-of-flow box's own size or place, which its parent doesn't see.

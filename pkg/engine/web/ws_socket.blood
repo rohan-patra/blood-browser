@@ -57,8 +57,11 @@ pub fn WebSocket_new(mut rt: js.Runtime, raw: str, protocols: js.Value) -> js.Va
     rt.host.loads.insert(id.raw,Pending { doc:rt.host.at,what:.Bound { api:API_WS,token } })
     // A long-lived websocket is not an HTTP fetch for network-idle waits.
     if !rt.host.tools.browser && rt.host.doc.url.starts_with("https:") && url.starts_with("ws:") {
-        rt.host.backlog.push(.Failed { id,kind:.Blocked,message:"Insecure WebSocket in a secure context" })
-        return v
+        let parsed = try std.url.parse(url)
+        if !(parsed is .Ok(u) && !mixed_ws(rt.host.doc.url, u)) {
+            rt.host.backlog.push(.Failed { id,kind:.Blocked,message:"Insecure WebSocket in a secure context" })
+            return v
+        }
     }
     if !allowed {
         rt.host.backlog.push(.Failed { id,kind:.Blocked,message:"Cannot confirm target address space" })

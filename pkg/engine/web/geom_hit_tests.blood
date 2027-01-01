@@ -138,3 +138,46 @@ test "inline paint and hit layering agree for containment radii and vertical fra
     assert shot.px[(75 * shot.w + 95) * 4 + 1] == 255 && shot.px[(75 * shot.w + 95) * 4] == 0
     assert shot.px[(185 * shot.w + 70) * 4] == 255 && shot.px[(185 * shot.w + 70) * 4 + 1] == 0
 }
+
+test "what clip-path cuts away lets the point through, with what is inside it" {
+    let p = input_page("""
+        <style>body{margin:0} .c{position:absolute;top:0;width:100px;height:100px} .c b{position:absolute;inset:0;z-index:9}</style><svg width=0 height=0 style="position:absolute"><clipPath id=half><rect width=50 height=100 /></clipPath></svg>
+        <div id=under style="position:absolute;width:800px;height:100px"></div>
+        <div class=c style="left:0;clip-path:inset(50%)"><b id=none></b></div>
+        <div class=c style="left:100px;clip-path:circle(50px)"><b id=circle></b></div>
+        <div class=c style="left:200px;clip-path:polygon(0 0,100% 0,0 100%)"><b id=polygon></b></div>
+        <div class=c style="left:300px;clip-path:polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,25% 25%,75% 25%,75% 75%,25% 75%,25% 25%)"><b id=hole></b></div>
+        <div class=c style="left:400px;clip-path:url(#half)"><b id=svg></b></div>
+        <div class=c style="left:500px;clip-path:inset(0 50% 0 0);transform:scaleX(-1)"><b id=turned></b></div>
+        <div class=c style="left:600px;clip-path:inset(0 -50px 0 0)"><b id=wider style="right:-50px"></b></div>
+        <div class=c style="left:0;top:200px;clip-path:url(#missing)"><b id=missing></b></div>
+        """)?
+    defer p.close()
+    // Chrome gives the same for each of these points.
+    assert p.evaluate("""
+        (() => { const at=(x,y)=>document.elementFromPoint(x,y).id;
+          return [at(50,50),at(150,50),at(103,3),at(210,10),at(290,90),at(310,50),at(350,50),at(410,50),at(490,50),at(510,50),at(590,50),at(740,50),at(760,50),at(50,250),document.elementsFromPoint(490,50).some(e=>e.id=='svg')].join() })()
+        """)? == "\"under,circle,under,polygon,under,hole,under,svg,under,under,turned,wider,under,missing,false\""
+}
+
+test "a fixed child escapes overflow but stays inside its parent's clip-path" {
+    let p = input_page("""
+        <style>body{margin:0} div{width:100px;height:100px}</style>
+        <div id=under style="position:absolute;width:300px"></div>
+        <div style="overflow:hidden">
+          <div id=parentBox style="clip-path:inset(0 50px 0 0)">
+            <div id=child style="position:fixed;left:150px;top:0"></div>
+          </div>
+        </div>
+        """)?
+    defer p.close()
+    assert p.evaluate("""
+        (() => {
+          const at = () => [document.elementFromPoint(160,50).id,
+            document.elementsFromPoint(160,50).some(e => e.id == 'child')];
+          const clipped = at();
+          document.getElementById('parentBox').style.clipPath = 'none';
+          return clipped.concat(at()).join();
+        })()
+        """)? == "\"under,false,child,true\""
+}

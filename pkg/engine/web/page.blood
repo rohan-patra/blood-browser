@@ -256,7 +256,8 @@ pub fn Page.wait(mut p: Page, w: Wait, timeout_ms: u64) fails { LoadError } {
         .Selector(s) => {
             let list = css.parse_selector(s) catch { css.BadSelector { .. } => fail LoadError { kind: .BadSelector, message: "not a selector: $s" } }
             loop {
-                if !css.query(p.host.doc, p.host.doc.root, list, true).is_empty() { return }
+                let root = p.host.doc.root
+                if !p.host.query(root, list, true).is_empty() { return }
                 // A partial snapshot is useful, but cannot satisfy a missing selector.
                 if settle_limit(mut p.host, false) { fail LoadError { kind: .NoSuchElement, message: "nothing matched $s in time" } }
                 if p.host.active == 0 && !p.host.o.scripts { fail LoadError { kind: .NoSuchElement, message: "nothing matches $s" } }
@@ -524,9 +525,10 @@ pub fn collapse(text: str) -> str {
 }
 
 /// The first element that matches, in document order.
-pub fn Page.find(p: Page, selector: str) -> base.NodeId fails { LoadError } {
+pub fn Page.find(mut p: Page, selector: str) -> base.NodeId fails { LoadError } {
     let list = css.parse_selector(selector) catch { css.BadSelector { .. } => fail LoadError { kind: .BadSelector, message: "not a selector: $selector" } }
-    let found = css.query(p.host.doc, p.host.doc.root, list, true)
+    let root = p.host.doc.root
+    let found = p.host.query(root, list, true)
     if found.is_empty() { fail LoadError { kind: .NoSuchElement, message: "nothing matches $selector" } }
     found[0]
 }

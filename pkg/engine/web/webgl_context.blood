@@ -106,12 +106,6 @@ priv fn gl_names(mut rt: js.Runtime) {
         let _ = rt.ordinary_define(rt.global().ix(),key,js.Desc.accessor(get,set,js.CONFIGURABLE))
     }
 }
-/// Whether a native's module and id are those of a lazy global made above.
-priv fn gl_lazy(rt: js.Runtime, module: u64, id: u64) -> bool {
-    if !rt.host.tools.browser || id < 1100 || id >= 1200 { return false }
-    if rt.host.bindings.singletons.lookup(64999) is .Some(m) { return m.ix().to_u64() == module }
-    false
-}
 priv fn gl_module(mut rt: js.Runtime) -> u32 {
     if rt.host.bindings.singletons.lookup(64999) is .Some(m) { return m.ix() }
     let mod_id = rt.add_mod(js.NativeMod { f:gl_dispatch })

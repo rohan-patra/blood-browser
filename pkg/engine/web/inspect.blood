@@ -96,6 +96,11 @@ pub linear struct Tools {
     pub storage_overflow: Vec<StorageMutation> = []
     pub storage_index: Map<(str,str,str),u64> = Map.new()
     pub storage_sequence: u64 = 0
+    /// `BroadcastChannel` messages awaiting the other tabs of the browser context.
+    /// Flat (origin, name, body) triples: adding Vec<BroadcastNote> to the
+    /// Page type graph trips Blood 0.0.21's closure check on unrelated callbacks.
+    priv broadcast_fields: Vec<str> = []
+    pub broadcast_bytes: u64 = 0
     pub databases: Vec<DatabaseImage> = []
     /// Stays with the live page across restores, including database deletions.
     pub database_revision: u64 = 0
@@ -114,6 +119,8 @@ pub linear struct Tools {
     pub language: str = ""
     /// What `TZ` named at the start; "" is UTC.
     pub home_zone: str = ""
+    /// All that `navigator.languages` lists, `language` first.
+    pub languages: Vec<str> = []
     pub platform: str = ""
     pub client_hints: std.json.Value = .Null
     /// Whether `navigator` gives the names of a profile's browser rather than our own. Set by `identify`.
@@ -301,6 +308,8 @@ pub fn Page.close_heap(mut p: Page, h: Heap) {
 
 /// Where a script asked the document `doc` to go, and forget it. A `<meta>` refresh waits its time.
 pub fn Page.take_refresh(mut p: Page, doc: u32) -> Option<(f64, str, NavigationSource)> {
+    // Named GETs must be taken as requests, never as URL-only refreshes.
+    if frame_view(p.host, doc).refresh is .Some(q) && q.2.form.is_some() { return .None }
     // Asked of every frame after every step: so without entering it (`Host.peek`).
     let here = doc == p.host.at
     let r = if here { std.mem.take(mut p.host.view.refresh) } else { std.mem.take(mut p.host.parked[doc].view.refresh) }
@@ -504,7 +513,7 @@ pub fn Page.unroot(mut p: Page, doc: u32, r: js.Root) {
 
 /// Run promise jobs, and report what nobody caught.
 priv fn tools_jobs(mut rt: js.Runtime) {
-    rt.run_jobs() catch { js.Throw { v } => report_event_error(mut rt, v) }
+    every_job(mut rt) catch { js.Throw { v } => report_event_error(mut rt, v) }
     event_rejections(mut rt)
 }
 
@@ -653,8 +662,11 @@ priv fn tool_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails {
         let kind: str = match id - TOOL_DIALOGS { 0 => "alert", 1 => "confirm", _ => "prompt" }
         let message = if a.argc == 0 { "" } else { rt.to_text(rt.arg(a, 0))? }
         let fallback = if kind != "prompt" || a.argc < 2 { "" } else { rt.to_text(rt.arg(a, 1))? }
-        // A page on its way out gets no answer, as in Chrome.
-        let d = if rt.host.view.leaving { Dialog { kind: base.own(kind), message, fallback } } else { ask_dialog(mut rt.host, kind, message, fallback) }
+        // These bindings replace the window methods. Don't notify the client
+        // for sandboxed dialogs or a page on its way out.
+        let d = if rt.host.view.no_modals || rt.host.view.leaving {
+            Dialog { kind: base.own(kind), message, fallback }
+        } else { ask_dialog(mut rt.host, kind, message, fallback) }
         return match id - TOOL_DIALOGS {
             0 => js.UNDEFINED
             1 => js.Value.bool(d.accepted)

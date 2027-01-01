@@ -257,6 +257,10 @@ priv fn tp_duration_call(mut rt: Runtime, op: u32, a: Args) -> Value fails { Thr
     let other = tp_duration(mut rt, if op == 2 { rt.arg(a, 1) } else { x })?
     if op == 2 {
         let relative = tp_relative(mut rt, rt.arg(a, 2))?
+        let equal = for i in 0..10 {
+            if d.parts[i] != other.parts[i] { break false }
+        } else { true }
+        if equal { return Value.int(0) }
         if relative is .Some(start) {
             let left = tp_add(mut rt, if start.zone.is_string() { 6 } else { 3 }, start, d, 1, true)?
             let right = tp_add(mut rt, if start.zone.is_string() { 6 } else { 3 }, start, other, 1, true)?

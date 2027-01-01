@@ -19,6 +19,7 @@ pub enum ListKind {
     Html
     /// Elements that `window[name]` stands for: win_named.blood.
     WindowNamed
+    /// Those that `document[name]` stands for.
     DocumentNamed
 }
 

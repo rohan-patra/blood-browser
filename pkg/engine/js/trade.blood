@@ -136,6 +136,7 @@ pub fn Runtime.trade(mut a: Runtime, mut b: Runtime) {
     swap(mut a.raised_at, mut b.raised_at)
     swap(mut a.throw_site, mut b.throw_site)
     swap(mut a.raising, mut b.raising)
+    swap(mut a.unparsed, mut b.unparsed)
     swap(mut a.random, mut b.random)
     swap(mut a.date_zone, mut b.date_zone)
     swap(mut a.intl_zones, mut b.intl_zones)

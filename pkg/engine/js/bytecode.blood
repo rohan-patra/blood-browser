@@ -1682,6 +1682,8 @@ priv fn jump_out(mut b: Builder, label: u32, again: bool) {
         i -= 1
         let t = b.loops[i]
         if (again && !t.iteration) || (actual != NIL && t.label != actual) { continue }
+        // Only a `break` that names a labelled block leaves it. Loops and `switch` need no name.
+        if actual == NIL && !t.iteration && t.label != NIL { continue }
         let count = b.scopes - t.level
         let saved = b.reg()
         b.emit(MOV, saved, 1, 0)

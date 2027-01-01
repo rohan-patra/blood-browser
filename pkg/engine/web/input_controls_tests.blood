@@ -65,3 +65,11 @@ test "input: an image button sends where it was clicked" {
         assert p.evaluate("seen.join('|').replace(/map..,/g,'').replace(' ',',')")? == "\"$want\""
     }
 }
+
+test "input: a select in a disabled fieldset can't be chosen from" {
+    let p = input_page("<fieldset disabled><legend><select id=x><option>A<option>B</select></legend><select id=y><option>A<option>B</select></fieldset>")?
+    defer p.close()
+    assert (try p.select_value("#y", "B")).is_err()
+    p.select_value("#x", "B")?
+    assert p.evaluate("[x.value,y.value].join('')")? == "\"BA\""
+}

@@ -5,7 +5,7 @@ namespace web
 @derive(Copy, Eq)
 priv enum Simple { No, Id, Class, Tag, Any }
 
-pub struct Compiled { simple: Simple, atom: base.Atom, list: css.SelectorList, cacheable: bool = true }
+pub struct Compiled { simple: Simple, atom: base.Atom, list: css.SelectorList, cacheable: bool = true, forms: bool = false, own_form: bool = false }
 
 priv const MAX_COMPILED: u64 = 1024
 /// Cache node numbers only. Every querySelectorAll still gets its own
@@ -43,6 +43,8 @@ priv fn compile(mut rt: js.Runtime, text: str) -> u32 fails { js.Throw } {
     } else {
         c.list = css.parse_selector(text) catch { css.BadSelector {} => { fail dom_error(mut rt, "SyntaxError", "'$text' is not a valid selector.") } }
         c.cacheable = c.list.tree_and_attributes()
+        c.forms = c.list.reads_forms()
+        c.own_form = c.list.reads_own_form()
     }
     if rt.host.dom.compiled.len() >= MAX_COMPILED {
         rt.host.dom.compiled.clear()
@@ -103,6 +105,7 @@ priv fn scan_query(mut rt: js.Runtime, root: base.NodeId, c: u32, first: bool) -
     let k = rt.host.dom.compiled[c].simple
     let a = rt.host.dom.compiled[c].atom
     if k is .No {
+        if rt.host.dom.compiled[c].forms { rt.host.refresh_forms() }
         let back = enter_tree(mut rt.host.doc, root)
         let out = css.query(rt.host.doc, root, rt.host.dom.compiled[c].list, first)
         rt.host.doc.root = back
@@ -142,6 +145,7 @@ pub fn Element_matches(mut rt: js.Runtime, this: base.NodeId, text: str) -> bool
     let c = compile(mut rt, text)?
     let k = rt.host.dom.compiled[c].simple
     if !(k is .No) { return simple_ok(rt.host.doc, this, k, rt.host.dom.compiled[c].atom) }
+    if rt.host.dom.compiled[c].forms { if rt.host.dom.compiled[c].own_form { rt.host.refresh_control(this) } else { rt.host.refresh_forms() } }
     let back = enter_tree(mut rt.host.doc, this)
     let ok = css.matches(rt.host.doc, this, rt.host.dom.compiled[c].list)
     rt.host.doc.root = back
@@ -157,6 +161,7 @@ pub fn Element_closest(mut rt: js.Runtime, this: base.NodeId, text: str) -> base
         while at.is_some() && !simple_ok(rt.host.doc, at, k, rt.host.dom.compiled[c].atom) { at = rt.host.doc.nodes[at.ix].parent }
         return at
     }
+    if rt.host.dom.compiled[c].forms { rt.host.refresh_forms() }
     let back = enter_tree(mut rt.host.doc, this)
     let n = css.closest(rt.host.doc, this, rt.host.dom.compiled[c].list)
     rt.host.doc.root = back

@@ -166,3 +166,155 @@ test "waiting writer blocks new readers; readers with compatible scopes may over
     rt.run_jobs()?
     assert win_eval(mut rt,"order.join()==='a,b,w,first'")? == js.TRUE
 }
+
+test "IndexedDB open returns distinct connections, isolates close(), and blocks upgrades and deletes until closed" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var a, b, second = 'works', same = true, errA = '';
+        var r1 = indexedDB.open('multi', 1);
+        r1.onupgradeneeded = () => r1.result.createObjectStore('s');
+        r1.onsuccess = () => {
+          a = r1.result;
+          var r2 = indexedDB.open('multi', 1);
+          r2.onsuccess = () => {
+            b = r2.result;
+            same = (a === b);
+            a.close();
+            try { a.transaction('s'); } catch (e) { errA = e.name; }
+            try { b.transaction('s'); } catch (e) { second = e.name; }
+          };
+        };
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "same === false && errA === 'InvalidStateError' && second === 'works'")? == js.TRUE
+
+    let _ = win_eval(mut rt, """
+        var log = [], up;
+        b.onversionchange = e => log.push('vc:' + e.oldVersion + '->' + e.newVersion);
+        up = indexedDB.open('multi', 2);
+        up.onblocked = e => log.push('blocked:' + e.oldVersion + '->' + e.newVersion);
+        up.onupgradeneeded = () => log.push('upgrade');
+        up.onsuccess = () => log.push('success');
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join(',') === 'vc:1->2,blocked:1->2'")? == js.TRUE
+    let _ = win_eval(mut rt, "log.push('close'); b.close();")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join(',') === 'vc:1->2,blocked:1->2,close,upgrade,success'")? == js.TRUE
+
+    let _ = win_eval(mut rt, """
+        var dlog = [], conn2 = up.result;
+        conn2.onversionchange = e => dlog.push('vc:' + e.oldVersion + '->' + e.newVersion);
+        var del = indexedDB.deleteDatabase('multi');
+        del.onblocked = () => dlog.push('blocked');
+        del.onsuccess = () => dlog.push('deleted');
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "dlog.join(',') === 'vc:2->null,blocked'")? == js.TRUE
+    let _ = win_eval(mut rt, "dlog.push('close'); conn2.close();")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "dlog.join(',') === 'vc:2->null,blocked,close,deleted'")? == js.TRUE
+}
+
+test "IndexedDB queued upgrade notifies the first connection and keeps its FIFO position" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var log=[], a=indexedDB.open('q',1), u=indexedDB.open('q',2), b=indexedDB.open('q');
+        a.onsuccess=()=>{log.push('a');a.result.onversionchange=()=>log.push('vc')};
+        u.onblocked=()=>log.push('blocked');
+        u.onsuccess=()=>log.push('u');
+        b.onsuccess=()=>log.push('b'+b.result.version);
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='a,vc,blocked'")? == js.TRUE
+    let _ = win_eval(mut rt, "a.result.close()")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='a,vc,blocked,u,b2'")? == js.TRUE
+}
+
+test "IndexedDB closed connections keep their schema and queued opens survive deletion in order" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var a=indexedDB.open('q',1), b=indexedDB.open('q',1), log=[];
+        a.onupgradeneeded=()=>a.result.createObjectStore('s1')
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "var y=b.result; a.result.close(); var t=y.transaction('s1'), old=t.objectStore('s1'); t.db===y")? == js.TRUE
+    let _ = win_eval(mut rt, """
+        var u=indexedDB.open('q',2), v=indexedDB.open('q',2), blocked=false;
+        u.onblocked=()=>blocked=true;
+        u.onupgradeneeded=()=>u.result.createObjectStore('s2')
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "blocked")? == js.TRUE
+    let _ = win_eval(mut rt, "y.close()")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "y.close(); y.version===1 && y.objectStoreNames.length===1 && y.objectStoreNames.contains('s1') && v.result.objectStoreNames.length===2")? == js.TRUE
+    let _ = win_eval(mut rt, """
+        u.result.close();
+        var d=indexedDB.deleteDatabase('q'), first=indexedDB.open('q',2);
+        d.onblocked=()=>log.push('blocked');
+        d.onsuccess=()=>log.push('deleted');
+        first.onsuccess=()=>log.push('first')
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='blocked'")? == js.TRUE
+    let _ = win_eval(mut rt, "v.result.close(); var later=indexedDB.open('q',2); later.onsuccess=()=>log.push('later')")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='blocked,deleted,first,later' && first.result.objectStoreNames.length===0 && old.name==='s1'")? == js.TRUE
+}
+
+test "IndexedDB closing during upgrade fails the open but only abort rolls back the schema" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var results={};
+        for (let key of ['close','abort']) {
+            let r=indexedDB.open(key,1);
+            r.onupgradeneeded=()=>{
+                r.result.createObjectStore('s');
+                if(key==='close') r.result.close(); else r.transaction.abort()
+            };
+            r.onerror=()=>{
+                let next=indexedDB.open(key);
+                next.onsuccess=()=>results[key]=r.error.name+next.result.objectStoreNames.length
+            }
+        }
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "results.close==='AbortError1' && results.abort==='AbortError0'")? == js.TRUE
+}
+
+test "retained connection and store keep their backing after deletion and collection" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var db, store, r = indexedDB.open('kept');
+        r.onupgradeneeded = () => r.result.createObjectStore('cart');
+        r.onsuccess = () => {
+            db = r.result;
+            store = db.transaction('cart').objectStore('cart');
+            db.close();
+            indexedDB.deleteDatabase('kept');
+            r = null;
+        };
+    """)?
+    rt.run_jobs()?
+    rt.collect()
+    let _ = win_eval(mut rt, "let fresh=indexedDB.open('other'); fresh.onupgradeneeded=()=>fresh.result.createObjectStore('newStore')")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "db.name==='kept' && store.name==='cart'")? == js.TRUE
+}

@@ -48,7 +48,10 @@ priv fn loop_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails {
         let text = trusted(mut rt, f, .Script, "${if rt.host.platform.realm.worker_cls == 0 { "Window" } else { "WorkerGlobalScope" }} ${if id == 2 { "setInterval" } else { "setTimeout" }}")?
         f = rt.str(text)
     }
-    let delay = if kind is .Timer && a.argc > 1 { rt.to_number(rt.arg(a, 1))?.to_u32() } else { 0 }
+    let delay: u32 = if kind is .Timer && a.argc > 1 {
+        let ms = rt.to_int32(rt.arg(a, 1))?
+        if ms > 0 { ms.to_u32() } else { 0 }
+    } else { 0 }
     // Chrome's floor for a timer that a fifth timer in a row sets.
     if rt.host.scheduler.nest > 5 && rt.host.tools.browser { delay = std.num.max(delay, 4) }
     if rt.host.view.retired { return js.Value.int(0) }
@@ -120,6 +123,8 @@ pub fn document_write(mut rt: js.Runtime, text: str) fails { js.Throw } {
     defer { rt.host.view.scripts.write_depth -= 1 }
     let first = rt.host.doc.changes.len()
     let made = rt.host.doc.nodes.len()
+    // Written markup (even a partial meta tag) is absent from the cloned input.
+    invalidate_ahead(mut rt.host)
     let step = rt.host.view.parser[0].write(mut rt.host.doc, text)
     loop {
         parser_edits(mut rt.host, first)
@@ -146,7 +151,8 @@ pub fn document_write(mut rt: js.Runtime, text: str) fails { js.Throw } {
             defer { rt.realm = back }
             let place = rt.host.doc.url.clone()
             let _ = rt.eval_script(src, place) catch { js.Throw { v } => {
-                if rt.terminated { let why = rt.format_uncaught(v); rt.host.note(why) } else { report_script_error(mut rt, v, ix) }
+                let unparsed = rt.unparsed
+                if rt.terminated { let why = rt.format_uncaught(v); rt.host.note(why) } else { report_script_error(mut rt, v, ix, unparsed) }
                 js.UNDEFINED
             } }
             // A written script can open a replacement document or close this parser.

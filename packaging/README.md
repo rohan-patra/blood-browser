@@ -121,7 +121,9 @@ is built into the release. A single URL runs directly; batches use the same
 worker pool as the service. In batches use --script/--spec explicitly, since
 in their absence the last positional operand after a URL is source/spec.
 `--urls-file` reads more URLs from a text file, one per line, or from stdin with `-`.
-The ordered JSON Lines output has one object per URL, even on failure. Use
+The ordered JSON Lines output has one object per URL, even on failure. Each
+has the address as `requested_url`; a failed one adds `url`, `status`, `title` and
+`notes` when they are known. The HTTP service has none of this in its errors. Use
 `--cookie-file` for Netscape files, JSON name/value objects, JSON arrays of
 cookie objects or simple name=value lines. Avoid putting secrets in argv.
 

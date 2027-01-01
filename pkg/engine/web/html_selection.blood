@@ -4,8 +4,9 @@ priv fn text_control(d: dom.Document, n: base.NodeId) -> bool {
     html_tag(d, n) == "textarea" || input_type(d, n) is "text" | "search" | "tel" | "url" | "password"
 }
 
-priv fn control_text(rt: js.Runtime, n: base.NodeId) -> str {
-    if html_tag(rt.host.doc, n) == "textarea" { HTMLTextAreaElement_value(rt, n) } else { HTMLInputElement_value(rt, n) }
+priv fn control_text(rt: js.Runtime, n: base.NodeId) -> str { field_text(rt.host, n) }
+priv fn field_text(h: Host, n: base.NodeId) -> str {
+    if html_tag(h.doc, n) == "textarea" { textarea_value(h, n) } else { input_value(h, n) }
 }
 
 priv fn selection(rt: js.Runtime, n: base.NodeId) -> (u32, u32, str) {
@@ -125,13 +126,12 @@ pub fn HTMLTextAreaElement_set_selection_direction(mut rt: js.Runtime, this: bas
 pub fn HTMLInputElement_select(mut rt: js.Runtime, this: base.NodeId) fails { js.Throw } {
     // Numbers and addresses can be selected, though scripts can't ask what is.
     if input_type(rt.host.doc, this) is "number" | "email" {
-        let end = html_units(HTMLInputElement_value(rt, this))
+        let end = html_units(edit_value(rt, this))
         edit_set(mut rt.host, this, 0, end)
         queue_select(mut rt.host, this)
-        return
-    }
-    if !text_control(rt.host.doc, this) { return }
-    select_range(mut rt, this, 0, 0xffffffff, "none")?
+    } else if text_control(rt.host.doc, this) { select_range(mut rt, this, 0, 0xffffffff, "none")? }
+    // As in Chrome, which does so for every type. "Copy" buttons count on it.
+    HTMLOrSVGOrMathMLElement_focus(mut rt, this, FocusOptions {})
 }
 pub fn HTMLInputElement_set_selection_range(mut rt: js.Runtime, this: base.NodeId, start: u32, end: u32, direction: Option<str>) fails { js.Throw } {
     select_range(mut rt, this, start, end, direction ?? "none")?
@@ -146,6 +146,7 @@ pub fn HTMLInputElement_set_range_text_2(mut rt: js.Runtime, this: base.NodeId, 
 
 pub fn HTMLTextAreaElement_select(mut rt: js.Runtime, this: base.NodeId) fails { js.Throw } {
     if text_control(rt.host.doc, this) { select_range(mut rt, this, 0, 0xffffffff, "none")? }
+    HTMLOrSVGOrMathMLElement_focus(mut rt, this, FocusOptions {})
 }
 pub fn HTMLTextAreaElement_set_selection_range(mut rt: js.Runtime, this: base.NodeId, start: u32, end: u32, direction: Option<str>) fails { js.Throw } {
     select_range(mut rt, this, start, end, direction ?? "none")?

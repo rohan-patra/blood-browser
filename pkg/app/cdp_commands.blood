@@ -58,6 +58,17 @@ priv fn page_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method:
         "Debugger" => debugger_command(mut c, mut p, session, method, v)?
         "Profiler" => profiler_command(mut c, mut p, session, method)?
         "CSS" => css_command(mut c, mut p, session, method, v)?
+        "Animation" => match method {
+            "Animation.enable" | "Animation.disable" => .Some("{}")
+            "Animation.setPlaybackRate" => {
+                let rate = j_num(v, "playbackRate", std.f64.NAN)
+                if !rate.is_finite() || rate < 0.0 { fail cdp_params("Invalid parameters: playbackRate") }
+                web.set_timeline_rate(mut p.host, rate)
+                .Some("{}")
+            }
+            "Animation.getPlaybackRate" => .Some("{\"playbackRate\":${web.timeline_rate(p.host)}}")
+            _ => fail unknown(method)
+        }
         _ => fail unknown(method)
     }
 }
@@ -151,7 +162,7 @@ priv fn page_domain(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method: 
                 for i in 0..c.frames.len() {
                     if !c.frames[i].live || !c.reaches(c.home_of(i.to_u32())) { continue }
                     let s = c.frames[i].seen
-                    for step in [(s.commit, "commit"), (s.dom, "DOMContentLoaded"), (s.load, "load"), (s.idle, "networkAlmostIdle"), (s.idle, "networkIdle")] {
+                    for step in [(s.commit, "commit"), (s.dom, "DOMContentLoaded"), (s.load, "load"), (s.almost, "networkAlmostIdle"), (s.idle, "networkIdle")] {
                         if step.0 { c.emit_to(session, "Page.lifecycleEvent", "{\"frameId\":\"${c.frames[i].id}\",\"loaderId\":\"${c.frames[i].loader}\",\"name\":\"${step.1}\",\"timestamp\":${num(mono())}}") }
                     }
                 }

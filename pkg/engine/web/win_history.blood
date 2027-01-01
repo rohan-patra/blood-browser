@@ -120,6 +120,9 @@ priv fn hash_event(mut rt: js.Runtime, old: str) {
 
 priv fn navigate_location(mut rt: js.Runtime, s: str, replace: bool) fails { js.Throw } {
     let .Some(url) = rt.host.resolve(s) else { fail win_error(mut rt, "SyntaxError", "'$s' is not a valid URL.") }
+    if !may_navigate_target(mut rt.host, rt.host.nav_source(), rt.host.at) {
+        fail win_error(mut rt, "SecurityError", "The frame is sandboxed and is not allowed to navigate this window.")
+    }
     if is_script_url(url) {
         let here = rt.host.at
         send_script_url(mut rt.host, here, url)
@@ -153,6 +156,7 @@ priv fn leave_for(mut rt: js.Runtime, move url: str, how: Arrival, source: Navig
 priv fn reload_document(mut rt: js.Runtime) {
     // A lazy frame that hasn't loaded yet has nothing to load again: it still comes when it's near.
     if rt.host.view.retired || rt.host.view.asleep || is_unloading(rt.host, rt.host.at) { return }
+    if !may_navigate_target(mut rt.host, rt.host.nav_source(), rt.host.at) { return }
     let url = rt.host.doc.url.clone()
     if !(navigate_turn(mut rt, NavAsk { kind: .Reload, url: url.clone() }) ?? false) { return }
     rt.host.view.refresh = .Some((0.0, move url, navigation_source(rt.host)))

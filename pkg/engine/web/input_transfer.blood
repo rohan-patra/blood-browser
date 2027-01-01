@@ -160,6 +160,15 @@ pub fn DataTransferItemList_add(mut rt: js.Runtime, this: Handle, text: str, for
     rt.host.slots.data_transfer_item_list.at[this.ix].entries.push(v)
     item
 }
+/// A page can still change the list of a field by its `DataTransfer`. Fields with this one may have become valid or
+/// invalid: tell them, and style the document again.
+priv fn files_moved(mut rt: js.Runtime, list: u32) {
+    let any = !rt.host.slots.file_list.at[list].files.is_empty()
+    for i in 0..rt.host.html_api.data.len() {
+        if rt.host.html_api.data[i].files is .Some(r) && unwrap(rt, rt.rooted(r)).ix == list { rt.host.html_api.data[i].has_files = any }
+    }
+    rt.host.doc.version += 1
+}
 pub fn DataTransferItemList_add_2(mut rt: js.Runtime, this: Handle, file: Handle) -> Handle {
     if !rt.host.slots.data_transfer_item_list.at[this.ix].writable { return NO_HANDLE }
     let mime = Blob_type(rt, file)
@@ -171,6 +180,7 @@ pub fn DataTransferItemList_add_2(mut rt: js.Runtime, this: Handle, file: Handle
     rt.host.slots.data_transfer_item_list.at[this.ix].entries.push(v)
     let files = unwrap(rt, rt.host.slots.data_transfer_item_list.at[this.ix].files)
     rt.host.slots.file_list.at[files.ix].files.push(f)
+    files_moved(mut rt, files.ix)
     item
 }
 pub fn DataTransferItemList_remove(mut rt: js.Runtime, this: Handle, i: u32) fails { js.Throw } {
@@ -185,6 +195,7 @@ pub fn DataTransferItemList_remove(mut rt: js.Runtime, this: Handle, i: u32) fai
         for j in 0..rt.host.slots.file_list.at[files.ix].files.len() {
             if rt.host.slots.file_list.at[files.ix].files[j] == f {
                 let _ = try rt.host.slots.file_list.at[files.ix].files.remove(j)
+                files_moved(mut rt, files.ix)
                 break
             }
         }
@@ -201,6 +212,7 @@ pub fn DataTransferItemList_clear(mut rt: js.Runtime, this: Handle) {
     }
     let files = unwrap(rt, rt.host.slots.data_transfer_item_list.at[this.ix].files)
     rt.host.slots.file_list.at[files.ix].files.clear()
+    files_moved(mut rt, files.ix)
 }
 
 pub fn DataTransfer_set_drag_image(mut rt: js.Runtime, this: Handle, image: base.NodeId, x: i32, y: i32) {

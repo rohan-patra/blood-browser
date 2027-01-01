@@ -219,7 +219,7 @@ pub fn audio_source_started(mut rt: js.Runtime, c: u32) {
     if !rt.host.slots.base_audio_context.at[c].offline
         && rt.host.slots.base_audio_context.at[c].state == AUDIO_SUSPENDED
         && !rt.host.slots.base_audio_context.at[c].stopped_by_script
-        && rt.host.html_api.ever_active
+        && rt.host.view.ever_active
     {
         audio_start_clock(mut rt, c)
         audio_queue_state(mut rt, Handle { ix: c }, AUDIO_STATE_CHANGED, js.UNDEFINED)
@@ -387,7 +387,7 @@ pub fn audio_resume_now(mut rt: js.Runtime, h: Handle, promise: js.Value) {
     }
     // Without a gesture it stays pending until there is one and another resume().
     rt.host.slots.base_audio_context.at[c].resumes.push(promise)
-    if rt.host.html_api.ever_active { audio_queue_state(mut rt, h, AUDIO_STATE_RESUME, promise) }
+    if rt.host.view.ever_active { audio_queue_state(mut rt, h, AUDIO_STATE_RESUME, promise) }
 }
 
 priv fn audio_resolve_resumes(mut rt: js.Runtime, c: u32) {

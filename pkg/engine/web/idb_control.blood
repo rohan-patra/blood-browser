@@ -10,10 +10,30 @@ pub struct DatabaseImage {
     pub body: str
     pub dirty: bool = false
     pub profile: str = ""
-    // Page-local only. A controller delivery or a failed publication breaks
-    // the chain: neither establishes continuity with a live local handle.
+    // A dirty image names the last published snapshot it builds on.
+    pub parent: str = ""
+    // Chain and revision numbers are local to a page.
     pub chain: u64 = 0
     pub revision: u64 = 0
+}
+
+priv fn image_digest(body: str) -> str {
+    std.enc.base64_str(std.crypto.sha256(body), .Standard)
+}
+
+/// Follow a remote commit only if it extends our clean copy. A restore,
+/// missed update or competing writer must not rebase an unrelated handle.
+pub fn receive_database(mut h: Host, move item: DatabaseImage, parent: str) {
+    h.tools.database_revision += 1
+    item.revision = h.tools.database_revision
+    item.chain = item.revision
+    if !parent.is_empty() && !item.body.is_empty() {
+        for img in h.tools.databases {
+            if img.origin == item.origin && img.name == item.name && !img.dirty &&
+                img.chain != 0 && image_digest(img.body) == parent { item.chain = img.chain }
+        }
+    }
+    let _ = replace_image(mut h.tools.databases, move item)
 }
 
 priv const IMAGE_MAX: u64 = 4_194_304
@@ -60,6 +80,7 @@ priv enum SavedPath { Text(str), Parts(Vec<str>) }
 @derive(std.Json)
 priv enum SavedCell {
     Undef, Null, Bool(bool), Number(u64), Text(str), Date(u64), Buffer(str)
+    Pattern { source: str, flags: str }
     Big { neg: bool, limbs: Vec<u64> }
     Resizable { bytes: str, max: u64 }
     View { buffer: u32, off: u64, size: u64, kind: u32, data: bool, tracking: bool }
@@ -75,7 +96,12 @@ priv fn live_path(path: SavedPath) -> TextOrTextList {
     match path { .Text(s) => .Text(s.clone()), .Parts(list) => .TextList(list.clone()) }
 }
 
+/// Broadcasts use the tagged DOMString codec for values and property names.
+/// Database images predate that codec and may contain its tag as literal text.
+priv enum CellFormat { Database, Broadcast }
+
 priv struct Pack {
+    format: CellFormat = .Database
     nodes: Vec<SavedCell> = []
     seen: Map<u32, u32> = Map.new()
     remaining: u64 = IMAGE_MAX
@@ -104,7 +130,7 @@ priv fn pack_value(mut rt: js.Runtime, mut b: Pack, v: js.Value, depth: u32) -> 
     if v.is_bool() { return .Bool(v == js.TRUE) }
     if v.is_number() { return .Number(v.as_num().to_bits()) }
     if v.is_string() {
-        let s = rt.to_utf8(v)
+        let s = if b.format is .Broadcast { storage_text(mut rt, v)? } else { rt.to_utf8(v) }
         spend(mut b, s.len())?
         return .Text(move s)
     }
@@ -130,12 +156,24 @@ priv fn pack_value(mut rt: js.Runtime, mut b: Pack, v: js.Value, depth: u32) -> 
                 let .Some(desc) = rt.get_own(v.ix(), key)? else { continue }
                 if desc.flags & js.ENUMERABLE == 0 { continue }
                 if desc.is_accessor() { fail NotFound {} }
-                let name = rt.key_text(key)
+                let name = if b.format is .Broadcast {
+                    let text = rt.key_value(key)
+                    storage_text(mut rt, text)?
+                } else { rt.key_text(key) }
                 spend(mut b, name.len() + 8)?
                 names.push(move name)
                 values.push(pack_cell(mut rt, mut b, desc.value, depth)?)
             }
             .Object { size, names, values }
+        }
+        js.CLASS_REGEXP => {
+            if b.format is .Database { fail NotFound {} }
+            let pattern = rt.hidden(v, 0)
+            let options = rt.hidden(v, 1)
+            let source = storage_text(mut rt, pattern)?
+            let flags = storage_text(mut rt, options)?
+            spend(mut b, source.len() + flags.len())?
+            .Pattern { source, flags }
         }
         js.CLASS_DATE => .Date(rt.hidden(v, 0).as_num().to_bits())
         js.CLASS_ARRAY_BUFFER => {
@@ -224,7 +262,7 @@ priv fn restore_idb_blob(mut rt: js.Runtime, move data: Vec<u8>, move mime: str,
     if file { rt.host.slots.blob.add(move blob, CLS_FILE) } else { add_blob(mut rt, move blob) }
 }
 
-priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>) -> Vec<js.Value> fails { NotFound, js.Throw } {
+priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>, format: CellFormat) -> Vec<js.Value> fails { NotFound, js.Throw } {
     let out: Vec<js.Value> = []
     if cells.len() > CELL_MAX { fail NotFound {} }
     let lengths: u64 = 0
@@ -234,8 +272,14 @@ priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>) -> Vec<js.Value> f
             .Null => js.NULL
             .Bool(yes) => if yes { js.TRUE } else { js.FALSE }
             .Number(bits) => js.Value.num(std.f64.from_bits(bits))
-            .Text(s) => rt.str(s)
+            .Text(s) => if format is .Broadcast { storage_js(mut rt, s) } else { rt.str(s) }
             .Big { neg, limbs } => rt.new_bigint(neg, limbs)
+            .Pattern { source, flags } => {
+                if format is .Database { fail NotFound {} }
+                let pattern = storage_js(mut rt, source)
+                let options = storage_js(mut rt, flags)
+                rt.new_regexp(pattern, options)?
+            }
             .Date(bits) => {
                 let d = rt.new_object_with(rt.proto(js.P_DATE), js.CLASS_DATE, 1)
                 rt.set_hidden(d, 0, js.Value.num(std.f64.from_bits(bits)))
@@ -276,7 +320,10 @@ priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>) -> Vec<js.Value> f
     for i in 0..cells.len() {
         match cells[i] {
             .Object { names, values, .. } => for j in 0..names.len() {
-                let k = rt.key(names[j])
+                let k = if format is .Broadcast {
+                    let name = storage_js(mut rt, names[j])
+                    rt.key_of(name)
+                } else { rt.key(names[j]) }
                 let x = out.get(values.get(j)?.to_u64())?
                 rt.create(out[i], k, x)?
             }
@@ -293,7 +340,7 @@ priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>) -> Vec<js.Value> f
 
 priv fn decode_database(mut rt: js.Runtime, name: str, body: str) -> IDBDatabase fails { NotFound, js.Throw } {
     let data = std.json.decode<SavedDb>(body) ?? fail NotFound {}
-    let live = live_cells(mut rt, data.cells)?
+    let live = live_cells(mut rt, data.cells, .Database)?
     let db = IDBDatabase { name: base.own(name), version: data.version, closed: true }
     for s in data.stores {
         let store = IdbStore { name: s.name.clone(), next: s.next, auto: s.auto }
@@ -412,15 +459,20 @@ priv fn publish_database(mut rt: js.Runtime, db: u32, deleted: bool) {
     let revision = rt.host.tools.database_revision
     let prior = rt.host.slots.idb_database.at[db].image_revision
     let chain = revision
+    let parent = ""
     for img in rt.host.tools.databases {
         if img.origin == origin && img.name == name && img.profile == profile && img.revision == prior && img.chain != 0 &&
-            img.chain == rt.host.slots.idb_database.at[db].image_chain { chain = img.chain }
+            img.chain == rt.host.slots.idb_database.at[db].image_chain {
+            chain = img.chain
+            // Several local commits can share one controller delivery.
+            parent = if img.dirty { img.parent.clone() } else { image_digest(img.body) }
+        }
     }
     // Never refresh over local rows which could not be published. A stale
     // writer, recreate or external replacement starts a separate chain.
     if body.is_empty() { chain = 0 }
     rt.host.slots.idb_database.at[db].image_chain = 0
-    if replace_image(mut rt.host.tools.databases, DatabaseImage { origin, name, body, dirty: true, profile: profile.clone(), chain, revision }) {
+    if replace_image(mut rt.host.tools.databases, DatabaseImage { origin, name, body, dirty: true, profile: profile.clone(), parent, chain, revision }) {
         rt.host.slots.idb_database.at[db].image_chain = chain
         rt.host.slots.idb_database.at[db].image_revision = revision
     } else {

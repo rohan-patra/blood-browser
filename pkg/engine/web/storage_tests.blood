@@ -115,3 +115,74 @@ test "a service worker belongs to the profile that registered it" {
     become(mut p, "chrome_146")
     assert p.evaluate(count)? == "1"
 }
+
+test "popups copy session storage once, while frames and local storage stay shared" {
+    let p = input_page("<iframe name=child></iframe>")?
+    defer p.close()
+    assert p.evaluate("sessionStorage.step='opener'; localStorage.shared='one'; var w=open('', 'cart'); w.sessionStorage.step==='opener'")? == "true"
+    assert p.evaluate("sessionStorage.later='main'; w.sessionStorage.step='popup'; w.sessionStorage.later===undefined && sessionStorage.step==='opener'")? == "true"
+    assert p.evaluate("w.localStorage.shared='two'; frames.child.sessionStorage.frame='yes'; localStorage.shared==='two' && sessionStorage.frame==='yes' && w.sessionStorage.frame===undefined")? == "true"
+    assert p.evaluate("open('', 'cart')===w && w.sessionStorage.step==='popup' && open('', 'child')===frames.child")? == "true"
+    assert p.evaluate("var nested=w.open('', 'nested'); nested.sessionStorage.step==='popup' && nested.sessionStorage.later===undefined")? == "true"
+    assert p.evaluate("nested.sessionStorage.clear(); w.sessionStorage.step==='popup' && nested.sessionStorage.length===0")? == "true"
+    assert p.evaluate("w.sessionStorage.clear(); sessionStorage.step==='opener'")? == "true"
+}
+
+test "session storage snapshots include other origins, order, strings and quota bytes" {
+    let p = input_page("")?
+    defer p.close()
+    assert p.host.storage_edit("https://other.test",true,.Some("saved"),.Some("before"))
+    assert p.evaluate(r"sessionStorage['\ud800']='\udfff'; sessionStorage.second='two'; true")? == "true"
+    let used = p.host.storage_usage("https://events.test",true)
+    let size = p.host.view.size
+    let child = open_top(mut p.host,true,"",size)
+    assert p.host.storage_edit("https://other.test",true,.Some("saved"),.Some("after"))
+    p.host.enter(child)
+    assert p.host.storage_items("https://other.test",true) == [("saved","before")]
+    assert p.host.storage_usage("https://events.test",true) == used
+    assert p.evaluate(r"sessionStorage.key(0)==='\ud800' && sessionStorage['\ud800']==='\udfff' && sessionStorage.key(1)==='second'")? == "true"
+    assert !p.host.storage_edit("https://events.test",true,.Some("large"),.Some("x".repeat(STORAGE_BYTES/2)))
+    assert p.host.storage_usage("https://events.test",true) == used
+    let apart = open_top(mut p.host,false,"",size)
+    p.host.enter(apart)
+    p.host.doc.url = "https://events.test/apart"
+    assert p.evaluate("sessionStorage.length===0")? == "true"
+}
+
+test "session storage events stay in the window but local storage events cross windows" {
+    let p = input_page("<iframe name=child></iframe>")?
+    defer p.close()
+    let _ = p.evaluate("var changes=[]; onstorage=e=>changes.push(e.key); var w=open(); w.document.body.innerHTML='<iframe></iframe>'; w.eval('var changes=[]; onstorage=e=>changes.push(e.key)'); frames.child.eval('var changes=[]; onstorage=e=>changes.push([e.key,e.storageArea===sessionStorage])'); w.frames[0].eval('var changes=[]; onstorage=e=>changes.push([e.key,e.storageArea===sessionStorage])'); sessionStorage.main='one'")?
+    p.wait(.Function("frames.child.changes.length===1"),500)?
+    assert p.evaluate("changes.length===0 && w.changes.length===0 && w.frames[0].changes.length===0 && frames.child.changes[0][1]")? == "true"
+    let _ = p.evaluate("w.sessionStorage.popup='two'")?
+    p.wait(.Function("w.frames[0].changes.length===1"),500)?
+    assert p.evaluate("changes.length===0 && frames.child.changes.length===1 && w.changes.length===0 && w.frames[0].changes[0][1]")? == "true"
+    let _ = p.evaluate("localStorage.shared='all'")?
+    p.wait(.Function("w.changes.length===1 && w.frames[0].changes.length===2 && frames.child.changes.length===2"),500)?
+    assert p.evaluate("changes.length===0 && w.changes[0]==='shared' && !w.frames[0].changes[1][1]")? == "true"
+}
+
+test "session storage follows the window through navigation and the last popup's reset" {
+    let p = input_page("")?
+    defer p.close()
+    let _ = p.evaluate("sessionStorage.step='opener'; var w=open(); w.sessionStorage.step='popup'")?
+    let child = p.host.tops[1].context
+    p.host.enter(child)
+    assert p.host.storage_items("https://events.test",true) == [("step","popup")]
+    assert p.host.storage_edit("https://events.test",true,.Some("step"),.Some("edited"))
+    p.fresh_document("https://events.test/next")
+    p.host.set_content("", "https://events.test/next")
+    assert p.host.window_of(p.host.at) == child
+    assert p.evaluate("sessionStorage.step")? == "\"edited\""
+    p.host.enter(0)
+    assert p.evaluate("sessionStorage.step")? == "\"opener\""
+    p.close_window(0)
+    p.host.enter(p.host.window_doc(child))
+    p.fresh_document("https://events.test/last")
+    p.host.set_content("", "https://events.test/last")
+    assert p.host.window_of(p.host.at) == 0
+    assert p.evaluate("sessionStorage.step")? == "\"edited\""
+    assert p.host.platform.areas.len() == 1
+    assert p.host.platform.areas[0].window == 0
+}

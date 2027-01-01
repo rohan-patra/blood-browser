@@ -61,6 +61,9 @@ pub struct LBox {
     /// Distance from the border box top to the first and last baseline, or `NaN`.
     pub baseline: f32 = 0.0
     pub last_baseline: f32 = 0.0
+    /// How far below `last_baseline` the last line of text stands. That one is what an inline-block aligns by,
+    /// and stops at the first line of a flex container.
+    pub last_line: f32 = 0.0
     /// Text after `white-space` and `text-transform`: `Tree.text[text_from..text_to]`.
     pub text_from: u32 = 0
     pub text_to: u32 = 0

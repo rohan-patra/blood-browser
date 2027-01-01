@@ -145,6 +145,25 @@ test "a frame goes under the sandbox it has when its navigation starts" {
     }
 }
 
+test "form-action survives DevTools navigation and redirect method changes" {
+    let lists: Vec<net.FormActionPolicy> = [net.FormActionPolicy { sources: ["https://a.test/submit"], page: 123 }]
+    let form = net.Request { url: "https://a.test/submit", method: "POST", body: [1], form_origin: "https://a.test",
+        chain: net.Chain { secure_context: true, form_submission: true },
+        form_action: std.json.encode(lists) }
+    let first = net.Request { url: form.url.clone(), method: "POST" }
+    take_body(mut first, form)
+    assert first.form_action == form.form_action && first.form_origin == form.form_origin
+    for status in [301u16,302u16,303u16,307u16,308u16] {
+        let next = net.Request { url: "https://a.test/done" }
+        redirect_upload(mut next, first, status)
+        assert next.chain.secure_context && next.chain.form_submission == (status >= 307) && next.form_origin == form.form_origin
+        let policies = std.json.decode<Vec<net.FormActionPolicy>>(next.form_action)?
+        assert next.chain.hops == 1 && policies.len() == 1 && policies[0].page == 123
+        assert net.form_action_allows(std.url.parse(next.url)?, next.form_origin, policies, next.chain.hops == 0)
+        assert !net.form_action_allows(std.url.parse("https://other.test/done")?, next.form_origin, policies, false)
+    }
+}
+
 test "same-document fragment navigation does not consume a form POST" {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
@@ -312,4 +331,38 @@ test "referrer: controlled frames and redirects cannot restore stripped details"
     link.referer_policy = "unsafe-url"
     redirect_referrer(mut next, link, head)
     assert net.inspector_referer(next) == ""
+}
+
+priv fn replay_lifecycle(mut c: Cdp, mut p: web.Page, seen: Steps) -> Vec<str> needs { std.tasks.Tasks } fails { CdpError } {
+    c.frames[0].seen = seen
+    c.tx = std.bytes.Bytes.new()
+    let on = std.json.Value.parse("{\"enabled\":true}") ?? .Null
+    let _ = page_domain(mut c, mut p, 1, 1, "Page.setLifecycleEventsEnabled", on)?
+    let names: Vec<str> = []
+    while take_frame(mut c.tx) is .Some(frame) {
+        let msg = std.json.Value.parse(std.text.from_utf8_lossy(frame.body)) ?? .Null
+        if j_str(msg, "method") == "Page.lifecycleEvent" {
+            names.push(j_str(j_at(msg, "params"), "name"))
+        }
+    }
+    names
+}
+
+test "Page.setLifecycleEventsEnabled replays networkAlmostIdle independently of networkIdle" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.sess.push(PageSess { ix: 1, sid: "s1", page: true })
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "loader-1", url: "http://127.0.0.1:8080/p" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: false, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>ok</p>", "http://127.0.0.1:8080/p")
+
+    provide { std.tasks.PoolTasks } {
+        assert replay_lifecycle(mut c, mut p, Steps { commit: true, dom: true, load: true, almost: true, idle: false })? == ["commit", "DOMContentLoaded", "load", "networkAlmostIdle"]
+        assert replay_lifecycle(mut c, mut p, Steps { commit: true, dom: true, load: true, almost: false, idle: false })? == ["commit", "DOMContentLoaded", "load"]
+        assert replay_lifecycle(mut c, mut p, Steps { commit: true, dom: true, load: true, almost: true, idle: true })? == ["commit", "DOMContentLoaded", "load", "networkAlmostIdle", "networkIdle"]
+    }
 }

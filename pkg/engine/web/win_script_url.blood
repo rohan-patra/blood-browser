@@ -6,8 +6,9 @@ namespace web
 priv fn is_script_url(url: str) -> bool { url.starts_with("javascript:") }
 
 /// Run `url` in the document `doc`, which the current one may reach.
-priv fn send_script_url(mut h: Host, doc: u32, url: str) {
+priv fn send_script_url(mut h: Host, doc: u32, url: str, sandbox_guard: bool = true) {
     if !h.o.scripts || is_unloading(h, doc) || !frame_access(h, h.at, doc) { return }
+    if sandbox_guard && !may_navigate_target(mut h, h.nav_source(), frame_current(h, doc)) { return }
     let u = base.own(url)
     h.view_at(doc) { v => { if !v.sandbox_scripts && v.script_urls.len() < 64 { v.script_urls.push((u.clone(), NavigationSource {})) } } }
 }

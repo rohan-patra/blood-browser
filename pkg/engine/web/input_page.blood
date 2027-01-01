@@ -44,6 +44,8 @@ priv struct InputState {
     compat: bool = true
     /// A press may become a drag: where it was, what would be dragged, and the drag's state.
     from: base.Point = base.Point { x: 0.0, y: 0.0 }
+    /// What would be dragged is still to be decided, by the first move after the press.
+    may_drag: bool = false
     grabbed: base.NodeId = base.NO_NODE
     dragging: bool = false
     accepts: bool = false
@@ -188,7 +190,7 @@ pub fn Page.scroll_on(mut p: Page, selector: str, dx: f32, dy: f32) fails { Load
 }
 pub fn Page.set_checked(mut p: Page, selector: str, checked: bool) fails { LoadError } {
     // What holds already, or never can, needs no wait until the control can be clicked.
-    let there = input_present(p, selector)?
+    let there = input_present(mut p, selector)?
     if there.is_some() && input_checked(p.host.doc, there, checked)? { return }
     let (node, at) = input_target(mut p, selector)?
     input_check(mut p, node, at, checked)?

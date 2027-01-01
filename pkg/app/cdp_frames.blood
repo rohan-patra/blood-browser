@@ -18,6 +18,7 @@ priv struct FrameRec {
     seen: Steps = Steps {}
     loading: bool = false
     pending_request: u64 = 0
+    pending_tool: u64 = 0
     pending_loader: str = ""
     pending_at: u64 = 0
     /// Who gets the answer to its `Page.navigate`, as in `Nav`.
